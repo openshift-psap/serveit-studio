@@ -41,6 +41,29 @@ def get_status():
             'config': cfg
         })
 
+@app.route('/api/version')
+@app.route('/version')
+def api_version():
+    """Identify the running build (no secrets); useful for deploy verification."""
+    import platform as _platform
+    import subprocess as _sp
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sha = os.environ.get('GIT_COMMIT') or os.environ.get('GIT_SHA')
+    if not sha:
+        try:
+            sha = _sp.run(['git', '-C', repo, 'rev-parse', '--short', 'HEAD'],
+                          capture_output=True, text=True, timeout=3).stdout.strip() or None
+        except Exception:
+            sha = None
+    import flask as _flask
+    return jsonify({
+        'name': 'serveit-studio',
+        'version': os.environ.get('APP_VERSION', 'dev'),
+        'git_commit': sha,
+        'python': _platform.python_version(),
+        'flask': getattr(_flask, '__version__', 'unknown'),
+    })
+
 @app.route('/api/presets')
 def api_presets():
     """Current launcher GPU/node allocation (PRESET_* env vars).

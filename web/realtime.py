@@ -1338,8 +1338,6 @@ spec:
         kubectl.run(['delete', 'pod', pod_name, '-n', namespace], check=False)
         return None
 
-@socketio.on('generate_test_plan')
-
 def _detect_pvc_access_mode(storage_class):
     """Detect the access mode supported by the storage class.
 
@@ -1368,6 +1366,7 @@ def _detect_pvc_access_mode(storage_class):
     return 'ReadWriteMany'
 
 
+@socketio.on('generate_test_plan')
 def handle_generate_test_plan(data):
     """Generate test plan based on model and resources."""
 

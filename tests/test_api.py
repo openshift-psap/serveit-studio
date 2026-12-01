@@ -20,6 +20,7 @@ def app():
             from web.database import init_db
             init_db()
         import web.routes_api  # noqa: F401
+        import web.realtime  # noqa: F401  (registers Socket.IO handlers before first request)
         yield app
     except Exception as e:
         pytest.skip(f'Flask app setup failed: {e}')
@@ -139,3 +140,22 @@ def test_goal_other_values_unchanged(client):
         resp = client.get('/api/status')
         cfg = resp.get_json().get('config', {})
         assert cfg.get('goal') == goal
+
+
+def test_version_endpoint(client):
+    resp = client.get('/api/version')
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data['name'] == 'serveit-studio'
+    assert 'git_commit' in data and 'version' in data
+
+
+def test_generate_test_plan_socket_handler_wired():
+    """The Socket.IO event must call handle_generate_test_plan, not a helper."""
+    from web import realtime
+    handlers = getattr(realtime.socketio.server, 'handlers', {}).get('/', {})
+    handler = handlers.get('generate_test_plan')
+    assert handler is not None, "generate_test_plan event is not registered"
+    # Flask-SocketIO wraps the callback, so compare by name, not identity.
+    assert handler.__name__ == 'handle_generate_test_plan'
+    assert handler.__name__ != '_detect_pvc_access_mode'
