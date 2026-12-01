@@ -419,7 +419,15 @@ class PrereqManager:
                         logger.info(msg)
                 if epp_peak:
                     _isl = getattr(optimizer_config, "isl", 0) or 0
-                    epp_penalty = derive_max_ttft_penalty_ms(_isl, epp_peak)
+                    if getattr(optimizer_config, "dataset_source_mode", "") == "wekatrace":
+                        # Trace replay has no single ISL: config.isl is a UI
+                        # placeholder (1024) and clamps the penalty to 200 ms,
+                        # which breaks affinity almost immediately. Use the
+                        # upstream llm-d default instead (matches the BLIS
+                        # renderer's rule in optimizer/pipeline.py).
+                        epp_penalty = 18000
+                    else:
+                        epp_penalty = derive_max_ttft_penalty_ms(_isl, epp_peak)
             except Exception:
                 pass
 
