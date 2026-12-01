@@ -409,7 +409,8 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                 log_callback("   📐 EPP affinity: filter not present in the deployed "
                              "config — calibration N/A")
             return  # no affinity filter in the deployed config
-        if "peakPrefillThroughput" in raw_yaml:
+        if ("peakPrefillThroughput" in raw_yaml
+                and not getattr(config, "_epp_peak_provisional", False)):
             return  # explicit parameters — respect them
 
         model = config.model_name
@@ -507,12 +508,18 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                               result_cal["median_ttft_s"], chunk,
                               source="real", gpu_type=gpu_type)
 
-        # Workload-aware stickiness-break threshold: the re-prefill crossover
-        penalty = derive_max_ttft_penalty_ms(getattr(config, "isl", 0) or 0, peak)
+        # Workload-aware stickiness-break threshold: the re-prefill crossover.
+        # Trace replay uses the corpus's own p90 input length, not the UI's
+        # placeholder ISL.
+        _isl, _isl_source = (getattr(config, "isl", 0) or 0), "configured ISL"
+        if (getattr(config, "dataset_source_mode", "") or "") == "wekatrace":
+            from core.wekatrace_stats import effective_isl
+            _isl, _isl_source = effective_isl(config)
+        penalty = derive_max_ttft_penalty_ms(_isl, peak)
         if log_callback:
             log_callback(
                 f"   📐 peakPrefillThroughput={peak}, maxTTFTPenaltyMs={penalty} "
-                f"(ISL {getattr(config, 'isl', '?')} re-prefill crossover)"
+                f"({_isl_source}: {_isl} tokens re-prefill crossover)"
             )
 
         # Inject into the config so every subsequent render (this run's
@@ -522,6 +529,10 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         _explore = float(((getattr(config, "epp_config", None) or {})
                           .get("explorationProbability")) or 0)
         new_yaml = inject_affinity_filter_params(raw_yaml, peak, penalty, _explore)
+        try:
+            config._epp_peak_provisional = False
+        except Exception:
+            pass
         if new_yaml == raw_yaml:
             return
         # Custom raw_yaml configs: carry the parameters forward in the

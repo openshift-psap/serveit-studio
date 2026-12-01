@@ -419,15 +419,25 @@ class PrereqManager:
                         logger.info(msg)
                 if epp_peak:
                     _isl = getattr(optimizer_config, "isl", 0) or 0
+                    _isl_source = "configured ISL"
                     if getattr(optimizer_config, "dataset_source_mode", "") == "wekatrace":
-                        # Trace replay has no single ISL: config.isl is a UI
-                        # placeholder (1024) and clamps the penalty to 200 ms,
-                        # which breaks affinity almost immediately. Use the
-                        # upstream llm-d default instead (matches the BLIS
-                        # renderer's rule in optimizer/pipeline.py).
-                        epp_penalty = 18000
-                    else:
-                        epp_penalty = derive_max_ttft_penalty_ms(_isl, epp_peak)
+                        # Trace replay has no single ISL. Derive the stickiness
+                        # threshold from the trace's own p90 input length and
+                        # the (estimated or stored) peak prefill rate.
+                        from core.wekatrace_stats import effective_isl
+                        _isl, _isl_source = effective_isl(optimizer_config)
+                    epp_penalty = derive_max_ttft_penalty_ms(_isl, epp_peak)
+                    # When calibration is enabled and we only have the estimate,
+                    # let the runner replace both peak and penalty after it
+                    # measures the real prefill rate.
+                    if _cal_on and not _stored:
+                        try:
+                            optimizer_config._epp_peak_provisional = True
+                        except Exception:
+                            pass
+                    if log_callback:
+                        log_callback(f"   📐 EPP affinity: penalty {epp_penalty} ms "
+                                     f"from {_isl_source} ({_isl} tokens) at {epp_peak} tok/s")
             except Exception:
                 pass
 

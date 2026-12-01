@@ -1205,11 +1205,15 @@ pools:
         shared_tokens = sum(r.get("prefix_length", 0) for r in rows)
         total_in = sum(max(1, r.get("input_tokens", 0)) for r in rows)
         try:
+            _inputs = sorted(r.get("input_tokens", 0) for r in rows)
+            _p50 = _inputs[len(_inputs) // 2]
+            _p90 = _inputs[min(len(_inputs) - 1, int(len(_inputs) * 0.9))]
             with open(os.path.join(out_dir, f"{name}.stats.json"), "w") as f:
                 json.dump({"kept": len(rows), "dropped_over_budget": skipped,
                            "max_input_tokens": max_input_tokens,
                            "requests_with_prefix": with_prefix,
-                           "shared_token_fraction": round(shared_tokens / total_in, 4) if total_in else 0.0}, f)
+                           "shared_token_fraction": round(shared_tokens / total_in, 4) if total_in else 0.0,
+                           "input_p50": _p50, "input_p90": _p90}, f)
         except OSError:
             pass
         if rows and with_prefix / len(rows) < 0.05:

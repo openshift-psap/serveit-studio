@@ -2458,12 +2458,11 @@ class RecipeOptimizer(
                         )
                     if _peak:
                         if getattr(self.config, "dataset_source_mode", "") == "wekatrace":
-                            # Trace replay has no single ISL: config.isl is a UI
-                            # placeholder (e.g. 1024) and would clamp the penalty to
-                            # its 200 ms floor, which breaks affinity almost
-                            # immediately. AgentX prompts are long; use the upstream
-                            # llm-d default (18000 ms), which keeps stickiness.
-                            _penalty = 18000
+                            # Trace replay has no single ISL: derive the
+                            # threshold from the corpus's p90 input length.
+                            from core.wekatrace_stats import effective_isl
+                            _isl_eff, _ = effective_isl(self.config)
+                            _penalty = derive_max_ttft_penalty_ms(_isl_eff, _peak)
                         else:
                             _penalty = derive_max_ttft_penalty_ms(
                                 getattr(self.config, "isl", 0) or 0,
