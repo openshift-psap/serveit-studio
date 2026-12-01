@@ -513,6 +513,12 @@ class PrereqManager:
                 "prefix_cache_affinity_enabled": epp.get("prefixCacheAffinityEnabled", False),
                 "peak_prefill_throughput": epp.get("peakPrefillThroughput", 9866),
                 "epp_affinity_exploration": epp.get("explorationProbability", 0),
+                # With exploration > 0 the affinity filter opens the full
+                # candidate set for a fraction of requests. The default
+                # max-score picker then still herds them onto one endpoint;
+                # use a uniform random picker so "exploration" actually
+                # spreads load (and seeds caches) across pods.
+                "epp_use_random_picker": float(epp.get("explorationProbability", 0) or 0) > 0,
                 "epp_affinity_max_penalty": epp.get("maxTTFTPenaltyMs", 0),
                 "epp_affinity_threshold": epp.get("affinityThreshold", 0),
                 "prefix_cache_auto_tune": str(epp.get("prefixCacheAutoTune", False)).lower(),

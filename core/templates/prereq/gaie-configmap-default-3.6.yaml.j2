@@ -16,8 +16,14 @@ data:
       - type: inflight-load-producer
       - type: prefix-cache-affinity-filter
 {{ epp_affinity_params }}      - type: token-load-scorer
+{% if epp_use_random_picker | default(false) %}
+      - type: random-picker
+{% endif %}
     schedulingProfiles:
       - name: default
         plugins:
           - pluginRef: prefix-cache-affinity-filter
           - pluginRef: token-load-scorer
+{% if epp_use_random_picker | default(false) %}
+          - pluginRef: random-picker
+{% endif %}
