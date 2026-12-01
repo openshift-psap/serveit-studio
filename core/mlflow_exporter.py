@@ -85,6 +85,242 @@ def _pod_node_map(namespace):
         return {}
 
 
+
+_SHAPE_NAMES = {
+    "W1-chat": "chat (1k/512)",
+    "W1-long": "long prompt (16k/800)",
+    "W1-long-distinct": "long prompt, distinct prefixes",
+    "W1-big-prefix": "mixed W1 (12k/1k)",
+    "W2-mid-cached": "mixed W2 (6k/300, 1.5k prefix)",
+    "W3-tiny": "mixed W3 (256/64)",
+    "W1-burst": "burst shape",
+}
+
+
+def _friendly_shape(name):
+    if not name:
+        return ""
+    if name in _SHAPE_NAMES:
+        return _SHAPE_NAMES[name]
+    return name.replace("W1-", "").replace("W2-", "").replace("W3-", "").replace("-", " ")
+
+
+_CATALOG = None
+
+def _run_catalog():
+    """Optional {run_id: {phase, workload, ...}} from scripts/run_catalog.json.
+
+    Generated from deck/RUN-INVENTORY.md so the MLflow description carries the
+    same phase/workload labels the team uses when reading results.
+    """
+    global _CATALOG
+    if _CATALOG is not None:
+        return _CATALOG
+    import os
+    path = os.environ.get("SERVIT_RUN_CATALOG") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "run_catalog.json")
+    try:
+        with open(path) as f:
+            _CATALOG = json.load(f)
+    except Exception:
+        _CATALOG = {}
+    return _CATALOG
+
+
+def _describe_run(run_dict, run_config, tests):
+    """Build a human-readable MLflow run name, description and extra tags.
+
+    The name answers "what is this run?" at a glance: model, real vs
+    simulation, workload class, router version, exploration setting, fleet
+    size and date. The description expands the same facts, plus schedule and
+    the best configuration if the optimizer recorded one.
+    """
+    cfg = run_config or {}
+    model = run_dict.get("model") or "unknown"
+    model_short = model.split("/")[-1]
+    blis = bool(cfg.get("use_blis"))
+    kind = "BLIS" if blis else "Real"
+    trace = (cfg.get("dataset_source_mode") or "").lower() == "wekatrace"
+    lora = bool(cfg.get("lora_enabled"))
+    epp = cfg.get("epp_default_version") or "auto"
+    alpha = None
+    ecfg = cfg.get("epp_config")
+    if isinstance(ecfg, dict):
+        alpha = ecfg.get("explorationProbability")
+
+    if trace:
+        workload = "AgentX recording"
+        workload_class = "agentx"
+    elif lora:
+        n = cfg.get("lora_num_adapters")
+        mode = cfg.get("lora_benchmark_mode") or "round-robin"
+        levels = cfg.get("lora_sweep_levels") or []
+        workload = f"LoRA {n} adapters ({mode}{', ' + str(len(levels)) + ' levels' if levels else ''})"
+        workload_class = "lora"
+    elif cfg.get("parallel_workloads"):
+        pws = cfg.get("parallel_workloads") or []
+        workload = " + ".join(_friendly_shape(w.get("name") or f"W{i+1}") for i, w in enumerate(pws))
+        if len(pws) == 1:
+            raw = (pws[0].get("name") or "").lower()
+            workload_class = "chat" if "chat" in raw else ("long_prompt" if "long" in raw else "single")
+        else:
+            workload_class = "mixed"
+    elif run_dict.get("is_single_test"):
+        workload = f"ISL {run_dict.get('isl')} / OSL {run_dict.get('osl')}"
+        workload_class = "single"
+    else:
+        workload = f"ISL {run_dict.get('isl')} / OSL {run_dict.get('osl')}"
+        workload_class = "single"
+    if run_dict.get("turns") and run_dict["turns"] > 1:
+        workload += f", {run_dict['turns']} turns"
+
+    if blis:
+        nodes = cfg.get("blis_cluster_nodes") or 1
+        instances = cfg.get("single_test_replicas")
+    else:
+        nodes = len(cfg.get("selected_nodes") or []) or 1
+        instances = cfg.get("single_test_replicas")
+
+    created = (run_dict.get("created_at") or "")[:10]
+    cat = _run_catalog().get(str(run_dict.get("id") or ""))
+    if cat and cat.get("nodes") and " / " in cat["nodes"]:
+        _n, _i = cat["nodes"].split(" / ", 1)
+        _pinned = "pinned" in _n
+        try:
+            nodes = int(_n.split()[0])
+        except ValueError:
+            pass
+        try:
+            instances = int(_i.split()[0])
+        except ValueError:
+            pass
+    else:
+        _pinned = False
+    if cat:
+        name_bits = [str(run_dict.get("id")), cat.get("phase") or kind, model_short]
+        run_name = " · ".join(str(b) for b in name_bits)
+        if len(run_name) > 150:
+            run_name = run_name[:149] + "…"
+    else:
+        name_bits = [model_short, kind, workload, f"EPP {epp}"]
+    if not cat:
+        if alpha:
+            name_bits.append(f"α={alpha:g}")
+        if nodes:
+            name_bits.append(f"{nodes}n" + (f"/{instances}i" if instances else ""))
+        if created:
+            name_bits.append(created[5:])
+        run_name = " · ".join(str(b) for b in name_bits)
+        if len(run_name) > 150:
+            run_name = run_name[:149] + "…"
+
+    lines = [f"**{kind} run — {workload}**", ""]
+    if cat:
+        lines.append(f"- **Phase:** {cat.get('phase', '')}")
+        lines.append(f"- **Inventory workload:** {cat.get('workload', '')}")
+        fleet = cat.get("nodes", "")
+        if " / " in fleet:
+            n, i = fleet.split(" / ", 1)
+            fleet = f"{n} node(s) · {i} instances"
+        router = cat.get("epp", "")
+        bits = [fleet]
+        if router and router not in ("—", "-"):
+            bits.append(f"EPP {router}")
+        if cat.get("alpha"):
+            bits.append(f"α={cat['alpha']}")
+        lines.append("- **Fleet / router:** " + " · ".join(b for b in bits if b))
+        if cat.get("schedule"):
+            lines.append(f"- **Schedule:** {cat['schedule']}")
+        if cat.get("used"):
+            lines.append(f"- **Used in:** {cat['used']}")
+        lines.append("")
+    lines.append(f"- **Model:** {model}")
+    if blis:
+        lines.append(f"- **Target:** BLIS simulation, {nodes} node(s), {instances or '?'} instances")
+    else:
+        lines.append(f"- **Target:** real hardware, {nodes} node(s){' (pinned)' if _pinned else ''}, "
+                     f"{instances or run_dict.get('max_gpus')} replicas")
+    _epp_shown = epp if epp and epp != "auto" else (cat.get("epp") if cat and cat.get("epp") not in ("—", "") else None)
+    if _epp_shown:
+        lines.append(f"- **Router:** EPP {_epp_shown}" + (f", exploration α={alpha:g}" if alpha else ", exploration off"))
+    if run_dict.get("goal"):
+        goal_h = {"long_run": "long-run stability", "full_coverage": "full coverage"}.get(run_dict["goal"], run_dict["goal"])
+        lines.append(f"- **Goal:** {goal_h} · status {run_dict.get('status')}")
+    dur = run_dict.get("test_duration")
+    cycles = run_dict.get("long_run_cycles") or cfg.get("long_run_cycles")
+    if dur and not (cat and cat.get("schedule")):
+        lines.append(f"- **Schedule:** {dur} s per test" + (f" × {cycles} cycles" if cycles else ""))
+    if cfg.get("parallel_workloads"):
+        lines.append("- **Shapes:**")
+        for w in cfg["parallel_workloads"]:
+            bits = [_friendly_shape(w.get("name", "shape")), f"ISL {w.get('isl')}", f"OSL {w.get('osl')}"]
+            if w.get("prefix_tokens"):
+                bits.append(f"prefix {w['prefix_tokens']}")
+            if w.get("concurrency"):
+                bits.append(f"{w['concurrency']} clients")
+            lines.append("  - " + " · ".join(str(b) for b in bits))
+    if trace:
+        lines.append(f"- **Recording:** {cfg.get('wekatrace_source') or 'AgentX trace'} "
+                     f"(max {cfg.get('wekatrace_max_traces') or 'all'} traces)")
+    if lora:
+        lines.append(f"- **LoRA:** {cfg.get('lora_num_adapters')} adapters, mode {cfg.get('lora_benchmark_mode')}, "
+                     f"sweep {cfg.get('lora_sweep_levels') or 'none'}")
+    if cfg.get("speculative_method"):
+        lines.append(f"- **Speculative:** {cfg.get('speculative_method')} ({cfg.get('speculative_config_num_tokens')} tokens)")
+    if run_dict.get("turns") and run_dict["turns"] > 1:
+        lines.append(f"- **Conversation:** {run_dict['turns']} turns")
+    names = sorted({(t.get("config_name") or "") for t in tests if t.get("config_name")})
+    if names:
+        import re as _re
+        bases = {}
+        for n in names:
+            base = _re.sub(r"-c\d+$", "", n)
+            bases.setdefault(base, 0)
+            bases[base] += 1
+        if len(bases) <= 3:
+            summary = "; ".join(f"{b} ({c} cycle{'s' if c > 1 else ''})" for b, c in bases.items())
+        else:
+            summary = ", ".join(list(bases)[:6]) + ("…" if len(bases) > 6 else "")
+        lines.append(f"- **Tests ({len(names)}):** {summary}")
+    opt = run_dict.get("optimal_config")
+    if opt:
+        try:
+            o = json.loads(opt) if isinstance(opt, str) else opt
+            keep = ("optimal_decode_tp", "optimal_prefill_tp", "optimal_tp",
+                    "concurrency", "sustainable_throughput_rps", "total_tests_run")
+            best = ", ".join(f"{k}={v}" for k, v in o.items()
+                             if k in keep and v not in (None, 0, 0.0, False)
+                             and not isinstance(v, (dict, list)))
+            if best:
+                lines.append(f"- **Recorded optimum:** {best}")
+        except (json.JSONDecodeError, TypeError):
+            pass
+    if run_dict.get("notes"):
+        lines.append("")
+        lines.append(f"**Notes:** {run_dict['notes']}")
+
+    tags = {
+        "serveit.kind": kind.lower(),
+        "serveit.workload_class": workload_class,
+        "serveit.epp_version": str(epp),
+        "serveit.nodes": str(nodes or ""),
+    }
+    if instances:
+        tags["serveit.instances"] = str(instances)
+    if alpha:
+        tags["serveit.alpha"] = f"{alpha:g}"
+    if lora:
+        tags["serveit.lora_adapters"] = str(cfg.get("lora_num_adapters") or "")
+        tags["serveit.lora_mode"] = str(cfg.get("lora_benchmark_mode") or "")
+    if trace:
+        tags["serveit.trace"] = "wekatrace"
+    if cat and cat.get("phase"):
+        tags["serveit.phase"] = cat["phase"][:250]
+        if cat.get("used"):
+            tags["serveit.used_in"] = cat["used"][:150]
+    return run_name, "\n".join(lines), tags
+
+
 def export_to_mlflow(
     db_path: str,
     tracking_uri: str,
@@ -96,6 +332,8 @@ def export_to_mlflow(
     artifact_dir: str = '/mnt/storage/test-artifacts',
     insecure_tls: bool = True,
     project_name: Optional[str] = None,
+    include_artifacts: bool = True,
+    include_tests: bool = True,
 ) -> Dict:
     """Export test results to MLflow.
 
@@ -169,32 +407,12 @@ def export_to_mlflow(
     model = run_dict['model']
     model_short = model.split('/')[-1] if model else 'unknown'
     run_config = json.loads(run_dict['config_json']) if run_dict['config_json'] else {}
-    created = run_dict['created_at'][:10] if run_dict['created_at'] else ''
     goal = run_dict['goal'] or 'ttft'
     notes = run_dict.get('notes') or ''
 
-    mlflow_run_name = f"{model_short} — {run_dict['num_users']}users — ISL{run_dict['isl']}/OSL{run_dict['osl']} — {run_dict['max_gpus']}GPU — {created}"
+    mlflow_run_name, description, describe_tags = _describe_run(run_dict, run_config, [dict(t) for t in tests])
 
-    description_lines = [
-        f"**Model:** {model}",
-        f"**Workload:** ISL={run_dict['isl']}, OSL={run_dict['osl']}, {run_dict['num_users']} concurrent users, {run_dict['test_duration']}s duration",
-        f"**Goal:** {goal} | **GPUs:** {run_dict['max_gpus']} | **Status:** {run_dict['status']}",
-    ]
-    if run_dict.get('workload_mode'):
-        description_lines.append(f"**Workload mode:** {run_dict['workload_mode']} | **Rate:** {run_dict.get('rate_type', 'concurrent')}")
-    if run_dict.get('prefix_cache_hit_pct'):
-        description_lines.append(f"**Prefix cache:** {run_dict['prefix_cache_hit_pct']}% hit rate")
-    if notes:
-        description_lines.append(f"**Notes:** {notes}")
-    if run_dict.get('optimal_config'):
-        try:
-            opt = json.loads(run_dict['optimal_config'])
-            opt_summary = ', '.join(f'{k}={v}' for k, v in opt.items() if not isinstance(v, (dict, list)))
-            description_lines.append(f"**Optimal:** {opt_summary}")
-        except (json.JSONDecodeError, TypeError):
-            pass
-
-    with mlflow.start_run(run_name=mlflow_run_name, description='\n\n'.join(description_lines)) as parent_run:
+    with mlflow.start_run(run_name=mlflow_run_name, description=description) as parent_run:
         mlflow.log_params({
             'model': model,
             'isl': run_dict['isl'],
@@ -223,6 +441,7 @@ def export_to_mlflow(
         scheduler_version = scheduler_image.split(':')[-1] if ':' in scheduler_image else ''
 
         tags = {
+            **describe_tags,
             'mlflow.source.name': 'serveit-studio',
             'mlflow.source.type': 'LOCAL',
             'serveit.model': model,
@@ -252,6 +471,33 @@ def export_to_mlflow(
         if run_config.get('namespace'):
             tags['serveit.namespace'] = run_config['namespace']
         mlflow.set_tags(tags)
+
+        if not include_tests:
+            # Compact mode: one MLflow run per ServeIt run, with every test
+            # row in a CSV artifact and averaged metrics on the parent.
+            import csv, io
+            fields = ['config_name', 'architecture', 'tensor_parallelism', 'prefill_pods',
+                      'decode_pods', 'status', 'ttft_p50', 'ttft_p90', 'ttft_p95', 'ttft_p99',
+                      'itl_p50', 'itl_p90', 'itl_p95', 'itl_p99', 'throughput_p50',
+                      'throughput_p90', 'throughput_p95', 'throughput_p99',
+                      'gpu_utilization', 'kv_cache_usage', 'lora_num_adapters', 'lora_max_loras']
+            buf = io.StringIO(); writer = csv.writer(buf); writer.writerow(fields)
+            numeric = {}
+            for t in tests:
+                d = dict(t)
+                writer.writerow([d.get(f) if d.get(f) is not None else '' for f in fields])
+                for f in fields[6:]:
+                    v = d.get(f)
+                    if isinstance(v, (int, float)):
+                        numeric.setdefault(f, []).append(float(v))
+            mlflow.log_text(buf.getvalue(), 'tests.csv')
+            agg = {f'{k}_mean': sum(v) / len(v) for k, v in numeric.items() if v}
+            agg['tests_total'] = float(len(tests))
+            mlflow.log_metrics(agg)
+            mlflow.set_tag('serveit.tests_exported', 'csv')
+            exported.append(run_dict.get('id'))
+            return {'success': True, 'parent_run_id': parent_run.info.run_id,
+                    'exported': [run_dict.get('id')], 'errors': [], 'total': 1}
 
         for test in tests:
             test_id = test['config_name']
@@ -334,13 +580,13 @@ def export_to_mlflow(
 
                     # ── Artifacts ─────────────────────────────────────
                     # guidellm raw result + manifests + BLIS scenario/Result
-                    if test_dict.get('guidellm_raw_json'):
+                    if include_artifacts and test_dict.get('guidellm_raw_json'):
                         mlflow.log_text(test_dict['guidellm_raw_json'],
                                         f'{test_id}-guidellm-result.json')
-                    if test_dict.get('manifests_yaml'):
+                    if include_artifacts and test_dict.get('manifests_yaml'):
                         mlflow.log_text(test_dict['manifests_yaml'],
                                         f'{test_id}-manifests.yaml')
-                    if am.get('blis'):
+                    if include_artifacts and am.get('blis'):
                         _blis_dir = Path(f'/mnt/storage/blis/runs/{run_id}')
                         if _blis_dir.is_dir():
                             for f in _blis_dir.glob(f'{test_id}.yaml'):
@@ -403,7 +649,7 @@ def export_to_mlflow(
                         candidates.append(arch[0] if arch else None)
                     except OSError:
                         pass
-                    for test_artifact_dir in candidates:
+                    for test_artifact_dir in (candidates if include_artifacts else []):
                         if test_artifact_dir and test_artifact_dir.is_dir():
                             for f in test_artifact_dir.iterdir():
                                 if f.is_file() and f.stat().st_size < 50 * 1024 * 1024:
@@ -426,3 +672,73 @@ def export_to_mlflow(
         'errors': errors,
         'total': len(exported),
     }
+
+def export_all_to_mlflow(
+    db_path: str,
+    tracking_uri: str,
+    username: Optional[str],
+    password: Optional[str],
+    experiment_name: str,
+    artifact_dir: str = '/mnt/storage/test-artifacts',
+    insecure_tls: bool = True,
+    project_name: Optional[str] = None,
+    run_ids: Optional[List[int]] = None,
+    limit: Optional[int] = None,
+    dry_run: bool = False,
+    include_artifacts: bool = True,
+    include_tests: bool = True,
+) -> Dict:
+    """Export every run that has completed tests (or a given subset).
+
+    Returns a summary with per-run results. In dry-run mode it only builds
+    the run names/descriptions and touches nothing.
+    """
+    import sqlite3
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    if run_ids:
+        placeholders = ','.join('?' for _ in run_ids)
+        rows = conn.execute(
+            f'SELECT * FROM optimization_runs WHERE id IN ({placeholders}) ORDER BY id',
+            list(run_ids)).fetchall()
+    else:
+        rows = conn.execute(
+            """SELECT r.* FROM optimization_runs r
+               WHERE EXISTS (SELECT 1 FROM test_configurations t
+                             WHERE t.run_id=r.id AND t.status IN ('completed','passed'))
+               ORDER BY r.id""").fetchall()
+    conn.close()
+
+    results = []
+    for run in rows[:limit] if limit else rows:
+        rd = dict(run)
+        tests = [{'config_name': rd.get('id')}]
+        try:
+            cfg = json.loads(rd.get('config_json') or '{}')
+        except (json.JSONDecodeError, TypeError):
+            cfg = {}
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        tests = conn.execute(
+            "SELECT * FROM test_configurations WHERE run_id=? ORDER BY id", (rd['id'],)).fetchall()
+        conn.close()
+        if not tests:
+            continue
+        name, desc, _ = _describe_run(rd, cfg, [dict(t) for t in tests])
+        if dry_run:
+            results.append({'run_id': rd['id'], 'name': name, 'tests': len(tests)})
+            print(f"[{rd['id']}] {name}  ({len(tests)} tests)")
+            continue
+        try:
+            res = export_to_mlflow(
+                db_path=db_path, tracking_uri=tracking_uri, username=username,
+                password=password, experiment_name=experiment_name, run_id=rd['id'],
+                artifact_dir=artifact_dir, insecure_tls=insecure_tls, project_name=project_name,
+                include_artifacts=include_artifacts, include_tests=include_tests)
+            results.append({'run_id': rd['id'], 'name': name, 'result': res})
+        except Exception as e:
+            logger.error("export failed for run %s: %s", rd['id'], e)
+            results.append({'run_id': rd['id'], 'name': name, 'error': str(e)})
+    ok = sum(1 for r in results if r.get('result', {}).get('success') or r.get('name') and dry_run)
+    return {'success': True, 'runs': len(results), 'exported': ok, 'details': results}
+
