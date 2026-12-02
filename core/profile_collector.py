@@ -824,8 +824,15 @@ class ProfileCollector:
                     continue
                 req = self._pod_request_total(pod)
                 if req and req > 0:
-                    url = f"http://{r.get('ip')}:{r.get('port') or 8000}/start_profile"
-                    ok, code, _body = self._post_via_workload_pod_detail(url, 15)
+                    _base = f"http://{r.get('ip')}:{r.get('port') or 8000}"
+                    # A plain retry is a no-op if vLLM thinks a profiler is
+                    # already requested but never armed. Clear that state
+                    # first (matches the manual stop→start sequence that
+                    # reliably arms the engine).
+                    self._post_via_workload_pod(_base + "/stop_profile", 15)
+                    time.sleep(1)
+                    ok, code, _body = self._post_via_workload_pod_detail(
+                        _base + "/start_profile", 15)
                     if ok and self._profiler_armed(pod, timeout_s=3):
                         r["armed"] = True
                         pending.remove(r)
