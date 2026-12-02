@@ -463,8 +463,7 @@ class ProfileCollector:
                 started_port = None
                 start_detail = ""
                 for port in [8000, 8200]:
-                    url = f"http://{pod_ip}:{port}/start_profile"
-                    ok, code, body = self._post_via_workload_pod_detail(url, 15)
+                    ok, code, body = self._post_in_pod(pod_name, port, "start_profile", 15)
                     if ok:
                         started = True
                         started_port = port
@@ -476,8 +475,7 @@ class ProfileCollector:
                     # starts on a fully-running fleet)
                     time.sleep(10)
                     for port in [8000, 8200]:
-                        url = f"http://{pod_ip}:{port}/start_profile"
-                        ok, code, body = self._post_via_workload_pod_detail(url, 30)
+                        ok, code, body = self._post_in_pod(pod_name, port, "start_profile", 30)
                         if ok:
                             started = True
                             started_port = port
@@ -782,6 +780,30 @@ class ProfileCollector:
             return None
         return r.stdout
 
+    def _post_in_pod(self, pod_name: str, port: int, action: str, timeout_s: int = 15):
+        """POST /<action> from INSIDE the target pod; return (ok, code, body).
+
+        Starting the profiler from the workload pod over the pod network was
+        unreliable: vLLM returned 200 for some pods while their engine never
+        armed. Calling the pod's own localhost API removes that network path
+        and guarantees the request reaches the intended engine.
+        """
+        code = (
+            "import urllib.request,sys;"
+            f"req=urllib.request.Request('http://localhost:{port}/{action}',"
+            "method='POST',data=b'{}',headers={'Content-Type':'application/json'});"
+            f"print(urllib.request.urlopen(req,timeout={int(timeout_s)}).status)"
+        )
+        r = self._run_kubectl(
+            ["exec", pod_name, "-n", self.namespace, "-c", "vllm", "--",
+             "python3", "-c", code], timeout=timeout_s + 20)
+        out = (r.stdout or "").strip()
+        try:
+            c = int(out.splitlines()[-1])
+        except (ValueError, IndexError):
+            c = 0
+        return r.returncode == 0 and 200 <= c < 300, c, out[-200:]
+
     def _post_via_workload_pod_detail(self, url: str, timeout_s: int):
         """POST {} through the workload pod; return (ok, http_code, body)."""
         if not self.workload_pod:
@@ -824,15 +846,13 @@ class ProfileCollector:
                     continue
                 req = self._pod_request_total(pod)
                 if req and req > 0:
-                    _base = f"http://{r.get('ip')}:{r.get('port') or 8000}"
+                    _port = r.get('port') or 8000
                     # A plain retry is a no-op if vLLM thinks a profiler is
                     # already requested but never armed. Clear that state
-                    # first (matches the manual stop→start sequence that
-                    # reliably arms the engine).
-                    self._post_via_workload_pod(_base + "/stop_profile", 15)
+                    # first, and call the pod's own localhost API.
+                    self._post_in_pod(pod, _port, "stop_profile", 15)
                     time.sleep(1)
-                    ok, code, _body = self._post_via_workload_pod_detail(
-                        _base + "/start_profile", 15)
+                    ok, code, _body = self._post_in_pod(pod, _port, "start_profile", 15)
                     if ok and self._profiler_armed(pod, timeout_s=3):
                         r["armed"] = True
                         pending.remove(r)
@@ -852,8 +872,7 @@ class ProfileCollector:
                 # Never leave an unverified profiler armed: it could
                 # auto-export mid-measurement once traffic arrives.
                 try:
-                    self._post_via_workload_pod(
-                        f"http://{r.get('ip')}:{r.get('port') or 8000}/stop_profile", 15)
+                    self._post_in_pod(r["pod"], r.get("port") or 8000, "stop_profile", 15)
                 except Exception:
                     pass
                 r["started"] = False
