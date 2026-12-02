@@ -84,11 +84,7 @@ data:
 {% if load_aware_enabled | default(false) %}
       - type: load-aware-scorer
 {% endif %}
-{% if epp_affinity_exploration | default(0) | float > 0 %}
-      - type: random-picker
-{% else %}
       - type: max-score-picker
-{% endif %}
     schedulingProfiles:
       - name: default
         plugins:
@@ -100,11 +96,7 @@ data:
           - pluginRef: session-affinity-filter
 {% endif %}
 {% endif %}
-{% if epp_affinity_exploration | default(0) | float > 0 %}
-          - pluginRef: random-picker
-{% else %}
           - pluginRef: max-score-picker
-{% endif %}
           - pluginRef: prefix-cache-scorer
             weight: {{ prefix_cache_weight | default(2.0) }}
           - pluginRef: queue-scorer
@@ -161,10 +153,6 @@ data:
           - pluginRef: session-affinity-filter
 {% endif %}
 {% endif %}
-{% if epp_affinity_exploration | default(0) | float > 0 %}
-          - pluginRef: random-picker
-{% else %}
           - pluginRef: max-score-picker
-{% endif %}
 {% endif %}
 {% endif %}

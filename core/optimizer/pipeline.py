@@ -2495,24 +2495,6 @@ class RecipeOptimizer(
                         ttft_source="prefillThroughput")
                 except Exception:
                     pass
-            # Exploration only opens the affinity filter's candidate set; a
-            # picker still makes the choice. Raw YAML usually has no picker, so
-            # add the uniform one whenever exploration is enabled (UI field or
-            # already present in the user's document).
-            import re as _re
-            _raw_ex = 0.0
-            _m = _re.search(r"explorationProbability:\s*([0-9]*\.?[0-9]+)", user_epp_raw)
-            if _m:
-                try:
-                    _raw_ex = float(_m.group(1))
-                except ValueError:
-                    _raw_ex = 0.0
-            if max(_ex, _raw_ex) > 0:
-                try:
-                    from core.epp_calibration import inject_random_picker
-                    user_epp_raw = inject_random_picker(user_epp_raw)
-                except Exception:
-                    pass
             return {"preset": "custom", "raw_yaml": user_epp_raw}
         _user_epp_cfg = self.config.epp_config or {}
         _explore_cfg = float(_user_epp_cfg.get("explorationProbability") or 0)

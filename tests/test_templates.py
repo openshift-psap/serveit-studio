@@ -600,14 +600,15 @@ def test_add_memory_gib():
     assert _add_memory_gib('2048Mi', 1) == '3Gi'  # 2Gi + 1Gi
 
 
-def test_36_template_adds_random_picker_only_with_exploration(tm):
+def test_36_template_keeps_default_picker_with_exploration(tm):
     base = dict(namespace="serveit", gaie_name="gaie-epp", architecture="aggregated",
                 config_file="default-plugins.yaml",
-                epp_affinity_params="        parameters:\n          peakPrefillThroughput: 15974\n          maxTTFTPenaltyMs: 2000\n")
-    off = tm.render_template("prereq/gaie-configmap-default-3.6.yaml.j2",
-                             **base, epp_use_random_picker=False)
-    on = tm.render_template("prereq/gaie-configmap-default-3.6.yaml.j2",
-                            **base, epp_use_random_picker=True)
-    assert "random-picker" not in off
-    assert "type: random-picker" in on
-    assert "pluginRef: random-picker" in on
+                epp_affinity_params=("        parameters:\n"
+                                     "          peakPrefillThroughput: 15974\n"
+                                     "          maxTTFTPenaltyMs: 2000\n"
+                                     "          explorationProbability: 0.1\n"))
+    rendered = tm.render_template("prereq/gaie-configmap-default-3.6.yaml.j2", **base)
+    assert "explorationProbability: 0.1" in rendered
+    # The filter owns exploration; the picker stays at the EPP default
+    # (max-score), so alpha must not switch routing to uniform random.
+    assert "random-picker" not in rendered
