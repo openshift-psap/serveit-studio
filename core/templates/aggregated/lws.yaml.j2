@@ -237,27 +237,44 @@ spec:
                     return 1
                   }
 {% if (lws_size | default(1)) == 1 %}
-                  _ord=$(hostname | sed 's/^.*-\([0-9][0-9]*\)$/\1/')
-                  case "$_ord" in
-                    *[!0-9]*|'') echo "--- FATAL: cannot derive pod ordinal from hostname '$(hostname)'"; exit 1 ;;
-                  esac
-                  _ord=$((10#$_ord))
-                  _base=$((_ord * _tp_size))
-                  _picked=""
-                  _k=0
-                  while [ "$_k" -lt "$_tp_size" ]; do
-                    _gi=$((_base + _k))
-                    [ -e "/dev/nvidia$_gi" ] && _picked="${_picked:+$_picked,}$_gi"
-                    _k=$((_k+1))
-                  done
+                  # DRA/CDI pods see only the GPUs assigned to them, renamed
+                  # to 0..N-1, so ordinal→device pinning would point at a
+                  # device that does not exist in the container (nvidia-smi
+                  # returns nothing and the drain loop spins forever).
+                  # Host-GPU (privileged) pods still see the whole node and
+                  # keep the race-free ordinal pin.
+                  _vis=$(nvidia-smi --query-gpu=index --format=csv,noheader 2>/dev/null | tr -d ' ' | paste -sd, -)
+                  _nvis=$(printf '%s' "$_vis" | tr ',' '\n' | grep -c . || true)
+                  if [ -n "$_vis" ] && [ "$_nvis" -le "$_tp_size" ]; then
+                    _picked="$_vis"
+                    echo "--- Container-visible GPU(s) $_picked (DRA/CDI; no ordinal pin)"
+                  else
+                    _ord=$(hostname | sed 's/^.*-\([0-9][0-9]*\)$/\1/')
+                    case "$_ord" in
+                      *[!0-9]*|'') echo "--- FATAL: cannot derive pod ordinal from hostname '$(hostname)'"; exit 1 ;;
+                    esac
+                    _ord=$((10#$_ord))
+                    _base=$((_ord * _tp_size))
+                    _picked=""
+                    _k=0
+                    while [ "$_k" -lt "$_tp_size" ]; do
+                      _gi=$((_base + _k))
+                      [ -e "/dev/nvidia$_gi" ] && _picked="${_picked:+$_picked,}$_gi"
+                      _k=$((_k+1))
+                    done
+                    if [ -z "$_picked" ]; then
+                      echo "--- FATAL: ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present on node"
+                      exit 1
+                    fi
+                    echo "--- Ordinal pin: $(hostname) ordinal $_ord -> GPU(s) $_picked"
+                  fi
                   if [ -z "$_picked" ]; then
-                    echo "--- FATAL: ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present on node"
-                    exit 1
+                    echo "--- FATAL: no GPU visible to this container"; exit 1
                   fi
                   export CUDA_VISIBLE_DEVICES="$_picked"
-                  echo "--- CUDA_VISIBLE_DEVICES=$_picked (ordinal pin: $(hostname) ordinal $_ord)"
+                  echo "--- CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
                   if ! _drain_gpus "$CUDA_VISIBLE_DEVICES"; then
-                    echo "--- FATAL: ordinal GPU(s) $CUDA_VISIBLE_DEVICES did not drain within 180s"
+                    echo "--- FATAL: GPU(s) $CUDA_VISIBLE_DEVICES did not drain within 180s"
                     exit 1
                   fi
 {% else %}
@@ -794,27 +811,44 @@ spec:
                     return 1
                   }
 {% if (lws_size | default(1)) == 1 %}
-                  _ord=$(hostname | sed 's/^.*-\([0-9][0-9]*\)$/\1/')
-                  case "$_ord" in
-                    *[!0-9]*|'') echo "--- FATAL: cannot derive pod ordinal from hostname '$(hostname)'"; exit 1 ;;
-                  esac
-                  _ord=$((10#$_ord))
-                  _base=$((_ord * _tp_size))
-                  _picked=""
-                  _k=0
-                  while [ "$_k" -lt "$_tp_size" ]; do
-                    _gi=$((_base + _k))
-                    [ -e "/dev/nvidia$_gi" ] && _picked="${_picked:+$_picked,}$_gi"
-                    _k=$((_k+1))
-                  done
+                  # DRA/CDI pods see only the GPUs assigned to them, renamed
+                  # to 0..N-1, so ordinal→device pinning would point at a
+                  # device that does not exist in the container (nvidia-smi
+                  # returns nothing and the drain loop spins forever).
+                  # Host-GPU (privileged) pods still see the whole node and
+                  # keep the race-free ordinal pin.
+                  _vis=$(nvidia-smi --query-gpu=index --format=csv,noheader 2>/dev/null | tr -d ' ' | paste -sd, -)
+                  _nvis=$(printf '%s' "$_vis" | tr ',' '\n' | grep -c . || true)
+                  if [ -n "$_vis" ] && [ "$_nvis" -le "$_tp_size" ]; then
+                    _picked="$_vis"
+                    echo "--- Container-visible GPU(s) $_picked (DRA/CDI; no ordinal pin)"
+                  else
+                    _ord=$(hostname | sed 's/^.*-\([0-9][0-9]*\)$/\1/')
+                    case "$_ord" in
+                      *[!0-9]*|'') echo "--- FATAL: cannot derive pod ordinal from hostname '$(hostname)'"; exit 1 ;;
+                    esac
+                    _ord=$((10#$_ord))
+                    _base=$((_ord * _tp_size))
+                    _picked=""
+                    _k=0
+                    while [ "$_k" -lt "$_tp_size" ]; do
+                      _gi=$((_base + _k))
+                      [ -e "/dev/nvidia$_gi" ] && _picked="${_picked:+$_picked,}$_gi"
+                      _k=$((_k+1))
+                    done
+                    if [ -z "$_picked" ]; then
+                      echo "--- FATAL: ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present on node"
+                      exit 1
+                    fi
+                    echo "--- Ordinal pin: $(hostname) ordinal $_ord -> GPU(s) $_picked"
+                  fi
                   if [ -z "$_picked" ]; then
-                    echo "--- FATAL: ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present on node"
-                    exit 1
+                    echo "--- FATAL: no GPU visible to this container"; exit 1
                   fi
                   export CUDA_VISIBLE_DEVICES="$_picked"
-                  echo "--- CUDA_VISIBLE_DEVICES=$_picked (ordinal pin: $(hostname) ordinal $_ord)"
+                  echo "--- CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
                   if ! _drain_gpus "$CUDA_VISIBLE_DEVICES"; then
-                    echo "--- FATAL: ordinal GPU(s) $CUDA_VISIBLE_DEVICES did not drain within 180s"
+                    echo "--- FATAL: GPU(s) $CUDA_VISIBLE_DEVICES did not drain within 180s"
                     exit 1
                   fi
 {% else %}
