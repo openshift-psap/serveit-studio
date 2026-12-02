@@ -828,49 +828,51 @@ class ProfileCollector:
         return 200 <= code < 300, code, body[-500:]
 
     def _verify_profiler_armed(self, results, log_callback=None, duration_s: int = 40):
-        """Retry /start_profile on pods that served requests but never armed.
+        """Wait for each started pod to log profiler_start.
 
-        vLLM logs profiler_start only on the first profiled engine step, so a
-        successful HTTP call is not proof. This runs during the profiling load:
-        pods with request traffic but no profiler_start get one explicit retry.
-        Pods with no profiling traffic are left alone (no synthetic load).
+        vLLM arms lazily: the marker appears on the first profiled engine
+        step, not when /start_profile returns. Poll for the whole profiling
+        window without resetting a profiler that may simply be waiting for
+        its first request. Only pods that had traffic but still never armed
+        get one final stop→start at the end.
         """
         deadline = time.time() + max(5, duration_s)
-        pending = [r for r in results if r.get("started")]
+        pending = {r["pod"]: r for r in results if r.get("started")}
         while pending and time.time() < deadline:
-            for r in list(pending):
-                pod = r["pod"]
+            for pod, r in list(pending.items()):
                 if self._profiler_armed(pod, timeout_s=1):
                     r["armed"] = True
-                    pending.remove(r)
-                    continue
-                req = self._pod_request_total(pod)
-                if req and req > 0:
-                    _port = r.get('port') or 8000
-                    # A plain retry is a no-op if vLLM thinks a profiler is
-                    # already requested but never armed. Clear that state
-                    # first, and call the pod's own localhost API.
-                    self._post_in_pod(pod, _port, "stop_profile", 15)
-                    time.sleep(1)
-                    ok, code, _body = self._post_in_pod(pod, _port, "start_profile", 15)
-                    if ok and self._profiler_armed(pod, timeout_s=3):
-                        r["armed"] = True
-                        pending.remove(r)
-                        if log_callback:
-                            log_callback(
-                                f"   \u2705 {pod}: profiler armed after retry "
-                                f"({req} requests served)"
-                            )
-                    elif log_callback:
+                    pending.pop(pod, None)
+            if pending:
+                time.sleep(5)
+
+        for pod, r in list(pending.items()):
+            req = self._pod_request_total(pod)
+            if req and req > 0:
+                _port = r.get("port") or 8000
+                self._post_in_pod(pod, _port, "stop_profile", 15)
+                time.sleep(1)
+                ok, code, _body = self._post_in_pod(pod, _port, "start_profile", 15)
+                if ok and self._profiler_armed(pod, timeout_s=5):
+                    r["armed"] = True
+                    pending.pop(pod, None)
+                    if log_callback:
                         log_callback(
-                            f"   \u26a0\ufe0f  {pod}: still not armed after retry "
+                            f"   \u2705 {pod}: profiler armed after final retry "
+                            f"({req} requests served)"
+                        )
+                else:
+                    if log_callback:
+                        log_callback(
+                            f"   \u26a0\ufe0f  {pod}: still not armed after final retry "
                             f"({req} requests served, HTTP {code})"
                         )
-            time.sleep(5)
+            else:
+                if log_callback:
+                    log_callback(f"   \u2139\ufe0f  {pod}: no request during profiling load")
+
         for r in results:
             if r.get("started") and not r.get("armed"):
-                # Never leave an unverified profiler armed: it could
-                # auto-export mid-measurement once traffic arrives.
                 try:
                     self._post_in_pod(r["pod"], r.get("port") or 8000, "stop_profile", 15)
                 except Exception:
