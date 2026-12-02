@@ -156,9 +156,9 @@ def archive_test_artifacts(test_id, run_id, artifact_dir="/mnt/storage/test-arti
     if not (disk_dir or manifests_yaml or guidellm_raw or blis_files):
         return None
 
-    tmp = tempfile.NamedTemporaryFile(prefix=f"{test_id}-", suffix=".tar.gz", delete=False)
-    tmp.close()
-    with tarfile.open(tmp.name, "w:gz", compresslevel=6) as tar:
+    tmpdir = tempfile.mkdtemp(prefix="mlflow-arc-")
+    tmp_path = os.path.join(tmpdir, f"{test_id}.tar.gz")
+    with tarfile.open(tmp_path, "w:gz", compresslevel=6) as tar:
         if manifests_yaml:
             data = manifests_yaml.encode()
             import io
@@ -173,7 +173,7 @@ def archive_test_artifacts(test_id, run_id, artifact_dir="/mnt/storage/test-arti
             tar.add(str(disk_dir), arcname=test_id)
         for f in blis_files:
             tar.add(str(f), arcname=f"{test_id}/blis/{f.name}")
-    return tmp.name
+    return tmp_path
 
 def _describe_run(run_dict, run_config, tests):
     """Build a human-readable MLflow run name, description and extra tags.
@@ -639,6 +639,7 @@ def export_to_mlflow(
                             mlflow.log_artifact(_arc, artifact_path='test-artifacts')
                             try:
                                 os.unlink(_arc)
+                                os.rmdir(os.path.dirname(_arc))
                             except OSError:
                                 pass
 

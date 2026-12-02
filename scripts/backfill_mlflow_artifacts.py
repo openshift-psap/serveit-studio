@@ -74,6 +74,7 @@ def main():
                 client.log_artifact(mlrun, arc, artifact_path="test-artifacts")
                 try:
                     os.unlink(arc)
+                    os.rmdir(os.path.dirname(arc))
                 except OSError:
                     pass
             uploaded += 1
