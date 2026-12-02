@@ -128,51 +128,76 @@ def _run_catalog():
 
 
 
-def archive_test_artifacts(test_id, run_id, artifact_dir="/mnt/storage/test-artifacts",
-                           manifests_yaml=None, guidellm_raw=None, include_disk=True):
-    """Bundle one test's artifacts into a single .tar.gz.
+def archive_run_artifacts(run_id, tests, artifact_dir="/mnt/storage/test-artifacts",
+                         include_disk=True):
+    """Bundle an entire run's artifacts into a single .tar.gz.
 
-    Includes the newest on-disk artifact directory for the test, the DB-stored
-    manifests and guidellm raw JSON, and any BLIS scenario/trace files for that
-    test. Returns a temp path, or None when there is nothing to archive.
+    Layout:
+      tests.csv
+      tests/<test_id>/manifests.yaml
+      tests/<test_id>/guidellm-result.json
+      tests/<test_id>/files/...            (on-disk artifacts, newest copy)
+      tests/<test_id>/blis/...             (scenario + trace header)
+
+    Returns a temp path, or None when there is nothing to archive.
     """
+    import csv
+    import io
     import tarfile
     import tempfile
 
-    candidates = [Path(artifact_dir) / test_id, Path("/mnt/storage/results") / test_id]
-    try:
-        archived = sorted(
-            (Path("/mnt/storage/test-artifacts").glob(f"run-archive-*/{test_id}")),
-            key=lambda p: p.stat().st_mtime, reverse=True)
-        candidates.append(archived[0] if archived else None)
-    except OSError:
-        pass
-    disk_dir = next((c for c in candidates if c and c.is_dir()), None) if include_disk else None
-    blis_dir = Path(f"/mnt/storage/blis/runs/{run_id}")
-    blis_files = []
-    if include_disk and blis_dir.is_dir():
-        blis_files = list(blis_dir.glob(f"{test_id}.yaml")) + list(blis_dir.glob(f"{test_id}*.trace-header.yaml"))
-
-    if not (disk_dir or manifests_yaml or guidellm_raw or blis_files):
+    tests = [dict(t) for t in tests]
+    if not tests:
         return None
 
+    fields = ['config_name', 'architecture', 'tensor_parallelism', 'prefill_pods',
+              'decode_pods', 'status', 'ttft_p50', 'ttft_p90', 'ttft_p95', 'ttft_p99',
+              'itl_p50', 'itl_p90', 'itl_p95', 'itl_p99', 'throughput_p50',
+              'throughput_p90', 'throughput_p95', 'throughput_p99',
+              'gpu_utilization', 'kv_cache_usage', 'lora_num_adapters', 'lora_max_loras']
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(fields)
+    for t in tests:
+        writer.writerow([t.get(f) if t.get(f) is not None else '' for f in fields])
+
+    def add_bytes(tar, name, text):
+        data = text.encode()
+        info = tarfile.TarInfo(name)
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+
+    def disk_dir_for(test_id):
+        candidates = [Path(artifact_dir) / test_id, Path("/mnt/storage/results") / test_id]
+        try:
+            archived = sorted(
+                (Path("/mnt/storage/test-artifacts").glob(f"run-archive-*/{test_id}")),
+                key=lambda p: p.stat().st_mtime, reverse=True)
+            candidates.append(archived[0] if archived else None)
+        except OSError:
+            pass
+        return next((c for c in candidates if c and c.is_dir()), None)
+
     tmpdir = tempfile.mkdtemp(prefix="mlflow-arc-")
-    tmp_path = os.path.join(tmpdir, f"{test_id}.tar.gz")
+    tmp_path = os.path.join(tmpdir, f"run-{run_id}-artifacts.tar.gz")
+    blis_dir = Path(f"/mnt/storage/blis/runs/{run_id}")
     with tarfile.open(tmp_path, "w:gz", compresslevel=6) as tar:
-        if manifests_yaml:
-            data = manifests_yaml.encode()
-            import io
-            ti = tarfile.TarInfo(f"{test_id}/manifests.yaml"); ti.size = len(data)
-            tar.addfile(ti, io.BytesIO(data))
-        if guidellm_raw:
-            data = guidellm_raw.encode()
-            import io
-            ti = tarfile.TarInfo(f"{test_id}/guidellm-result.json"); ti.size = len(data)
-            tar.addfile(ti, io.BytesIO(data))
-        if disk_dir:
-            tar.add(str(disk_dir), arcname=test_id)
-        for f in blis_files:
-            tar.add(str(f), arcname=f"{test_id}/blis/{f.name}")
+        add_bytes(tar, "tests.csv", buf.getvalue())
+        for t in tests:
+            test_id = t.get("config_name") or "test"
+            base = f"tests/{test_id}"
+            if t.get("manifests_yaml"):
+                add_bytes(tar, f"{base}/manifests.yaml", t["manifests_yaml"])
+            if t.get("guidellm_raw_json"):
+                add_bytes(tar, f"{base}/guidellm-result.json", t["guidellm_raw_json"])
+            if include_disk:
+                d = disk_dir_for(test_id)
+                if d:
+                    tar.add(str(d), arcname=f"{base}/files")
+                if blis_dir.is_dir():
+                    for f in (list(blis_dir.glob(f"{test_id}.yaml"))
+                              + list(blis_dir.glob(f"{test_id}*.trace-header.yaml"))):
+                        tar.add(str(f), arcname=f"{base}/blis/{f.name}")
     return tmp_path
 
 def _describe_run(run_dict, run_config, tests):
@@ -520,29 +545,34 @@ def export_to_mlflow(
             tags['serveit.namespace'] = run_config['namespace']
         mlflow.set_tags(tags)
 
+        if include_artifacts:
+            _arc = archive_run_artifacts(run_id, [dict(t) for t in tests], artifact_dir)
+            if _arc:
+                mlflow.log_artifact(_arc)
+                try:
+                    os.unlink(_arc)
+                    os.rmdir(os.path.dirname(_arc))
+                except OSError:
+                    pass
+
         if not include_tests:
-            # Compact mode: one MLflow run per ServeIt run, with every test
-            # row in a CSV artifact and averaged metrics on the parent.
-            import csv, io
-            fields = ['config_name', 'architecture', 'tensor_parallelism', 'prefill_pods',
-                      'decode_pods', 'status', 'ttft_p50', 'ttft_p90', 'ttft_p95', 'ttft_p99',
-                      'itl_p50', 'itl_p90', 'itl_p95', 'itl_p99', 'throughput_p50',
-                      'throughput_p90', 'throughput_p95', 'throughput_p99',
-                      'gpu_utilization', 'kv_cache_usage', 'lora_num_adapters', 'lora_max_loras']
-            buf = io.StringIO(); writer = csv.writer(buf); writer.writerow(fields)
+            # Compact mode: one MLflow run per ServeIt run, with averaged
+            # metrics on the parent and the single run-level archive above.
             numeric = {}
             for t in tests:
                 d = dict(t)
-                writer.writerow([d.get(f) if d.get(f) is not None else '' for f in fields])
-                for f in fields[6:]:
+                for f in ('ttft_p50', 'ttft_p90', 'ttft_p95', 'ttft_p99',
+                          'itl_p50', 'itl_p90', 'itl_p95', 'itl_p99',
+                          'throughput_p50', 'throughput_p90', 'throughput_p95',
+                          'throughput_p99', 'gpu_utilization', 'kv_cache_usage',
+                          'lora_num_adapters', 'lora_max_loras'):
                     v = d.get(f)
                     if isinstance(v, (int, float)):
                         numeric.setdefault(f, []).append(float(v))
-            mlflow.log_text(buf.getvalue(), 'tests.csv')
             agg = {f'{k}_mean': sum(v) / len(v) for k, v in numeric.items() if v}
             agg['tests_total'] = float(len(tests))
             mlflow.log_metrics(agg)
-            mlflow.set_tag('serveit.tests_exported', 'csv')
+            mlflow.set_tag('serveit.tests_exported', 'archive')
             exported.append(run_dict.get('id'))
             return {'success': True, 'parent_run_id': parent_run.info.run_id,
                     'exported': [run_dict.get('id')], 'errors': [], 'total': 1}
@@ -626,22 +656,6 @@ def export_to_mlflow(
                         mlflow.log_dict({'namespace': _namespace, 'nodes': node_pods,
                                          'pod_nodes': _pod_nodes}, 'pod-node-map.json')
 
-                    # ── Artifacts ─────────────────────────────────────
-                    # One compressed file per test (same model as the backup
-                    # archive): disk artifacts + manifests + guidellm raw +
-                    # BLIS scenario/trace, bundled as <test_id>.tar.gz.
-                    if include_artifacts:
-                        _arc = archive_test_artifacts(
-                            test_id, run_id, artifact_dir,
-                            manifests_yaml=test_dict.get('manifests_yaml'),
-                            guidellm_raw=test_dict.get('guidellm_raw_json'))
-                        if _arc:
-                            mlflow.log_artifact(_arc, artifact_path='test-artifacts')
-                            try:
-                                os.unlink(_arc)
-                                os.rmdir(os.path.dirname(_arc))
-                            except OSError:
-                                pass
 
                     # Log params
                     params = {

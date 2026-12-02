@@ -9,7 +9,7 @@ Matches MLflow runs by tag serveit.run_id.
 import argparse, json, os, sqlite3, sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from core.mlflow_exporter import _register_workspace_header, archive_test_artifacts  # noqa: E402
+from core.mlflow_exporter import _register_workspace_header, archive_run_artifacts  # noqa: E402
 
 
 def main():
@@ -61,23 +61,18 @@ def main():
         mlrun = runs[0].info.run_id
         rows = conn.execute("SELECT * FROM test_configurations WHERE run_id=? AND status IN ('completed','passed')",
                             (rid,)).fetchall()
-        for t in rows:
-            name = t["config_name"]
-            arc = archive_test_artifacts(
-                name, rid, a.artifact_dir,
-                manifests_yaml=t["manifests_yaml"],
-                guidellm_raw=t["guidellm_raw_json"],
-                include_disk=a.disk)
-            if not arc:
-                continue
-            if not a.dry_run:
-                client.log_artifact(mlrun, arc, artifact_path="test-artifacts")
-                try:
-                    os.unlink(arc)
-                    os.rmdir(os.path.dirname(arc))
-                except OSError:
-                    pass
-            uploaded += 1
+        arc = archive_run_artifacts(rid, [dict(t) for t in rows], a.artifact_dir,
+                                    include_disk=a.disk)
+        if not arc:
+            continue
+        if not a.dry_run:
+            client.log_artifact(mlrun, arc)
+            try:
+                os.unlink(arc)
+                os.rmdir(os.path.dirname(arc))
+            except OSError:
+                pass
+        uploaded += 1
     print(json.dumps({"runs": len(ids), "skipped_no_mlflow": skipped,
                       "artifacts": uploaded, "dry_run": a.dry_run}))
 
