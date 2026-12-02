@@ -270,8 +270,8 @@
                     'border-radius:8px; color:' + satColor + '; font-size:0.88em; font-weight:600;">' +
                     '\u26A0 Saturation verdict (composite detector): ' + satV +
                     (satV === 'OVERLOADED'
-                        ? ' — the fleet cannot sustain this offered load; requests queue faster than they complete.'
-                        : ' — load is within the fleet\'s sustainable range.') + '</div>';
+                        ? ' — the cluster cannot sustain this offered load; requests queue faster than they complete.'
+                        : ' — load is within the cluster\'s sustainable range.') + '</div>';
             }
             var engBits = [];
             if (tS.blis_cache_hit_rate != null) engBits.push('prefix cache hit <strong>' + (tS.blis_cache_hit_rate * 100).toFixed(1) + '%</strong>');
@@ -310,7 +310,7 @@
                     'border-radius:8px; color:' + qsColor + '; font-size:0.88em;">' +
                     '&#9201; TTFT composition: <strong>' + t0.queue_share_pct + '% queue wait</strong> (' +
                     (100 - t0.queue_share_pct) + '% prefill compute). ' +
-                    (t0.queue_share_pct > 70 ? 'The fleet is queue-bound — TTFT improves with more replicas or admission control, not faster GPUs.'
+                    (t0.queue_share_pct > 70 ? 'The cluster is queue-bound — TTFT improves with more replicas or admission control, not faster GPUs.'
                      : t0.queue_share_pct > 40 ? 'Mixed: queueing and prefill both contribute.'
                      : 'Compute-bound — TTFT tracks prefill speed.') + '</div>';
             }
@@ -325,9 +325,9 @@
                 '<strong>How it\'s measured:</strong> per-request <code>instance</code> from the simulator\'s Result — which simulated instance the embedded llm-d router sent each request to. Colour is <strong>&times; fair share</strong> (1.00 = an even split; &ge;1.5&times; = hotspot, &le;0.5&times; = starved). Concentration exposes routing/affinity skew exactly like the pod-share heatmap does on real runs.' + tsNote +
                 '</div>';
             s += '<div id="' + id + '-pods-activity" style="margin:0 20px 8px; width:calc(100% - 40px);"></div>';
-            s += '<div class="chart-card-header" style="background:linear-gradient(135deg,#0891b2,#22d3ee); font-size:0.9em; margin:14px 20px 0;">Work Distribution — % of fleet token work per instance (BLIS)</div>';
+            s += '<div class="chart-card-header" style="background:linear-gradient(135deg,#0891b2,#22d3ee); font-size:0.9em; margin:14px 20px 0;">Work Distribution — % of cluster token work per instance (BLIS)</div>';
             s += '<div style="margin:0 20px 6px; color:#475569; font-size:0.82em; line-height:1.5;">' +
-                '<strong>How it\'s measured:</strong> <code>instance\'s (prompt + output) tokens ÷ fleet tokens</code> per cycle — how the workload\'s actual processing is split across simulated instances, the direct analog of the pod GPU-work share on real runs. Colour is <strong>&times; fair share</strong>: 1.00 = exact fair share, &ge;1.5&times; hotspot, &le;0.5&times; starved.' +
+                '<strong>How it\'s measured:</strong> <code>instance\'s (prompt + output) tokens ÷ cluster tokens</code> per cycle — how the workload\'s actual processing is split across simulated instances, the direct analog of the pod GPU-work share on real runs. Colour is <strong>&times; fair share</strong>: 1.00 = exact fair share, &ge;1.5&times; hotspot, &le;0.5&times; starved.' +
                 '</div>';
             s += '<div id="' + id + '-pods-share" style="margin:0 20px 8px; width:calc(100% - 40px);"></div>';
             s += '<div class="chart-card-header" style="background:linear-gradient(135deg,#0d9488,#2dd4bf); font-size:0.9em; margin:14px 20px 0;">Instance Occupancy — request residence timeline (BLIS)</div>';
@@ -351,9 +351,9 @@
             'Straggler pods (little traffic) are computed over the profiling-load window for comparability.' +
             '</div>';
         s += '<div id="' + id + '-pods-activity" style="margin:0 20px 8px; width:calc(100% - 40px);"></div>';
-        s += '<div class="chart-card-header" style="background:linear-gradient(135deg,#0891b2,#22d3ee); font-size:0.9em; margin:14px 20px 0;">Work Distribution — % of fleet GPU work per pod</div>';
+        s += '<div class="chart-card-header" style="background:linear-gradient(135deg,#0891b2,#22d3ee); font-size:0.9em; margin:14px 20px 0;">Work Distribution — % of cluster GPU work per pod</div>';
         s += '<div style="margin:0 20px 6px; color:#475569; font-size:0.82em; line-height:1.5;">' +
-            '<strong>How it\'s measured:</strong> <code>pod\'s kernel time ÷ fleet kernel time</code> — how the fleet\'s actual GPU work is split across pods. Colour is <strong>&times; fair share</strong>: 1.00 = exact fair share, &ge;1.5&times; hotspot, &le;0.5&times; starved.' +
+            '<strong>How it\'s measured:</strong> <code>pod\'s kernel time ÷ cluster kernel time</code> — how the cluster\'s actual GPU work is split across pods. Colour is <strong>&times; fair share</strong>: 1.00 = exact fair share, &ge;1.5&times; hotspot, &le;0.5&times; starved.' +
             '</div>';
         s += '<div id="' + id + '-pods-share" style="margin:0 20px 8px; width:calc(100% - 40px);"></div>';
         }
@@ -609,7 +609,7 @@
                             colorscale: 'Reds', customdata: zW,
                             colorbar: { title: { text: 'x fair share', side: 'right' }, thickness: 12 },
                             zmin: 0.5, zmax: 1.5,
-                            hovertemplate: '%{y} @ %{x}<br>%{customdata:.1f}% of fleet work &middot; %{z:.2f}x fair share<extra></extra>',
+                            hovertemplate: '%{y} @ %{x}<br>%{customdata:.1f}% of cluster work &middot; %{z:.2f}x fair share<extra></extra>',
                             xgap: 1, ygap: 1
                         }], JSON.parse(JSON.stringify(heatLayout)), heatOpts);
                     } else if (elS) {
@@ -718,7 +718,7 @@
             //   1. UTILIZATION — % of the benchmark each pod's GPU spent
             //      executing kernels (GPU-ms / test duration). Answers
             //      "did the GPUs work hard?" (run 173: ~4% = hardly).
-            //   2. SHARE — % of the fleet's total GPU work per pod.
+            //   2. SHARE — % of the cluster's total GPU work per pod.
             //      Answers "which pods did the work?" (concentration).
             // NOTE: 'Teal' is not a valid plotly-2.35 colorscale — it
             // silently fell back to the default scale where 0 = DARK
@@ -797,7 +797,7 @@
                     }
                 }
 
-                // 2. Share of fleet GPU work
+                // 2. Share of cluster GPU work
                 var elS = document.getElementById(id + '-pods-share');
                 if (elS) {
                     // Same semantic as the BLIS panel: x fair share, so a
@@ -822,7 +822,7 @@
                         colorscale: 'Reds', customdata: cS,
                         colorbar: { title: { text: 'x fair share', side: 'right' }, thickness: 12 },
                         zmin: 0.5, zmax: 1.5,
-                        hovertemplate: '%{y} @ %{x}<br>%{customdata:.1f}% of fleet GPU work &middot; %{z:.2f}x fair share<extra></extra>',
+                        hovertemplate: '%{y} @ %{x}<br>%{customdata:.1f}% of cluster GPU work &middot; %{z:.2f}x fair share<extra></extra>',
                         xgap: 1, ygap: 1
                     }], JSON.parse(JSON.stringify(heatLayout)), heatOpts);
                 }

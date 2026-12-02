@@ -110,7 +110,7 @@
                     '<span style="background:#0891b2; color:#fff; padding:4px 12px; border-radius:12px;">&#128190; Peak pod RSS: ' + fmtMiB(peakMem) +
                     ' <span style="opacity:0.85;">(+' + fmtMiB(aboveBase) + ' over the ' + fmtMiB(fleetMin) + ' weights baseline)</span></span>' +
                     (anonAvg != null ? '<span style="background:#0d9488; color:#fff; padding:4px 12px; border-radius:12px;">Anonymous (load) memory: ' + fmtMiB(anonAvg) + '/pod</span>' : '') +
-                    '<span style="background:#0e7490; color:#fff; padding:4px 12px; border-radius:12px;">Fleet avg RSS: ' + fmtMiB(sumAvgMem / nMem) + '/pod</span>' +
+                    '<span style="background:#0e7490; color:#fff; padding:4px 12px; border-radius:12px;">Cluster avg RSS: ' + fmtMiB(sumAvgMem / nMem) + '/pod</span>' +
                     (peakCpu ? '<span style="background:#7c3aed; color:#fff; padding:4px 12px; border-radius:12px;">&#9889; Peak pod CPU: ' + Math.round(peakCpu) + 'm</span>' : '') +
                     '<span style="background:#155e75; color:#fff; padding:4px 12px; border-radius:12px;">' + series.pods.length + ' pods</span>' +
                     '</div>';
