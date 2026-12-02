@@ -85,9 +85,6 @@ def _collect(artifacts: Path):
         root = p.parent.parent
         # Legacy unscoped dirs are overwritten across runs and cannot be
         # mapped safely; use only run-scoped dirs and run-archive snapshots.
-        name = root.name
-        if not (name.startswith("run-") or name.startswith("run-archive-")):
-            continue
         groups.setdefault((str(root), test_id), []).append(p)
     return groups
 
@@ -170,9 +167,10 @@ def main() -> int:
                     c1 = c0 + 6 * 3600
                 if (c0 - a.tolerance_s) <= agg["start"] <= (c1 + a.tolerance_s):
                     in_window.append(r)
+            _is_scoped = Path(root).name.startswith("run-") or Path(root).name.startswith("run-archive-")
             if len(in_window) == 1:
                 chosen = in_window[0]
-            elif len(in_window) > 1:
+            elif len(in_window) > 1 and _is_scoped:
                 # Prefer the smallest distance to the row's own start time.
                 scored = []
                 for r in in_window:
