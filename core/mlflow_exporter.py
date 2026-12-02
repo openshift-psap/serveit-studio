@@ -127,6 +127,54 @@ def _run_catalog():
     return _CATALOG
 
 
+
+def archive_test_artifacts(test_id, run_id, artifact_dir="/mnt/storage/test-artifacts",
+                           manifests_yaml=None, guidellm_raw=None, include_disk=True):
+    """Bundle one test's artifacts into a single .tar.gz.
+
+    Includes the newest on-disk artifact directory for the test, the DB-stored
+    manifests and guidellm raw JSON, and any BLIS scenario/trace files for that
+    test. Returns a temp path, or None when there is nothing to archive.
+    """
+    import tarfile
+    import tempfile
+
+    candidates = [Path(artifact_dir) / test_id, Path("/mnt/storage/results") / test_id]
+    try:
+        archived = sorted(
+            (Path("/mnt/storage/test-artifacts").glob(f"run-archive-*/{test_id}")),
+            key=lambda p: p.stat().st_mtime, reverse=True)
+        candidates.append(archived[0] if archived else None)
+    except OSError:
+        pass
+    disk_dir = next((c for c in candidates if c and c.is_dir()), None) if include_disk else None
+    blis_dir = Path(f"/mnt/storage/blis/runs/{run_id}")
+    blis_files = []
+    if include_disk and blis_dir.is_dir():
+        blis_files = list(blis_dir.glob(f"{test_id}.yaml")) + list(blis_dir.glob(f"{test_id}*.trace-header.yaml"))
+
+    if not (disk_dir or manifests_yaml or guidellm_raw or blis_files):
+        return None
+
+    tmp = tempfile.NamedTemporaryFile(prefix=f"{test_id}-", suffix=".tar.gz", delete=False)
+    tmp.close()
+    with tarfile.open(tmp.name, "w:gz", compresslevel=6) as tar:
+        if manifests_yaml:
+            data = manifests_yaml.encode()
+            import io
+            ti = tarfile.TarInfo(f"{test_id}/manifests.yaml"); ti.size = len(data)
+            tar.addfile(ti, io.BytesIO(data))
+        if guidellm_raw:
+            data = guidellm_raw.encode()
+            import io
+            ti = tarfile.TarInfo(f"{test_id}/guidellm-result.json"); ti.size = len(data)
+            tar.addfile(ti, io.BytesIO(data))
+        if disk_dir:
+            tar.add(str(disk_dir), arcname=test_id)
+        for f in blis_files:
+            tar.add(str(f), arcname=f"{test_id}/blis/{f.name}")
+    return tmp.name
+
 def _describe_run(run_dict, run_config, tests):
     """Build a human-readable MLflow run name, description and extra tags.
 
@@ -579,20 +627,20 @@ def export_to_mlflow(
                                          'pod_nodes': _pod_nodes}, 'pod-node-map.json')
 
                     # ── Artifacts ─────────────────────────────────────
-                    # guidellm raw result + manifests + BLIS scenario/Result
-                    if include_artifacts and test_dict.get('guidellm_raw_json'):
-                        mlflow.log_text(test_dict['guidellm_raw_json'],
-                                        f'{test_id}-guidellm-result.json')
-                    if include_artifacts and test_dict.get('manifests_yaml'):
-                        mlflow.log_text(test_dict['manifests_yaml'],
-                                        f'{test_id}-manifests.yaml')
-                    if include_artifacts and am.get('blis'):
-                        _blis_dir = Path(f'/mnt/storage/blis/runs/{run_id}')
-                        if _blis_dir.is_dir():
-                            for f in _blis_dir.glob(f'{test_id}.yaml'):
-                                mlflow.log_artifact(str(f), artifact_path='blis-scenario')
-                            for f in _blis_dir.glob('*.trace-header.yaml'):
-                                mlflow.log_artifact(str(f), artifact_path='blis-trace')
+                    # One compressed file per test (same model as the backup
+                    # archive): disk artifacts + manifests + guidellm raw +
+                    # BLIS scenario/trace, bundled as <test_id>.tar.gz.
+                    if include_artifacts:
+                        _arc = archive_test_artifacts(
+                            test_id, run_id, artifact_dir,
+                            manifests_yaml=test_dict.get('manifests_yaml'),
+                            guidellm_raw=test_dict.get('guidellm_raw_json'))
+                        if _arc:
+                            mlflow.log_artifact(_arc, artifact_path='test-artifacts')
+                            try:
+                                os.unlink(_arc)
+                            except OSError:
+                                pass
 
                     # Log params
                     params = {
@@ -633,28 +681,6 @@ def export_to_mlflow(
 
                     if metrics:
                         mlflow.log_metrics(metrics)
-
-                    # Log artifacts from disk. Runs archive the previous
-                    # run's artifacts before cycle 1 (run-archive-*/), so a
-                    # test's files may live in several places — take the
-                    # NEWEST existing copy.
-                    candidates = [
-                        Path(artifact_dir) / test_id,
-                        Path('/mnt/storage/results') / test_id,
-                    ]
-                    try:
-                        arch = sorted(
-                            (Path('/mnt/storage/test-artifacts').glob(f'run-archive-*/{test_id}')),
-                            key=lambda p: p.stat().st_mtime, reverse=True)
-                        candidates.append(arch[0] if arch else None)
-                    except OSError:
-                        pass
-                    for test_artifact_dir in (candidates if include_artifacts else []):
-                        if test_artifact_dir and test_artifact_dir.is_dir():
-                            for f in test_artifact_dir.iterdir():
-                                if f.is_file() and f.stat().st_size < 50 * 1024 * 1024:
-                                    mlflow.log_artifact(str(f), artifact_path='test-artifacts')
-                            break  # newest copy wins
 
                     exported.append(test_id)
                     logger.info(f"Exported {test_id} to MLflow run {child_run.info.run_id}")
