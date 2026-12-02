@@ -182,7 +182,20 @@ class GuidellmMixin:
             from core.prereq_manager import PrereqManager
 
             pm = PrereqManager(namespace=self.namespace, kubectl_runner=kubectl)
-            pm._ensure_per_node_pvcs(config, log_callback or (lambda m: None))
+            # Use the refreshed list, not the one captured before discovery:
+            # the first ensure call can run before the per-node PVCs are
+            # reconciled, then a later prereq pass adds a node and re-applies
+            # the deployment — rolling the workload pod in the middle of a
+            # guidellm poll ("Lost contact with workload pod").
+            _refreshed = pm._ensure_per_node_pvcs(config, log_callback or (lambda m: None))
+            if _refreshed:
+                config.node_nfs_pvcs = _refreshed
+                _node_pvcs = _refreshed
+        # Volume order is part of the pod template hash. Sort so two renders
+        # of the same PVC set never trigger a needless rollout.
+        _node_pvcs = sorted(_node_pvcs, key=lambda x: (x.get("suffix") or "", x.get("pvc_name") or ""))
+        if _node_pvcs:
+            config.node_nfs_pvcs = _node_pvcs
 
         tmgr = TemplateManager()
         deploy_yaml = tmgr.render_template(
@@ -191,7 +204,7 @@ class GuidellmMixin:
             image=os.environ.get("GUIDELLM_IMAGE", "quay.io/bbenshab/serveit-studio:workload-v8"),
             pvc_name=self._get_storage_pvc_name(config),
             hf_token=os.environ.get("HF_TOKEN", ""),
-            node_nfs_pvcs=getattr(config, "node_nfs_pvcs", None) or [],
+            node_nfs_pvcs=_node_pvcs,
         )
 
         result = kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=deploy_yaml)
