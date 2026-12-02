@@ -595,6 +595,13 @@ class DatabaseManager:
             'requests_exhausted': getattr(test_result, 'requests_exhausted', None),
             'duration_exceeded': getattr(test_result, 'duration_exceeded', None),
             'created_requests': getattr(test_result, 'created_requests', None),
+            'measurement_end_reason': (
+                getattr(test_result, 'measurement_end_reason', None)
+                or ('duration_exceeded' if getattr(test_result, 'duration_exceeded', None)
+                    else 'requests_exhausted' if getattr(test_result, 'requests_exhausted', None)
+                    else 'failed' if not getattr(test_result, 'guidellm_success', True)
+                    else 'completed')
+            ),
             # Infrastructure metrics
             'gpu_utilization': gpu_utilization,
             'kv_cache_usage': kv_cache_usage,

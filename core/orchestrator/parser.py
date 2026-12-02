@@ -115,6 +115,14 @@ class ParserMixin:
         result.request_errored = sum(s.request_errored or 0 for s in subs)
         result.request_incomplete = sum(s.request_incomplete or 0 for s in subs)
         result.benchmark_duration_s = max(s.benchmark_duration_s or 0 for s in subs)
+        _configured = [s.configured_duration_s for s in subs if s.configured_duration_s is not None]
+        result.configured_duration_s = max(_configured) if _configured else None
+        result.requests_exhausted = any(bool(s.requests_exhausted) for s in subs)
+        result.duration_exceeded = any(bool(s.duration_exceeded) for s in subs)
+        result.created_requests = (
+            sum(s.created_requests or 0 for s in subs)
+            if any(s.created_requests is not None for s in subs) else None
+        )
         # Window-exact combined tok/s: parallel workloads share the wall
         # clock, so sum their token totals and divide by the longest
         # elapsed window (NOT the sum of per-workload rates).
@@ -299,15 +307,26 @@ class ParserMixin:
             # --- Benchmark Timing ---
             result.benchmark_duration_s = bench.get("duration")
             result.warmup_duration_s = bench.get("warmup_duration")
+
+            # End conditions: prefer the fields reconstructed from the raw
+            # GuideLLM JSON; fall back to scheduler_state when present.
+            result.configured_duration_s = bench.get("configured_duration_s")
+            result.requests_exhausted = bench.get("requests_exhausted")
+            result.duration_exceeded = bench.get("duration_exceeded")
+            result.created_requests = bench.get("created_requests")
             try:
                 _sc = ((bench.get("scheduler_state") or {})
                        .get("scheduler_constraints") or {})
                 _maxd = ((_sc.get("max_duration") or {}).get("metadata") or {})
-                result.configured_duration_s = _maxd.get("max_duration")
-                result.duration_exceeded = _maxd.get("duration_exceeded")
-                result.requests_exhausted = "requests_exhausted" in _sc
-                _re = ((_sc.get("requests_exhausted") or {}).get("metadata") or {})
-                result.created_requests = _re.get("created_requests")
+                if result.configured_duration_s is None:
+                    result.configured_duration_s = _maxd.get("max_duration")
+                if result.duration_exceeded is None:
+                    result.duration_exceeded = _maxd.get("duration_exceeded")
+                if result.requests_exhausted is None:
+                    result.requests_exhausted = "requests_exhausted" in _sc
+                if result.created_requests is None:
+                    _re = ((_sc.get("requests_exhausted") or {}).get("metadata") or {})
+                    result.created_requests = _re.get("created_requests")
             except Exception:
                 pass
 

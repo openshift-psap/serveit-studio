@@ -796,6 +796,10 @@ class GuidellmMixin:
                                     "end_time": extracted.get("end_time"),
                                     "duration": extracted.get("benchmark_duration_s"),
                                     "warmup_duration": extracted.get("warmup_duration_s"),
+                                    "configured_duration_s": (_totals or {}).get("configured_duration_s"),
+                                    "requests_exhausted": (_totals or {}).get("requests_exhausted"),
+                                    "duration_exceeded": (_totals or {}).get("duration_exceeded"),
+                                    "created_requests": (_totals or {}).get("created_requests"),
                                     "metrics": {
                                         "time_to_first_token_ms": {
                                             "successful": _reconstitute_dist(extracted.get("ttft_ms")),
@@ -891,6 +895,9 @@ class GuidellmMixin:
                 "tc=((m.get('total_token_count',{}) or {}).get('total',{}) or {}); "
                 "tt=((m.get('time_to_first_token_ms',{}) or {}).get('total',{}) or {}); "
                 "tp=tt.get('percentiles',{}) or {}; "
+                "sc=((b.get('scheduler_state',{}) or {}).get('scheduler_constraints',{}) or {}); "
+                "maxd=((sc.get('max_duration',{}) or {}).get('metadata',{}) or {}); "
+                "rex=((sc.get('requests_exhausted',{}) or {}).get('metadata',{}) or {}); "
                 "errs=((b.get('requests',{}) or {}).get('errored',[]) or []); "
                 "t0=b.get('start_time') or 0; "
                 "bodiless=0\n"
@@ -904,7 +911,12 @@ class GuidellmMixin:
                 "'ttft_total': {'mean': tt.get('mean'), 'count': tt.get('count'), "
                 "'p50': tp.get('p50'), 'p90': tp.get('p90'), "
                 "'p95': tp.get('p95'), 'p999': tp.get('p999')}, "
-                "'bodiless_errored': bodiless}))\"" % output_path
+                "'bodiless_errored': bodiless, "
+                "'configured_duration_s': maxd.get('max_duration'), "
+                "'requests_exhausted': ('requests_exhausted' in sc), "
+                "'duration_exceeded': maxd.get('duration_exceeded'), "
+                "'created_requests': rex.get('created_requests'), "
+                "'benchmark_duration_s': b.get('duration')}))\"" % output_path
             )
             r = kubectl.run(
                 ["exec", self._guidellm_pod_name, "-n", self.namespace, "--", "bash", "-c", cmd],
@@ -1291,6 +1303,10 @@ class GuidellmMixin:
                         "workload_name": j["name"],
                         "duration": extracted.get("benchmark_duration_s"),
                         "warmup_duration": extracted.get("warmup_duration_s"),
+                        "configured_duration_s": (_totals or {}).get("configured_duration_s"),
+                        "requests_exhausted": (_totals or {}).get("requests_exhausted"),
+                        "duration_exceeded": (_totals or {}).get("duration_exceeded"),
+                        "created_requests": (_totals or {}).get("created_requests"),
                         # Bodiless warmup-probe errors (gateway-400'd empty
                         # POSTs) — the parser subtracts these from the error
                         # count. Computed from the raw per-request data,
