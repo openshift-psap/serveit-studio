@@ -461,11 +461,14 @@ class ProfileCollector:
                 pod_ip = r.stdout.strip()
                 started = False
                 started_port = None
+                start_detail = ""
                 for port in [8000, 8200]:
                     url = f"http://{pod_ip}:{port}/start_profile"
-                    if self._post_via_workload_pod(url, 15):
+                    ok, code, body = self._post_via_workload_pod_detail(url, 15)
+                    if ok:
                         started = True
                         started_port = port
+                        start_detail = f"HTTP {code}"
                         break
                 if not started:
                     # One retry after a short backoff: under load the 15s
@@ -474,36 +477,50 @@ class ProfileCollector:
                     time.sleep(10)
                     for port in [8000, 8200]:
                         url = f"http://{pod_ip}:{port}/start_profile"
-                        if self._post_via_workload_pod(url, 30):
+                        ok, code, body = self._post_via_workload_pod_detail(url, 30)
+                        if ok:
                             started = True
                             started_port = port
+                            start_detail = f"HTTP {code}"
                             break
+                # Do NOT verify "armed" here: vLLM logs profiler_start (and
+                # creates the trace dir) only when the engine executes its
+                # first profiled step. A pod with no request yet is armed but
+                # silent. Verification happens at export time, using the
+                # pod's request counter to distinguish "no sample" from a
+                # genuine start failure.
+                if log_callback and not started:
+                    log_callback(
+                        f"   \u274c {pod_name} ({pod_ip}:{started_port or 8000}): "
+                        f"start_profile failed ({start_detail or 'no HTTP 2xx'})"
+                    )
                 if started:
-                    # Marker for wait_for_torch_export: the trace file this
-                    # profiler eventually writes will be newer than this
-                    # marker, distinguishing it from stale traces of
-                    # previous cycles (pods are reused across cycles).
                     self._run_kubectl(
                         ["exec", pod_name, "-n", self.namespace, "-c", "vllm",
                          "--", "touch", "/tmp/.torch_prof_mark"],
                         timeout=15)
                 results.append({"pod": pod_name, "started": started, "ip": pod_ip,
-                                "port": started_port or 8000})
+                                "port": started_port or 8000, "detail": start_detail})
             if log_callback and results:
                 n_started = sum(1 for r in results if r.get("started"))
                 suffix = f" (delayed {delay_s}s)" if delay_s else ""
-                log_callback(f"   \U0001f52c Torch profiler started on {n_started}/{len(results)} pod(s){suffix}")
+                log_callback(f"   \U0001f52c Torch profiler requested on {n_started}/{len(results)} pod(s){suffix}")
 
         if delay_s > 0:
             def _delayed():
                 time.sleep(delay_s)
                 _start_now()
-            t = threading.Thread(target=_delayed, daemon=True)
+            def _delayed_start_and_verify():
+                time.sleep(delay_s)
+                _start_now()
+                self._verify_profiler_armed(results, log_callback)
+            t = threading.Thread(target=_delayed_start_and_verify, daemon=True)
             t.start()
             # results populate asynchronously; collection runs at test end
             # (minutes later), long after the thread finishes
             return results
         _start_now()
+        self._verify_profiler_armed(results, log_callback)
         return results
 
     def wait_for_torch_export(self, handle, timeout=900, log_callback=None, force_stop_after=300):
@@ -594,7 +611,12 @@ class ProfileCollector:
                     if pod_name in forced_at and time.time() - forced_at[pod_name] > 120:
                         pending.discard(pod_name)
                         if log_callback:
-                            log_callback(f"   \u2139\ufe0f  {pod_name}: no trace produced (idle during profiling load)")
+                            _req = self._pod_request_total(pod_name)
+                            _why = (f"{_req} requests served — profiler wrote no trace"
+                                    if _req else
+                                    "no requests served" if _req == 0 else
+                                    "request count unavailable")
+                            log_callback(f"   \u2139\ufe0f  {pod_name}: no trace produced ({_why})")
                     continue  # no new file yet — export still running
                 prev = sizes.get(pod_name)
                 sizes[pod_name] = total
@@ -713,7 +735,12 @@ class ProfileCollector:
                                      f"{summary.get('total_cuda_ms', 0)}ms CUDA, {summary.get('total_cpu_ms', 0)}ms CPU")
                     else:
                         if not trace_files:
-                            log_callback(f"   \U0001f52c {pod_name}: idle (no trace — pod served no load)")
+                            _req = self._pod_request_total(pod_name)
+                            _why = (f"{_req} requests served — profiler wrote no trace"
+                                    if _req else
+                                    "no requests served" if _req == 0 else
+                                    "request count unavailable")
+                            log_callback(f"   \U0001f52c {pod_name}: no trace ({_why})")
                         else:
                             log_callback(f"   \U0001f52c {pod_name}: {len(trace_files)} trace file(s) (parse failed)")
 
@@ -755,30 +782,130 @@ class ProfileCollector:
             return None
         return r.stdout
 
-    def _post_via_workload_pod(self, url: str, timeout_s: int) -> bool:
-        """POST JSON {} to url from the workload pod; True on HTTP 2xx.
-
-        Unlike _fetch_via_workload_pod (GET, returns body), this checks the
-        HTTP status code — vLLM's /start_profile and /stop_profile return
-        200 with an EMPTY body, so body-presence checks are meaningless.
-        """
+    def _post_via_workload_pod_detail(self, url: str, timeout_s: int):
+        """POST {} through the workload pod; return (ok, http_code, body)."""
         if not self.workload_pod:
-            return False
+            return False, 0, "no workload pod"
         r = subprocess.run(
             ["kubectl", "exec", self.workload_pod, "-n", self.namespace, "--",
-             "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+             "curl", "-s", "-w", "\n%{http_code}",
              "-X", "POST", "-H", "Content-Type: application/json",
              "-d", "{}", "--max-time", str(timeout_s), url],
             capture_output=True, timeout=timeout_s + 30, check=False,
             env=self._kubectl_env(),
         )
         if r.returncode != 0:
-            return False
+            return False, 0, r.stderr.decode("utf-8", "replace")[-300:]
+        raw = r.stdout.decode("utf-8", "replace")
+        lines = raw.rsplit("\n", 1)
+        body = lines[0] if len(lines) == 2 else raw
         try:
-            code = int(r.stdout.decode("utf-8", "replace").strip().splitlines()[-1])
+            code = int(lines[-1].strip())
         except (ValueError, IndexError):
-            return False
-        return 200 <= code < 300
+            return False, 0, body[-300:]
+        return 200 <= code < 300, code, body[-500:]
+
+    def _verify_profiler_armed(self, results, log_callback=None, duration_s: int = 40):
+        """Retry /start_profile on pods that served requests but never armed.
+
+        vLLM logs profiler_start only on the first profiled engine step, so a
+        successful HTTP call is not proof. This runs during the profiling load:
+        pods with request traffic but no profiler_start get one explicit retry.
+        Pods with no profiling traffic are left alone (no synthetic load).
+        """
+        deadline = time.time() + max(5, duration_s)
+        pending = [r for r in results if r.get("started")]
+        while pending and time.time() < deadline:
+            for r in list(pending):
+                pod = r["pod"]
+                if self._profiler_armed(pod, timeout_s=1):
+                    r["armed"] = True
+                    pending.remove(r)
+                    continue
+                req = self._pod_request_total(pod)
+                if req and req > 0:
+                    url = f"http://{r.get('ip')}:{r.get('port') or 8000}/start_profile"
+                    ok, code, _body = self._post_via_workload_pod_detail(url, 15)
+                    if ok and self._profiler_armed(pod, timeout_s=3):
+                        r["armed"] = True
+                        pending.remove(r)
+                        if log_callback:
+                            log_callback(
+                                f"   \u2705 {pod}: profiler armed after retry "
+                                f"({req} requests served)"
+                            )
+                    elif log_callback:
+                        log_callback(
+                            f"   \u26a0\ufe0f  {pod}: still not armed after retry "
+                            f"({req} requests served, HTTP {code})"
+                        )
+            time.sleep(5)
+        for r in results:
+            if r.get("started") and not r.get("armed"):
+                # Never leave an unverified profiler armed: it could
+                # auto-export mid-measurement once traffic arrives.
+                try:
+                    self._post_via_workload_pod(
+                        f"http://{r.get('ip')}:{r.get('port') or 8000}/stop_profile", 15)
+                except Exception:
+                    pass
+                r["started"] = False
+        if log_callback and results:
+            _armed = sum(1 for r in results if r.get("started"))
+            log_callback(f"   \U0001f52c Torch profiler armed on {_armed}/{len(results)} pod(s)")
+
+    def _pod_request_total(self, pod_name: str):
+        """Return vLLM request_success_total for a pod, or None if unavailable."""
+        if not self.workload_pod:
+            return None
+        r = self._run_kubectl(["get", "pod", pod_name, "-n", self.namespace,
+                               "-o", "jsonpath={.status.podIP}"], timeout=15)
+        if r.returncode != 0 or not r.stdout.strip():
+            return None
+        ip = r.stdout.strip()
+        r = subprocess.run(
+            ["kubectl", "exec", self.workload_pod, "-n", self.namespace, "--",
+             "curl", "-s", "--max-time", "10", f"http://{ip}:8000/metrics"],
+            capture_output=True, timeout=30, check=False,
+            env=self._kubectl_env(),
+        )
+        if r.returncode != 0:
+            return None
+        total = 0.0
+        found = False
+        for line in r.stdout.decode("utf-8", "replace").splitlines():
+            if line.startswith("vllm:request_success_total"):
+                try:
+                    total += float(line.rsplit(" ", 1)[1])
+                    found = True
+                except (ValueError, IndexError):
+                    continue
+        return int(total) if found else None
+
+    def _profiler_armed(self, pod_name: str, timeout_s: int = 6) -> bool:
+        """Check the pod log for a fresh torch profiler_start marker.
+
+        vLLM's /start_profile returns 200 before the engine necessarily
+        arms the torch profiler. Without this check ServeIt reported
+        "started on 8/8" while some pods never logged profiler_start and
+        produced no trace.
+        """
+        deadline = time.time() + max(1, timeout_s)
+        while time.time() < deadline:
+            r = self._run_kubectl(
+                ["logs", pod_name, "-n", self.namespace, "-c", "vllm",
+                 "--since=90s"],
+                timeout=20,
+            )
+            if r.returncode == 0 and "profiler_start" in (r.stdout or ""):
+                return True
+            time.sleep(1)
+        return False
+
+    def _post_via_workload_pod(self, url: str, timeout_s: int) -> bool:
+        """Backward-compatible bool wrapper for _post_via_workload_pod_detail."""
+        ok, _code, _body = self._post_via_workload_pod_detail(url, timeout_s)
+        return ok
 
     def finish_captures(self, handle: Dict, config, log_callback: Optional[Callable[[str], None]] = None) -> Optional[Dict]:
         if not handle:
