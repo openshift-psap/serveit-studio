@@ -2094,17 +2094,15 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                                 "   fleet (~3 min) and must never overlap the measurement pass."
                             )
                         prof_cfg = copy.deepcopy(config)
-                        prof_cfg.test_duration = 90  # ramp + recording window
+                        prof_cfg.test_duration = 300  # system warmup + 300-step recording window
                         self._profile_handle = self.profile_collector.start_cpu_captures(
-                            prof_cfg, log_callback=log_callback, torch_delay_s=0
+                            prof_cfg, log_callback=log_callback, torch_delay_s=60
                         )
-                        # Prove the profiler is armed on every pod BEFORE the
-                        # load. One 1-token probe per pod triggers vLLM's
-                        # profiler_start marker; these are below wait_iterations,
-                        # so the trace still records the workload.
-                        self.profile_collector.ready_torch_profiles(
-                            self._profile_handle, config.model_name, log_callback=log_callback
-                        )
+                        # Load runs 300 s; the profiler starts after a 60 s
+                        # system warmup, so the trace records a warm,
+                        # representative 300-step window. Do not gate the
+                        # load on profiler_start: vLLM emits it only after
+                        # the profiler's warmup steps.
                         # Short load — output ignored, no retries, no metrics
                         self._run_guidellm_job(
                             endpoint, prof_cfg,

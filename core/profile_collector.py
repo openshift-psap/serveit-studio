@@ -498,7 +498,9 @@ class ProfileCollector:
                          "--", "touch", "/tmp/.torch_prof_mark"],
                         timeout=15)
                 results.append({"pod": pod_name, "started": started, "ip": pod_ip,
-                                "port": started_port or 8000, "detail": start_detail})
+                                "port": started_port or 8000, "detail": start_detail,
+                                "req_start": (self._pod_request_total(pod_name)
+                                              if started else None)})
             if log_callback and results:
                 n_started = sum(1 for r in results if r.get("started"))
                 suffix = f" (delayed {delay_s}s)" if delay_s else ""
@@ -826,67 +828,6 @@ class ProfileCollector:
         except (ValueError, IndexError):
             return False, 0, body[-300:]
         return 200 <= code < 300, code, body[-500:]
-
-    def ready_torch_profiles(self, handle, model_name: str, log_callback=None,
-                             timeout_s: int = 45) -> int:
-        """Arm every profiler and prove it before the workload starts.
-
-        vLLM logs profiler_start on the first engine step. Send one minimal
-        request directly to each pod after /start_profile, then wait until
-        every pod logs the marker. The one-token probes are far below the
-        profiler's wait_iterations, so the real trace still records the
-        workload, not the probes.
-        """
-        results = [r for r in (handle.get("torch_procs") or []) if r.get("started")]
-        if not results:
-            return 0
-        for r in results:
-            r["req_start"] = self._pod_request_total(r["pod"])
-            if r.get("req_start") is None:
-                r["req_start"] = 0
-
-        # /start_profile returns before the engine has necessarily armed the
-        # profiler; a probe sent too early executes unprofiled. Give it a
-        # moment, then keep probing until each pod logs profiler_start.
-        time.sleep(2)
-        pending = {r["pod"]: r for r in results}
-        deadline = time.time() + max(5, timeout_s)
-        while pending and time.time() < deadline:
-            for pod, r in list(pending.items()):
-                if self._profiler_armed(pod, timeout_s=1):
-                    r["armed"] = True
-                    pending.pop(pod, None)
-                    continue
-                self._probe_pod(pod, r.get("ip"), model_name)
-            if pending:
-                time.sleep(2)
-        armed = len(results) - len(pending)
-        if log_callback:
-            log_callback(f"   \U0001f52c Torch profiler armed on {armed}/{len(results)} pod(s) before load")
-            if pending:
-                log_callback(
-                    "   \u274c profiler_start missing on: " + ", ".join(sorted(pending))
-                )
-        return armed
-
-    def _probe_pod(self, pod_name: str, pod_ip, model_name: str):
-        """One 1-token completion inside the pod, to trigger profiler_start."""
-        payload = json.dumps({
-            "model": model_name,
-            "messages": [{"role": "user", "content": "warmup"}],
-            "max_tokens": 1,
-            "temperature": 0,
-        })
-        code = (
-            "import urllib.request;"
-            f"req=urllib.request.Request('http://localhost:8000/v1/chat/completions',"
-            "method='POST',data=" + repr(payload.encode()) + ","
-            "headers={'Content-Type':'application/json'});"
-            "urllib.request.urlopen(req,timeout=30).read()"
-        )
-        self._run_kubectl(
-            ["exec", pod_name, "-n", self.namespace, "-c", "vllm", "--",
-             "python3", "-c", code], timeout=45)
 
     def _pod_request_total(self, pod_name: str):
         """Return vLLM request_success_total for a pod, or None if unavailable."""
