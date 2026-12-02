@@ -194,10 +194,12 @@ class ProfileCollector:
     _pprof_warned_pods = set()
     _pprof_warned = False
 
-    def __init__(self, kubectl, namespace: str, workload_pod: Optional[str] = None):
+    def __init__(self, kubectl, namespace: str, workload_pod: Optional[str] = None,
+                 run_id: Optional[int] = None):
         self.kubectl = kubectl
         self.namespace = namespace
         self.workload_pod = workload_pod
+        self.run_id = run_id
 
     # ── subprocess plumbing ─────────────────────────────────────────────────
 
@@ -887,7 +889,8 @@ class ProfileCollector:
             return None
         self._resolve_workload_pod()
         test_id = handle.get("test_id") or config.test_id
-        artifact_dir = Path(f"/mnt/storage/test-artifacts/{test_id}/profiles")
+        _prefix = f"run-{self.run_id}" if self.run_id else "unscoped"
+        artifact_dir = Path(f"/mnt/storage/test-artifacts/{_prefix}/{test_id}/profiles")
         try:
             artifact_dir.mkdir(parents=True, exist_ok=True)
         except Exception as e:

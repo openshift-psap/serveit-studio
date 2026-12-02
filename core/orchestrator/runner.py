@@ -34,6 +34,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         thanos_url: Optional[str] = None,
         deployment_timeout: int = 3600,
         test_duration: int = 300,
+        run_id: Optional[int] = None,
     ):
         """
         Initialize TestOrchestrator.
@@ -48,6 +49,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         self.namespace = namespace
         self.deployment_timeout = deployment_timeout
         self.test_duration = test_duration
+        self.run_id = run_id
         self._pf_process = None
 
         self.deployment_manager = DeploymentManager(namespace=namespace, kubeconfig=kubeconfig)
@@ -58,6 +60,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         self.profile_collector = ProfileCollector(
             self.deployment_manager.kubectl, namespace,
             workload_pod=getattr(self, "_guidellm_pod_name", "serveit-workload"),
+            run_id=run_id,
         )
 
         # Enable namespace monitoring for metrics collection (OpenShift only)
@@ -1461,7 +1464,8 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             manifests.yaml         — K8s manifests deployed
         """
         try:
-            artifact_dir = Path(f"/mnt/storage/test-artifacts/{config.test_id}")
+            _prefix = f"run-{self.run_id}" if self.run_id else "unscoped"
+            artifact_dir = Path(f"/mnt/storage/test-artifacts/{_prefix}/{config.test_id}")
             artifact_dir.mkdir(parents=True, exist_ok=True)
 
             # 1. Copy guidellm raw JSON(s) from workload pod with MD5
@@ -1489,12 +1493,28 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
 
                 shutil.copy2(result.metrics_file, artifact_dir / "metrics-prometheus.json")
 
-            # 3. Save test config
+            # 3. Save test config. Prefer the DB row, which includes the
+            # deployed EPP config/plugins; asdict(config) only has the
+            # requested preset and produced artifacts that disagreed with
+            # manifests.yaml.
             from dataclasses import asdict
-
-            tc_dict = asdict(config)
-            for key in ("hf_token", "selected_nodes"):
-                tc_dict.pop(key, None)
+            tc_dict = None
+            try:
+                import sqlite3 as _sq
+                with _sq.connect("/mnt/storage/serveit.db") as _c:
+                    _row = _c.execute(
+                        "SELECT test_config_json FROM test_configurations "
+                        "WHERE run_id=? AND config_name=? ORDER BY id DESC LIMIT 1",
+                        (self.run_id, config.test_id),
+                    ).fetchone()
+                    if _row and _row[0]:
+                        tc_dict = json.loads(_row[0])
+            except Exception:
+                tc_dict = None
+            if tc_dict is None:
+                tc_dict = asdict(config)
+                for key in ("hf_token", "selected_nodes"):
+                    tc_dict.pop(key, None)
             with open(artifact_dir / "test-config.json", "w") as f:
                 json.dump(tc_dict, f, indent=2, default=str)
 

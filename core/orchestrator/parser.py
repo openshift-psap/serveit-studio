@@ -299,6 +299,17 @@ class ParserMixin:
             # --- Benchmark Timing ---
             result.benchmark_duration_s = bench.get("duration")
             result.warmup_duration_s = bench.get("warmup_duration")
+            try:
+                _sc = ((bench.get("scheduler_state") or {})
+                       .get("scheduler_constraints") or {})
+                _maxd = ((_sc.get("max_duration") or {}).get("metadata") or {})
+                result.configured_duration_s = _maxd.get("max_duration")
+                result.duration_exceeded = _maxd.get("duration_exceeded")
+                result.requests_exhausted = "requests_exhausted" in _sc
+                _re = ((_sc.get("requests_exhausted") or {}).get("metadata") or {})
+                result.created_requests = _re.get("created_requests")
+            except Exception:
+                pass
 
             # --- Window-exact token throughput ---
             # Total tokens served (prompt+output, all outcomes) over the

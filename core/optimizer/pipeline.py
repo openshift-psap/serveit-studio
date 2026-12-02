@@ -93,6 +93,7 @@ class RecipeOptimizer(
             thanos_url=config.thanos_url,
             deployment_timeout=3600,  # Updated after model config is loaded
             test_duration=config.test_duration,
+            run_id=run_id,
         )
         # Run-level profiling opt-in applies to every test config
         self.orchestrator.enable_pprof = bool(getattr(config, 'enable_pprof', False))
@@ -1110,7 +1111,8 @@ class RecipeOptimizer(
 
                     backfilled = 0
                     for name, row in self.completed_tests.items():
-                        artifact_dir = Path(f"/mnt/storage/test-artifacts/{name}")
+                        _prefix = f"run-{self.run_id}" if self.run_id else "unscoped"
+                        artifact_dir = Path(f"/mnt/storage/test-artifacts/{_prefix}/{name}")
                         if (artifact_dir / "test-result.json").exists():
                             continue
                         artifact_dir.mkdir(parents=True, exist_ok=True)

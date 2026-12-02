@@ -67,6 +67,11 @@ class TestResult:
     # Benchmark timing
     benchmark_duration_s: Optional[float] = None
     warmup_duration_s: Optional[float] = None
+    # Why the benchmark ended before its configured duration
+    configured_duration_s: Optional[float] = None
+    requests_exhausted: Optional[bool] = None
+    duration_exceeded: Optional[bool] = None
+    created_requests: Optional[int] = None
 
     # TPOT (Time Per Output Token) — avg time per decoded token
     tpot_mean: Optional[float] = None

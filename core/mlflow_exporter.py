@@ -168,7 +168,9 @@ def archive_run_artifacts(run_id, tests, artifact_dir="/mnt/storage/test-artifac
         tar.addfile(info, io.BytesIO(data))
 
     def disk_dir_for(test_id):
-        candidates = [Path(artifact_dir) / test_id, Path("/mnt/storage/results") / test_id]
+        candidates = [Path(artifact_dir) / f"run-{run_id}" / test_id,
+                      Path(artifact_dir) / test_id,
+                      Path("/mnt/storage/results") / test_id]
         try:
             archived = sorted(
                 (Path("/mnt/storage/test-artifacts").glob(f"run-archive-*/{test_id}")),
@@ -323,6 +325,24 @@ def _describe_run(run_dict, run_config, tests):
     cycles = run_dict.get("long_run_cycles") or cfg.get("long_run_cycles")
     if dur and not (cat and cat.get("schedule")):
         lines.append(f"- **Schedule:** {dur} s per test" + (f" × {cycles} cycles" if cycles else ""))
+    try:
+        _durs, _exh, _dexc = [], 0, 0
+        for t in tests:
+            m = json.loads(t.get("metrics_json") or "{}")
+            if m.get("benchmark_duration_s") is not None:
+                _durs.append(float(m["benchmark_duration_s"]))
+            if m.get("requests_exhausted"):
+                _exh += 1
+            if m.get("duration_exceeded"):
+                _dexc += 1
+        if _durs:
+            lines.append(
+                f"- **Actual runs:** {min(_durs):.1f}–{max(_durs):.1f} s "
+                f"({_exh}/{len(_durs)} ended with requests_exhausted, "
+                f"{_dexc}/{len(_durs)} hit duration_exceeded)"
+            )
+    except Exception:
+        pass
     if cfg.get("parallel_workloads"):
         lines.append("- **Shapes:**")
         for w in cfg["parallel_workloads"]:

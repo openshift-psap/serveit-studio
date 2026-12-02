@@ -591,6 +591,10 @@ class DatabaseManager:
             # Benchmark timing
             'benchmark_duration_s': getattr(test_result, 'benchmark_duration_s', None),
             'warmup_duration_s': getattr(test_result, 'warmup_duration_s', None),
+            'configured_duration_s': getattr(test_result, 'configured_duration_s', None),
+            'requests_exhausted': getattr(test_result, 'requests_exhausted', None),
+            'duration_exceeded': getattr(test_result, 'duration_exceeded', None),
+            'created_requests': getattr(test_result, 'created_requests', None),
             # Infrastructure metrics
             'gpu_utilization': gpu_utilization,
             'kv_cache_usage': kv_cache_usage,
@@ -639,6 +643,30 @@ class DatabaseManager:
         tc_dict = asdict(test_config)
         for key in ('hf_token', 'selected_nodes', 'rdma_device_resources'):
             tc_dict.pop(key, None)
+
+        # Record the EPP config that was ACTUALLY deployed, not just the
+        # requested preset. test-config.json previously showed e.g. "3.6 +
+        # affinity filter" while manifests.yaml deployed the 3.5 scorer, so
+        # artifacts disagreed about what ran.
+        try:
+            import re as _re
+            manifests = json.loads(manifests_yaml) if manifests_yaml else {}
+            for name, body in (manifests.items() if isinstance(manifests, dict) else []):
+                txt = body if isinstance(body, str) else json.dumps(body)
+                low = str(name).lower()
+                if 'endpointpickerconfig' in txt.lower():
+                    tc_dict['epp_deployed_config'] = txt
+                    tc_dict['epp_deployed_plugins'] = _re.findall(r'-\s*type:\s*([^\s]+)', txt)
+                if 'deployment' in low or 'image:' in txt:
+                    m = _re.search(r'image:\s*([^\s]+)', txt)
+                    if m:
+                        tc_dict.setdefault('epp_deployed_images', []).append(m.group(1))
+                        if 'endpoint-picker' in m.group(1) or 'gaie' in m.group(1):
+                            tc_dict['epp_deployed_image'] = m.group(1)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(f"Could not extract deployed EPP config: {e}")
+
         test_config_json = json.dumps(tc_dict)
 
         with self.get_connection() as conn:
