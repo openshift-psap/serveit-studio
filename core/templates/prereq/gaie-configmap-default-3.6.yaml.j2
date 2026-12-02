@@ -16,8 +16,10 @@ data:
       - type: inflight-load-producer
       - type: prefix-cache-affinity-filter
 {{ epp_affinity_params }}      - type: token-load-scorer
+      - type: max-score-picker
     schedulingProfiles:
       - name: default
         plugins:
           - pluginRef: prefix-cache-affinity-filter
           - pluginRef: token-load-scorer
+          - pluginRef: max-score-picker

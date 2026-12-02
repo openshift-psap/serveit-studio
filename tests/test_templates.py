@@ -609,6 +609,9 @@ def test_36_template_keeps_default_picker_with_exploration(tm):
                                      "          explorationProbability: 0.1\n"))
     rendered = tm.render_template("prereq/gaie-configmap-default-3.6.yaml.j2", **base)
     assert "explorationProbability: 0.1" in rendered
-    # The filter owns exploration; the picker stays at the EPP default
-    # (max-score), so alpha must not switch routing to uniform random.
+    # The filter owns exploration; the picker stays max-score and is
+    # written explicitly so the rendered YAML never relies on an implicit
+    # EPP default.
     assert "random-picker" not in rendered
+    assert "type: max-score-picker" in rendered
+    assert "pluginRef: max-score-picker" in rendered
