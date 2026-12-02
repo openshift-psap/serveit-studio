@@ -844,15 +844,20 @@ class ProfileCollector:
             r["req_start"] = self._pod_request_total(r["pod"])
             if r.get("req_start") is None:
                 r["req_start"] = 0
-            self._probe_pod(r["pod"], r.get("ip"), model_name)
 
+        # /start_profile returns before the engine has necessarily armed the
+        # profiler; a probe sent too early executes unprofiled. Give it a
+        # moment, then keep probing until each pod logs profiler_start.
+        time.sleep(2)
         pending = {r["pod"]: r for r in results}
         deadline = time.time() + max(5, timeout_s)
         while pending and time.time() < deadline:
-            for pod in list(pending):
+            for pod, r in list(pending.items()):
                 if self._profiler_armed(pod, timeout_s=1):
-                    pending[pod]["armed"] = True
+                    r["armed"] = True
                     pending.pop(pod, None)
+                    continue
+                self._probe_pod(pod, r.get("ip"), model_name)
             if pending:
                 time.sleep(2)
         armed = len(results) - len(pending)
