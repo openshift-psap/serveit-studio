@@ -356,6 +356,10 @@
             '<strong>How it\'s measured:</strong> <code>pod\'s kernel time ÷ cluster kernel time</code> — how the cluster\'s actual GPU work is split across pods. Colour is <strong>&times; fair share</strong>: 1.00 = exact fair share, &ge;1.5&times; hotspot, &le;0.5&times; starved.' +
             '</div>';
         s += '<div id="' + id + '-pods-share" style="margin:0 20px 8px; width:calc(100% - 40px);"></div>';
+        s += '<div style="margin:0 20px 12px; color:#475569; font-size:0.8em; line-height:1.5;">' +
+            '<strong>Blank cell = no profiler sample in that cycle</strong> (the trace export missed that pod), ' +
+            'not an idle pod and not zero requests. For request routing, use the per-pod server counters, not this GPU-work view.' +
+            '</div>';
         }
 
         // Per-cycle table
@@ -367,7 +371,7 @@
                             ['ITL p90', 'num'], ['ITL p95', 'num'], ['ITL p99', 'num'], ['Tokens/s', 'num'],
                             ['Sched p95', 'num'], ['Queue %', 'num'], ['Preempt', 'num'], ['SLO %', 'num'], ['Cache %', 'num'], ['InFlight', 'num'],
                             ['Pod RSS', 'num'], ['Anon', 'num'], ['EPP Heap', 'num'], ['Pod CPU', 'num'],
-                            ['Pods', 'num'], ['Status', 'str']];
+                            ['Profiled pods', 'num'], ['Status', 'str']];
                 var h = '<tr>';
                 cols.forEach(function(c, i) {
                     h += '<th style="cursor:pointer;" onclick="sortReportTable(\'' + tblId + '\',' + i +
