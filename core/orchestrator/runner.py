@@ -2095,6 +2095,15 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                             )
                         prof_cfg = copy.deepcopy(config)
                         prof_cfg.test_duration = 300  # system warmup + 300-step recording window
+                        # A single AgentX replay is only ~108 s, which ends
+                        # before low-traffic pods accumulate the 300-step
+                        # window. Repeat the trace for the profiling pass so
+                        # the load lasts long enough for every pod to record
+                        # the full window (its latency is discarded anyway).
+                        if getattr(prof_cfg, "dataset_source_mode", "") == "wekatrace":
+                            prof_cfg.wekatrace_copies = max(
+                                3, int(getattr(prof_cfg, "wekatrace_copies", 1) or 1)
+                            )
                         self._profile_handle = self.profile_collector.start_cpu_captures(
                             prof_cfg, log_callback=log_callback, torch_delay_s=60
                         )
