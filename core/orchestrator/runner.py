@@ -1455,7 +1455,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
     def _archive_test_artifacts(self, config: TestConfig, result, log_callback: Optional[Callable[[str], None]] = None):
         """Copy all test artifacts to an organized directory on the instance PVC.
 
-        Structure: /mnt/storage/test-artifacts/{run_name}/{test_id}/
+        Structure: /mnt/storage/test-artifacts/run-<run_id>/<test_id>/
             guidellm-raw.json      — Raw guidellm output from workload pod
             guidellm-raw-w{i}.json — Per-workload outputs (parallel runs)
             metrics-prometheus.json — Prometheus/Thanos metrics (if collected)

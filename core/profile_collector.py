@@ -12,7 +12,7 @@ runs torch.profiler inside the vLLM container for a fixed window.
 
 Heap and goroutine snapshots are fetched once the benchmark finishes.
 
-All raw files land in /mnt/storage/test-artifacts/{test_id}/profiles/
+All raw files land in /mnt/storage/test-artifacts/run-<run_id>/<test_id>/profiles/
 (MLflow export picks them up automatically). A parsed summary is
 attached to the TestResult for the report.
 """
