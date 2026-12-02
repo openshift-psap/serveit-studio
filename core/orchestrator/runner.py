@@ -2096,7 +2096,14 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                         prof_cfg = copy.deepcopy(config)
                         prof_cfg.test_duration = 90  # ramp + recording window
                         self._profile_handle = self.profile_collector.start_cpu_captures(
-                            prof_cfg, log_callback=log_callback, torch_delay_s=45
+                            prof_cfg, log_callback=log_callback, torch_delay_s=0
+                        )
+                        # Prove the profiler is armed on every pod BEFORE the
+                        # load. One 1-token probe per pod triggers vLLM's
+                        # profiler_start marker; these are below wait_iterations,
+                        # so the trace still records the workload.
+                        self.profile_collector.ready_torch_profiles(
+                            self._profile_handle, config.model_name, log_callback=log_callback
                         )
                         # Short load — output ignored, no retries, no metrics
                         self._run_guidellm_job(
