@@ -803,18 +803,34 @@
                     // Same semantic as the BLIS panel: x fair share, so a
                     // balanced fleet reads pale in both views and only real
                     // concentration turns red.
+                    // A pod with no usable profiler sample in a cycle must be
+                    // a BLANK cell, not 0%. A 0% share reads as "this pod did
+                    // no work", which is false: the trace export can miss a
+                    // pod entirely (force-stopped straggler) while the router
+                    // still sent it requests. Only a recorded window is a
+                    // sample; everything else is null so Plotly leaves the
+                    // cell empty.
+                    function shareSample(r, p) {
+                        var t = torchPods(r).filter(function(x) { return x.pod === p; })[0];
+                        if (!t || !t.kernel_count) return null;
+                        return windowSec(t) ? t : null;
+                    }
                     var zS = pods.map(function(p) {
                         return rs.map(function(r) {
+                            var t = shareSample(r, p);
+                            if (!t) return null;
                             var fleetMs = fleetGpuMs(r);
-                            if (!(fleetMs > 0)) return 0;
-                            var pct = 1000 * podGpuMs(r, p) / fleetMs;
+                            if (!(fleetMs > 0)) return null;
+                            var pct = 1000 * (t.total_cuda_ms || 0) / fleetMs;
                             return Math.round(10 * pct * pods.length / 100) / 10;
                         });
                     });
                     var cS = pods.map(function(p) {
                         return rs.map(function(r) {
+                            var t = shareSample(r, p);
+                            if (!t) return null;
                             var fleetMs = fleetGpuMs(r);
-                            return fleetMs > 0 ? Math.round(1000 * podGpuMs(r, p) / fleetMs) / 10 : 0;
+                            return fleetMs > 0 ? Math.round(1000 * (t.total_cuda_ms || 0) / fleetMs) / 10 : null;
                         });
                     });
                     Plotly.newPlot(elS, [{
