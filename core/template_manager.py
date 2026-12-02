@@ -397,16 +397,14 @@ class TemplateManager:
             # profiler accumulates the whole benchmark window in memory and
             # the stop_profile flush OOM-kills the container (verified on
             # vLLM v0.31.0: 330s window under load -> exit 137 cascade).
-            # delay_iterations skips the load ramp-up. 500 steps ≈ 30-60s
-            # under load ≈ 60MB compressed trace (342K CUDA kernel events).
-            # Schedule-based profiling: on_trace_ready (the chrome-trace
-            # export via tensorboard_trace_handler) fires ONLY when a torch
-            # schedule completes its active window. max_iterations/delay
-            # alone create NO schedule on vLLM 0.31 — the profiler
-            # self-stops and writes only the summary table, and the report
-            # heatmaps come up empty (run 247). wait=200 skips the load
-            # ramp (replaces delay_iterations), active=500 is the
-            # recording window — its completion exports the trace.
+            # delay_iterations skips the load ramp-up. The schedule must
+            # COMPLETE for torch to export a trace. A long active window
+            # (500 steps) made low-traffic pods miss the budget during the
+            # short profiling load; force-stop then produced no trace and
+            # the heatmap showed gaps. Keep the window short enough that
+            # every pod that receives even a little traffic completes it:
+            # wait=5 skips a few warmup steps, active=50 still yields ~30MB
+            # of CUDA/kernel events per pod.
             # The frontend (async_llm) profiler shares this config: with a
             # schedule it never completes (no steps on the frontend), and
             # its stop-flush of a full benchmark window takes minutes
@@ -416,9 +414,9 @@ class TemplateManager:
                 'profiler': 'torch',
                 'torch_profiler_dir': '/tmp/torch_traces',
                 'torch_profiler_activities': ['CPU', 'CUDA'],
-                'wait_iterations': 20,
+                'wait_iterations': 5,
                 'warmup_iterations': 1,
-                'active_iterations': 100,
+                'active_iterations': 50,
                 'ignore_frontend': True,
             })
         else:
