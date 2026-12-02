@@ -367,6 +367,10 @@ class MetricsCollector:
         # Request Success
         success_queries = [
             f'sum by(finished_reason) (increase(vllm:request_success_total{{namespace="{self.config.namespace}"}}[{rate_window}]))',
+            # Per-pod completed requests in this cycle — the routing/fairness
+            # signal. Kept separate from the torch profiler, which can miss
+            # a pod's trace window entirely.
+            f'sum by(pod) (increase(vllm:request_success_total{{namespace="{self.config.namespace}"}}[{rate_window}]))',
             f'sum by(le) (increase(vllm:request_prompt_tokens_bucket{{namespace="{self.config.namespace}"}}[{rate_window}]))',
             f'sum by(le) (increase(vllm:request_generation_tokens_bucket{{namespace="{self.config.namespace}"}}[{rate_window}]))',
         ]

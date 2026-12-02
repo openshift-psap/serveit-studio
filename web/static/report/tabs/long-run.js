@@ -88,6 +88,18 @@
         return t.filter(function(p) { return p.kernel_count; }).length;
     }
 
+    // Routing coverage: pods that completed at least one request in this
+    // cycle, from vLLM's per-pod request counter. Independent of the torch
+    // profiler, which can miss a pod's trace window.
+    function usedPods(r) {
+        var pm = mj(r).prometheus_metrics || {};
+        var per = pm.vllm_requests_per_pod;
+        if (!per || typeof per !== 'object') return null;
+        var n = 0;
+        Object.keys(per).forEach(function(p) { if ((per[p] || 0) > 0) n++; });
+        return n;
+    }
+
     // Full fleet pod list: every pod observed anywhere in the run — raw
     // torch entries (parsed or not) and resource snapshots. Pods that
     // never served load still get a (permanently dark) heatmap row.
@@ -371,7 +383,7 @@
                             ['ITL p90', 'num'], ['ITL p95', 'num'], ['ITL p99', 'num'], ['Tokens/s', 'num'],
                             ['Sched p95', 'num'], ['Queue %', 'num'], ['Preempt', 'num'], ['SLO %', 'num'], ['Cache %', 'num'], ['InFlight', 'num'],
                             ['Pod RSS', 'num'], ['Anon', 'num'], ['EPP Heap', 'num'], ['Pod CPU', 'num'],
-                            ['Profiled pods', 'num'], ['Status', 'str']];
+                            ['Pods used', 'num'], ['Trace samples', 'num'], ['Status', 'str']];
                 var h = '<tr>';
                 cols.forEach(function(c, i) {
                     h += '<th style="cursor:pointer;" onclick="sortReportTable(\'' + tblId + '\',' + i +
@@ -433,6 +445,8 @@
                 '<td data-val="' + (anonTotal(r) || 0) + '">' + (anonTotal(r) != null ? (anonTotal(r) / 1024).toFixed(1) + ' GiB' : '—') + '</td>' +
                 '<td data-val="' + (eppHeap(r) || 0) + '">' + (eppHeap(r) != null ? fmt(eppHeap(r), 1) + ' MB' : '—') + '</td>' +
                 '<td data-val="' + (cpu || 0) + '">' + (cpu != null ? fmt(cpu, 0) + 'm' : '—') + '</td>' +
+                '<td data-val="' + (usedPods(r) == null ? -1 : usedPods(r)) + '">' +
+                    (usedPods(r) == null ? '—' : usedPods(r) + '/' + fleetSize(rows)) + '</td>' +
                 '<td data-val="' + activePods(r) + '">' + activePods(r) + '/' + fleetSize(rows) + '</td>' +
                 '<td data-val="' + (ok ? 'completed' : 'failed') + '">' + (ok ? '<span style="color:#16a34a;">&#10003;</span>' :
                     '<span style="color:#dc2626;">&#10007;</span>') + '</td></tr>';

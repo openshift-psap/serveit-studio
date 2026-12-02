@@ -659,6 +659,24 @@ class MetricsAnalyzer:
                 summaries["vllm_lora_adapter_info"] = MetricsAnalyzer._extract_lora_adapter_info(query_result)
                 continue
 
+            # Per-pod completed requests: label-per-series (pod), keep the
+            # last value as {pod: requests}. This is the routing/fairness
+            # signal; it does not depend on the torch profiler having
+            # produced a trace for that pod.
+            if "request_success_total" in query_str and "by(pod)" in query_str:
+                per_pod = {}
+                for series in (query_result.get("data", {}).get("result", []) or []):
+                    pod = (series.get("metric") or {}).get("pod")
+                    vals = series.get("values") or []
+                    if not pod or not vals:
+                        continue
+                    try:
+                        per_pod[pod] = round(float(vals[-1][1]), 1)
+                    except (ValueError, TypeError, IndexError):
+                        continue
+                summaries["vllm_requests_per_pod"] = per_pod or None
+                continue
+
             # EPP affinity-filter decisions: label-per-series (outcome), so
             # extract the outcome -> count mapping instead of mashing values.
             if "prefix_cache_affinity_filter_decisions_total" in query_str:
