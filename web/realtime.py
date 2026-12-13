@@ -1063,7 +1063,7 @@ def handle_scan_cluster(data):
         result = {
             'total_gpus': resources.total_gpus,
             'gpus_in_use': gpus_in_use,
-            'gpus_available': resources.total_gpus - gpus_in_use,
+            'gpus_available': max(0, resources.total_gpus - gpus_in_use) if gpus_in_use is not None else None,
             'gpus_per_node': resources.gpus_per_node,
             'max_gpus_per_node': resources.max_gpus_per_node,
             'min_gpus_per_node': resources.min_gpus_per_node,

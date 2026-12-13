@@ -8,8 +8,9 @@ return immediately, so check status and logs to establish the actual outcome.
 `prepare_storage`, `generate_test_plan`, `start_optimization`, and
 `resume_optimization` perform a fresh synchronous cluster scan first and refuse
 to submit the operation if the scan fails or reports no GPUs. Their response
-includes a short `cluster_scan` summary. A successful scan reports inventory,
-not reserved or necessarily available GPUs; scheduling can still fail later.
+includes a `cluster_scan` summary with total, in-use and available GPUs
+(`total - in use`). The count is a point-in-time snapshot, not a reservation;
+workloads already owned by this instance are included in the in-use count.
 
 ## Hosted endpoint
 

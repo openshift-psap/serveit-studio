@@ -108,7 +108,7 @@ def version() -> dict:
 
 @mcp.tool()
 def scan_cluster() -> dict:
-    """Scan the target cluster for GPUs, networking and storage capabilities."""
+    """Scan the target cluster, reporting total, in-use and available GPU counts."""
     return _fresh_cluster_scan(_client())
 
 
@@ -119,9 +119,14 @@ def _fresh_cluster_scan(client) -> dict:
         raise RuntimeError('Cluster rescan failed; no test operation was submitted')
     total = result.get('total_gpus')
     nodes = result.get('gpu_node_count')
+    in_use = result.get('gpus_in_use')
+    available = result.get('gpus_available')
     if (isinstance(total, bool) or not isinstance(total, (int, float)) or total <= 0
             or isinstance(nodes, bool) or not isinstance(nodes, (int, float)) or nodes <= 0):
         raise RuntimeError('Cluster rescan found no GPU capacity or returned incomplete inventory; no test operation was submitted')
+    if (isinstance(in_use, bool) or not isinstance(in_use, int) or in_use < 0
+            or isinstance(available, bool) or not isinstance(available, int) or available < 0):
+        raise RuntimeError('Cluster GPU usage could not be determined; no test operation was submitted')
     return result
 
 
@@ -132,6 +137,8 @@ def _after_fresh_scan(path: str, payload: dict) -> dict:
     if not isinstance(result, dict):
         raise RuntimeError('ServeIt returned an invalid response after the cluster rescan')
     return {**result, 'cluster_scan': {'total_gpus': scan['total_gpus'],
+                                       'gpus_in_use': scan['gpus_in_use'],
+                                       'gpus_available': scan['gpus_available'],
                                        'gpu_node_count': scan['gpu_node_count'],
                                        'gpu_model': scan.get('gpu_model'),
                                        'network_type': scan.get('network_type')}}

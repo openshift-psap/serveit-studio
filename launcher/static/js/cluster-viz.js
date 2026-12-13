@@ -44,9 +44,9 @@ function renderClusterDiagram(container, data) {
     } else {
         html += '<div class="viz-stat"><div class="viz-stat-value">' + s.total_gpus + '</div><div class="viz-stat-label">Total GPUs</div></div>';
     }
-    var inUse = s.gpus_in_use || 0;
-    var avail = s.gpus_available != null ? s.gpus_available : s.total_gpus;
-    var usageColor = inUse > 0 ? (avail > 0 ? '#F0AB00' : '#dc2626') : '#3BAA3B';
+    var inUse = s.gpus_in_use;
+    var avail = s.gpus_available != null ? s.gpus_available : 'Unknown';
+    var usageColor = inUse == null ? '#54585c' : inUse > 0 ? (avail > 0 ? '#F0AB00' : '#dc2626') : '#3BAA3B';
     html += '<div class="viz-stat"><div class="viz-stat-value" style="color:' + usageColor + '">' + avail + ' / ' + s.total_gpus + '</div><div class="viz-stat-label">Available GPUs</div></div>';
     html += '<div class="viz-stat"><div class="viz-stat-value">' + s.gpu_node_count + '</div><div class="viz-stat-label">GPU Nodes</div></div>';
     html += '<div class="viz-stat"><div class="viz-stat-value">' + (s.gpu_model || 'N/A') + '</div><div class="viz-stat-label">GPU Model</div></div>';

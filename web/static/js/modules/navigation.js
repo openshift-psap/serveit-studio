@@ -899,7 +899,10 @@ socket.on('cluster_scan_result', function(data) {
     // Display GPU usage information (hide in launcher mode)
     var _hasPresets = data.preset_max_gpus || (data.preset_nodes && data.preset_nodes.length > 0);
     const gpuUsageInfo = document.getElementById('gpu-usage-info');
-    if (!_hasPresets && data.gpus_in_use && data.gpus_in_use > 0) {
+    if (!_hasPresets && data.gpus_in_use == null) {
+        gpuUsageInfo.textContent = 'GPU availability could not be determined. Rescan after checking cluster permissions.';
+        gpuUsageInfo.style.display = 'block';
+    } else if (!_hasPresets && data.gpus_in_use && data.gpus_in_use > 0) {
         gpuUsageInfo.innerHTML = `⚠️ <strong>${data.gpus_in_use} GPU${data.gpus_in_use > 1 ? 's' : ''}</strong> currently in use by other workloads. <strong>${data.gpus_available} GPU${data.gpus_available !== 1 ? 's' : ''}</strong> available.`;
         gpuUsageInfo.style.display = 'block';
     } else {
@@ -1492,4 +1495,3 @@ document.getElementById('resume-overlay').addEventListener('click', (e) => {
         document.getElementById('resume-overlay').classList.remove('active');
     }
 });
-

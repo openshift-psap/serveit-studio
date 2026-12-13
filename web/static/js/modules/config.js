@@ -1104,7 +1104,10 @@ function restoreClusterResources() {
             if (config.max_gpus) maxGpuSelect.value = config.max_gpus;
 
             const gpuUsageInfo = document.getElementById('gpu-usage-info');
-            if (data.gpus_in_use && data.gpus_in_use > 0) {
+            if (data.gpus_in_use == null) {
+                gpuUsageInfo.textContent = 'GPU availability could not be determined. Rescan after checking cluster permissions.';
+                gpuUsageInfo.style.display = 'block';
+            } else if (data.gpus_in_use && data.gpus_in_use > 0) {
                 gpuUsageInfo.innerHTML = `⚠️ <strong>${data.gpus_in_use} GPU${data.gpus_in_use > 1 ? 's' : ''}</strong> currently in use by other workloads. <strong>${data.gpus_available} GPU${data.gpus_available !== 1 ? 's' : ''}</strong> available.`;
                 gpuUsageInfo.style.display = 'block';
             } else {
@@ -2343,4 +2346,3 @@ function restoreWorkloadsUI() {
     renderWorkload1Extras();
     renderExtraWorkloads();
 }
-

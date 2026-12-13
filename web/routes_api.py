@@ -106,6 +106,8 @@ def api_scan_cluster():
 
         scanner = SystemScanner(namespace=TARGET_NAMESPACE)
         resources = scanner.scan_cluster()
+        from core.cluster_scan_service import count_gpus_in_use
+        gpus_in_use = count_gpus_in_use(scanner.kubectl)
 
         provider_name = 'unknown'
         network_type = 'tcp'
@@ -141,6 +143,8 @@ def api_scan_cluster():
 
         result = {
             'total_gpus': resources.total_gpus,
+            'gpus_in_use': gpus_in_use,
+            'gpus_available': max(0, resources.total_gpus - gpus_in_use) if gpus_in_use is not None else None,
             'gpus_per_node': resources.gpus_per_node,
             'max_gpus_per_node': resources.max_gpus_per_node,
             'gpu_node_count': resources.gpu_node_count,

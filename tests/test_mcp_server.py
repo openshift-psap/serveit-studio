@@ -18,7 +18,7 @@ def test_tools_forward_to_the_documented_api(monkeypatch):
         def request(self, method, path, **kwargs):
             calls.append((method, path, kwargs))
             if path == '/api/scan':
-                return {'total_gpus': 8, 'gpu_node_count': 1, 'gpu_model': 'H200'}
+                return {'total_gpus': 8, 'gpu_node_count': 1, 'gpu_model': 'H200', 'gpus_in_use': 3, 'gpus_available': 5}
             return {'success': True}
     monkeypatch.setattr(server, '_instance', Client())
     server.start_optimization({'model': 'test/model', 'users': 2, 'num_users': 32})
@@ -43,17 +43,20 @@ def test_run_operations_always_scan_first(monkeypatch, operation, args, path):
             calls.append(target)
             if target == '/api/runs':
                 return [{'id': 42}]
-            return {'total_gpus': 8, 'gpu_node_count': 1} if target == '/api/scan' else {'success': True}
+            return {'total_gpus': 8, 'gpu_node_count': 1, 'gpus_in_use': 3, 'gpus_available': 5} if target == '/api/scan' else {'success': True}
     monkeypatch.setattr(server, '_instance', Client())
     result = getattr(server, operation)(*args)
     assert calls == (['/api/runs'] if operation == 'resume_optimization' else []) + ['/api/scan', path]
     assert result['cluster_scan']['total_gpus'] == 8
+    assert result['cluster_scan']['gpus_in_use'] == 3
+    assert result['cluster_scan']['gpus_available'] == 5
 
 
 @pytest.mark.parametrize('scan', [
     {'error': 'scan failed'}, {'success': False}, {},
     {'total_gpus': 0, 'gpu_node_count': 0},
     {'total_gpus': 8, 'gpu_node_count': None},
+    {'total_gpus': 8, 'gpu_node_count': 1, 'gpus_in_use': None, 'gpus_available': None},
 ])
 def test_failed_scan_prevents_run_submission(monkeypatch, scan):
     calls = []
@@ -65,6 +68,20 @@ def test_failed_scan_prevents_run_submission(monkeypatch, scan):
     with pytest.raises(RuntimeError, match='no test operation was submitted'):
         server.start_optimization({'model': 'test/model'})
     assert calls == ['/api/scan']
+
+
+def test_zero_free_gpus_does_not_block_submission(monkeypatch):
+    calls = []
+    class Client:
+        def request(self, method, target, **kwargs):
+            calls.append(target)
+            if target == '/api/scan':
+                return {'total_gpus': 8, 'gpu_node_count': 1, 'gpus_in_use': 8, 'gpus_available': 0}
+            return {'success': True}
+    monkeypatch.setattr(server, '_instance', Client())
+    result = server.start_optimization({'model': 'test/model'})
+    assert result['cluster_scan']['gpus_available'] == 0
+    assert calls == ['/api/scan', '/api/start_optimization']
 
 
 def test_resume_missing_run_is_not_submitted(monkeypatch):

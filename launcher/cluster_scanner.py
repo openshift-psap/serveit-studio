@@ -96,7 +96,7 @@ def scan_cluster_resources(cluster: Dict, namespace: str = 'serveit', proxy: str
             'summary': {
                 'total_gpus': resources.total_gpus,
                 'gpus_in_use': gpus_in_use,
-                'gpus_available': resources.total_gpus - gpus_in_use,
+                'gpus_available': max(0, resources.total_gpus - gpus_in_use) if gpus_in_use is not None else None,
                 'gpu_node_count': resources.gpu_node_count,
                 'node_count': resources.node_count,
                 'gpu_model': resources.gpu_model,
