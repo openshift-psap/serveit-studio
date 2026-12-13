@@ -1,13 +1,17 @@
-"""MCP tools for an existing ServeIt instance and its launcher (stdio)."""
+"""MCP tools for an existing ServeIt instance and its launcher."""
 
 import os
+import threading
+import hmac
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlsplit
 
 import requests
 from mcp.server.fastmcp import FastMCP
 
-mcp = FastMCP('serveit-studio', instructions=(
+_hosted = os.environ.get('SERVEIT_MCP_TRANSPORT', 'stdio') == 'streamable-http'
+mcp = FastMCP('serveit-studio', stateless_http=True, json_response=True, instructions=(
     'Use the ServeIt API workflow: inspect status and config, configure, prepare '
     'storage and the test plan, start a run, then poll logs and results. '
     'Storage setup and run start are asynchronous; check status and logs.'
@@ -57,8 +61,28 @@ class ServeItClient:
         return response.json()
 
 
+_request_token = ContextVar('serveit_mcp_token', default=None)
+_client_local = threading.local()
+
+
 def _client():
     global _instance
+    if _hosted:
+        token = _request_token.get()
+        if not token:
+            raise RuntimeError('Authenticated MCP request required')
+        api_token = os.environ.get('AUTO_LOGIN_TOKEN', '')
+        username = os.environ.get('SERVEIT_MCP_USERNAME', '')
+        password = os.environ.get('SERVEIT_MCP_PASSWORD', '')
+        if not api_token and not (username and password):
+            raise RuntimeError('Hosted MCP requires an instance token or local account credentials')
+        # Each call runs in its own worker thread; do not share mutable requests
+        # sessions across agents or concurrent tool calls.
+        client = getattr(_client_local, 'client', None)
+        if client is None or client.token != api_token:
+            client = ServeItClient('http://127.0.0.1:5000', token=api_token, username=username, password=password)
+            _client_local.client = client
+        return client
     if _instance is None:
         _instance = ServeItClient(os.environ.get('SERVEIT_URL', ''), os.environ.get('SERVEIT_TOKEN', ''),
             os.environ.get('SERVEIT_USERNAME', ''), os.environ.get('SERVEIT_PASSWORD', ''),
@@ -171,6 +195,8 @@ def list_recipes() -> dict:
 
 def _launcher_client():
     global _launcher
+    if _hosted:
+        raise RuntimeError('Launcher tools require a separately configured stdio launcher session')
     if _launcher is None:
         _launcher = ServeItClient(os.environ.get('SERVEIT_LAUNCHER_URL', ''),
             username=os.environ.get('SERVEIT_LAUNCHER_USERNAME', ''),
@@ -217,5 +243,34 @@ def get_cluster_inventory(cluster_id: int) -> dict:
     return _launcher_client().request('GET', f'/api/clusters/{cluster_id}/scan')
 
 
+def hosted_app():
+    """Authenticated ASGI MCP app, intended for loopback behind the Flask route."""
+    from starlette.responses import JSONResponse
+
+    inner = mcp.streamable_http_app()
+
+    async def app(scope, receive, send):
+        if scope['type'] != 'http':
+            return await inner(scope, receive, send)
+        headers = {k.lower(): v for k, v in scope.get('headers', [])}
+        supplied = headers.get(b'authorization', b'')
+        expected = os.environ.get('SERVEIT_MCP_TOKEN') or os.environ.get('AUTO_LOGIN_TOKEN', '')
+        token = supplied[7:].decode('utf-8', 'replace') if supplied.lower().startswith(b'bearer ') else ''
+        if not expected or not hmac.compare_digest(token.encode(), expected.encode()):
+            return await JSONResponse({'error': 'authentication_required'}, status_code=401,
+                                      headers={'WWW-Authenticate': 'Bearer'})(scope, receive, send)
+        context = _request_token.set(token)
+        try:
+            await inner(scope, receive, send)
+        finally:
+            _request_token.reset(context)
+    return app
+
+
 if __name__ == '__main__':
-    mcp.run(transport='stdio')
+    if _hosted:
+        import uvicorn
+        uvicorn.run(hosted_app(), host='127.0.0.1', port=int(os.environ.get('SERVEIT_MCP_PORT', '8765')),
+                    log_level='info')
+    else:
+        mcp.run(transport='stdio')

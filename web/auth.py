@@ -168,7 +168,7 @@ def register_auth_routes():
             return _require_backup_auth()
         if AUTH_DISABLED:
             return
-        if request.endpoint in ('login', 'setup', 'auto_login', 'static'):
+        if request.endpoint in ('login', 'setup', 'auto_login', 'static', 'proxy_mcp'):
             return
         if not _has_any_users():
             return redirect(url_for('setup'))

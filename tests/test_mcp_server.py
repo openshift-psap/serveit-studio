@@ -38,3 +38,20 @@ def test_launcher_instance_tokens_are_not_returned(monkeypatch):
 def test_client_rejects_urls_with_embedded_credentials():
     with pytest.raises(ValueError):
         server.ServeItClient('https://user:password@example.com')
+
+
+def test_hosted_mcp_requires_bearer_and_serves_protocol(monkeypatch):
+    from starlette.testclient import TestClient
+
+    monkeypatch.setenv('AUTO_LOGIN_TOKEN', 'test-mcp-token')
+    app = server.hosted_app()
+    with TestClient(app, base_url='http://127.0.0.1:8765') as client:
+        headers = {'Accept': 'application/json, text/event-stream', 'Content-Type': 'application/json'}
+        body = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+            'protocolVersion': '2025-03-26', 'capabilities': {},
+            'clientInfo': {'name': 'test', 'version': '1'}}}
+        assert client.post('/mcp', json=body, headers=headers).status_code == 401
+        assert client.post('/mcp', json=body, headers={**headers, 'Authorization': 'Bearer bad'}).status_code == 401
+        response = client.post('/mcp', json=body, headers={**headers, 'Authorization': 'Bearer test-mcp-token'})
+        assert response.status_code == 200
+        assert response.json()['result']['serverInfo']['name'] == 'serveit-studio'

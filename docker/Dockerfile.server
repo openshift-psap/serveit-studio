@@ -40,6 +40,11 @@ RUN python3.11 -m pip install --no-cache-dir \
     transformers \
     mlflow
 
+# MCP is isolated from the application environment: its ASGI dependency stack
+# can evolve independently from gevent/Flask and the existing image libraries.
+RUN python3.11 -m venv /opt/serveit-mcp && \
+    /opt/serveit-mcp/bin/pip install --no-cache-dir 'mcp>=1.26,<2' 'requests>=2.31,<3'
+
 # kubectl + oc (multi-arch)
 RUN KUBECTL_VERSION="1.30.2" && \
     ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/') && \
@@ -65,6 +70,7 @@ COPY launcher/ /app/launcher/
 COPY deployment/ /app/deployment/
 COPY docker/scripts/ /app/scripts/
 COPY cli/ /app/cli/
+COPY AI-assistance/mcp/ /app/AI-assistance/mcp/
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh

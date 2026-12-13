@@ -17,6 +17,23 @@ from core.config_redaction import redact_config
 
 logger = logging.getLogger(__name__)
 
+
+@app.route('/mcp', methods=['GET', 'POST', 'DELETE'])
+def proxy_mcp():
+    """Forward streamable-HTTP MCP traffic to the local authenticated server."""
+    import requests
+    try:
+        upstream = requests.request(
+            request.method, f"http://127.0.0.1:{int(os.environ.get('SERVEIT_MCP_PORT', '8765'))}/mcp",
+            data=request.get_data(), headers={k: v for k, v in request.headers.items()
+                if k.lower() in ('authorization', 'content-type', 'accept', 'mcp-protocol-version', 'mcp-session-id')},
+            timeout=120, allow_redirects=False)
+        headers = {k: v for k, v in upstream.headers.items()
+                   if k.lower() in ('content-type', 'mcp-session-id', 'mcp-protocol-version', 'www-authenticate')}
+        return Response(upstream.content, status=upstream.status_code, headers=headers)
+    except requests.RequestException:
+        return jsonify({'error': 'MCP service unavailable'}), 503
+
 # --- Flask Routes ---
 
 @app.route('/')

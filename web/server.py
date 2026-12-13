@@ -54,6 +54,40 @@ def main():
 
     os.makedirs(OPTIMIZATION_OUTPUT_DIR, exist_ok=True)
 
+    # Separate process avoids mixing the ASGI MCP runtime with gevent's Flask
+    # event loop. It binds loopback only; /mcp proxies through the existing route.
+    import subprocess
+    import threading
+    import time
+
+    def supervise_mcp():
+        script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              'AI-assistance', 'mcp', 'server.py')
+        env = os.environ.copy()
+        env['SERVEIT_MCP_TRANSPORT'] = 'streamable-http'
+        while True:
+            try:
+                python = os.environ.get('SERVEIT_MCP_PYTHON', '/opt/serveit-mcp/bin/python')
+                if not os.path.isfile(python):
+                    python = sys.executable
+                process = subprocess.Popen([python, script], env=env)
+                supervise_mcp.process = process
+                code = process.wait()
+                print(f'MCP server exited ({code}); retrying in 5s', flush=True)
+            except Exception as exc:
+                print(f'Could not start MCP server: {exc}; retrying in 5s', flush=True)
+            time.sleep(5)
+
+    def stop_mcp():
+        process = getattr(supervise_mcp, 'process', None)
+        if process and process.poll() is None:
+            process.terminate()
+
+    if os.environ.get('SERVEIT_MCP_ENABLED', 'true').lower() == 'true':
+        import atexit
+        atexit.register(stop_mcp)
+        threading.Thread(target=supervise_mcp, daemon=True, name='mcp-supervisor').start()
+
     print(f"  Output directory: {OPTIMIZATION_OUTPUT_DIR}")
     print(f"  Database: {DB_PATH}")
     print(f"  State directory: {STATE_DIR}")
