@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import base64
 import subprocess
 import threading
 import time
@@ -67,7 +68,68 @@ def _sanitize(name: str) -> str:
     return s or 'unnamed'
 
 
-def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip: str = None) -> tuple:
+def _password_login_kubeconfig(server: str, username: str, password: str,
+                               ca_certificate: str = None, proxy: str = None,
+                               insecure_tls: bool = False) -> str:
+    """Exchange OpenShift credentials for an OAuth token without storing a password."""
+    import tempfile
+    import yaml
+    from urllib.parse import urlparse
+
+    parsed = urlparse(server or '')
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.path not in ('', '/') or parsed.query or parsed.fragment:
+        raise ValueError('OpenShift API URL must be an HTTPS origin without credentials or a path')
+    if not username or not password or any(c in username for c in '\r\n') or any(c in password for c in '\r\n'):
+        raise ValueError('Cluster username and password are required')
+    if ca_certificate and insecure_tls:
+        raise ValueError('Choose a CA certificate or insecure TLS, not both')
+
+    # --password would expose the password in process arguments. oc reads an
+    # interactive password from stdin when -u is specified without -p.
+    with tempfile.TemporaryDirectory(prefix='serveit-oc-login-') as tmpdir:
+        path = os.path.join(tmpdir, 'config')
+        ca_path = os.path.join(tmpdir, 'ca.crt')
+        cmd = ['oc', 'login', server.rstrip('/'), '--username', username,
+               '--kubeconfig', path, '--request-timeout=20s']
+        if ca_certificate:
+            with open(ca_path, 'w') as ca_file:
+                ca_file.write(ca_certificate)
+            cmd.extend(['--certificate-authority', ca_path])
+        if insecure_tls:
+            cmd.append('--insecure-skip-tls-verify=true')
+        env = os.environ.copy()
+        if proxy:
+            env['HTTPS_PROXY'] = proxy
+            env['https_proxy'] = proxy
+        try:
+            login = subprocess.run(cmd, input=password + '\n', text=True, capture_output=True,
+                                   timeout=40, env=env)
+        except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError('OpenShift login failed or timed out') from exc
+        if login.returncode:
+            raise RuntimeError('OpenShift login failed; check the API URL, credentials and TLS settings')
+        view = subprocess.run(['oc', '--kubeconfig', path, 'config', 'view', '--raw', '--flatten', '--minify', '-o', 'json'],
+                              text=True, capture_output=True, timeout=20, env=env)
+        if view.returncode:
+            raise RuntimeError('Unable to retrieve the authenticated cluster configuration')
+        try:
+            config = json.loads(view.stdout)
+            users = config.get('users') or []
+            if len(users) != 1 or not users[0].get('user', {}).get('token'):
+                raise ValueError('No OAuth token returned')
+            users[0]['user'] = {'token': users[0]['user']['token']}
+            for cluster in config.get('clusters', []):
+                entry = cluster.get('cluster', {})
+                if ca_certificate:
+                    entry['certificate-authority-data'] = base64.b64encode(ca_certificate.encode()).decode()
+                    entry.pop('certificate-authority', None)
+            return yaml.safe_dump(config)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise RuntimeError('OpenShift login did not return a usable token') from exc
+
+
+def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip: str = None,
+                         allow_insecure_rewrite: bool = True) -> tuple:
     """Validate kubeconfig connectivity and return (cluster_url, cleaned_kubeconfig).
 
     Tests each context in the kubeconfig to find one that connects to a
@@ -79,6 +141,20 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
         kc = yaml.safe_load(kubeconfig_data)
     except Exception:
         kc = None
+    if not isinstance(kc, dict):
+        raise ValueError('Invalid kubeconfig')
+    for user in kc.get('users') or []:
+        auth = user.get('user', {}) if isinstance(user, dict) else {}
+        if any(key in auth for key in ('exec', 'auth-provider', 'tokenFile', 'client-certificate', 'client-key')):
+            raise ValueError('Kubeconfig external credential plugins and local credential files are not supported')
+    for cluster in kc.get('clusters') or []:
+        entry = cluster.get('cluster', {}) if isinstance(cluster, dict) else {}
+        if entry.get('certificate-authority'):
+            raise ValueError('Kubeconfig CA must be embedded as certificate-authority-data')
+    for user in kc.get('users') or []:
+        auth = user.get('user', {}) if isinstance(user, dict) else {}
+        if auth.get('username') or auth.get('password'):
+            raise ValueError('Kubeconfig must use a token or embedded client certificate, not a stored password')
 
     # Detect the launcher's own cluster URL to exclude it
     local_server = None
@@ -142,6 +218,8 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
         env['https_proxy'] = proxy
 
     if api_server_ip:
+        if not allow_insecure_rewrite:
+            raise ValueError('API IP override requires explicit TLS verification bypass')
         rewritten = _rewrite_kubeconfig_ip(kubeconfig_data, api_server_ip)
         if rewritten:
             kubeconfig_data = rewritten
@@ -154,7 +232,7 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
             f"Verify the cluster is reachable from this network."
             f"{' Try adding an HTTPS proxy.' if not proxy else ''}")
 
-    if r.returncode != 0 and 'lookup' in r.stderr.lower():
+    if r.returncode != 0 and 'lookup' in r.stderr.lower() and allow_insecure_rewrite:
         rewritten = _rewrite_kubeconfig_dns(kubeconfig_data)
         if rewritten:
             try:
@@ -263,13 +341,14 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
                    storage_class: str = None,
                    proxy: str = None,
                    api_server_ip: str = None,
-                   description: str = None) -> Dict:
+                   description: str = None, allow_insecure_rewrite: bool = True) -> Dict:
     """Create a cluster entry. If kubeconfig is provided, validates it and stores as K8s Secret."""
     target_cluster = 'local'
     kubeconfig_secret = None
 
     if kubeconfig_data:
-        target_cluster, kubeconfig_data = _validate_kubeconfig(kubeconfig_data, proxy=proxy, api_server_ip=api_server_ip)
+        target_cluster, kubeconfig_data = _validate_kubeconfig(kubeconfig_data, proxy=proxy, api_server_ip=api_server_ip,
+                                                               allow_insecure_rewrite=allow_insecure_rewrite)
 
         # Check duplicate cluster URL
         with get_db() as conn:
@@ -553,7 +632,7 @@ def create_instance(owner_id: int, username: str, name: str,
 
     if cluster_id:
         with get_db() as conn:
-            cluster = conn.execute('SELECT * FROM clusters WHERE id = ?', (cluster_id,)).fetchone()
+            cluster = conn.execute('SELECT * FROM clusters WHERE id = ? AND owner_id = ?', (cluster_id, owner_id)).fetchone()
             if cluster:
                 cluster = dict(cluster)
                 kubeconfig_secret = cluster.get('kubeconfig_secret')
@@ -569,6 +648,10 @@ def create_instance(owner_id: int, username: str, name: str,
                             kubeconfig_data = base64.b64decode(r.stdout.strip()).decode()
                         except Exception:
                             pass
+                    if not kubeconfig_data:
+                        raise RuntimeError('Cannot read the remote cluster credential Secret')
+            else:
+                raise PermissionError('Cluster not found or not owned by this user')
 
     # Include cluster name in resource names to avoid collisions across clusters
     cluster_suffix = ''

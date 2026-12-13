@@ -1,0 +1,55 @@
+"""Cluster authentication and launcher authorization boundaries."""
+
+import json
+import subprocess
+import yaml
+import pytest
+
+from launcher import instance_manager
+
+
+def test_password_login_uses_stdin_and_exports_only_token(monkeypatch):
+    calls = []
+    def run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        if 'login' in cmd:
+            return subprocess.CompletedProcess(cmd, 0, '', '')
+        config = {'clusters': [{'name': 'test', 'cluster': {'server': 'https://api.example:6443'}}],
+                  'users': [{'name': 'test', 'user': {'token': 'access-token', 'password': 'should-not-survive'}}]}
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(config), '')
+    monkeypatch.setattr(instance_manager.subprocess, 'run', run)
+    config = yaml.safe_load(instance_manager._password_login_kubeconfig('https://api.example:6443', 'alice', 'password-value'))
+    assert config['users'][0]['user'] == {'token': 'access-token'}
+    assert calls[0][1]['input'] == 'password-value\n'
+    assert 'password-value' not in ' '.join(calls[0][0])
+    assert 'password-value' not in yaml.safe_dump(config)
+
+
+@pytest.mark.parametrize('server', ['http://api.example', 'https://user:pass@api.example', 'https://api.example/path'])
+def test_password_login_rejects_invalid_server(server):
+    with pytest.raises(ValueError):
+        instance_manager._password_login_kubeconfig(server, 'alice', 'password')
+
+
+def test_kubeconfig_rejects_exec_plugin():
+    kubeconfig = yaml.safe_dump({'users': [{'name': 'bad', 'user': {'exec': {'command': '/tmp/evil'}}}]})
+    with pytest.raises(ValueError, match='external credential'):
+        instance_manager._validate_kubeconfig(kubeconfig)
+
+
+def test_password_login_does_not_silently_disable_tls(monkeypatch):
+    kubeconfig = yaml.safe_dump({'clusters': [], 'users': []})
+    monkeypatch.setattr(instance_manager.subprocess, 'run',
+        lambda *a, **k: subprocess.CompletedProcess(a[0], 1, '', 'lookup failed'))
+    with pytest.raises(ValueError, match='explicit TLS'):
+        instance_manager._validate_kubeconfig(kubeconfig, api_server_ip='10.1.2.3', allow_insecure_rewrite=False)
+
+
+def test_password_login_against_openshift_when_configured():
+    import os
+    server = os.environ.get('SERVEIT_TEST_OCP_SERVER')
+    if not server:
+        pytest.skip('No OpenShift test endpoint configured')
+    config = yaml.safe_load(instance_manager._password_login_kubeconfig(
+        server, os.environ['SERVEIT_TEST_OCP_USER'], os.environ['SERVEIT_TEST_OCP_PASSWORD'], insecure_tls=True))
+    assert config['users'][0]['user']['token']

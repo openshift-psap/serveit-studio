@@ -367,14 +367,33 @@
             <span class="toggle-icon">🌐</span>
             <div>
                 <div class="toggle-text">Remote Cluster</div>
-                <div class="toggle-desc">Upload a kubeconfig to target a remote cluster</div>
+                <div class="toggle-desc">Connect using a kubeconfig or OpenShift credentials</div>
             </div>
             <span class="toggle-switch"></span>
         </label>
         <div id="kubeconfig-section" style="display:none;">
-            <label>Kubeconfig File</label>
-            <div class="file-upload" id="file-drop" tabindex="0" role="button" aria-label="Upload kubeconfig file">Drop kubeconfig file here or click to browse</div>
-            <input type="file" id="kubeconfig-input" accept=".yaml,.yml,.conf,.config,.kubeconfig,*" style="display:none" aria-hidden="true">
+            <label for="cluster-auth-method">Authentication method</label>
+            <select id="cluster-auth-method" onchange="toggleClusterAuth()">
+                <option value="kubeconfig">Kubeconfig file</option>
+                <option value="password">OpenShift username and password</option>
+            </select>
+            <div id="cluster-kubeconfig-fields">
+                <label>Kubeconfig File</label>
+                <div class="file-upload" id="file-drop" tabindex="0" role="button" aria-label="Upload kubeconfig file">Drop kubeconfig file here or click to browse</div>
+                <input type="file" id="kubeconfig-input" accept=".yaml,.yml,.conf,.config,.kubeconfig,*" style="display:none" aria-hidden="true">
+            </div>
+            <div id="cluster-password-fields" style="display:none;">
+                <label for="cluster-api-url">OpenShift API URL</label>
+                <input type="url" id="cluster-api-url" placeholder="https://api.cluster.example.com:6443" autocomplete="off">
+                <label for="cluster-username">Username</label>
+                <input type="text" id="cluster-username" autocomplete="username">
+                <label for="cluster-password">Password</label>
+                <input type="password" id="cluster-password" autocomplete="current-password">
+                <label for="cluster-ca">CA certificate PEM <span style="color:#999;font-weight:400;">(optional)</span></label>
+                <textarea id="cluster-ca" rows="3" placeholder="Optional custom CA certificate"></textarea>
+                <label><input type="checkbox" id="cluster-insecure-tls"> Skip TLS verification</label>
+                <div style="font-size:0.8em;color:#666;margin-bottom:12px;">The password is used to obtain an OpenShift token and is not stored. Token expiry may require reconnecting the cluster.</div>
+            </div>
             <label for="cluster-proxy" style="margin-top:10px;">HTTPS Proxy <span style="color:#999;font-weight:400;">(optional)</span></label>
             <input type="text" id="cluster-proxy" placeholder="http://proxy.example.com:3128" autocomplete="off" style="margin-bottom:0;">
             <div style="font-size:0.8em;color:#999;margin-bottom:16px;">Required if the cluster API is only reachable through a proxy</div>
@@ -550,6 +569,10 @@ function showClusterModal(){
     document.getElementById('new-cluster-description').value='';
     document.getElementById('remote-toggle').checked=false;
     document.getElementById('kubeconfig-section').style.display='none';
+    document.getElementById('cluster-auth-method').value='kubeconfig';
+    ['cluster-api-url','cluster-username','cluster-password','cluster-ca'].forEach(function(id){document.getElementById(id).value='';});
+    document.getElementById('cluster-insecure-tls').checked=false;
+    toggleClusterAuth();
     kubeconfigContent=null;
     var drop=document.getElementById('file-drop');
     drop.textContent='Drop kubeconfig file here or click to browse';
@@ -559,6 +582,7 @@ function showClusterModal(){
     loadStorageClasses();
 }
 function hideClusterModal(){
+    document.getElementById('cluster-password').value='';
     document.getElementById('cluster-modal').classList.remove('active');
 }
 
@@ -579,15 +603,22 @@ function saveCluster(){
     var overlay=document.createElement('div');
     overlay.id='cluster-create-overlay';
     overlay.style.cssText='position:absolute;inset:0;background:rgba(255,255,255,0.9);display:flex;align-items:center;justify-content:center;border-radius:14px;z-index:10;';
-    var msg = document.getElementById('remote-toggle').checked ? 'Validating kubeconfig and creating cluster…' : 'Creating cluster…';
+    var msg = document.getElementById('remote-toggle').checked ? 'Authenticating and creating cluster…' : 'Creating cluster…';
     overlay.innerHTML='<div style="display:flex;flex-direction:column;align-items:center;gap:12px"><svg width="32" height="32" viewBox="0 0 24 24" style="animation:spin 1s linear infinite"><circle cx="12" cy="12" r="10" stroke="#2A7B88" stroke-width="3" fill="none" stroke-dasharray="31.4 31.4" stroke-linecap="round"/></svg><span style="color:#4A4A4A;font-weight:600;font-size:1.05em">'+msg+'</span><span style="color:#999;font-size:0.85em">This may take a moment</span></div>';
     modal.style.position='relative';
     modal.style.overflow='hidden';
     modal.appendChild(overlay);
 
-    var body = {name:name, icon:selectedIcon,
+    var isRemote = document.getElementById('remote-toggle').checked;
+    var passwordAuth = isRemote && document.getElementById('cluster-auth-method').value === 'password';
+    var body = {name:name, icon:selectedIcon, remote:isRemote,
         description: document.getElementById('new-cluster-description').value.trim() || null,
-        kubeconfig: document.getElementById('remote-toggle').checked ? kubeconfigContent : null,
+        kubeconfig: isRemote && !passwordAuth ? kubeconfigContent : null,
+        login: passwordAuth ? {server:document.getElementById('cluster-api-url').value.trim(),
+            username:document.getElementById('cluster-username').value.trim(),
+            password:document.getElementById('cluster-password').value,
+            ca_certificate:document.getElementById('cluster-ca').value || null,
+            insecure_tls:document.getElementById('cluster-insecure-tls').checked} : null,
         proxy: document.getElementById('remote-toggle').checked ? (document.getElementById('cluster-proxy').value.trim() || null) : null,
         api_server_ip: document.getElementById('cluster-api-ip').value.trim() || null,
         storage_class: document.getElementById('storage-class-select').value || null};
@@ -1007,6 +1038,12 @@ function toggleRemote(){
     cb.checked=!cb.checked;
     document.getElementById('kubeconfig-section').style.display=cb.checked?'block':'none';
     document.getElementById('remote-toggle-row').classList.toggle('active',cb.checked);
+}
+
+function toggleClusterAuth(){
+    var password = document.getElementById('cluster-auth-method').value === 'password';
+    document.getElementById('cluster-password-fields').style.display = password ? 'block' : 'none';
+    document.getElementById('cluster-kubeconfig-fields').style.display = password ? 'none' : 'block';
 }
 
 var kubeconfigContent=null;

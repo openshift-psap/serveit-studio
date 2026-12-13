@@ -113,12 +113,25 @@ def create_app():
             return jsonify({'error': 'Cluster name is required'}), 400
 
         kubeconfig_data = data.get('kubeconfig')
+        remote = data.get('remote', bool(kubeconfig_data))
+        login = data.get('login')
         storage_class = data.get('storage_class') or os.environ.get('STORAGE_CLASS')
         proxy = data.get('proxy') or None
         api_server_ip = data.get('api_server_ip') or None
         description = data.get('description') or None
 
         try:
+            if remote and not kubeconfig_data and not login:
+                return jsonify({'error': 'Remote clusters require a kubeconfig or OpenShift login'}), 400
+            if kubeconfig_data and login:
+                return jsonify({'error': 'Choose either kubeconfig or OpenShift login'}), 400
+            if login:
+                if not isinstance(login, dict) or not remote:
+                    return jsonify({'error': 'Invalid remote login configuration'}), 400
+                kubeconfig_data = instance_manager._password_login_kubeconfig(
+                    login.get('server'), login.get('username'), login.get('password'),
+                    ca_certificate=login.get('ca_certificate') or None,
+                    proxy=proxy, insecure_tls=login.get('insecure_tls') is True)
             result = instance_manager.create_cluster(
                 get_user_id(), name, icon,
                 namespace=namespace,
@@ -126,8 +139,11 @@ def create_app():
                 storage_class=storage_class,
                 proxy=proxy,
                 api_server_ip=api_server_ip,
-                description=description)
+                description=description,
+                allow_insecure_rewrite=not login or login.get('insecure_tls') is True)
             return jsonify(result)
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
         except Exception as e:
             if 'UNIQUE' in str(e):
                 return jsonify({'error': f'Cluster "{name}" already exists'}), 409
@@ -210,6 +226,16 @@ def create_app():
             return jsonify({'error': 'Name is required'}), 400
         if not cluster_id:
             return jsonify({'error': 'Cluster is required'}), 400
+        try:
+            cluster_id = int(cluster_id)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Invalid cluster ID'}), 400
+
+        with get_db() as conn:
+            owned = conn.execute('SELECT id FROM clusters WHERE id = ? AND owner_id = ?',
+                                 (cluster_id, get_user_id())).fetchone()
+        if not owned:
+            return jsonify({'error': 'Cluster not found or not owned by you'}), 404
 
         with get_db() as conn:
             existing = conn.execute(
