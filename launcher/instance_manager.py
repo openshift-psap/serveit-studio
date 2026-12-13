@@ -528,6 +528,12 @@ def get_user_assigned_instances(user_id: int) -> List[Dict]:
 
 # ── Instance CRUD ───────────────────────────────────────────────────────────
 
+def _backup_auth_headers(instance: dict) -> dict:
+    """Authenticate launcher backup calls using the existing instance token."""
+    token = instance.get('auto_login_token')
+    return {'Authorization': f'Bearer {token}'} if token else {}
+
+
 def create_instance(owner_id: int, username: str, name: str,
                     cluster_id: int = None,
                     namespace: str = 'serveit',
@@ -982,6 +988,7 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
         return {'ok': False, 'error': 'Target instance not found or not authorized'}
 
     row = dict(row)
+    headers = _backup_auth_headers(row)
     deployment_name = row['deployment_name']
     namespace = row['namespace']
     service_url = row.get('service_url')
@@ -1024,7 +1031,7 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
                 with open(db_file, 'rb') as f:
                     resp = _req.post(f"{base_url}/api/upload_database",
                                      files={'database': ('serveit.db.gz', f, 'application/gzip')},
-                                     timeout=120, proxies=proxies, verify=False)
+                                     timeout=120, proxies=proxies, verify=False, headers=headers)
                 data = resp.json()
                 if data.get('success'):
                     results.append(f"DB restored: {data.get('imported_runs', '?')} runs imported")
@@ -1042,7 +1049,7 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
                 with open(art_file, 'rb') as f:
                     resp = _req.post(f"{base_url}/api/restore/artifacts",
                                      files={'artifacts': ('serveit-artifacts.tar.gz', f, 'application/gzip')},
-                                     timeout=600, proxies=proxies, verify=False)
+                                     timeout=600, proxies=proxies, verify=False, headers=headers)
                 data = resp.json()
                 if data.get('success'):
                     results.append(f"Artifacts restored: {data.get('files_restored', '?')} files")
@@ -1096,6 +1103,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
         return {'ok': False, 'error': 'Instance not found or not authorized'}
 
     row = dict(row)
+    headers = _backup_auth_headers(row)
     instance_name = row.get('display_name') or row['name']
     service_url = row.get('service_url')
     if not service_url:
@@ -1143,7 +1151,8 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
             try:
                 url = f"{base}{endpoint}"
                 use_proxies = proxies if base == service_url else None
-                resp = _req.get(url, timeout=600, stream=True, proxies=use_proxies, verify=False)
+                resp = _req.get(url, timeout=600, stream=True, proxies=use_proxies,
+                                verify=False, headers=headers)
                 if resp.status_code != 200:
                     continue
                 dest = backup_dir / dest_filename

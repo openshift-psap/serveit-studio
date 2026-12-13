@@ -1,9 +1,10 @@
 """Authentication — login, setup, session guard, rate limiting."""
 
 import os
+import hmac
 import sqlite3
 from datetime import datetime, timedelta
-from flask import render_template, request, redirect, url_for, session
+from flask import render_template, request, redirect, url_for, session, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from web.app_context import app, DB_PATH
@@ -14,6 +15,25 @@ AUTH_DISABLED = os.environ.get('AUTH_DISABLED', 'false').lower() == 'true'
 _login_attempts = {}
 _LOGIN_MAX_ATTEMPTS = 5
 _LOGIN_WINDOW_SECONDS = 60
+
+# These routes expose or modify complete backups and require authentication even
+# when the ordinary UI authentication is disabled. The launcher uses the
+# existing per-instance token during the transition to dedicated credentials.
+_BACKUP_ENDPOINTS = frozenset({
+    'backup_database', 'backup_artifacts', 'restore_artifacts', 'upload_database',
+})
+
+
+def _has_backup_token():
+    expected = os.environ.get('AUTO_LOGIN_TOKEN', '')
+    auth = request.authorization
+    return bool(expected and auth and auth.type.lower() == 'bearer' and auth.token
+                and hmac.compare_digest(auth.token.encode(), expected.encode()))
+
+
+def _require_backup_auth():
+    if request.endpoint in _BACKUP_ENDPOINTS and 'user' not in session and not _has_backup_token():
+        return jsonify({'error': 'authentication_required'}), 401
 
 
 def _has_any_users():
@@ -144,11 +164,11 @@ def register_auth_routes():
 
     @app.before_request
     def require_auth():
+        if request.endpoint in _BACKUP_ENDPOINTS:
+            return _require_backup_auth()
         if AUTH_DISABLED:
             return
-        if request.endpoint in ('login', 'setup', 'auto_login', 'static',
-                                  'backup_database', 'backup_artifacts', 'restore_artifacts',
-                                  'upload_database'):
+        if request.endpoint in ('login', 'setup', 'auto_login', 'static'):
             return
         if not _has_any_users():
             return redirect(url_for('setup'))
