@@ -128,6 +128,9 @@ document.getElementById('recipe-import-input').addEventListener('change', functi
         .then(data => {
             if (data.error) throw new Error(data.error);
             applyLoadedConfig(data.config, `📂 Loaded settings from ${file.name} — review and start when ready`);
+            if (data.availability && data.availability.available !== true) {
+                (data.availability.reasons || []).forEach(reason => logToConsole('⚠️ ' + reason, 'warning'));
+            }
         })
         .catch(err => logToConsole(`Failed to load ${file.name}: ${err.message}`, 'error'))
         .finally(() => { this.value = ''; });

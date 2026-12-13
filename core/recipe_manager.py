@@ -52,6 +52,8 @@ def load_recipe_file(path: str) -> Optional[Dict]:
                 recipe = yaml.safe_load(f)
         if not isinstance(recipe, dict):
             raise ValueError('not a mapping')
+        if not recipe.get('goal') and isinstance(recipe.get('config'), dict):
+            recipe['goal'] = recipe['config'].get('goal')
         missing = [k for k in REQUIRED_FIELDS if not recipe.get(k)]
         if missing:
             raise ValueError(f'missing fields: {missing}')
@@ -106,6 +108,8 @@ def check_availability(recipe: Dict, hw: Optional[Dict]) -> Tuple[bool, List[str
         have = (hw.get('gpu_model') or '').lower()
         if want not in have:
             reasons.append(f"requires {requires['gpu_model']} (cluster has {hw.get('gpu_model') or 'unknown'})")
+    elif requires.get('gpu_model'):
+        reasons.append(f"requires {requires['gpu_model']} (cluster GPU model unknown)")
 
     return (not reasons, reasons)
 
@@ -186,13 +190,13 @@ def normalize_config_payload(data: Dict) -> Dict:
     return {k: v for k, v in data.items() if not k.startswith('_')}
 
 
-def import_recipe_file(file_storage) -> Dict:
+def import_recipe_file(file_storage, hw=None) -> Dict:
     """Validate an uploaded config file (JSON or YAML).
 
     Two accepted shapes:
     - a bare wizard config mapping (what Apply Settings consumes), or
     - a full recipe (with recipe_id/name/goal/config) — the config is used.
-    Returns the config payload; raises ValueError with a reason on bad input.
+    Returns config, provenance and advisory hardware availability.
     """
     raw = file_storage.read()
     if not raw:
@@ -206,11 +210,40 @@ def import_recipe_file(file_storage) -> Dict:
             raise ValueError(f'not valid JSON or YAML: {str(e)[:100]}')
     if not isinstance(data, dict):
         raise ValueError('file must contain a settings mapping')
-    if 'config' in data and isinstance(data['config'], dict) and data.get('recipe_id'):
-        data = data['config']
-    if not data.get('model') and not data.get('model_name'):
+    recipe = data if 'config' in data and isinstance(data['config'], dict) and data.get('recipe_id') else None
+    config = dict(recipe['config']) if recipe else data
+    if recipe and recipe.get('goal') and not config.get('goal') and not config.get('objective'):
+        config['goal'] = recipe['goal']
+    if not config.get('model') and not config.get('model_name'):
         raise ValueError('settings missing "model" — not a wizard config?')
-    return normalize_config_payload(data)
+    requires = recipe.get('requires') if recipe else None
+    if requires is not None and not isinstance(requires, dict):
+        raise ValueError('requires must be a mapping')
+    if requires:
+        unknown = set(requires) - {'min_gpus', 'gpu_memory_gb', 'gpu_model', 'network'}
+        if unknown:
+            raise ValueError('unsupported requirements: ' + ', '.join(sorted(unknown)))
+        for field in ('min_gpus', 'gpu_memory_gb'):
+            if field in requires and (not isinstance(requires[field], (int, float))
+                                      or isinstance(requires[field], bool) or requires[field] < 0):
+                raise ValueError(f'{field} must be a non-negative number')
+        if 'gpu_model' in requires and not isinstance(requires['gpu_model'], str):
+            raise ValueError('gpu_model must be a string')
+        if 'network' in requires and (not isinstance(requires['network'], list)
+                                      or any(item != 'rdma' for item in requires['network'])):
+            raise ValueError('network must be a list of supported requirements (rdma)')
+    provenance = recipe.get('provenance') if recipe else None
+    if provenance is not None and not isinstance(provenance, dict):
+        raise ValueError('provenance must be a mapping')
+    available, reasons = check_availability({'requires': requires or {}}, hw)
+    if requires and not hw:
+        available = None
+        reasons = ['Hardware scan unavailable; requirements have not been verified.']
+    config = normalize_config_payload(config)
+    if provenance is not None:
+        config['recipe_provenance'] = provenance
+    return {'config': config, 'provenance': provenance,
+            'availability': {'available': available, 'reasons': reasons, 'hardware_scan_present': hw is not None}}
 
 
 def recipe_file_digest(path: str) -> str:

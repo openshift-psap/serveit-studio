@@ -63,6 +63,7 @@ def api_version():
         'git_commit': sha,
         'python': _platform.python_version(),
         'flask': getattr(_flask, '__version__', 'unknown'),
+        'contracts': {'serving_measurement': {'version': 1, 'status': 'draft'}},
     })
 
 @app.route('/api/presets')
@@ -463,11 +464,12 @@ def api_import_recipe_file():
     """Load settings from an uploaded JSON/YAML file (bare wizard config or
     full recipe). Returns the config payload for the client to apply."""
     try:
-        from core.recipe_manager import import_recipe_file
+        from core.recipe_manager import import_recipe_file, get_latest_hw_scan
         if 'file' not in request.files:
             return jsonify({'error': 'no file uploaded (field name: file)'}), 400
-        config = import_recipe_file(request.files['file'])
-        return jsonify({'config': config})
+        with get_db() as conn:
+            result = import_recipe_file(request.files['file'], get_latest_hw_scan(conn))
+        return jsonify(result)
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     except Exception as e:
