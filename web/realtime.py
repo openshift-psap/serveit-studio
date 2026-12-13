@@ -59,6 +59,9 @@ def handle_connect():
     """Handle client connection — enforce single active UI tab."""
     import time as _time
     from flask import request as flask_request
+    from web.auth import AUTH_DISABLED
+    if not AUTH_DISABLED and not session.get('user'):
+        return False
     sid = flask_request.sid
     username = session.get('user', 'unknown')
     tab_id = flask_request.args.get('tab_id', '')

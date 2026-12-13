@@ -68,3 +68,18 @@ def test_backup_path_rejects_traversal_and_symlinks(monkeypatch, tmp_path):
         instance_manager._validated_backup_path(str(root / 'instance' / '..' / '..' / 'outside'))
     with pytest.raises(ValueError):
         instance_manager._validated_backup_path(str(root / 'link'))
+
+
+def test_socket_requires_authenticated_session(monkeypatch):
+    from web.app_context import app, socketio
+    import web.auth as auth
+    import web.realtime  # noqa: F401
+    monkeypatch.setattr(auth, 'AUTH_DISABLED', False)
+    anonymous = socketio.test_client(app)
+    assert not anonymous.is_connected()
+    web_client = app.test_client()
+    with web_client.session_transaction() as session:
+        session['user'] = 'test-user'
+    authenticated = socketio.test_client(app, flask_test_client=web_client)
+    assert authenticated.is_connected()
+    authenticated.disconnect()
