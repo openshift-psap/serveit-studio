@@ -3,12 +3,15 @@
 import gzip
 import io
 import sqlite3
+import tarfile
 
 import pytest
 
 
 @pytest.fixture(scope='module')
-def app():
+def app(tmp_path_factory):
+    import os
+    os.environ.setdefault('DB_PATH', str(tmp_path_factory.mktemp('backup-api') / 'test.db'))
     from web.app_context import app
     from web.auth import _require_backup_auth
     from web.database import init_db
@@ -75,3 +78,41 @@ def test_backup_accepts_session_and_launcher_token(app, monkeypatch):
     with client.session_transaction() as session:
         session['user'] = 'test-user'
     assert client.get('/api/backup/database').status_code == 200
+
+
+def test_backup_includes_committed_wal_data(app, monkeypatch, tmp_path):
+    import web.routes_api as api
+
+    db = tmp_path / 'wal-source.db'
+    writer = sqlite3.connect(db)
+    writer.execute('PRAGMA journal_mode=WAL')
+    writer.execute('CREATE TABLE evidence (value TEXT)')
+    writer.execute("INSERT INTO evidence VALUES ('committed-in-wal')")
+    writer.commit()
+    assert (tmp_path / 'wal-source.db-wal').exists()
+    monkeypatch.setattr(api, 'DB_PATH', str(db))
+    monkeypatch.setenv('AUTO_LOGIN_TOKEN', 'test-backup-token')
+    response = app.test_client().get('/api/backup/database', headers={'Authorization': 'Bearer test-backup-token'})
+    assert response.status_code == 200
+    snapshot = tmp_path / 'snapshot.db'
+    snapshot.write_bytes(gzip.decompress(response.data))
+    with sqlite3.connect(snapshot) as restored:
+        assert restored.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+        assert restored.execute('SELECT value FROM evidence').fetchone()[0] == 'committed-in-wal'
+    writer.close()
+
+
+def test_artifact_restore_rejects_links_and_unexpected_paths(app, monkeypatch):
+    monkeypatch.setenv('AUTO_LOGIN_TOKEN', 'test-backup-token')
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w:gz') as tar:
+        entry = tarfile.TarInfo('test-artifacts/link')
+        entry.type = tarfile.SYMTYPE
+        entry.linkname = '/etc'
+        tar.addfile(entry)
+    buf.seek(0)
+    response = app.test_client().post('/api/restore/artifacts',
+        headers={'Authorization': 'Bearer test-backup-token'},
+        data={'artifacts': (buf, 'artifacts.tar.gz')})
+    assert response.status_code == 400
+    assert response.get_json()['success'] is False

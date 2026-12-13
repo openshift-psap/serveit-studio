@@ -1313,22 +1313,25 @@ def get_dataset_seed_config(seed):
 
 @app.route('/api/backup/database')
 def backup_database():
-    """Compress and download database in one HTTP call."""
+    """Download a consistent SQLite snapshot, including committed WAL data."""
     try:
         import gzip as gzip_mod
         import hashlib
         import io
+        import sqlite3
+        import tempfile
 
         if not os.path.exists(DB_PATH):
             return jsonify({'error': 'Database file not found'}), 404
 
         buf = io.BytesIO()
-        with open(DB_PATH, 'rb') as f_in, gzip_mod.GzipFile(fileobj=buf, mode='wb', compresslevel=6) as f_out:
-            while True:
-                chunk = f_in.read(256 * 1024)
-                if not chunk:
-                    break
-                f_out.write(chunk)
+        with tempfile.TemporaryDirectory(prefix='serveit-db-backup-') as tmpdir:
+            snapshot = os.path.join(tmpdir, 'serveit.db')
+            with sqlite3.connect(f'file:{DB_PATH}?mode=ro', uri=True) as source:
+                with sqlite3.connect(snapshot) as dest:
+                    source.backup(dest)
+            with open(snapshot, 'rb') as f_in, gzip_mod.GzipFile(fileobj=buf, mode='wb', compresslevel=6) as f_out:
+                shutil.copyfileobj(f_in, f_out, length=256 * 1024)
 
         data = buf.getvalue()
         md5 = hashlib.md5(data).hexdigest()
@@ -1399,9 +1402,14 @@ def restore_artifacts():
         try:
             with tarfile.open(tmp_path, 'r:gz') as tar:
                 members = tar.getmembers()
-                safe_members = [m for m in members if not m.name.startswith('/') and '..' not in m.name]
-                tar.extractall('/mnt/storage', members=safe_members)
-            return jsonify({'success': True, 'files_restored': len(safe_members)})
+                allowed_roots = {'test-artifacts', 'results'}
+                for member in members:
+                    parts = Path(member.name).parts
+                    if (not parts or parts[0] not in allowed_roots or '..' in parts
+                            or not (member.isfile() or member.isdir())):
+                        return jsonify({'success': False, 'error': 'Archive contains an unsafe or unsupported entry'}), 400
+                tar.extractall('/mnt/storage', members=members, filter='data')
+            return jsonify({'success': True, 'files_restored': len(members)})
         finally:
             os.unlink(tmp_path)
 
