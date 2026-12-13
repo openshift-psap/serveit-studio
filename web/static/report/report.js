@@ -124,6 +124,9 @@ function addReportTab(runId) {
                 dlLink.style.display = 'inline';
                 dlLink.href = '#';
                 dlLink.onclick = (e) => { e.preventDefault(); downloadHTMLReport(runId, data); };
+                const measurementLink = document.getElementById('chart-measurement-link');
+                measurementLink.style.display = 'inline';
+                measurementLink.href = '/api/runs/' + encodeURIComponent(runId) + '/measurements';
             }
         })
         .catch(err => {
@@ -494,12 +497,16 @@ function switchReportTab(tabId) {
     // Update download link
     const tab = reportTabs.find(t => t.id === tabId);
     const dlLink = document.getElementById('chart-download-link');
+    const measurementLink = document.getElementById('chart-measurement-link');
     if (tab && !tab.isComparison && tabDataCache[tabId]) {
         dlLink.style.display = 'inline';
         dlLink.href = '#';
         dlLink.onclick = (e) => { e.preventDefault(); downloadHTMLReport(tab.runId, tabDataCache[tabId]); };
+        measurementLink.style.display = 'inline';
+        measurementLink.href = '/api/runs/' + encodeURIComponent(tab.runId) + '/measurements';
     } else {
         dlLink.style.display = 'none';
+        measurementLink.style.display = 'none';
     }
 }
 
@@ -518,6 +525,7 @@ function closeReportTab(tabId) {
         } else {
             activeTabId = null;
             document.getElementById('chart-download-link').style.display = 'none';
+            document.getElementById('chart-measurement-link').style.display = 'none';
             // Show placeholder
             const content = document.getElementById('charts-content');
             if (!content.querySelector('.charts-loading')) {
@@ -538,4 +546,3 @@ function fmtSI(v, decimals) {
     if (Math.abs(v) >= 1e3) return (v / 1e3).toFixed(d) + 'K';
     return v.toFixed(d);
 }
-

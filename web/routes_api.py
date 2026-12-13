@@ -781,6 +781,20 @@ def get_run_config(run_id):
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/runs/<int:run_id>/measurements')
+def get_run_measurements(run_id):
+    """Download an allowlisted, versioned measurement bundle for one run."""
+    from core.measurement_exporter import export_run
+    with get_db() as conn:
+        bundle = export_run(conn, run_id, include_simulated=request.args.get('include_simulated') == 'true')
+    if bundle is None:
+        return jsonify({'error': 'Run not found'}), 404
+    response = jsonify(bundle)
+    response.headers['Content-Disposition'] = f'attachment; filename="serveit-run-{run_id}-measurements.json"'
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 @app.route('/api/runs/<int:run_id>/notes', methods=['PUT'])
 def update_run_notes(run_id):
     """Update the description/notes for a run."""

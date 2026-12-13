@@ -1,0 +1,74 @@
+"""Measurement export preserves provenance while projecting only safe fields."""
+
+import json
+import sqlite3
+from pathlib import Path
+
+import jsonschema
+
+from core.measurement_exporter import export_run
+
+
+def _db():
+    conn = sqlite3.connect(':memory:')
+    conn.row_factory = sqlite3.Row
+    conn.executescript('''
+        CREATE TABLE optimization_runs (id INTEGER PRIMARY KEY, model TEXT, config_json TEXT,
+            isl INTEGER, osl INTEGER, turns INTEGER, prefix_cache_hit_pct INTEGER,
+            stop_mode TEXT, max_requests INTEGER, rate_type TEXT);
+        CREATE TABLE test_configurations (id INTEGER PRIMARY KEY, run_id INTEGER, config_name TEXT,
+            architecture TEXT, tensor_parallelism INTEGER, prefill_pods INTEGER, decode_pods INTEGER,
+            decode_tp INTEGER, status TEXT, metrics_json TEXT, test_config_json TEXT);
+    ''')
+    return conn
+
+
+def _insert(conn, run_config, test_config, metrics):
+    conn.execute('INSERT INTO optimization_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                 (1, 'model/test', json.dumps(run_config), 2048, 128, 1, 0, 'duration', None, 'concurrent'))
+    conn.execute('INSERT INTO test_configurations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                 (11, 1, 'longrun-agg-c003', 'pd', 4, 2, 1, 8, 'completed',
+                  json.dumps(metrics), json.dumps(test_config)))
+
+
+def test_export_schema_provenance_missingness_and_secret_exclusion():
+    conn = _db()
+    _insert(conn, {'hf_token': 'hf_secret', 'dataset_source_mode': 'wekatrace'},
+            {'num_users': 64, 'prefill_tp': 4, 'epp_deployed_config': 'private-token-value',
+             'epp_deployed_plugins': ['max-score-picker'], 'hf_token': 'hf_secret',
+             'selected_nodes': ['private-hostname'], 'max_num_seqs': 256},
+            {'ttft_p50': 10, 'requests_exhausted': True, 'configured_duration_s': 300,
+             'benchmark_duration_s': 55, 'measurement_end_reason': 'requests_exhausted',
+             'concurrency_mean': 63, 'request_successful': 359})
+    bundle = export_run(conn, 1)
+    schema = json.loads((Path(__file__).resolve().parent.parent / 'schemas/serving-measurement-v1.schema.json').read_text())
+    jsonschema.validate(bundle, schema)
+    record = bundle['records'][0]
+    assert record['source']['kind'] == 'measured'
+    assert record['identity']['cycle_index'] == 3
+    assert record['termination']['benchmark_duration_s'] == 55
+    assert record['termination']['requests_exhausted'] is True
+    assert record['workload']['concurrency_requested'] == 64
+    assert record['workload']['concurrency_observed_mean'] == 63
+    assert record['runtime']['epp_plugins'] == ['max-score-picker']
+    assert record['runtime']['epp_config_sha256'].startswith('sha256:')
+    assert record['requested_config']['max_num_seqs'] == 256
+    assert record['effective_config'] is None
+    assert record['environment']['gpu_model'] is None
+    assert record['topology']['decode_tp'] == 8
+    assert record['measurements']['tpot_ms']['p50'] is None
+    assert 'hf_secret' not in json.dumps(bundle)
+    assert 'private-hostname' not in json.dumps(bundle)
+    assert 'private-token-value' not in json.dumps(bundle)
+
+
+def test_simulated_rows_excluded_by_default_and_can_be_inspected():
+    conn = _db()
+    _insert(conn, {'use_blis': True}, {}, {'measurement_end_reason': 'blis_simulation'})
+    bundle = export_run(conn, 1)
+    assert bundle['records'] == []
+    assert bundle['source']['simulated_rows_excluded'] == 1
+    bundle = export_run(conn, 1, include_simulated=True)
+    assert bundle['records'][0]['source']['kind'] == 'simulated'
+    assert bundle['source']['simulated_rows_excluded'] == 0
+    assert export_run(conn, 99) is None

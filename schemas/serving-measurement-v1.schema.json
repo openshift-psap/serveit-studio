@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://serveit.studio/schemas/serving-measurement-v1.schema.json",
+  "title": "ServeIt serving-measurement v1 draft bundle",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "source", "records"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "exported_at", "simulated_rows_excluded"],
+      "properties": {
+        "kind": {"const": "serveit"},
+        "exported_at": {"type": "string", "format": "date-time"},
+        "simulated_rows_excluded": {"type": "integer", "minimum": 0}
+      }
+    },
+    "records": {"type": "array", "items": {"$ref": "#/$defs/record"}}
+  },
+  "$defs": {
+    "numberOrNull": {"type": ["number", "null"]},
+    "stringOrNull": {"type": ["string", "null"]},
+    "scalar": {"type": ["number", "string", "boolean", "null"]},
+    "scalarObject": {"type": "object", "additionalProperties": {"$ref": "#/$defs/scalar"}},
+    "record": {
+      "type": "object", "additionalProperties": false,
+      "required": ["source", "identity", "model", "environment", "runtime", "workload", "topology", "requested_config", "effective_config", "measurements", "termination"],
+      "properties": {
+        "source": {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "measurement_kind", "status"],
+          "properties": {
+            "kind": {"enum": ["measured", "simulated"]},
+            "measurement_kind": {"const": "aggregate"},
+            "status": {"$ref": "#/$defs/stringOrNull"}
+          }
+        },
+        "identity": {"type": "object", "additionalProperties": false,
+          "required": ["run_id", "test_row_id", "cycle_index"],
+          "properties": {"run_id": {"type": "integer"}, "test_row_id": {"type": ["integer", "null"]}, "cycle_index": {"type": ["integer", "null"]}}},
+        "model": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"$ref": "#/$defs/stringOrNull"}}},
+        "environment": {"type": "object", "additionalProperties": false, "required": ["gpu_model", "network_type"], "properties": {"gpu_model": {"$ref": "#/$defs/stringOrNull"}, "network_type": {"$ref": "#/$defs/stringOrNull"}}},
+        "runtime": {"type": "object", "additionalProperties": false, "required": ["image", "epp_image", "epp_plugins", "epp_config_sha256"], "properties": {
+          "image": {"$ref": "#/$defs/stringOrNull"}, "epp_image": {"$ref": "#/$defs/stringOrNull"},
+          "epp_plugins": {"type": ["array", "null"], "items": {"type": "string"}}, "epp_config_sha256": {"$ref": "#/$defs/stringOrNull"}}},
+        "workload": {"type": "object", "properties": {"parallel_workloads": {"type": ["array", "null"], "items": {"$ref": "#/$defs/scalarObject"}}}, "additionalProperties": {"$ref": "#/$defs/scalar"}},
+        "topology": {"$ref": "#/$defs/scalarObject"},
+        "requested_config": {"$ref": "#/$defs/scalarObject"},
+        "effective_config": {"type": "null"},
+        "measurements": {"type": "object", "additionalProperties": false,
+          "required": ["ttft_ms", "tpot_ms", "itl_ms", "request_throughput_rps", "output_tokens_per_second", "total_tokens_per_second", "gpu_utilization", "kv_cache_usage", "cache_hit_pct", "requests"],
+          "properties": {
+            "ttft_ms": {"$ref": "#/$defs/scalarObject"}, "tpot_ms": {"$ref": "#/$defs/scalarObject"}, "itl_ms": {"$ref": "#/$defs/scalarObject"},
+            "request_throughput_rps": {"$ref": "#/$defs/numberOrNull"}, "output_tokens_per_second": {"$ref": "#/$defs/numberOrNull"},
+            "total_tokens_per_second": {"$ref": "#/$defs/numberOrNull"}, "gpu_utilization": {"$ref": "#/$defs/numberOrNull"},
+            "kv_cache_usage": {"$ref": "#/$defs/numberOrNull"}, "cache_hit_pct": {"$ref": "#/$defs/numberOrNull"}, "requests": {"$ref": "#/$defs/scalarObject"}}},
+        "termination": {"$ref": "#/$defs/scalarObject"}
+      }
+    }
+  }
+}
