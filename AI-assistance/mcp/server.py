@@ -176,6 +176,10 @@ def start_optimization(settings: dict[str, Any]) -> dict:
 @mcp.tool()
 def resume_optimization(run_id: int) -> dict:
     """Rescan the cluster, then resume a stopped run using its saved configuration."""
+    client = _client()
+    runs = client.request('GET', '/api/runs')
+    if not isinstance(runs, list) or not any(isinstance(run, dict) and run.get('id') == run_id for run in runs):
+        raise ValueError(f'Run {run_id} not found; no resume was submitted')
     return _after_fresh_scan('/api/resume_optimization', {'run_id': run_id})
 
 

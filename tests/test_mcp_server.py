@@ -41,10 +41,12 @@ def test_run_operations_always_scan_first(monkeypatch, operation, args, path):
     class Client:
         def request(self, method, target, **kwargs):
             calls.append(target)
+            if target == '/api/runs':
+                return [{'id': 42}]
             return {'total_gpus': 8, 'gpu_node_count': 1} if target == '/api/scan' else {'success': True}
     monkeypatch.setattr(server, '_instance', Client())
     result = getattr(server, operation)(*args)
-    assert calls == ['/api/scan', path]
+    assert calls == (['/api/runs'] if operation == 'resume_optimization' else []) + ['/api/scan', path]
     assert result['cluster_scan']['total_gpus'] == 8
 
 
@@ -63,6 +65,18 @@ def test_failed_scan_prevents_run_submission(monkeypatch, scan):
     with pytest.raises(RuntimeError, match='no test operation was submitted'):
         server.start_optimization({'model': 'test/model'})
     assert calls == ['/api/scan']
+
+
+def test_resume_missing_run_is_not_submitted(monkeypatch):
+    calls = []
+    class Client:
+        def request(self, method, target, **kwargs):
+            calls.append(target)
+            return []
+    monkeypatch.setattr(server, '_instance', Client())
+    with pytest.raises(ValueError, match='not found'):
+        server.resume_optimization(42)
+    assert calls == ['/api/runs']
 
 
 def test_launcher_instance_tokens_are_not_returned(monkeypatch):
