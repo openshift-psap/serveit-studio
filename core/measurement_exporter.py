@@ -86,11 +86,16 @@ def _test_row(run, row, run_config):
     for key in ('isl', 'osl', 'turns', 'prefix_cache_hit_pct', 'stop_mode', 'max_requests'):
         if workload[key] is None:
             workload[key] = _scalar(run.get(key))
-    workload['concurrency_requested'] = _number(config.get('num_users'))
     workload['concurrency_observed_mean'] = _number(metrics.get('concurrency_mean'))
     workload['rate_type'] = _identifier(config.get('request_type') or run.get('rate_type'))
     workload['cycle_index'] = int(cycle.group(1)) if cycle else None
     workload['rate_type'] = _enum(workload['rate_type'], {'concurrent', 'constant', 'poisson', 'throughput'})
+    workload['concurrency_requested'] = (_number(config.get('request_rate'))
+        if workload['rate_type'] == 'concurrent' else None)
+    if workload['concurrency_requested'] is None and workload['rate_type'] == 'concurrent':
+        workload['concurrency_requested'] = _number(config.get('num_users'))
+    workload['request_rate_requested'] = (_number(config.get('request_rate'))
+        if workload['rate_type'] in ('constant', 'poisson') else None)
     workload['prefix_cache_mode'] = _enum(workload['prefix_cache_mode'], {'identical', 'shared_prefix', 'multi_group'})
     workload['stop_mode'] = _enum(workload['stop_mode'], {'duration', 'max_requests'})
     workload['wekatrace_schedule_turn'] = _enum(workload['wekatrace_schedule_turn'], {'idle_gap', 'timestamp'})

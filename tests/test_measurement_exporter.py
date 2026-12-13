@@ -34,7 +34,7 @@ def _insert(conn, run_config, test_config, metrics):
 def test_export_schema_provenance_missingness_and_secret_exclusion():
     conn = _db()
     _insert(conn, {'hf_token': 'hf_secret', 'dataset_source_mode': 'wekatrace'},
-            {'num_users': 64, 'prefill_tp': 4, 'epp_deployed_config': 'private-token-value',
+            {'num_users': 64, 'request_type': 'concurrent', 'request_rate': 32, 'prefill_tp': 4, 'epp_deployed_config': 'private-token-value',
              'epp_deployed_plugins': ['max-score-picker'], 'hf_token': 'hf_secret',
              'selected_nodes': ['private-hostname'], 'max_num_seqs': 256},
             {'ttft_p50': 10, 'requests_exhausted': True, 'configured_duration_s': 300,
@@ -48,7 +48,7 @@ def test_export_schema_provenance_missingness_and_secret_exclusion():
     assert record['identity']['cycle_index'] == 3
     assert record['termination']['benchmark_duration_s'] == 55
     assert record['termination']['requests_exhausted'] is True
-    assert record['workload']['concurrency_requested'] == 64
+    assert record['workload']['concurrency_requested'] == 32
     assert record['workload']['concurrency_observed_mean'] == 63
     assert record['runtime']['epp_plugins'] == ['max-score-picker']
     assert record['runtime']['epp_config_sha256'].startswith('sha256:')
@@ -72,3 +72,11 @@ def test_simulated_rows_excluded_by_default_and_can_be_inspected():
     assert bundle['records'][0]['source']['kind'] == 'simulated'
     assert bundle['source']['simulated_rows_excluded'] == 0
     assert export_run(conn, 99) is None
+
+
+def test_constant_rate_does_not_become_concurrency():
+    conn = _db()
+    _insert(conn, {}, {'num_users': 64, 'request_type': 'constant', 'request_rate': 8}, {})
+    workload = export_run(conn, 1)['records'][0]['workload']
+    assert workload['concurrency_requested'] is None
+    assert workload['request_rate_requested'] == 8
