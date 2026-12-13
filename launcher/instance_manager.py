@@ -23,6 +23,34 @@ logger = logging.getLogger(__name__)
 from launcher.database import get_db
 
 TEMPLATES_DIR = Path(__file__).parent.parent / 'deployment' / 'templates'
+BACKUP_ROOT = Path('/mnt/storage/backups')
+
+
+def _validated_backup_path(value: str) -> Path:
+    """Resolve a timestamped backup under the backup root without symlinks."""
+    if not value:
+        raise ValueError('Invalid backup path')
+    root = BACKUP_ROOT.resolve()
+    candidate = Path(value)
+    if not candidate.is_absolute() or candidate.is_symlink():
+        raise ValueError('Invalid backup path')
+    if '..' in candidate.parts:
+        raise ValueError('Invalid backup path')
+    try:
+        original_relative = candidate.relative_to(root)
+    except ValueError as exc:
+        raise ValueError('Invalid backup path') from exc
+    if any((root.joinpath(*original_relative.parts[:i])).is_symlink() for i in range(1, len(original_relative.parts) + 1)):
+        raise ValueError('Invalid backup path')
+    resolved = candidate.resolve()
+    try:
+        relative = resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError('Invalid backup path') from exc
+    if len(relative.parts) != 2 or not resolved.is_dir():
+        raise ValueError('Invalid backup path')
+    # Refuse paths traversing any symlink even when their target is under root.
+    return resolved
 
 
 def _kubectl(args: list, input_data: str = None, proxy: str = None) -> subprocess.CompletedProcess:
@@ -994,15 +1022,15 @@ def create_instance(owner_id: int, username: str, name: str,
 
 def list_backups() -> List[Dict]:
     """List all available backups across all instances."""
-    backup_root = Path('/mnt/storage/backups')
+    backup_root = BACKUP_ROOT
     if not backup_root.exists():
         return []
     backups = []
     for instance_dir in sorted(backup_root.iterdir()):
-        if not instance_dir.is_dir():
+        if instance_dir.is_symlink() or not instance_dir.is_dir():
             continue
         for ts_dir in sorted(instance_dir.iterdir(), reverse=True):
-            if not ts_dir.is_dir():
+            if ts_dir.is_symlink() or not ts_dir.is_dir():
                 continue
             # Try metadata.json first, fall back to backup_info.txt
             meta_file = ts_dir / 'metadata.json'
@@ -1039,10 +1067,9 @@ def list_backups() -> List[Dict]:
 def delete_backup(backup_path: str) -> Dict:
     """Delete a backup directory."""
     import shutil
-    backup_dir = Path(backup_path)
-    if not backup_dir.exists():
-        return {'ok': False, 'error': 'Backup not found'}
-    if not str(backup_dir).startswith('/mnt/storage/backups/'):
+    try:
+        backup_dir = _validated_backup_path(backup_path)
+    except (ValueError, OSError):
         return {'ok': False, 'error': 'Invalid backup path'}
     try:
         shutil.rmtree(backup_dir)
@@ -1059,9 +1086,10 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
     """Restore a backup to a target instance via its API."""
     import requests as _req
 
-    backup_dir = Path(backup_path)
-    if not backup_dir.exists():
-        return {'ok': False, 'error': 'Backup path not found'}
+    try:
+        backup_dir = _validated_backup_path(backup_path)
+    except (ValueError, OSError):
+        return {'ok': False, 'error': 'Invalid backup path'}
 
     with get_db() as conn:
         row = conn.execute(

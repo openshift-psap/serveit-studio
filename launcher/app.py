@@ -34,6 +34,8 @@ def create_app():
         app.config['SECRET_KEY'] = key
 
     app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=24)
+    app.config['SESSION_COOKIE_HTTPONLY'] = True
+    app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
     register_auth_routes(app)
 
@@ -354,6 +356,7 @@ def create_app():
         return jsonify(result), 400
 
     @app.route('/api/backups', methods=['GET'])
+    @admin_required
     def api_list_backups():
         backups = instance_manager.list_backups()
         # For backups without cluster_details in metadata, try live scan_data
@@ -383,21 +386,20 @@ def create_app():
         return jsonify(backups)
 
     @app.route('/api/backups/download')
+    @admin_required
     def api_download_backup():
         import tarfile
         import io
         from flask import Response
         backup_path = request.args.get('path', '')
-        if not backup_path or not backup_path.startswith('/mnt/storage/backups/'):
+        try:
+            backup_dir = instance_manager._validated_backup_path(backup_path)
+        except (ValueError, OSError):
             return jsonify({'error': 'Invalid path'}), 400
-        from pathlib import Path
-        backup_dir = Path(backup_path)
-        if not backup_dir.exists():
-            return jsonify({'error': 'Backup not found'}), 404
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode='w:gz', compresslevel=6) as tar:
             for f in backup_dir.rglob('*'):
-                if f.is_file():
+                if f.is_file() and not f.is_symlink() and f.resolve().is_relative_to(backup_dir):
                     tar.add(str(f), arcname=f.relative_to(backup_dir))
         data = buf.getvalue()
         name = f"{backup_dir.parent.name}-{backup_dir.name}.tar.gz"
@@ -406,6 +408,7 @@ def create_app():
                                  'Content-Length': str(len(data))})
 
     @app.route('/api/backups/delete', methods=['POST'])
+    @admin_required
     def api_delete_backup():
         data = request.json or {}
         backup_path = data.get('path')
@@ -417,6 +420,7 @@ def create_app():
         return jsonify(result), 400
 
     @app.route('/api/backups/restore', methods=['POST'])
+    @admin_required
     def api_restore_backup():
         data = request.json or {}
         backup_path = data.get('backup_path')

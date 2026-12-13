@@ -104,10 +104,12 @@ def register_auth_routes(app):
             password = request.form.get('password', '')
             user_id, admin, must_reset = check_auth(username, password)
             if user_id:
+                session.clear()
                 session.permanent = True
                 session['user_id'] = user_id
                 session['username'] = username
                 session['is_admin'] = admin
+                session['must_reset'] = must_reset
                 if must_reset:
                     return redirect(url_for('reset_password_page'))
                 return redirect(url_for('dashboard'))
@@ -128,6 +130,7 @@ def register_auth_routes(app):
                 error = 'Passwords do not match.'
             else:
                 change_own_password(session['user_id'], password)
+                session['must_reset'] = False
                 return redirect(url_for('dashboard'))
         return render_template('login.html', reset=True, error=error)
 
@@ -138,7 +141,7 @@ def register_auth_routes(app):
 
     @app.before_request
     def require_auth():
-        if request.endpoint in ('login', 'setup', 'reset_password_page', 'static'):
+        if request.endpoint in ('login', 'setup', 'reset_password_page', 'logout', 'static'):
             return
         if not has_any_users():
             if request.path.startswith('/api/'):
@@ -148,3 +151,7 @@ def register_auth_routes(app):
             if request.path.startswith('/api/'):
                 return jsonify({'error': 'session_expired'}), 401
             return redirect(url_for('login'))
+        if session.get('must_reset'):
+            if request.path.startswith('/api/'):
+                return jsonify({'error': 'password_reset_required'}), 403
+            return redirect(url_for('reset_password_page'))

@@ -53,3 +53,18 @@ def test_password_login_against_openshift_when_configured():
     config = yaml.safe_load(instance_manager._password_login_kubeconfig(
         server, os.environ['SERVEIT_TEST_OCP_USER'], os.environ['SERVEIT_TEST_OCP_PASSWORD'], insecure_tls=True))
     assert config['users'][0]['user']['token']
+
+
+def test_backup_path_rejects_traversal_and_symlinks(monkeypatch, tmp_path):
+    root = tmp_path / 'backups'
+    valid = root / 'instance' / 'timestamp'
+    valid.mkdir(parents=True)
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (root / 'link').symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(instance_manager, 'BACKUP_ROOT', root)
+    assert instance_manager._validated_backup_path(str(valid)) == valid
+    with pytest.raises(ValueError):
+        instance_manager._validated_backup_path(str(root / 'instance' / '..' / '..' / 'outside'))
+    with pytest.raises(ValueError):
+        instance_manager._validated_backup_path(str(root / 'link'))
