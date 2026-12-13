@@ -70,7 +70,8 @@ def test_backup_path_rejects_traversal_and_symlinks(monkeypatch, tmp_path):
         instance_manager._validated_backup_path(str(root / 'link'))
 
 
-def test_socket_requires_authenticated_session(monkeypatch):
+def test_socket_requires_authenticated_session(monkeypatch, tmp_path):
+    monkeypatch.setenv('DB_PATH', str(tmp_path / 'serveit.db'))
     from web.app_context import app, socketio
     import web.auth as auth
     import web.realtime  # noqa: F401

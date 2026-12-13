@@ -157,7 +157,7 @@ def _password_login_kubeconfig(server: str, username: str, password: str,
 
 
 def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip: str = None,
-                         allow_insecure_rewrite: bool = True) -> tuple:
+                         allow_insecure_rewrite: bool = True, target_server: str = None) -> tuple:
     """Validate kubeconfig connectivity and return (cluster_url, cleaned_kubeconfig).
 
     Tests each context in the kubeconfig to find one that connects to a
@@ -202,13 +202,28 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
     target = None
 
     if kc:
+        current = kc.get('current-context')
+        selected = None
+        if current:
+            selected = next((ctx for ctx in kc.get('contexts', []) if ctx.get('name') == current), None)
+            if selected:
+                cluster_name = selected.get('context', {}).get('cluster')
+                selected_cluster = next((cl for cl in kc.get('clusters', []) if cl.get('name') == cluster_name), None)
+                selected_server = (selected_cluster or {}).get('cluster', {}).get('server', '')
+                if target_server and selected_server.rstrip('/') != target_server.rstrip('/'):
+                    raise ValueError('Authenticated kubeconfig points to a different cluster')
+                if target_server and local_server and selected_server.rstrip('/') == local_server.rstrip('/'):
+                    raise ValueError('Use the local cluster option for the launcher cluster')
+        if target_server and selected is None:
+            raise ValueError('Authenticated kubeconfig has no current context')
         # Build a map of cluster name → server URL
         cluster_servers = {}
         for cl in kc.get('clusters', []):
             cluster_servers[cl.get('name', '')] = cl.get('cluster', {}).get('server', '')
 
         # Find the first context pointing to a non-local cluster
-        for ctx in kc.get('contexts', []):
+        contexts = [selected] if target_server and current and selected else kc.get('contexts', [])
+        for ctx in contexts:
             ctx_cluster = ctx.get('context', {}).get('cluster', '')
             server = cluster_servers.get(ctx_cluster, '')
             if not server:
@@ -369,14 +384,16 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
                    storage_class: str = None,
                    proxy: str = None,
                    api_server_ip: str = None,
-                   description: str = None, allow_insecure_rewrite: bool = True) -> Dict:
+                   description: str = None, allow_insecure_rewrite: bool = True,
+                   target_server: str = None) -> Dict:
     """Create a cluster entry. If kubeconfig is provided, validates it and stores as K8s Secret."""
     target_cluster = 'local'
     kubeconfig_secret = None
 
     if kubeconfig_data:
         target_cluster, kubeconfig_data = _validate_kubeconfig(kubeconfig_data, proxy=proxy, api_server_ip=api_server_ip,
-                                                               allow_insecure_rewrite=allow_insecure_rewrite)
+                                                               allow_insecure_rewrite=allow_insecure_rewrite,
+                                                               target_server=target_server)
 
         # Check duplicate cluster URL
         with get_db() as conn:

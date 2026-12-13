@@ -142,7 +142,8 @@ def create_app():
                 proxy=proxy,
                 api_server_ip=api_server_ip,
                 description=description,
-                allow_insecure_rewrite=not login or login.get('insecure_tls') is True)
+                allow_insecure_rewrite=not login or login.get('insecure_tls') is True,
+                target_server=login.get('server') if login else None)
             return jsonify(result)
         except ValueError as e:
             return jsonify({'error': str(e)}), 400
