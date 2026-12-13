@@ -18,7 +18,7 @@ requests/second and token throughput is tokens/second. Requested workload and
 engine settings are separate from actual measurements. `effective_config` is
 null until deployed engine settings can be established reliably; hardware is
 also unknown because stored hardware scans are not linked to specific runs.
-The EPP config digest and plugins, when present, come from captured deployed
+The serving image, EPP config digest and plugins, when present, come from captured deployed
 data; the raw configuration is not exported. Stop conditions distinguish the
 configured duration from actual duration and trace exhaustion.
 
