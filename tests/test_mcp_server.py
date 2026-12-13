@@ -55,3 +55,15 @@ def test_hosted_mcp_requires_bearer_and_serves_protocol(monkeypatch):
         response = client.post('/mcp', json=body, headers={**headers, 'Authorization': 'Bearer test-mcp-token'})
         assert response.status_code == 200
         assert response.json()['result']['serverInfo']['name'] == 'serveit-studio'
+
+
+def test_hosted_tool_list_excludes_launcher_tools(monkeypatch):
+    monkeypatch.setenv('SERVEIT_MCP_TRANSPORT', 'streamable-http')
+    hosted_spec = importlib.util.spec_from_file_location('serveit_mcp_hosted',
+        Path(__file__).resolve().parent.parent / 'AI-assistance/mcp/server.py')
+    hosted = importlib.util.module_from_spec(hosted_spec)
+    hosted_spec.loader.exec_module(hosted)
+    import anyio
+    names = {tool.name for tool in anyio.run(hosted.mcp.list_tools)}
+    assert 'get_measurements' in names
+    assert not names.intersection({'list_clusters', 'list_instances', 'get_cluster_inventory'})

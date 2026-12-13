@@ -243,6 +243,13 @@ def get_cluster_inventory(cluster_id: int) -> dict:
     return _launcher_client().request('GET', f'/api/clusters/{cluster_id}/scan')
 
 
+# A hosted instance has no launcher session. Do not advertise tools that are
+# only usable in the separately configured local stdio launcher session.
+if _hosted:
+    for _tool in ('list_clusters', 'list_instances', 'get_cluster_inventory'):
+        mcp.remove_tool(_tool)
+
+
 def hosted_app():
     """Authenticated ASGI MCP app, intended for loopback behind the Flask route."""
     from starlette.responses import JSONResponse
