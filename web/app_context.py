@@ -117,8 +117,8 @@ socketio = SocketIO(app,
                     async_mode='gevent',
                     cors_allowed_origins=[origin.strip() for origin in _socket_origins.split(',') if origin.strip()]
                     if _socket_origins else None,
-                    logger=True,
-                    engineio_logger=True,
+                    logger=False,
+                    engineio_logger=False,
                     ping_timeout=60,
                     ping_interval=25)
 

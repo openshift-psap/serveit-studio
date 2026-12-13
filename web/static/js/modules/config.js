@@ -11,7 +11,11 @@ function saveConfig() {
     });
 
     // Also keep in localStorage as fallback
-    localStorage.setItem('serveit-config', JSON.stringify(config));
+    var localConfig = Object.assign({}, config);
+    delete localConfig.hf_token;
+    delete localConfig.kubeconfig;
+    delete localConfig.extra_env_vars;
+    localStorage.setItem('serveit-config', JSON.stringify(localConfig));
     localStorage.setItem('serveit-step', currentStep.toString());
 }
 

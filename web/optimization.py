@@ -892,9 +892,11 @@ data:
                     ),
                 )
                 run_id = cursor.lastrowid
-                # Save raw UI config so "Apply Settings" can restore it exactly
+                # Preserve reproducible UI settings without storing credentials
+                # in a historical run snapshot.
+                from core.config_redaction import redact_config
                 conn.execute(
-                    "UPDATE optimization_runs SET ui_config_json = ? WHERE id = ?", (json.dumps(_saved), run_id)
+                    "UPDATE optimization_runs SET ui_config_json = ? WHERE id = ?", (json.dumps(redact_config(_saved)), run_id)
                 )
 
         # Step 1: Choose optimization approach

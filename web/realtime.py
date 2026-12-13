@@ -46,6 +46,7 @@ from web.app_context import (
 
 from core import SystemScanner
 from core.k8s_utils import KubectlRunner
+from core.config_redaction import redact_config
 
 from web.optimization import log_to_ui, run_optimization_background, stream_job_logs
 from web.database import save_state, save_deployment_template, get_resumable_run
@@ -291,7 +292,7 @@ def handle_save_config(data):
 
         # Broadcast config update to all connected clients (except sender)
         socketio.emit('config_updated', {
-            'config': config,
+            'config': redact_config(config),
             'current_step': current_step
         }, skip_sid=request.sid)
 
@@ -346,7 +347,7 @@ def handle_load_config():
 
                 emit('load_config_result', {
                     'success': True,
-                    'config': config,
+                    'config': redact_config(config),
                     'current_step': current_step,
                     'optimization_running': is_running,
                     'namespace': TARGET_NAMESPACE
@@ -448,7 +449,7 @@ def handle_start_optimization(data):
                     current_step = excluded.current_step,
                     updated_at = excluded.updated_at
             ''', (json.dumps(_sync), datetime.now().isoformat()))
-        socketio.emit('config_updated', {'config': _sync, 'current_step': 6})
+        socketio.emit('config_updated', {'config': redact_config(_sync), 'current_step': 6})
     except Exception as e:
         print(f"Warning: session-state sync on start failed: {e}")
 
