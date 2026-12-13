@@ -408,14 +408,17 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
             user_row = conn.execute('SELECT username FROM users WHERE id = ?', (owner_id,)).fetchone()
         owner_name = _sanitize(user_row['username']) if user_row else str(owner_id)
         safe = _sanitize(name)
-        kubeconfig_secret = f"serveit-kubeconfig-{owner_name}-{safe}"
+        # Include the immutable owner id: normalized usernames and cluster names
+        # can collide, and applying a colliding Secret would replace credentials.
+        import secrets
+        kubeconfig_secret = f"serveit-kubeconfig-{owner_id}-{owner_name[:12]}-{safe[:12]}-{secrets.token_hex(4)}"
         secret_yaml = json.dumps({
             "apiVersion": "v1", "kind": "Secret",
             "metadata": {"name": kubeconfig_secret, "namespace": namespace},
             "type": "Opaque",
             "stringData": {"kubeconfig": kubeconfig_data}
         })
-        r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=secret_yaml)
+        r = _kubectl(['create', '-f', '-', '-n', namespace], input_data=secret_yaml)
         if r.returncode != 0:
             raise RuntimeError(f"Failed to create kubeconfig Secret: {r.stderr}")
     else:
@@ -428,12 +431,17 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
             if existing:
                 raise RuntimeError('You already have a local cluster')
 
-    with get_db() as conn:
-        conn.execute(
-            "INSERT INTO clusters (name, icon, owner_id, kubeconfig_secret, target_cluster, storage_class, proxy, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (name, icon, owner_id, kubeconfig_secret, target_cluster, storage_class, proxy or None, description or None, datetime.now().isoformat())
-        )
-        cid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+    try:
+        with get_db() as conn:
+            conn.execute(
+                "INSERT INTO clusters (name, icon, owner_id, kubeconfig_secret, target_cluster, storage_class, proxy, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (name, icon, owner_id, kubeconfig_secret, target_cluster, storage_class, proxy or None, description or None, datetime.now().isoformat())
+            )
+            cid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+    except Exception:
+        if kubeconfig_secret:
+            _kubectl(['delete', 'secret', kubeconfig_secret, '-n', namespace, '--ignore-not-found=true'])
+        raise
 
     return {'id': cid, 'name': name, 'icon': icon, 'target_cluster': target_cluster}
 
