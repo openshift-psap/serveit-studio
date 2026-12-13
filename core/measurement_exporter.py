@@ -57,6 +57,34 @@ def _is_simulated(run_config, test_config, metrics):
             or enabled(run_config.get('use_blis')) or enabled(test_config.get('use_blis')))
 
 
+def _deployed_engine_image(manifests_raw):
+    """Read only the explicit vLLM container image from a captured LWS manifest."""
+    import yaml
+
+    manifests = _object(manifests_raw)
+    candidates = []
+    for name, body in manifests.items():
+        if 'lws' not in name.lower():
+            continue
+        try:
+            documents = list(yaml.safe_load_all(body)) if isinstance(body, str) else [body]
+        except yaml.YAMLError:
+            continue
+        def visit(value):
+            if isinstance(value, dict):
+                if value.get('name') == 'vllm' and isinstance(value.get('image'), str):
+                    candidates.append(_image(value['image']))
+                for child in value.values():
+                    visit(child)
+            elif isinstance(value, list):
+                for child in value:
+                    visit(child)
+        for doc in documents:
+            visit(doc)
+    unique = set(candidates)
+    return unique.pop() if len(unique) == 1 and None not in unique else None
+
+
 def _test_row(run, row, run_config):
     config = _object(row.get('test_config_json'))
     metrics = _object(row.get('metrics_json'))
@@ -141,7 +169,7 @@ def _test_row(run, row, run_config):
         'identity': {'run_id': run['id'], 'test_row_id': row.get('id'), 'cycle_index': workload['cycle_index']},
         'model': {'id': _identifier(run.get('model'))},
         'environment': {'gpu_model': None, 'network_type': _enum(config.get('network_type'), {'dra', 'nad', 'shared_device', 'sriov_multinic', 'eth0'})},
-        'runtime': {'image': None, 'epp_image': _image(config.get('epp_deployed_image')),
+        'runtime': {'image': _deployed_engine_image(row.get('manifests_yaml')), 'epp_image': _image(config.get('epp_deployed_image')),
                     'epp_plugins': plugin_names, 'epp_config_sha256': epp_hash},
         'workload': workload,
         'topology': {'architecture': _enum(row.get('architecture'), {'aggregated', 'pd', 'ep', 'dpep'}), 'tp': _number(row.get('tensor_parallelism')),

@@ -18,7 +18,7 @@ def _db():
             stop_mode TEXT, max_requests INTEGER, rate_type TEXT);
         CREATE TABLE test_configurations (id INTEGER PRIMARY KEY, run_id INTEGER, config_name TEXT,
             architecture TEXT, tensor_parallelism INTEGER, prefill_pods INTEGER, decode_pods INTEGER,
-            decode_tp INTEGER, status TEXT, metrics_json TEXT, test_config_json TEXT);
+            decode_tp INTEGER, status TEXT, metrics_json TEXT, test_config_json TEXT, manifests_yaml TEXT);
     ''')
     return conn
 
@@ -26,9 +26,9 @@ def _db():
 def _insert(conn, run_config, test_config, metrics):
     conn.execute('INSERT INTO optimization_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                  (1, 'model/test', json.dumps(run_config), 2048, 128, 1, 0, 'duration', None, 'concurrent'))
-    conn.execute('INSERT INTO test_configurations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    conn.execute('INSERT INTO test_configurations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                  (11, 1, 'longrun-agg-c003', 'pd', 4, 2, 1, 8, 'completed',
-                  json.dumps(metrics), json.dumps(test_config)))
+                  json.dumps(metrics), json.dumps(test_config), None))
 
 
 def test_export_schema_provenance_missingness_and_secret_exclusion():
@@ -80,3 +80,13 @@ def test_constant_rate_does_not_become_concurrency():
     workload = export_run(conn, 1)['records'][0]['workload']
     assert workload['concurrency_requested'] is None
     assert workload['request_rate_requested'] == 8
+
+
+def test_engine_image_comes_only_from_deployed_manifest():
+    conn = _db()
+    _insert(conn, {}, {'image': 'requested/image:latest'}, {})
+    conn.execute('UPDATE test_configurations SET manifests_yaml = ?',
+        (json.dumps({'lws': 'spec:\n  containers:\n  - name: vllm\n    image: registry.example/vllm:1.0\n'}),))
+    assert export_run(conn, 1)['records'][0]['runtime']['image'] == 'registry.example/vllm:1.0'
+    conn.execute('UPDATE test_configurations SET manifests_yaml = NULL')
+    assert export_run(conn, 1)['records'][0]['runtime']['image'] is None
