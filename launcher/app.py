@@ -185,6 +185,16 @@ def create_app():
             return jsonify(json.loads(row['scan_data']))
         return jsonify({'not_scanned': True})
 
+    @app.route('/api/clusters/<int:cluster_id>/reconnect', methods=['POST'])
+    def api_reconnect_cluster(cluster_id):
+        try:
+            instance_manager.reconnect_cluster(cluster_id, get_user_id(), namespace, request.get_json() or {})
+            return jsonify({'ok': True})
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
+        except Exception as e:
+            return jsonify({'error': str(e)}), 500
+
     @app.route('/api/clusters/<int:cluster_id>/scan', methods=['POST'])
     def api_scan_cluster(cluster_id):
         """Scan cluster resources and save to DB."""

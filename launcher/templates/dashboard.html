@@ -229,6 +229,7 @@
             <span class="name">{{ g.name }}<span class="target">{{ g.description or '' }}</span></span>
             <span class="count">{{ g.instance_count }}</span>
             <span class="cluster-actions">
+                {% if g.is_cluster_owner and g.target_cluster != 'local' %}<span class="cl-btn" onclick="event.stopPropagation();showReconnect({{ g.id }})" title="Reconnect">&#128273;</span>{% endif %}
                 <span class="cl-btn" onclick="event.stopPropagation();editCluster({{ g.id }},'{{ g.name }}','{{ g.icon }}','{{ g.description or '' }}')" title="Edit">✏️</span>
                 <span class="cl-btn cl-del" onclick="event.stopPropagation();deleteCluster({{ g.id }},'{{ g.name }}')" title="Delete">&times;</span>
             </span>
@@ -448,6 +449,25 @@
         <div class="actions">
             <button type="button" class="btn btn-cancel" onclick="hideEditCluster()">Cancel</button>
             <button type="button" class="btn btn-primary" onclick="saveEditCluster()">Save</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal-overlay" id="reconnect-modal">
+    <div class="modal" role="dialog" aria-labelledby="reconnect-title" style="width:500px">
+        <h2 id="reconnect-title">Reconnect cluster</h2>
+        <input type="hidden" id="reconnect-id">
+        <label for="reconnect-username">OpenShift username</label>
+        <input id="reconnect-username" autocomplete="username">
+        <label for="reconnect-password">Password</label>
+        <input id="reconnect-password" type="password" autocomplete="current-password">
+        <label for="reconnect-ca">CA certificate PEM (optional)</label>
+        <textarea id="reconnect-ca" rows="3"></textarea>
+        <label><input type="checkbox" id="reconnect-insecure"> Skip TLS verification</label>
+        <div class="create-error" id="reconnect-error" role="alert" style="display:none"></div>
+        <div class="actions">
+            <button type="button" class="btn btn-cancel" onclick="hideReconnect()">Cancel</button>
+            <button type="button" class="btn btn-primary" id="reconnect-submit" onclick="submitReconnect()">Reconnect</button>
         </div>
     </div>
 </div>
@@ -689,6 +709,37 @@ function hideEditCluster() {
     document.getElementById('edit-cluster-modal').classList.remove('active');
 }
 
+function showReconnect(id) {
+    document.getElementById('reconnect-id').value = id;
+    ['reconnect-username','reconnect-password','reconnect-ca'].forEach(function(key){document.getElementById(key).value='';});
+    document.getElementById('reconnect-insecure').checked=false;
+    document.getElementById('reconnect-error').style.display='none';
+    document.getElementById('reconnect-modal').classList.add('active');
+    document.getElementById('reconnect-username').focus();
+}
+function hideReconnect() {
+    document.getElementById('reconnect-password').value='';
+    document.getElementById('reconnect-modal').classList.remove('active');
+}
+function submitReconnect() {
+    var id = document.getElementById('reconnect-id').value;
+    var button = document.getElementById('reconnect-submit');
+    button.disabled = true;
+    var payload = {username:document.getElementById('reconnect-username').value.trim(),
+        password:document.getElementById('reconnect-password').value,
+        ca_certificate:document.getElementById('reconnect-ca').value || null,
+        insecure_tls:document.getElementById('reconnect-insecure').checked};
+    fetch('/api/clusters/' + encodeURIComponent(id) + '/reconnect', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+    }).then(function(r){return r.json();}).then(function(data){
+        if (data.error) throw new Error(data.error);
+        hideReconnect();
+        showWarn('Cluster reconnected', 'Credentials updated. Rescan the cluster to refresh inventory.');
+    }).catch(function(error){
+        var el=document.getElementById('reconnect-error'); el.textContent=error.message; el.style.display='block';
+    }).finally(function(){button.disabled=false; payload.password=''; document.getElementById('reconnect-password').value='';});
+}
+
 function saveEditCluster() {
     var id = document.getElementById('edit-cluster-id').value;
     var name = document.getElementById('edit-cluster-name').value.trim();
@@ -709,6 +760,7 @@ function saveEditCluster() {
         }
     });
 }
+
 
 var _deleteQueue = [];
 var _deleteRunning = false;
@@ -1262,7 +1314,7 @@ function loadClusters(){
             var esc = g.name.replace(/'/g,"\\'");
             var escDesc = (g.description||'').replace(/'/g,"\\'");
             var canManage = g.is_cluster_owner || IS_ADMIN;
-            var actions = canManage ? '<span class="cluster-actions"><span class="cl-btn" onclick="event.stopPropagation();editCluster('+g.id+',\''+esc+'\',\''+g.icon+'\',\''+escDesc+'\')" title="Edit">✏️</span><span class="cl-btn cl-del" onclick="event.stopPropagation();deleteCluster('+g.id+',\''+esc+'\')" title="Delete">&times;</span></span>' : '';
+            var actions = canManage ? '<span class="cluster-actions">'+(g.is_cluster_owner && g.target_cluster !== 'local' ? '<span class="cl-btn" onclick="event.stopPropagation();showReconnect('+g.id+')" title="Reconnect">&#128273;</span>' : '')+'<span class="cl-btn" onclick="event.stopPropagation();editCluster('+g.id+',\''+esc+'\',\''+g.icon+'\',\''+escDesc+'\')" title="Edit">✏️</span><span class="cl-btn cl-del" onclick="event.stopPropagation();deleteCluster('+g.id+',\''+esc+'\')" title="Delete">&times;</span></span>' : '';
             b.innerHTML='<span class="icon">'+g.icon+'</span><span class="name">'+g.name+'<span class="target">'+(g.description||'')+'</span></span><span class="count">'+g.instance_count+'</span>'+actions;
             list.appendChild(b);
         });

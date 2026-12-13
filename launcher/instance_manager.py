@@ -528,6 +528,34 @@ def update_cluster(cluster_id: int, owner_id: int, name: str = None, icon: str =
     return True
 
 
+def reconnect_cluster(cluster_id: int, owner_id: int, namespace: str, login: dict) -> None:
+    """Replace an existing remote cluster token, retaining the mounted Secret name."""
+    with get_db() as conn:
+        row = conn.execute('SELECT * FROM clusters WHERE id = ? AND owner_id = ?',
+                           (cluster_id, owner_id)).fetchone()
+    if not row or not row['kubeconfig_secret']:
+        raise ValueError('Remote cluster not found or not owned by you')
+    server = row['target_cluster']
+    if server == 'local':
+        raise ValueError('Local cluster does not use remote credentials')
+    if not isinstance(login, dict):
+        raise ValueError('OpenShift username and password are required')
+    config = _password_login_kubeconfig(server, login.get('username'), login.get('password'),
+        ca_certificate=login.get('ca_certificate') or None, proxy=row['proxy'],
+        insecure_tls=login.get('insecure_tls') is True)
+    _target, config = _validate_kubeconfig(config, proxy=row['proxy'], target_server=server,
+        allow_insecure_rewrite=login.get('insecure_tls') is True)
+    secret = json.dumps({'apiVersion': 'v1', 'kind': 'Secret',
+        'metadata': {'name': row['kubeconfig_secret'], 'namespace': namespace},
+        'type': 'Opaque', 'stringData': {'kubeconfig': config}})
+    result = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=secret)
+    if result.returncode:
+        raise RuntimeError('Failed to update cluster credential Secret')
+    with get_db() as conn:
+        conn.execute('UPDATE clusters SET scan_data = NULL, scanned_at = NULL WHERE id = ? AND owner_id = ?',
+                     (cluster_id, owner_id))
+
+
 def _seed_instance_user(deployment_name: str, namespace: str, username: str, password_hash: str):
     """Seed user credentials into instance DB. Retries until pod is Running and exec succeeds."""
     import base64
