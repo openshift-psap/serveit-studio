@@ -349,6 +349,7 @@ def create_app():
         return jsonify(result), 400
 
     @app.route('/api/instances/<int:instance_id>/backup', methods=['POST'])
+    @admin_required
     def api_backup_instance(instance_id):
         result = instance_manager.backup_instance(instance_id, get_user_id())
         if result.get('ok'):

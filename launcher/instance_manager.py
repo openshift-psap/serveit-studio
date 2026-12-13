@@ -1217,7 +1217,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
 
     row = dict(row)
     headers = _backup_auth_headers(row)
-    instance_name = row.get('display_name') or row['name']
+    instance_name = row['name']
     service_url = row.get('service_url')
     if not service_url:
         return {'ok': False, 'error': 'Instance has no service URL — is it running?'}
