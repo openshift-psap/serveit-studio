@@ -17,14 +17,52 @@ def test_tools_forward_to_the_documented_api(monkeypatch):
     class Client:
         def request(self, method, path, **kwargs):
             calls.append((method, path, kwargs))
+            if path == '/api/scan':
+                return {'total_gpus': 8, 'gpu_node_count': 1, 'gpu_model': 'H200'}
             return {'success': True}
     monkeypatch.setattr(server, '_instance', Client())
     server.start_optimization({'model': 'test/model', 'users': 2, 'num_users': 32})
     server.get_measurements(42, True)
     server.get_logs(42, 9000)
-    assert calls[0] == ('POST', '/api/start_optimization', {'json': {'model': 'test/model', 'users': 2, 'num_users': 2}})
-    assert calls[1][2]['params']['include_simulated'] == 'true'
-    assert calls[2][2]['params'] == {'limit': 1000, 'run_id': 42}
+    assert calls[0] == ('POST', '/api/scan', {'json': {}})
+    assert calls[1] == ('POST', '/api/start_optimization', {'json': {'model': 'test/model', 'users': 2, 'num_users': 2}})
+    assert calls[2][2]['params']['include_simulated'] == 'true'
+    assert calls[3][2]['params'] == {'limit': 1000, 'run_id': 42}
+
+
+@pytest.mark.parametrize('operation,args,path', [
+    ('prepare_storage', ({'model': 'test/model'},), '/api/setup_storage'),
+    ('generate_test_plan', ({'model': 'test/model'},), '/api/generate_test_plan'),
+    ('start_optimization', ({'model': 'test/model'},), '/api/start_optimization'),
+    ('resume_optimization', (42,), '/api/resume_optimization'),
+])
+def test_run_operations_always_scan_first(monkeypatch, operation, args, path):
+    calls = []
+    class Client:
+        def request(self, method, target, **kwargs):
+            calls.append(target)
+            return {'total_gpus': 8, 'gpu_node_count': 1} if target == '/api/scan' else {'success': True}
+    monkeypatch.setattr(server, '_instance', Client())
+    result = getattr(server, operation)(*args)
+    assert calls == ['/api/scan', path]
+    assert result['cluster_scan']['total_gpus'] == 8
+
+
+@pytest.mark.parametrize('scan', [
+    {'error': 'scan failed'}, {'success': False}, {},
+    {'total_gpus': 0, 'gpu_node_count': 0},
+    {'total_gpus': 8, 'gpu_node_count': None},
+])
+def test_failed_scan_prevents_run_submission(monkeypatch, scan):
+    calls = []
+    class Client:
+        def request(self, method, target, **kwargs):
+            calls.append(target)
+            return scan
+    monkeypatch.setattr(server, '_instance', Client())
+    with pytest.raises(RuntimeError, match='no test operation was submitted'):
+        server.start_optimization({'model': 'test/model'})
+    assert calls == ['/api/scan']
 
 
 def test_launcher_instance_tokens_are_not_returned(monkeypatch):

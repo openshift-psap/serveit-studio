@@ -12,8 +12,9 @@ from mcp.server.fastmcp import FastMCP
 
 _hosted = os.environ.get('SERVEIT_MCP_TRANSPORT', 'stdio') == 'streamable-http'
 mcp = FastMCP('serveit-studio', stateless_http=True, json_response=True, instructions=(
-    'Use the ServeIt API workflow: inspect status and config, configure, prepare '
+    'Use the ServeIt API workflow: inspect status and config, scan the cluster, configure, prepare '
     'storage and the test plan, start a run, then poll logs and results. '
+    'Preparation, plan generation, start and resume automatically rescan the cluster. '
     'Storage setup and run start are asynchronous; check status and logs.'
 ))
 
@@ -108,7 +109,32 @@ def version() -> dict:
 @mcp.tool()
 def scan_cluster() -> dict:
     """Scan the target cluster for GPUs, networking and storage capabilities."""
-    return _client().request('POST', '/api/scan', json={})
+    return _fresh_cluster_scan(_client())
+
+
+def _fresh_cluster_scan(client) -> dict:
+    """Perform a new synchronous scan; never start work after an invalid scan."""
+    result = client.request('POST', '/api/scan', json={})
+    if not isinstance(result, dict) or result.get('error') or result.get('success') is False:
+        raise RuntimeError('Cluster rescan failed; no test operation was submitted')
+    total = result.get('total_gpus')
+    nodes = result.get('gpu_node_count')
+    if (isinstance(total, bool) or not isinstance(total, (int, float)) or total <= 0
+            or isinstance(nodes, bool) or not isinstance(nodes, (int, float)) or nodes <= 0):
+        raise RuntimeError('Cluster rescan found no GPU capacity or returned incomplete inventory; no test operation was submitted')
+    return result
+
+
+def _after_fresh_scan(path: str, payload: dict) -> dict:
+    client = _client()
+    scan = _fresh_cluster_scan(client)
+    result = client.request('POST', path, json=payload)
+    if not isinstance(result, dict):
+        raise RuntimeError('ServeIt returned an invalid response after the cluster rescan')
+    return {**result, 'cluster_scan': {'total_gpus': scan['total_gpus'],
+                                       'gpu_node_count': scan['gpu_node_count'],
+                                       'gpu_model': scan.get('gpu_model'),
+                                       'network_type': scan.get('network_type')}}
 
 
 @mcp.tool()
@@ -125,32 +151,32 @@ def configure(settings: dict[str, Any]) -> dict:
 
 @mcp.tool()
 def prepare_storage(settings: dict[str, Any]) -> dict:
-    """Start asynchronous model-storage setup and test-plan generation; inspect logs before starting."""
-    return _client().request('POST', '/api/setup_storage', json=settings)
+    """Rescan the cluster, then start asynchronous model-storage setup and test-plan generation."""
+    return _after_fresh_scan('/api/setup_storage', settings)
 
 
 @mcp.tool()
 def generate_test_plan(settings: dict[str, Any]) -> dict:
-    """Start asynchronous test-plan generation using model, workload and hardware settings."""
-    return _client().request('POST', '/api/generate_test_plan', json=settings)
+    """Rescan the cluster, then start asynchronous test-plan generation."""
+    return _after_fresh_scan('/api/generate_test_plan', settings)
 
 
 @mcp.tool()
 def start_optimization(settings: dict[str, Any]) -> dict:
-    """Start an optimization asynchronously after a test plan is ready; poll status and logs.
+    """Rescan the cluster and start an optimization asynchronously; poll status and logs.
 
     When provided, the wizard's users field takes precedence over num_users.
     """
     payload = dict(settings)
     if 'users' in payload:
         payload['num_users'] = payload['users']
-    return _client().request('POST', '/api/start_optimization', json=payload)
+    return _after_fresh_scan('/api/start_optimization', payload)
 
 
 @mcp.tool()
 def resume_optimization(run_id: int) -> dict:
-    """Resume an existing stopped run using its saved configuration."""
-    return _client().request('POST', '/api/resume_optimization', json={'run_id': run_id})
+    """Rescan the cluster, then resume a stopped run using its saved configuration."""
+    return _after_fresh_scan('/api/resume_optimization', {'run_id': run_id})
 
 
 @mcp.tool()
