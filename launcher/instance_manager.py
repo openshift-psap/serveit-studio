@@ -1007,6 +1007,7 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
     proxies = {'https': target_proxy, 'http': target_proxy} if target_proxy else None
 
     results = []
+    failures = []
 
     def _try_url(base, use_proxy=False):
         try:
@@ -1037,11 +1038,11 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
                 if data.get('success'):
                     results.append(f"DB restored: {data.get('imported_runs', '?')} runs imported")
                 else:
-                    results.append(f"DB restore failed: {data.get('error', 'unknown')}")
+                    failures.append(f"DB restore failed: {data.get('error', 'unknown')}")
             except Exception as e:
-                results.append(f"DB restore error: {e}")
+                failures.append(f"DB restore error: {e}")
         else:
-            results.append("No database backup found (serveit.db.gz)")
+            failures.append("No database backup found (serveit.db.gz)")
 
     if restore_artifacts:
         art_file = backup_dir / 'serveit-artifacts.tar.gz'
@@ -1055,13 +1056,13 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
                 if data.get('success'):
                     results.append(f"Artifacts restored: {data.get('files_restored', '?')} files")
                 else:
-                    results.append(f"Artifacts restore failed: {data.get('error', 'unknown')}")
+                    failures.append(f"Artifacts restore failed: {data.get('error', 'unknown')}")
             except Exception as e:
-                results.append(f"Artifacts restore error: {e}")
+                failures.append(f"Artifacts restore error: {e}")
         else:
-            results.append("No artifacts backup found (serveit-artifacts.tar.gz)")
+            failures.append("No artifacts backup found (serveit-artifacts.tar.gz)")
 
-    return {'ok': True, 'results': results}
+    return {'ok': not failures, 'results': results + failures}
 
 
 def _backup_instance_db(deployment_name: str, namespace: str, instance_name: str):
