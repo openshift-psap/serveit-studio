@@ -39,6 +39,8 @@ spec:
           imagePullPolicy: Always
           command: ["/usr/local/bin/entrypoint.sh"]
           env:
+            - name: GIT_BRANCH
+              value: "{{ git_branch | default('main') }}"
             - name: INFTUNE_PATH
               value: "/mnt/storage/app"
             - name: HOME

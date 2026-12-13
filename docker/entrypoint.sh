@@ -21,7 +21,7 @@ git config --global --add safe.directory "$APP_DIR" 2>/dev/null || true
 if [ -d "$APP_DIR/.git" ]; then
     echo "Code found on PVC — pulling latest..."
     cd "$APP_DIR"
-    git fetch origin 2>/dev/null || true
+    git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null || true
     git reset --hard "origin/$BRANCH" 2>/dev/null || echo "Pull failed — using existing code"
 else
     echo "Cloning repo to PVC..."
@@ -45,7 +45,7 @@ echo "Commit: $(cd "$APP_DIR" && git log --oneline -1 2>/dev/null || echo 'unkno
 while true; do
     # Pull latest code on every restart
     cd "$APP_DIR"
-    git fetch origin 2>/dev/null && git reset --hard "origin/$BRANCH" 2>/dev/null || true
+    git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null && git reset --hard "origin/$BRANCH" 2>/dev/null || true
     find "$APP_DIR" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
     # Never persist bytecode: a .pyc compiled from an older checkout has
     # caused the server to run stale code after a git reset (config_gen

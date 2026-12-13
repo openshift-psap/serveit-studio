@@ -844,6 +844,7 @@ def create_instance(owner_id: int, username: str, name: str,
             preset_gpus=preset_gpus or '',
             preset_nodes=','.join(preset_nodes) if preset_nodes else '',
             auto_login_token=auto_login_token,
+            git_branch=os.environ.get('GIT_BRANCH', 'main'),
             https_proxy=cluster_proxy or '')
 
         r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=deploy_yaml)

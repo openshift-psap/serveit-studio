@@ -1,0 +1,57 @@
+"""Branch selection must survive launcher-created instance deployments."""
+
+import json
+import subprocess
+
+import pytest
+import yaml
+
+from deployment import deploy
+from launcher import instance_manager
+
+
+def test_deployment_yaml_selects_branch():
+    text = deploy.generate_yaml('test', 'image', 'pvc', '', '10Gi', False,
+                                False, False, False, mode='launcher', git_branch='feature/test')
+    deployment = next(item for item in yaml.safe_load_all(text) if item and item.get('kind') == 'Deployment')
+    env = {e['name']: e.get('value') for e in deployment['spec']['template']['spec']['containers'][0]['env']}
+    assert env['GIT_BRANCH'] == 'feature/test'
+
+
+@pytest.mark.parametrize('branch', ['', '-bad', '../escape', 'bad;touch/x', 'foo..bar', 'foo.lock'])
+def test_invalid_branch_rejected(branch):
+    with pytest.raises(ValueError):
+        deploy.validate_branch(branch)
+
+
+def test_instance_template_inherits_launcher_branch():
+    rendered = instance_manager._render('instance-deployment.yaml.j2', name='test', namespace='control',
+        image='image', pvc_name='pvc', workload_namespace='work', git_branch='feature/test')
+    deployment = yaml.safe_load(rendered)
+    env = {e['name']: e.get('value') for e in deployment['spec']['template']['spec']['containers'][0]['env']}
+    assert env['GIT_BRANCH'] == 'feature/test'
+
+
+def test_sync_persists_branch_and_fetches_specific_ref(monkeypatch):
+    calls = []
+    def run(cmd, args, **kwargs):
+        calls.append(args)
+        if args[:2] == ['get', 'pod']:
+            return subprocess.CompletedProcess(args, 0, json.dumps({'metadata': {'ownerReferences': [{'kind': 'ReplicaSet', 'name': 'rs'}]}}), '')
+        if args[:2] == ['get', 'replicaset']:
+            return subprocess.CompletedProcess(args, 0, json.dumps({'metadata': {'ownerReferences': [{'kind': 'Deployment', 'name': 'instance'}]}}), '')
+        if args[:2] == ['get', 'pods']:
+            return subprocess.CompletedProcess(args, 0, json.dumps({'items': [{'metadata': {'name': 'new-pod'}, 'status': {'phase': 'Running'}}]}), '')
+        return subprocess.CompletedProcess(args, 0, '', '')
+    monkeypatch.setattr(deploy, 'kubectl_run', run)
+    monkeypatch.setattr(deploy.time, 'sleep', lambda _: None)
+    real_run = subprocess.run
+    def subprocess_run(args, **kwargs):
+        if args[:2] == ['git', 'check-ref-format']:
+            return real_run(args, **kwargs)
+        return subprocess.CompletedProcess(args, 0, '', '')
+    monkeypatch.setattr(deploy.subprocess, 'run', subprocess_run)
+    deploy.sync_code('kubectl', 'ns', 'old-pod', 'feature/test')
+    assert any('GIT_BRANCH=feature/test' in args for args in calls)
+    assert any('refs/heads/feature/test' in ' '.join(args) for args in calls)
+    assert any('new-pod' in args and 'git rev-parse HEAD' in ' '.join(args) for args in calls)

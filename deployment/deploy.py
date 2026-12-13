@@ -33,6 +33,8 @@ Examples:
 import argparse
 import os
 import json
+import re
+import shlex
 import subprocess
 import sys
 import time
@@ -90,7 +92,7 @@ def generate_yaml(namespace: str, image: str, pvc_name: str,
                   storage_class: str, storage_size: str,
                   create_pvc: bool, dev_mode: bool, force_nad: bool,
                   openshift: bool, name: str = 'serveit-optimizer',
-                  mode: str = 'local') -> str:
+                  mode: str = 'local', git_branch: str = 'main') -> str:
     parts = []
 
     # RBAC — launcher mode uses minimal permissions (no LWS/Istio/DRA)
@@ -110,7 +112,7 @@ def generate_yaml(namespace: str, image: str, pvc_name: str,
         name=name, namespace=namespace, image=image,
         pvc_name=pvc_name, dev_mode='true' if dev_mode else 'false',
         force_nad='true' if force_nad else 'false',
-        serveit_mode='launcher' if mode == 'launcher' else ''))
+        serveit_mode='launcher' if mode == 'launcher' else '', git_branch=git_branch))
 
     # Service + Route
     parts.append(render_template('service.yaml.j2',
@@ -121,8 +123,76 @@ def generate_yaml(namespace: str, image: str, pvc_name: str,
 
 # ── Sync ─────────────────────────────────────────────────────────────────────
 
-def sync_code(cmd: str, namespace: str, pod_name: str):
+def validate_branch(branch: str) -> str:
+    """Validate a Git branch before using it in a Kubernetes manifest or shell."""
+    if not branch or branch.startswith('-') or not re.fullmatch(r'[A-Za-z0-9._/-]+', branch):
+        raise ValueError('Invalid Git branch name')
+    result = subprocess.run(['git', 'check-ref-format', '--branch', branch], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(f'Invalid Git branch name: {branch}')
+    return branch
+
+
+def _pod_deployment(cmd: str, namespace: str, pod_name: str) -> str:
+    r = kubectl_run(cmd, ['get', 'pod', pod_name, '-n', namespace, '-o', 'json'])
+    if r.returncode:
+        raise RuntimeError(f'Cannot inspect pod {pod_name}: {r.stderr.strip()}')
+    pod = json.loads(r.stdout)
+    owner = next((x['name'] for x in pod['metadata'].get('ownerReferences', []) if x['kind'] == 'ReplicaSet'), None)
+    if not owner:
+        raise RuntimeError(f'Pod {pod_name} is not owned by a Deployment ReplicaSet')
+    r = kubectl_run(cmd, ['get', 'replicaset', owner, '-n', namespace, '-o', 'json'])
+    if r.returncode:
+        raise RuntimeError(f'Cannot inspect ReplicaSet {owner}: {r.stderr.strip()}')
+    rs = json.loads(r.stdout)
+    deployment = next((x['name'] for x in rs['metadata'].get('ownerReferences', []) if x['kind'] == 'Deployment'), None)
+    if not deployment:
+        raise RuntimeError(f'ReplicaSet {owner} is not owned by a Deployment')
+    return deployment
+
+
+def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None):
     print(f"📦 Syncing code to pod {pod_name}...", file=sys.stderr)
+
+    if branch:
+        validate_branch(branch)
+        # The image entrypoint is not necessarily from the selected checkout.
+        # Its existing fetch uses the clone's configured refspec, often main-only.
+        # Widen that refspec before rollout so the image can fetch this branch on
+        # every subsequent container/process restart.
+        deployment = _pod_deployment(cmd, namespace, pod_name)
+        fetch_script = ('cd /mnt/storage/app && git fetch origin '
+                        + shlex.quote(f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
+                        + ' && git config remote.origin.fetch '
+                        + shlex.quote('+refs/heads/*:refs/remotes/origin/*'))
+        r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c', fetch_script])
+        if r.returncode:
+            raise RuntimeError(f'Cannot fetch branch {branch} before rollout: {r.stderr.strip()}')
+        print(f'   Setting {deployment} to Git branch {branch} (rollout)...', file=sys.stderr)
+        r = kubectl_run(cmd, ['set', 'env', f'deployment/{deployment}', '-n', namespace, f'GIT_BRANCH={branch}'])
+        if r.returncode:
+            raise RuntimeError(f'Failed to set branch: {r.stderr.strip()}')
+        r = subprocess.run([cmd, 'rollout', 'status', f'deployment/{deployment}', '-n', namespace, '--timeout=300s'],
+                           capture_output=True, text=True, timeout=320)
+        if r.returncode:
+            raise RuntimeError(f'Rollout failed: {r.stderr.strip()}')
+        # Resolve the replacement pod after the Deployment rollout.
+        r = kubectl_run(cmd, ['get', 'pods', '-n', namespace, '-l', f'app={deployment}', '-o', 'json'])
+        pods = json.loads(r.stdout).get('items', []) if r.returncode == 0 else []
+        ready = [p['metadata']['name'] for p in pods if p.get('status', {}).get('phase') == 'Running'
+                 and not p['metadata'].get('deletionTimestamp')]
+        if len(ready) != 1:
+            raise RuntimeError(f'Expected one running pod for {deployment}; found {len(ready)}')
+        pod_name = ready[0]
+        # The selected checkout supplies the templates and web server; the
+        # entrypoint is image-bundled, so verify the actual live SHA after rollout.
+        r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c',
+            'cd /mnt/storage/app && test "$(git rev-parse HEAD)" = "$(git rev-parse '
+            + shlex.quote(f'refs/remotes/origin/{branch}') + ')"'])
+        if r.returncode:
+            raise RuntimeError(f'Pod {pod_name} did not start on branch {branch}')
+        print(f'   ✅ {pod_name} is running branch {branch}', file=sys.stderr)
+        return
 
     # Try git pull on PVC first (/mnt/storage/app/), then legacy /app/
     # Also ensure origin points to the canonical repo (not a personal fork)
@@ -130,13 +200,15 @@ def sync_code(cmd: str, namespace: str, pod_name: str):
                           'bash', '-c',
                           'cd /mnt/storage/app 2>/dev/null || cd /app; '
                           'git remote set-url origin https://github.com/openshift-psap/serveit-studio.git 2>/dev/null; '
-                          'git fetch origin && git reset --hard origin/main 2>&1'])
+                          f'branch={shlex.quote(branch or "")}; '
+                          'if [ -z "$branch" ]; then branch="${GIT_BRANCH:-main}"; fi; '
+                          'git fetch origin "+refs/heads/$branch:refs/remotes/origin/$branch" '
+                          '&& git reset --hard "refs/remotes/origin/$branch" 2>&1'])
     if r.returncode == 0:
         print(f"   {r.stdout.strip()}", file=sys.stderr)
     else:
         print(f"   git pull failed: {r.stderr.strip()[:200]}", file=sys.stderr)
-        print("   Falling back to tar sync...", file=sys.stderr)
-        _tar_sync(cmd, namespace, pod_name)
+        raise RuntimeError('Branch sync failed; refusing to substitute local files')
 
     # Restart server so new code takes effect (restart loop picks it back up)
     print("   Restarting server...", file=sys.stderr)
@@ -150,7 +222,7 @@ def sync_code(cmd: str, namespace: str, pod_name: str):
             print("   ✅ Server restarted", file=sys.stderr)
             return
         time.sleep(1)
-    print("   ⚠️  Server may not have restarted", file=sys.stderr)
+    raise RuntimeError(f'Server did not restart in pod {pod_name}')
 
 
 def _tar_sync(cmd: str, namespace: str, pod_name: str):
@@ -348,6 +420,7 @@ def main():
     dg.add_argument('--sync', action='store_true', help='Sync local code to running pod')
     dg.add_argument('--sync-all', action='store_true', help='Sync code to ALL serveit pods in the namespace')
     dg.add_argument('--pod', help='Target a specific pod by name (for launcher-created instances whose labels do not match the serveit-optimizer/serveit-launcher selectors). Used with --sync and --restart-server.')
+    dg.add_argument('--branch', help='Git branch to deploy or persist on target deployments; defaults to main for new deployments and preserves the current branch for sync')
     dg.add_argument('--force-nad', action='store_true', help='Force NAD mode instead of DRA')
 
     pg = p.add_argument_group('Port Forward & Server')
@@ -359,6 +432,11 @@ def main():
     p.add_argument('--just-yaml', action='store_true', help='Output YAML only, do not deploy')
 
     args = p.parse_args()
+    if args.branch:
+        try:
+            validate_branch(args.branch)
+        except ValueError as e:
+            p.error(str(e))
 
     # ── Quick actions (no deploy) ──
     if args.stop_port_forward:
@@ -389,7 +467,7 @@ def main():
                 sys.exit(1)
             print(f"📦 Found {len(all_pods)} serveit pods to sync", file=sys.stderr)
             for pod in all_pods:
-                sync_code(cmd, args.namespace, pod)
+                sync_code(cmd, args.namespace, pod, args.branch)
             print(f"\n   ✅ All {len(all_pods)} pods synced and restarted.", file=sys.stderr)
             return
 
@@ -412,7 +490,7 @@ def main():
         if not pod:
             print("❌ No ServeIt Studio pod found. Deploy first, or pass --pod <name> for launcher instances.", file=sys.stderr)
             sys.exit(1)
-        sync_code(cmd, args.namespace, pod)
+        sync_code(cmd, args.namespace, pod, args.branch)
         print("\n   Code synced. Server will auto-restart and pick up changes.", file=sys.stderr)
         print("   To force restart: python3 deployment/deploy.py --restart-server", file=sys.stderr)
         svc_name = 'serveit-launcher-ui' if args.mode == 'launcher' else 'serveit-optimizer-ui'
@@ -449,6 +527,7 @@ def main():
         openshift=openshift,
         name=deploy_name,
         mode=args.mode,
+        git_branch=args.branch or 'main',
     )
 
     if args.just_yaml:
@@ -482,7 +561,7 @@ def main():
                               '-o', 'jsonpath={.items[0].metadata.name}'])
         pod = r.stdout.strip()
         if pod:
-            sync_code(cmd, args.namespace, pod)
+            sync_code(cmd, args.namespace, pod, args.branch)
             if args.restart_server:
                 restart_server(cmd, args.namespace, args.local_port, pod_name=args.pod)
             else:
