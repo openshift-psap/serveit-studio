@@ -19,10 +19,10 @@ def test_tools_forward_to_the_documented_api(monkeypatch):
             calls.append((method, path, kwargs))
             return {'success': True}
     monkeypatch.setattr(server, '_instance', Client())
-    server.start_optimization({'model': 'test/model'})
+    server.start_optimization({'model': 'test/model', 'users': 2, 'num_users': 32})
     server.get_measurements(42, True)
     server.get_logs(42, 9000)
-    assert calls[0] == ('POST', '/api/start_optimization', {'json': {'model': 'test/model'}})
+    assert calls[0] == ('POST', '/api/start_optimization', {'json': {'model': 'test/model', 'users': 2, 'num_users': 2}})
     assert calls[1][2]['params']['include_simulated'] == 'true'
     assert calls[2][2]['params'] == {'limit': 1000, 'run_id': 42}
 

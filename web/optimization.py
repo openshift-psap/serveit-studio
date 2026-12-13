@@ -544,7 +544,9 @@ def run_optimization_background(data):
         turn_delay_stdev = _get("turn_delay_stdev")
         turn_delay_min = _get("turn_delay_min")
         turn_delay_max = _get("turn_delay_max")
-        num_users = int(_get("num_users", 100, ui_key="users"))
+        num_users = int(data.get("num_users") if data.get("num_users") is not None
+                        else data.get("users") if data.get("users") is not None
+                        else _get("num_users", 100, ui_key="users"))
         # For constant-rate workloads, the actual request rate lives in the
         # 'qps' field, NOT in 'users'/'num_users' — the recipe config was
         # using num_users as the rate, silently reverting to whatever the

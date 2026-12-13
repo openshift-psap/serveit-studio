@@ -411,6 +411,12 @@ def _kill_existing_run():
 def handle_start_optimization(data):
     """Start an optimization run."""
 
+    # The wizard spelling wins when both aliases are present: run-setting
+    # snapshots may contain a stale num_users alongside an edited users value.
+    data = dict(data or {})
+    if 'users' in data:
+        data['num_users'] = data['users']
+
     _gl = state.get('_optimization_greenlet')
     if state['optimization_running'] or (_gl and not _gl.dead):
         _kill_existing_run()
@@ -3627,4 +3633,3 @@ def get_manifest_list(run_id, config_name):
 
 
 # --- Application Entry Point ---
-

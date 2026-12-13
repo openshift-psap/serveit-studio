@@ -39,7 +39,7 @@ class ServeItClient:
                                          verify=self.verify, timeout=20, allow_redirects=False)
             response.raise_for_status()
         # Probe a protected JSON endpoint: a login redirect is not a successful login.
-        response = self.session.get(self.url + '/api/status', verify=self.verify, timeout=20, allow_redirects=False)
+        response = self.session.get(self.url + '/api/version', verify=self.verify, timeout=20, allow_redirects=False)
         if response.status_code != 200 or 'application/json' not in response.headers.get('Content-Type', ''):
             raise RuntimeError('ServeIt authentication failed; check instance URL and credentials')
         self.authenticated = True
@@ -113,8 +113,14 @@ def generate_test_plan(settings: dict[str, Any]) -> dict:
 
 @mcp.tool()
 def start_optimization(settings: dict[str, Any]) -> dict:
-    """Start an optimization asynchronously after a test plan is ready; poll status and logs."""
-    return _client().request('POST', '/api/start_optimization', json=settings)
+    """Start an optimization asynchronously after a test plan is ready; poll status and logs.
+
+    When provided, the wizard's users field takes precedence over num_users.
+    """
+    payload = dict(settings)
+    if 'users' in payload:
+        payload['num_users'] = payload['users']
+    return _client().request('POST', '/api/start_optimization', json=payload)
 
 
 @mcp.tool()
