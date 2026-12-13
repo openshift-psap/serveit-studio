@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from web.app_context import app, socketio, get_db, DB_PATH, TARGET_NAMESPACE, state, state_lock
 from web.database import save_state, save_deployment_template, get_deployment_template, get_resumable_run
+from core.config_redaction import redact_config
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ def get_status():
         return jsonify({
             'running': state['optimization_running'],
             'config_locked': state.get('config_locked', False),
-            'config': cfg
+            'config': redact_config(cfg)
         })
 
 @app.route('/api/version')
@@ -324,10 +325,10 @@ def handle_config():
         except Exception as e:
             print(f"Warning: Could not persist config to DB: {e}")
 
-        return jsonify({'success': True, 'config': state['current_config']})
+        return jsonify({'success': True, 'config': redact_config(state['current_config'])})
     else:
         with state_lock:
-            return jsonify(state['current_config'])
+            return jsonify(redact_config(state['current_config']))
 
 @app.route('/api/stop_optimization', methods=['POST'])
 def api_stop_optimization():
@@ -765,7 +766,7 @@ def get_run_config(run_id):
                                 ui['users'] = w0['concurrency']
                     except Exception:
                         pass
-                return jsonify(ui)
+                return jsonify(redact_config(ui))
             if row['config_json']:
                 rc = json.loads(row['config_json'])
                 # Map optimizer field names → UI field names
@@ -774,7 +775,7 @@ def get_run_config(run_id):
                 if 'qps' in rc: ui['users'] = rc['qps']
                 if 'objective' in rc: ui['goal'] = rc['objective']
                 if 'total_gpus' in rc: ui['max_gpus'] = rc['total_gpus']
-                return jsonify(ui)
+                return jsonify(redact_config(ui))
             return jsonify({'error': 'No config saved for this run'}), 404
     except Exception as e:
         return jsonify({'error': str(e)}), 500

@@ -275,14 +275,13 @@ class RecipeOptimizerConfig:
         """Serialize config to dict for DB persistence (excludes secrets)."""
         from dataclasses import fields as dc_fields
 
+        from core.config_redaction import redact_config
+
         d = {}
         for f in dc_fields(self):
             v = getattr(self, f.name)
-            if f.name == "kubeconfig":
-                d[f.name] = "***" if v else None
-            else:
-                d[f.name] = v
-        return d
+            d[f.name] = v
+        return redact_config(d)
 
 
 @dataclass

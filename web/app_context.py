@@ -112,9 +112,11 @@ app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=24)
 
+_socket_origins = os.environ.get('CORS_ALLOWED_ORIGINS', '').strip()
 socketio = SocketIO(app,
                     async_mode='gevent',
-                    cors_allowed_origins="*",
+                    cors_allowed_origins=[origin.strip() for origin in _socket_origins.split(',') if origin.strip()]
+                    if _socket_origins else None,
                     logger=True,
                     engineio_logger=True,
                     ping_timeout=60,
