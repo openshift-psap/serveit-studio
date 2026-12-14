@@ -15,10 +15,34 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--user', required=True, help='OpenShift username')
     parser.add_argument('--namespace', required=True, help='Pre-created dedicated workload namespace')
+    parser.add_argument('--enable-inference-prereqs', action='store_true',
+                        help='Also grant namespace modelserver SCC and EPP delegated authentication (OpenShift admin)')
     args = parser.parse_args()
     if len(args.namespace) > 63 or not re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', args.namespace):
         parser.error('namespace must be a Kubernetes DNS label')
-    print(json.dumps(scoped_rbac_manifest(args.user, args.namespace), indent=2))
+    manifest = scoped_rbac_manifest(args.user, args.namespace)
+    if args.enable_inference_prereqs:
+        namespace = args.namespace
+        suffix = manifest['items'][0]['metadata']['name'].removeprefix('serveit-scoped-')
+        manifest['items'].append({
+            'apiVersion': 'security.openshift.io/v1', 'kind': 'SecurityContextConstraints',
+            'metadata': {'name': 'serveit-modelserver-' + suffix},
+            'allowHostDirVolumePlugin': True, 'allowHostIPC': False,
+            'allowHostNetwork': False, 'allowHostPID': True, 'allowHostPorts': False,
+            'allowPrivilegedContainer': True,
+            'allowedCapabilities': ['IPC_LOCK', 'SYS_RAWIO', 'SYS_RESOURCE'],
+            'fsGroup': {'type': 'RunAsAny'}, 'runAsUser': {'type': 'RunAsAny'},
+            'seLinuxContext': {'type': 'RunAsAny'}, 'supplementalGroups': {'type': 'RunAsAny'},
+            'users': ['system:serviceaccount:' + namespace + ':llm-d-modelserver'], 'volumes': ['*'],
+        })
+        manifest['items'].append({
+            'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'ClusterRoleBinding',
+            'metadata': {'name': 'serveit-epp-auth-' + suffix},
+            'roleRef': {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'ClusterRole', 'name': 'system:auth-delegator'},
+            'subjects': [{'kind': 'ServiceAccount', 'name': 'gaie-' + arch + '-epp', 'namespace': namespace}
+                         for arch in ('aggregated', 'ep', 'pd')],
+        })
+    print(json.dumps(manifest, indent=2))
 
 
 if __name__ == '__main__':

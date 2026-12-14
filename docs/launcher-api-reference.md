@@ -69,6 +69,15 @@ prepare any SCC, EPP authentication and monitoring prerequisites needed by the
 chosen workload; scoped mode does not create cluster-wide security resources.
 Deleting a scoped instance does not delete its administrator-owned namespace.
 
+For the existing ServeIt GPU workload templates on OpenShift, the administrator
+may add `--enable-inference-prereqs`. This grants the namespace's
+`llm-d-modelserver` service account a privileged SCC (including host PID and
+host volumes) and grants EPP service accounts delegated authentication. These
+are powerful workload permissions confined to the named service accounts and
+must be explicitly approved by the cluster administrator. DRA namespace labels,
+SR-IOV networks, pull secrets, and monitoring access depend on cluster setup and
+may also require administrator preparation.
+
 Before registration or reconnect, the launcher runs Kubernetes
 `SelfSubjectAccessReview` checks for cluster inventory and workload permissions
 scoped to the dedicated namespace. Missing or unverified checks

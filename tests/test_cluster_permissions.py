@@ -57,6 +57,8 @@ def test_scoped_reviews_limit_secret_and_mutating_permissions_to_namespace(monke
     assert all(x.get('namespace') == 'dedicated' for x in seen if x['verb'] in ('create', 'delete', 'patch', 'update'))
     assert not any(x['resource'] in ('clusterrolebindings', 'securitycontextconstraints') for x in seen)
     assert any(x['resource'] == 'network-attachment-definitions' and x.get('namespace') == 'dedicated' for x in seen)
+    assert any(x['resource'] == 'routes' and x.get('namespace') == 'dedicated' for x in seen)
+    assert any(x['resource'] == 'serviceaccounts' and x.get('subresource') == 'token' and x.get('namespace') == 'dedicated' for x in seen)
 
 
 def test_scoped_rbac_has_no_cluster_secret_or_privilege_escalation():

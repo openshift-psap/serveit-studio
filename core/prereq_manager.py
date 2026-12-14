@@ -162,7 +162,7 @@ class PrereqManager:
             # Ensure pull secret exists in namespace (needed for Red Hat registry images)
             try:
                 r = self.kubectl.run(["get", "secret", "rhaii-pull-secret", "-n", self.namespace], check=False)
-                if r.returncode != 0:
+                if r.returncode != 0 and os.environ.get('SERVEIT_PREPROVISIONED_NAMESPACE', '').lower() != 'true':
                     # Try to copy from istio-system
                     r2 = self.kubectl.run(
                         ["get", "secret", "rhaii-pull-secret", "-n", "istio-system", "-o", "json"], check=False
