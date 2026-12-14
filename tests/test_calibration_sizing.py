@@ -19,6 +19,13 @@ from core.optimizer.tp_calibration import (
     TPCalibrationMixin,
     _calibration_pool_size,
 )
+from core.optimizer.dataset import _random_pool_size
+
+
+def test_duration_dataset_pool_accounts_for_fast_concurrency():
+    # Two streams at ~27 requests/s exhausted the old 120-row pool in 4s.
+    assert _random_pool_size(2, 128, 32, 20) > 27 * 20
+    assert _random_pool_size(2, 128, 32, 20, max_requests=50) == 150
 
 
 class _FakeResult:

@@ -4,6 +4,15 @@ import os
 import hashlib
 
 
+def _random_pool_size(concurrency, isl, osl, duration, max_requests=None):
+    if max_requests:
+        return max(int(max_requests) * 3, 100)
+    from core.optimizer.tp_calibration import _calibration_pool_size
+    streams = max(1, int(concurrency or 1))
+    seconds = int(duration or 300)
+    return max(streams * seconds * 3, _calibration_pool_size(streams, isl, osl, seconds) * 3, 100)
+
+
 def apply_multi_turn_prefix_config(config, log=None):
     """Derive prefix_tokens/prefix_count for multi-turn synthetic workloads.
 
@@ -105,8 +114,13 @@ class DatasetMixin:
         if not seed:
             seed = self._compute_dataset_seed(mode=mode)
 
-        max_reqs = getattr(self.config, 'max_requests', None) or int(getattr(self.config, 'qps', 100) * getattr(self.config, 'test_duration', 300))
-        pool_size = max(max_reqs * 3, 100)  # 3× max_requests for cache churn
+        # Concurrency is not a request rate: fast models can process many
+        # requests per stream per second and exhaust a duration-based file.
+        # Use the same bounded-throughput estimate as TP calibration, with
+        # additional slack. Preserve explicit max-request sizing.
+        pool_size = _random_pool_size(getattr(self.config, 'qps', 1), isl, osl,
+                                      getattr(self.config, 'test_duration', 300),
+                                      getattr(self.config, 'max_requests', None))
 
         # WekaTrace: the converter's per-request token cap changes dataset
         # content — bake it into the path so a cap change busts the cache
