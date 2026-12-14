@@ -60,3 +60,24 @@ def test_launcher_session_endpoint_issues_real_session(monkeypatch, tmp_path):
     assert response.status_code == 200
     with client.session_transaction() as session:
         assert session['user_id'] == 7
+
+
+def test_deleted_user_session_is_rejected(monkeypatch, tmp_path):
+    import sqlite3
+    import launcher.auth as auth
+    from launcher.app import create_app
+    db = tmp_path / 'launcher.db'
+    conn = sqlite3.connect(db)
+    conn.execute('CREATE TABLE users (id INTEGER, username TEXT, is_admin INTEGER, must_reset INTEGER)')
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(auth, 'DB_PATH', str(db))
+    monkeypatch.setattr(auth, 'has_any_users', lambda: True)
+    monkeypatch.setenv('HOME_STORAGE_DIR', str(tmp_path))
+    app = create_app()
+    app.config['TESTING'] = True
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session['user_id'] = 7
+        session['is_admin'] = True
+    assert client.get('/api/clusters').status_code == 401

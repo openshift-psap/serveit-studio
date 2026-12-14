@@ -193,7 +193,21 @@ def register_auth_routes(app):
             if request.path.startswith('/api/'):
                 return jsonify({'error': 'session_expired'}), 401
             return redirect(url_for('login'))
-        if session.get('must_reset'):
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            row = conn.execute('SELECT username, is_admin, must_reset FROM users WHERE id = ?',
+                               (session['user_id'],)).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            session.clear()
+            if request.path.startswith('/api/'):
+                return jsonify({'error': 'session_expired'}), 401
+            return redirect(url_for('login'))
+        session['username'] = row[0]
+        session['is_admin'] = bool(row[1])
+        session['must_reset'] = bool(row[2])
+        if session['must_reset']:
             if request.path.startswith('/api/'):
                 return jsonify({'error': 'password_reset_required'}), 403
             return redirect(url_for('reset_password_page'))
