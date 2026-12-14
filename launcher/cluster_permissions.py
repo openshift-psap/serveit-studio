@@ -245,6 +245,7 @@ def scoped_rbac_manifest(username: str, namespace: str) -> dict:
         # OpenShift's project API only lists namespaces for which the user can
         # get the corresponding Project; this is read-only and namespace-bound.
         {'apiGroups': ['project.openshift.io'], 'resources': ['projects'], 'verbs': ['get']},
+        {'apiGroups': [''], 'resources': ['namespaces'], 'verbs': ['get']},
         {'apiGroups': ['inference.networking.x-k8s.io', 'llm-d.ai'],
          'resources': ['inferenceobjectives', 'inferencemodelrewrites'], 'verbs': ['get', 'list', 'watch']},
     ]

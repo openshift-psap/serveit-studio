@@ -70,6 +70,7 @@ Inside `serveit-alice`, the Role grants:
 | monitoring.coreos.com | podmonitors | get, list, create, delete, patch |
 | k8s.cni.cncf.io | network-attachment-definitions | get, list |
 | project.openshift.io | projects | get (only the dedicated project; enables filtered project discovery) |
+| core | namespaces | get in the dedicated namespace (enables OpenShift's filtered project listing) |
 | inference.networking.x-k8s.io, llm-d.ai | inferenceobjectives, inferencemodelrewrites | get, list, watch |
 
 The last row lets Kubernetes admit the EPP Role that ServeIt creates; Kubernetes
