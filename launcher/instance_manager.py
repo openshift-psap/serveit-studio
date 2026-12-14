@@ -759,6 +759,13 @@ def create_instance(owner_id: int, username: str, name: str,
     pvc_name = f"serveit-{safe_name}-storage"
     service_name = f"serveit-{safe_name}-ui"
 
+    instance_sa = deployment_name
+    sa = json.dumps({'apiVersion': 'v1', 'kind': 'ServiceAccount',
+                     'metadata': {'name': instance_sa, 'namespace': namespace}})
+    result = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=sa)
+    if result.returncode:
+        raise RuntimeError('Failed to create instance service account')
+
     # Set up remote workload namespace if remote cluster
     cluster_proxy = cluster.get('proxy') if cluster_id and cluster else None
     if kubeconfig_data:
@@ -855,7 +862,7 @@ def create_instance(owner_id: int, username: str, name: str,
                      ]},
                     {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
                      "metadata": {"name": "serveit-access", "namespace": workload_namespace},
-                     "subjects": [{"kind": "ServiceAccount", "name": "default", "namespace": workload_namespace}],
+                 "subjects": [{"kind": "ServiceAccount", "name": "default", "namespace": workload_namespace}],
                      "roleRef": {"kind": "Role", "name": "serveit-full-access",
                                  "apiGroup": "rbac.authorization.k8s.io"}},
                 ]
@@ -896,7 +903,7 @@ def create_instance(owner_id: int, username: str, name: str,
                  ]},
                 {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
                  "metadata": {"name": "serveit-access", "namespace": workload_namespace},
-                 "subjects": [{"kind": "ServiceAccount", "name": "default", "namespace": namespace}],
+                 "subjects": [{"kind": "ServiceAccount", "name": instance_sa, "namespace": namespace}],
                  "roleRef": {"kind": "Role", "name": "serveit-full-access",
                              "apiGroup": "rbac.authorization.k8s.io"}},
                 {"apiVersion": "v1", "kind": "ServiceAccount",
@@ -971,44 +978,6 @@ def create_instance(owner_id: int, username: str, name: str,
         if r.returncode != 0:
             raise RuntimeError(f"PVC creation failed: {r.stderr}")
 
-        # For local clusters without a kubeconfig secret, generate one from in-cluster SA
-        if not kubeconfig_secret:
-            import base64 as _b64
-            sa_token_path = '/var/run/secrets/kubernetes.io/serviceaccount/token'
-            ca_path = '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'
-            api_host = os.environ.get('KUBERNETES_SERVICE_HOST', 'kubernetes.default.svc')
-            api_port = os.environ.get('KUBERNETES_SERVICE_PORT', '443')
-            if os.path.exists(sa_token_path):
-                with open(sa_token_path) as f:
-                    sa_token = f.read().strip()
-                with open(ca_path) as f:
-                    ca_data = _b64.b64encode(f.read().encode()).decode()
-                import yaml as _yaml
-                local_kc_dict = {
-                    'apiVersion': 'v1',
-                    'kind': 'Config',
-                    'clusters': [{'cluster': {
-                        'certificate-authority-data': ca_data,
-                        'server': f'https://{api_host}:{api_port}',
-                    }, 'name': 'local'}],
-                    'contexts': [{'context': {
-                        'cluster': 'local',
-                        'namespace': workload_namespace,
-                        'user': 'local',
-                    }, 'name': 'local'}],
-                    'current-context': 'local',
-                    'users': [{'name': 'local', 'user': {'token': sa_token}}],
-                }
-                local_kc = _yaml.dump(local_kc_dict, default_flow_style=False)
-                kubeconfig_secret = f"serveit-kubeconfig-local-{deployment_name}"
-                secret_yaml = json.dumps({
-                    "apiVersion": "v1", "kind": "Secret",
-                    "metadata": {"name": kubeconfig_secret, "namespace": namespace},
-                    "type": "Opaque",
-                    "stringData": {"kubeconfig": local_kc}
-                })
-                _kubectl(['apply', '-f', '-', '-n', namespace], input_data=secret_yaml)
-
         deploy_yaml = _render('instance-deployment.yaml.j2',
             name=deployment_name, namespace=namespace, image=image,
             pvc_name=pvc_name, code_pvc_name='',
@@ -1016,7 +985,8 @@ def create_instance(owner_id: int, username: str, name: str,
             dev_mode='false', force_nad='false',
             auth_disabled='false',
             kubeconfig_secret=kubeconfig_secret or '',
-            has_kubeconfig='true',
+            has_kubeconfig='true' if kubeconfig_secret else 'false',
+            service_account=instance_sa,
             preset_gpus=preset_gpus or '',
             preset_nodes=','.join(preset_nodes) if preset_nodes else '',
             auto_login_token=auto_login_token,
@@ -1516,6 +1486,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             f"deployment/{row['deployment_name']}",
             f"service/{row['service_name']}",
             f"pvc/{row['pvc_name']}",
+            f"serviceaccount/{row['deployment_name']}",
         ]:
             _kubectl(['delete', resource, '-n', ns, '--ignore-not-found=true'])
 

@@ -27,12 +27,17 @@ class KubectlRunner:
             namespace: Default namespace for commands
         """
         self.namespace = namespace
-        self.kubeconfig = kubeconfig or os.environ.get('KUBECONFIG', '~/.kube/kubeconfig')
+        self.kubeconfig = kubeconfig or os.environ.get('KUBECONFIG')
+        if not self.kubeconfig and not os.environ.get('KUBERNETES_SERVICE_HOST'):
+            self.kubeconfig = '~/.kube/kubeconfig'
         self.kubectl_cmd = 'kubectl'
 
         # Prepare environment once (avoid copying on every call)
         self._env = os.environ.copy()
-        self._env['KUBECONFIG'] = os.path.expanduser(self.kubeconfig)
+        if self.kubeconfig:
+            self._env['KUBECONFIG'] = os.path.expanduser(self.kubeconfig)
+        else:
+            self._env.pop('KUBECONFIG', None)
 
     def run(
         self,

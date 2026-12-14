@@ -19,7 +19,7 @@ spec:
         app: {{ name }}
         component: serveit-instance
     spec:
-      serviceAccountName: default
+      serviceAccountName: {{ service_account | default('default') }}
       volumes:
         - name: storage-volume
           persistentVolumeClaim:
