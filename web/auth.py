@@ -8,6 +8,7 @@ from flask import render_template, request, redirect, url_for, session, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from web.app_context import app, DB_PATH
+from core.token_handoff import consume_handoff
 
 # When managed by the launcher, auth is disabled
 AUTH_DISABLED = os.environ.get('AUTH_DISABLED', 'false').lower() == 'true'
@@ -152,7 +153,7 @@ def register_auth_routes():
         if not token:
             return redirect(url_for('login'))
         expected = os.environ.get('AUTO_LOGIN_TOKEN', '')
-        if not expected or not hmac.compare_digest(token.encode(), expected.encode()):
+        if not consume_handoff(expected, token, DB_PATH):
             return redirect(url_for('login'))
         # Find the first user and log them in
         conn = sqlite3.connect(DB_PATH)
