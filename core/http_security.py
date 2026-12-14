@@ -39,6 +39,10 @@ def init_http_security(app):
             return
         origin = request.headers.get('Origin')
         if not origin:
+            # Modern browsers send Fetch Metadata on form submissions even
+            # when Origin is omitted. Non-browser API clients remain supported.
+            if request.headers.get('Sec-Fetch-Site', '').lower() in ('cross-site', 'same-site'):
+                return jsonify({'error': 'cross_origin_request_denied'}), 403
             return  # non-browser clients authenticate separately
         try:
             parsed = urlsplit(origin)

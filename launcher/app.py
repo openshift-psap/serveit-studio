@@ -9,6 +9,7 @@ from flask import Flask, render_template, jsonify, request, Response
 from launcher.database import init_db, get_db
 from launcher.auth import register_auth_routes, get_user_id, get_username, is_admin, create_user, reset_password
 from launcher import instance_manager
+from core.security_audit import audit
 
 
 def admin_required(f):
@@ -114,6 +115,7 @@ def create_app():
         if not isinstance(password, str) or len(password) < 12:
             return jsonify({'error': 'Password must be at least 12 characters'}), 400
         reset_password(user_id, password)
+        audit('launcher.password_reset', actor=get_username(), target_user_id=user_id)
         return jsonify({'ok': True})
 
     # ── Cluster API ──
@@ -163,6 +165,7 @@ def create_app():
                 description=description,
                 allow_insecure_rewrite=not login or login.get('insecure_tls') is True,
                 target_server=login.get('server') if login else None)
+            audit('launcher.cluster_create', actor=get_username(), cluster_id=result.get('id'))
             return jsonify(result)
         except instance_manager.PermissionCheckError as e:
             return jsonify({'error': str(e), 'permission_check': e.report}), 403
@@ -177,6 +180,8 @@ def create_app():
     def api_delete_cluster(cluster_id):
         user_id = get_user_id()
         success = instance_manager.delete_cluster(cluster_id, user_id, is_admin=is_admin(), namespace=namespace)
+        audit('launcher.cluster_delete', actor=get_username(), cluster_id=cluster_id,
+              outcome='success' if success else 'denied')
         if success:
             return jsonify({'ok': True})
         return jsonify({'error': 'Cluster not found'}), 404
@@ -210,6 +215,7 @@ def create_app():
     def api_reconnect_cluster(cluster_id):
         try:
             report = instance_manager.reconnect_cluster(cluster_id, get_user_id(), namespace, request.get_json() or {})
+            audit('launcher.cluster_reconnect', actor=get_username(), cluster_id=cluster_id)
             return jsonify({'ok': True, 'permission_check': report})
         except instance_manager.PermissionCheckError as e:
             return jsonify({'error': str(e), 'permission_check': e.report}), 403
@@ -270,6 +276,7 @@ def create_app():
         token = instance_manager._instance_token(instance)
         if not token:
             return jsonify({'error': 'Instance credential unavailable'}), 503
+        audit('launcher.instance_handoff', actor=get_username(), instance_id=instance_id)
         return jsonify({'handoff': issue_handoff(token), 'expires_in': 60})
 
     @app.route('/api/instances/<int:instance_id>/api-key', methods=['POST'])
@@ -280,6 +287,7 @@ def create_app():
         token = instance_manager._instance_token(instance, 'mcp') or instance_manager._instance_token(instance)
         if not token:
             return jsonify({'error': 'Instance credential unavailable'}), 503
+        audit('launcher.instance_api_key', actor=get_username(), instance_id=instance_id)
         return jsonify({'api_key': token})
 
     @app.route('/api/instances', methods=['POST'])
@@ -415,6 +423,8 @@ def create_app():
     @admin_required
     def api_backup_instance(instance_id):
         result = instance_manager.backup_instance(instance_id, get_user_id())
+        audit('launcher.instance_backup', actor=get_username(), instance_id=instance_id,
+              outcome='success' if result.get('ok') else 'failed')
         if result.get('ok'):
             return jsonify(result)
         return jsonify(result), 400
@@ -495,6 +505,8 @@ def create_app():
             return jsonify({'ok': False, 'error': 'backup_path and target_instance_id required'}), 400
         result = instance_manager.restore_backup(backup_path, int(target_instance_id), get_user_id(),
                                                   restore_db=restore_db, restore_artifacts=restore_artifacts)
+        audit('launcher.instance_restore', actor=get_username(), instance_id=int(target_instance_id),
+              outcome='success' if result.get('ok') else 'failed')
         if result.get('ok'):
             return jsonify(result)
         return jsonify(result), 400
@@ -517,6 +529,8 @@ def create_app():
         results = []
         for uid in user_ids:
             ok = instance_manager.assign_instance_user(instance_id, uid, get_user_id())
+            audit('launcher.instance_access_grant', actor=get_username(), instance_id=instance_id,
+                  target_user_id=uid, outcome='success' if ok else 'denied')
             results.append({'user_id': uid, 'assigned': ok})
         return jsonify({'ok': True, 'results': results})
 
@@ -524,6 +538,8 @@ def create_app():
     @admin_required
     def api_revoke_instance_user(instance_id, user_id):
         success = instance_manager.revoke_instance_user(instance_id, user_id)
+        audit('launcher.instance_access_revoke', actor=get_username(), instance_id=instance_id,
+              target_user_id=user_id, outcome='success' if success else 'denied')
         if success:
             return jsonify({'ok': True})
         return jsonify({'error': 'Assignment not found'}), 404

@@ -9,6 +9,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 from web.app_context import app, DB_PATH
 from core.token_handoff import consume_handoff
+from core.security_audit import audit
 
 # When managed by the launcher, auth is disabled
 AUTH_DISABLED = os.environ.get('AUTH_DISABLED', 'false').lower() == 'true'
@@ -33,8 +34,12 @@ def _has_backup_token():
 
 
 def _require_backup_auth():
-    if request.endpoint in _BACKUP_ENDPOINTS and 'user' not in session and not _has_backup_token():
-        return jsonify({'error': 'authentication_required'}), 401
+    if request.endpoint in _BACKUP_ENDPOINTS:
+        allowed = 'user' in session or _has_backup_token()
+        audit('instance.backup_access', actor=session.get('user') or 'service',
+              outcome='success' if allowed else 'denied', operation=request.endpoint)
+        if not allowed:
+            return jsonify({'error': 'authentication_required'}), 401
 
 
 def _has_any_users():
@@ -127,6 +132,7 @@ def register_auth_routes():
                 username = request.form.get('username', '')
                 password = request.form.get('password', '')
                 if _check_auth(username, password):
+                    audit('instance.login', actor=username)
                     remember = request.form.get('remember')
                     session.permanent = True
                     if remember:
@@ -138,6 +144,7 @@ def register_auth_routes():
                     _login_attempts.pop(client_ip, None)
                     return redirect(url_for('index'))
                 _record_failed_attempt(client_ip)
+                audit('instance.login', actor=username, outcome='denied')
                 error = 'Invalid username or password.'
         return render_template('login.html', error=error)
 
@@ -154,12 +161,14 @@ def register_auth_routes():
             return redirect(url_for('login'))
         expected = os.environ.get('AUTO_LOGIN_TOKEN', '')
         if not consume_handoff(expected, token, DB_PATH):
+            audit('instance.handoff', outcome='denied')
             return redirect(url_for('login'))
         # Find the first user and log them in
         conn = sqlite3.connect(DB_PATH)
         row = conn.execute('SELECT username FROM users ORDER BY id LIMIT 1').fetchone()
         conn.close()
         if row:
+            audit('instance.handoff', actor=row[0])
             session.clear()
             session.permanent = True
             session['user'] = row[0]

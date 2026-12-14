@@ -8,6 +8,7 @@ from flask import render_template, request, redirect, url_for, session, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from launcher.database import DB_PATH
+from core.security_audit import audit
 
 _attempt_lock = threading.Lock()
 _attempts = {}
@@ -118,11 +119,13 @@ def register_auth_routes(app):
         error = None
         if request.method == 'POST':
             if not _allowed_attempt(request.remote_addr or 'unknown'):
+                audit('launcher.login', outcome='rate_limited')
                 return render_template('login.html', setup=False, error='Too many login attempts. Try again in 60 seconds.'), 429
             username = request.form.get('username', '')
             password = request.form.get('password', '')
             user_id, admin, must_reset = check_auth(username, password)
             if user_id:
+                audit('launcher.login', actor=username)
                 session.clear()
                 session.permanent = True
                 session['user_id'] = user_id
@@ -133,6 +136,7 @@ def register_auth_routes(app):
                     return redirect(url_for('reset_password_page'))
                 return redirect(url_for('dashboard'))
             error = 'Invalid username or password.'
+            audit('launcher.login', actor=username, outcome='denied')
         return render_template('login.html', setup=False, error=error)
 
     @app.route('/api/session', methods=['POST'])
@@ -147,10 +151,12 @@ def register_auth_routes(app):
             return jsonify({'error': 'invalid_credentials'}), 401
         user_id, admin, must_reset = check_auth(username, password)
         if not user_id:
+            audit('launcher.api_login', actor=username, outcome='denied')
             return jsonify({'error': 'invalid_credentials'}), 401
         if must_reset:
             return jsonify({'error': 'password_reset_required'}), 403
         session.clear()
+        audit('launcher.api_login', actor=username)
         session.permanent = True
         session['user_id'] = user_id
         session['username'] = username
@@ -172,6 +178,7 @@ def register_auth_routes(app):
                 error = 'Passwords do not match.'
             else:
                 change_own_password(session['user_id'], password)
+                audit('launcher.password_change', actor=session.get('username'))
                 session['must_reset'] = False
                 return redirect(url_for('dashboard'))
         return render_template('login.html', reset=True, error=error)

@@ -97,6 +97,31 @@ def _sanitize(name: str) -> str:
     return s or 'unnamed'
 
 
+def _validate_remote_origin(value: str, kind: str = 'cluster') -> str:
+    """Reject local/metadata targets and URL credentials before network access."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    try:
+        parsed = urlsplit(value or '')
+        port = parsed.port
+        host = (parsed.hostname or '').lower().rstrip('.')
+    except ValueError as exc:
+        raise ValueError(f'Invalid {kind} URL') from exc
+    schemes = ('https',) if kind == 'cluster' else ('http', 'https')
+    if (parsed.scheme not in schemes or not host or parsed.username or parsed.password
+            or parsed.path not in ('', '/') or parsed.query or parsed.fragment
+            or host == 'localhost' or host.endswith('.localhost')
+            or host == 'metadata.google.internal'):
+        raise ValueError(f'Invalid {kind} URL')
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address and (address.is_loopback or address.is_link_local or address.is_unspecified or address.is_multicast):
+        raise ValueError(f'Invalid {kind} URL')
+    return value.rstrip('/')
+
+
 def _password_login_kubeconfig(server: str, username: str, password: str,
                                ca_certificate: str = None, proxy: str = None,
                                insecure_tls: bool = False) -> str:
@@ -105,6 +130,9 @@ def _password_login_kubeconfig(server: str, username: str, password: str,
     import yaml
     from urllib.parse import urlparse
 
+    _validate_remote_origin(server, 'cluster')
+    if proxy:
+        _validate_remote_origin(proxy, 'proxy')
     parsed = urlparse(server or '')
     if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.path not in ('', '/') or parsed.query or parsed.fragment:
         raise ValueError('OpenShift API URL must be an HTTPS origin without credentials or a path')
@@ -180,6 +208,11 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
         entry = cluster.get('cluster', {}) if isinstance(cluster, dict) else {}
         if entry.get('certificate-authority'):
             raise ValueError('Kubeconfig CA must be embedded as certificate-authority-data')
+        _validate_remote_origin(entry.get('server'), 'cluster')
+        if entry.get('proxy-url'):
+            _validate_remote_origin(entry['proxy-url'], 'proxy')
+    if proxy:
+        _validate_remote_origin(proxy, 'proxy')
     for user in kc.get('users') or []:
         auth = user.get('user', {}) if isinstance(user, dict) else {}
         if auth.get('username') or auth.get('password'):
@@ -306,6 +339,9 @@ def _rewrite_kubeconfig_ip(kubeconfig_data: str, ip: str) -> str:
     except Exception:
         return None
     ip = str(ipaddress.ip_address(ip))
+    address_obj = ipaddress.ip_address(ip)
+    if address_obj.is_loopback or address_obj.is_link_local or address_obj.is_unspecified or address_obj.is_multicast:
+        raise ValueError('Invalid cluster API IP')
     address = f'[{ip}]' if ':' in ip else ip
     for cl in kc.get('clusters', []):
         server = cl.get('cluster', {}).get('server', '')

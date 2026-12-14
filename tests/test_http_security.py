@@ -31,6 +31,7 @@ def test_cross_origin_write_is_rejected():
     assert client.post('/change', base_url='https://serveit.example', headers={'Origin': 'https://attacker.example'}).status_code == 403
     assert client.post('/change', base_url='https://serveit.example', headers={'Origin': 'https://serveit.example'}).status_code == 200
     assert client.post('/change', base_url='http://localhost:5000', headers={'Origin': 'http://localhost:9999'}).status_code == 403
+    assert client.post('/change', base_url='https://serveit.example', headers={'Sec-Fetch-Site': 'cross-site'}).status_code == 403
 
 
 def test_launcher_may_post_instance_login():

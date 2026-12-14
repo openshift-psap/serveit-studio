@@ -31,6 +31,20 @@ def test_password_login_rejects_invalid_server(server):
         instance_manager._password_login_kubeconfig(server, 'alice', 'password')
 
 
+@pytest.mark.parametrize('target', ['https://127.0.0.1:6443', 'https://[::1]:6443',
+                                    'https://169.254.169.254', 'https://localhost',
+                                    'https://metadata.google.internal'])
+def test_cluster_url_rejects_local_and_metadata_targets(target):
+    with pytest.raises(ValueError):
+        instance_manager._validate_remote_origin(target)
+
+
+def test_cluster_proxy_rejects_embedded_credentials_and_allows_private_api():
+    with pytest.raises(ValueError):
+        instance_manager._validate_remote_origin('http://user:password@proxy.example:3128', 'proxy')
+    assert instance_manager._validate_remote_origin('https://10.1.2.3:6443') == 'https://10.1.2.3:6443'
+
+
 def test_kubeconfig_rejects_exec_plugin():
     kubeconfig = yaml.safe_dump({'users': [{'name': 'bad', 'user': {'exec': {'command': '/tmp/evil'}}}]})
     with pytest.raises(ValueError, match='external credential'):
