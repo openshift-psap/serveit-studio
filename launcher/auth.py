@@ -1,11 +1,28 @@
 """Launcher authentication — signup, login, session management."""
 
 import sqlite3
+import threading
+import time
 from datetime import datetime
 from flask import render_template, request, redirect, url_for, session, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from launcher.database import DB_PATH
+
+_attempt_lock = threading.Lock()
+_attempts = {}
+
+
+def _allowed_attempt(ip):
+    now = time.monotonic()
+    with _attempt_lock:
+        count, started = _attempts.get(ip, (0, now))
+        if now - started >= 60:
+            count, started = 0, now
+        if count >= 5:
+            return False
+        _attempts[ip] = (count + 1, started)
+        return True
 
 
 def has_any_users():
@@ -100,6 +117,8 @@ def register_auth_routes(app):
             return redirect(url_for('setup'))
         error = None
         if request.method == 'POST':
+            if not _allowed_attempt(request.remote_addr or 'unknown'):
+                return render_template('login.html', setup=False, error='Too many login attempts. Try again in 60 seconds.'), 429
             username = request.form.get('username', '')
             password = request.form.get('password', '')
             user_id, admin, must_reset = check_auth(username, password)
@@ -115,6 +134,29 @@ def register_auth_routes(app):
                 return redirect(url_for('dashboard'))
             error = 'Invalid username or password.'
         return render_template('login.html', setup=False, error=error)
+
+    @app.route('/api/session', methods=['POST'])
+    def api_session():
+        """Authenticate an API/MCP client and issue a launcher session cookie."""
+        if not _allowed_attempt(request.remote_addr or 'unknown'):
+            return jsonify({'error': 'rate_limited'}), 429
+        data = request.get_json(silent=True) or {}
+        username = data.get('username', '')
+        password = data.get('password', '')
+        if not isinstance(username, str) or not isinstance(password, str):
+            return jsonify({'error': 'invalid_credentials'}), 401
+        user_id, admin, must_reset = check_auth(username, password)
+        if not user_id:
+            return jsonify({'error': 'invalid_credentials'}), 401
+        if must_reset:
+            return jsonify({'error': 'password_reset_required'}), 403
+        session.clear()
+        session.permanent = True
+        session['user_id'] = user_id
+        session['username'] = username
+        session['is_admin'] = admin
+        session['must_reset'] = False
+        return jsonify({'ok': True, 'username': username})
 
     @app.route('/reset-password', methods=['GET', 'POST'])
     def reset_password_page():
@@ -141,7 +183,7 @@ def register_auth_routes(app):
 
     @app.before_request
     def require_auth():
-        if request.endpoint in ('login', 'setup', 'reset_password_page', 'logout', 'static'):
+        if request.endpoint in ('login', 'setup', 'reset_password_page', 'logout', 'static', 'proxy_mcp', 'api_session'):
             return
         if not has_any_users():
             if request.path.startswith('/api/'):

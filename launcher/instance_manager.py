@@ -446,7 +446,7 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
     return {'id': cid, 'name': name, 'icon': icon, 'target_cluster': target_cluster}
 
 
-def delete_cluster(cluster_id: int, owner_id: int, is_admin: bool = False) -> bool:
+def delete_cluster(cluster_id: int, owner_id: int, is_admin: bool = False, namespace: str = 'serveit') -> bool:
     with get_db() as conn:
         if is_admin:
             row = conn.execute(
@@ -482,7 +482,7 @@ def delete_cluster(cluster_id: int, owner_id: int, is_admin: bool = False) -> bo
 
     # Delete kubeconfig secret if it exists
     if row.get('kubeconfig_secret'):
-        _kubectl(['delete', 'secret', row['kubeconfig_secret'], '-n', 'serveit', '--ignore-not-found=true'])
+        _kubectl(['delete', 'secret', row['kubeconfig_secret'], '-n', namespace, '--ignore-not-found=true'])
 
     with get_db() as conn:
         # Force-delete any remaining instance rows (in case async threads timed out)

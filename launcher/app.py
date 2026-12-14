@@ -4,7 +4,7 @@ import os
 import json
 from datetime import timedelta
 from functools import wraps
-from flask import Flask, render_template, jsonify, request
+from flask import Flask, render_template, jsonify, request, Response
 
 from launcher.database import init_db, get_db
 from launcher.auth import register_auth_routes, get_user_id, get_username, is_admin, create_user, reset_password
@@ -41,6 +41,21 @@ def create_app():
 
     namespace = os.environ.get('TARGET_NAMESPACE', 'serveit')
     image = os.environ.get('INFTUNE_IMAGE', 'quay.io/bbenshab/serveit-studio:server')
+
+    @app.route('/mcp', methods=['GET', 'POST', 'DELETE'])
+    def proxy_mcp():
+        import requests
+        try:
+            response = requests.request(request.method,
+                f"http://127.0.0.1:{int(os.environ.get('SERVEIT_MCP_PORT', '8765'))}/mcp",
+                data=request.get_data(), headers={k: v for k, v in request.headers.items()
+                    if k.lower() in ('authorization', 'content-type', 'accept', 'mcp-protocol-version', 'mcp-session-id')},
+                timeout=150, allow_redirects=False)
+            headers = {k: v for k, v in response.headers.items()
+                       if k.lower() in ('content-type', 'mcp-session-id', 'mcp-protocol-version', 'www-authenticate')}
+            return Response(response.content, status=response.status_code, headers=headers)
+        except requests.RequestException:
+            return jsonify({'error': 'MCP service unavailable'}), 503
 
     # ── Dashboard ──
 
@@ -155,7 +170,7 @@ def create_app():
     @app.route('/api/clusters/<int:cluster_id>', methods=['DELETE'])
     def api_delete_cluster(cluster_id):
         user_id = get_user_id()
-        success = instance_manager.delete_cluster(cluster_id, user_id, is_admin=is_admin())
+        success = instance_manager.delete_cluster(cluster_id, user_id, is_admin=is_admin(), namespace=namespace)
         if success:
             return jsonify({'ok': True})
         return jsonify({'error': 'Cluster not found'}), 404
@@ -580,6 +595,8 @@ def main():
     init_db()
 
     app = create_app()
+    from core.mcp_supervisor import start_mcp_supervisor
+    start_mcp_supervisor('launcher')
 
     import threading
     namespace = os.environ.get('NAMESPACE', 'inftune')

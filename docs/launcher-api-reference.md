@@ -1,0 +1,100 @@
+# ServeIt Studio launcher API reference
+
+The launcher manages cluster registrations and ServeIt instances. Its API is
+separate from the instance API documented in [api-reference.md](api-reference.md).
+All `/api/*` operations require a launcher session, except `POST /api/session`.
+
+## Authenticate
+
+Use HTTPS and send a JSON body. A successful login sets a `session` cookie; use
+that cookie on subsequent REST calls. Passwords are never returned by the API.
+
+```bash
+curl -c cookies.txt -H 'Content-Type: application/json' \
+  -d '{"username":"<launcher-user>","password":"<launcher-password>"}' \
+  https://<launcher-route>/api/session
+```
+
+Success: `{"ok":true,"username":"..."}`. Invalid credentials return 401;
+an account requiring a password reset returns 403; rate limiting returns 429.
+
+## Clusters
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/clusters` | List clusters visible to the current user |
+| POST | `/api/clusters` | Register a local or remote cluster |
+| PUT | `/api/clusters/{id}` | Update an owned cluster's name, icon or description |
+| DELETE | `/api/clusters/{id}` | Delete an owned cluster and its instances |
+| GET | `/api/clusters/{id}/scan` | Read the owner's cached inventory |
+| POST | `/api/clusters/{id}/scan` | Refresh the owner's inventory |
+| POST | `/api/clusters/{id}/reconnect` | Refresh an owned remote cluster's OpenShift token |
+
+Register a remote OpenShift cluster with credentials:
+
+```json
+{
+  "name": "GPU cluster",
+  "remote": true,
+  "login": {
+    "server": "https://api.cluster.example:6443",
+    "username": "<cluster-user>",
+    "password": "<cluster-password>",
+    "ca_certificate": "<PEM certificate or null>",
+    "insecure_tls": false
+  },
+  "proxy": null,
+  "storage_class": null
+}
+```
+
+The password is exchanged for an OpenShift OAuth token and is not stored. The
+token is stored as a Kubernetes Secret in the launcher namespace. For a
+self-signed API, provide `ca_certificate`; `insecure_tls: true` explicitly
+disables certificate verification. Token expiry requires reconnection.
+
+Alternatively provide `{"name":"...","remote":true,"kubeconfig":"<YAML>"}`.
+Executable credential plugins and local credential-file references are rejected.
+Omit remote credentials and set `remote: false` for the launcher's local cluster.
+
+To reconnect, POST the following to `/api/clusters/{id}/reconnect`; the API URL
+is taken from the existing registration:
+
+```json
+{"username":"<cluster-user>","password":"<cluster-password>","ca_certificate":null,"insecure_tls":false}
+```
+
+Scan responses contain a `summary` with `total_gpus`, `gpus_in_use` and
+`gpus_available`; the latter is a point-in-time count, not a reservation.
+
+## Instances
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/instances` | List accessible instances; optional `cluster_id` query |
+| POST | `/api/instances` | Create an instance on a cluster owned by the user |
+| DELETE | `/api/instances/{id}` | Delete an owned instance; optional `backup=0` |
+| POST | `/api/instances/{id}/cleanup` | Clean workloads from an owned instance |
+| POST | `/api/instances/{id}/backup` | Back up an instance (administrator) |
+
+Example creation payload: `{"cluster_id":17,"name":"validation","preset_gpus":8,"preset_nodes":["worker-name"],"storage_size":50}`.
+Creation returns `{"ok":true,"status":"creating",...}` before completion;
+poll `/api/instances` for the final status. The launcher inherits its configured
+`GIT_BRANCH` for new instances.
+
+## Backups and administration
+
+`GET /api/backups`, `GET /api/backups/download?path=...`,
+`POST /api/backups/delete`, and `POST /api/backups/restore` require an
+administrator. Backups contain operational state and can include credentials;
+restrict access to the backup volume and exported files. The launcher also exposes
+administrator-only `/api/users` and `/api/settings` operations.
+
+## Launcher MCP
+
+The launcher serves streamable HTTP MCP at `https://<launcher-route>/mcp`.
+Authenticate using `POST /api/session`, then pass the returned `session` cookie
+value as `Authorization: Bearer <session-cookie-value>` to every MCP request.
+The endpoint applies the same user ownership checks as the REST API. Available
+tools include cluster listing, registration, reconnect and scanning, plus instance
+listing, creation and cleanup. See [AI assistance instructions](../AI-assistance/mcp/README.md).

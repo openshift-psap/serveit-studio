@@ -1,0 +1,62 @@
+"""Launcher REST session and hosted MCP preserve user authorization."""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip('mcp')
+spec = importlib.util.spec_from_file_location('launcher_mcp_test',
+    Path(__file__).resolve().parent.parent / 'AI-assistance/mcp/launcher_server.py')
+server = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(server)
+
+
+def test_launcher_tools_forward_operations_and_hide_tokens(monkeypatch):
+    calls = []
+    def request(method, path, **kwargs):
+        calls.append((method, path, kwargs))
+        if path == '/api/instances':
+            return [{'id': 1, 'auto_login_token': 'secret', 'kubeconfig_secret': 'secret-ref'}]
+        return {'ok': True}
+    monkeypatch.setattr(server, '_request', request)
+    assert server.list_instances() == [{'id': 1}]
+    server.create_cluster('test', 'https://api.example:6443', 'alice', 'password')
+    assert calls[1][1] == '/api/clusters'
+    assert calls[1][2]['json']['login']['username'] == 'alice'
+    server.reconnect_cluster(4, 'alice', 'password')
+    assert calls[2][1] == '/api/clusters/4/reconnect'
+
+
+def test_launcher_mcp_rejects_missing_and_invalid_session(monkeypatch):
+    from starlette.testclient import TestClient
+    import requests
+    class Result:
+        status_code = 401
+        headers = {'Content-Type': 'application/json'}
+    monkeypatch.setattr(requests.Session, 'get', lambda *a, **k: Result())
+    with TestClient(server.hosted_app(), base_url='http://127.0.0.1:8765') as client:
+        body = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+            'protocolVersion': '2025-03-26', 'capabilities': {},
+            'clientInfo': {'name': 'test', 'version': '1'}}}
+        headers = {'Accept': 'application/json, text/event-stream', 'Content-Type': 'application/json'}
+        assert client.post('/mcp', json=body, headers=headers).status_code == 401
+        assert client.post('/mcp', json=body, headers={**headers, 'Authorization': 'Bearer invalid'}).status_code == 401
+
+
+def test_launcher_session_endpoint_issues_real_session(monkeypatch, tmp_path):
+    import launcher.auth as auth
+    from launcher.app import create_app
+    monkeypatch.setenv('HOME_STORAGE_DIR', str(tmp_path))
+    monkeypatch.setattr(auth, 'has_any_users', lambda: True)
+    monkeypatch.setattr(auth, 'check_auth', lambda username, password: (7, False, False) if (username, password) == ('alice', 'correct') else (None, False, False))
+    auth._attempts.clear()
+    app = create_app()
+    app.config['TESTING'] = True
+    client = app.test_client()
+    assert client.post('/api/session', json={'username': 'alice', 'password': 'wrong'}).status_code == 401
+    response = client.post('/api/session', json={'username': 'alice', 'password': 'correct'})
+    assert response.status_code == 200
+    with client.session_transaction() as session:
+        assert session['user_id'] == 7

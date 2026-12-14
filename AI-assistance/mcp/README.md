@@ -24,9 +24,23 @@ For standalone installations without an `AUTO_LOGIN_TOKEN`, configure a
 dedicated `SERVEIT_MCP_TOKEN` and `SERVEIT_MCP_USERNAME` /
 `SERVEIT_MCP_PASSWORD` for an existing instance account. The dedicated token is
 used by MCP clients; the account credentials are used only for the local API.
-The server image installs the MCP dependencies in `/opt/serveit-mcp`. Launcher
-tools require a separately configured stdio session; the hosted endpoint is
-scoped to its ServeIt instance.
+The server image installs the MCP dependencies in `/opt/serveit-mcp`. The
+hosted instance endpoint is scoped to its ServeIt instance.
+
+## Hosted launcher endpoint
+
+The launcher starts a separate MCP server at `https://<launcher-route>/mcp`.
+First POST launcher credentials to `/api/session` and retain the returned
+`session` cookie. Configure your MCP client with that cookie value in the
+`Authorization: Bearer <session-cookie-value>` header. The launcher validates
+the session for each MCP request and applies the caller's cluster ownership and
+instance access permissions. See `docs/launcher-api-reference.md`.
+
+Launcher tools include `list_clusters`, `scan_cluster`, `get_cluster_inventory`,
+`create_cluster`, `reconnect_cluster`, `list_instances`, `create_instance`,
+`cleanup_instance`, `delete_instance` and `delete_cluster`. Registration and
+reconnection use OpenShift credentials to obtain a token; passwords are not
+stored. Instance creation is asynchronous: poll `list_instances` for status.
 
 ## Local stdio mode
 

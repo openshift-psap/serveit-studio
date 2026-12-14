@@ -86,6 +86,13 @@ Ask these questions **one at a time** — wait for the answer before asking the 
 
 ## Step 2: Deploy & Setup (skip if instance already exists)
 
+The launcher exposes a REST API and a hosted MCP server for agent workflows.
+Read `docs/launcher-api-reference.md` and `AI-assistance/mcp/README.md` for the
+current authentication, cluster registration/reconnect and instance tools.
+Remote OpenShift clusters can be registered with an API URL and username/password;
+the password is exchanged for a token and is not stored. Refresh expired tokens
+with the reconnect operation. Never place passwords or tokens in logs or artifacts.
+
 ### Clone the repo
 
 If you don't already have the repo cloned locally, clone it first:

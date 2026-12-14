@@ -1,0 +1,149 @@
+"""Hosted launcher MCP server using each caller's launcher session."""
+
+import os
+import threading
+from contextvars import ContextVar
+from typing import Any
+
+import requests
+from mcp.server.fastmcp import FastMCP
+from starlette.responses import JSONResponse
+
+mcp = FastMCP('serveit-launcher', stateless_http=True, json_response=True,
+    instructions='Manage clusters and instances using the authenticated launcher account. '
+                 'A cluster scan reports point-in-time inventory; instance creation is asynchronous.')
+_session = ContextVar('launcher_session', default=None)
+_thread = threading.local()
+
+
+def _request(method: str, path: str, **kwargs) -> Any:
+    cookie = _session.get()
+    if not cookie:
+        raise RuntimeError('Launcher session required')
+    client = getattr(_thread, 'client', None)
+    if client is None:
+        client = requests.Session()
+        client.trust_env = False
+        _thread.client = client
+    response = client.request(method, 'http://127.0.0.1:5000' + path,
+        headers={'Cookie': 'session=' + cookie}, timeout=120, allow_redirects=False, **kwargs)
+    if response.status_code in (301, 302, 303, 307, 308, 401, 403):
+        raise RuntimeError('Launcher session expired or access was denied')
+    if response.status_code >= 400:
+        try:
+            message = response.json().get('error', 'Launcher request failed')
+        except ValueError:
+            message = 'Launcher request failed'
+        raise RuntimeError(str(message))
+    return response.json()
+
+
+@mcp.tool()
+def list_clusters() -> list[dict[str, Any]]:
+    """List clusters visible to the authenticated launcher user."""
+    clusters = _request('GET', '/api/clusters')
+    return [{k: v for k, v in item.items() if k not in ('kubeconfig_secret', 'proxy', 'scan_data')} for item in clusters]
+
+
+@mcp.tool()
+def list_instances(cluster_id: int | None = None) -> list[dict[str, Any]]:
+    """List accessible instances, optionally filtered by cluster ID."""
+    data = _request('GET', '/api/instances', params={'cluster_id': cluster_id} if cluster_id else {})
+    return [{k: v for k, v in item.items() if k not in ('auto_login_token', 'kubeconfig_secret')} for item in data]
+
+
+@mcp.tool()
+def scan_cluster(cluster_id: int) -> dict:
+    """Run a fresh scan of an owned cluster, including available GPU counts."""
+    return _request('POST', f'/api/clusters/{cluster_id}/scan', json={})
+
+
+@mcp.tool()
+def get_cluster_inventory(cluster_id: int) -> dict:
+    """Read the most recently cached scan for an owned cluster."""
+    return _request('GET', f'/api/clusters/{cluster_id}/scan')
+
+
+@mcp.tool()
+def create_cluster(name: str, api_url: str, username: str, password: str,
+                   ca_certificate: str | None = None, insecure_tls: bool = False,
+                   proxy: str | None = None, storage_class: str | None = None) -> dict:
+    """Register an OpenShift cluster using username/password; the password is not stored."""
+    return _request('POST', '/api/clusters', json={'name': name, 'remote': True,
+        'storage_class': storage_class, 'proxy': proxy, 'login': {'server': api_url,
+        'username': username, 'password': password, 'ca_certificate': ca_certificate,
+        'insecure_tls': insecure_tls}})
+
+
+@mcp.tool()
+def reconnect_cluster(cluster_id: int, username: str, password: str,
+                      ca_certificate: str | None = None, insecure_tls: bool = False) -> dict:
+    """Refresh an owned OpenShift cluster's expired login token."""
+    return _request('POST', f'/api/clusters/{cluster_id}/reconnect', json={'username': username,
+        'password': password, 'ca_certificate': ca_certificate, 'insecure_tls': insecure_tls})
+
+
+@mcp.tool()
+def create_instance(cluster_id: int, name: str, preset_gpus: int | None = None,
+                    preset_nodes: list[str] | None = None, storage_size: int | None = None,
+                    storage_class: str | None = None) -> dict:
+    """Create an instance on an owned cluster; poll list_instances for its status."""
+    return _request('POST', '/api/instances', json={'cluster_id': cluster_id, 'name': name,
+        'preset_gpus': preset_gpus, 'preset_nodes': preset_nodes,
+        'storage_size': storage_size, 'storage_class': storage_class})
+
+
+@mcp.tool()
+def delete_cluster(cluster_id: int) -> dict:
+    """Delete an owned cluster and its instances."""
+    return _request('DELETE', f'/api/clusters/{cluster_id}')
+
+
+@mcp.tool()
+def delete_instance(instance_id: int, backup: bool = True) -> dict:
+    """Delete an owned instance, optionally requesting its backup."""
+    return _request('DELETE', f'/api/instances/{instance_id}', params={'backup': '1' if backup else '0'})
+
+
+@mcp.tool()
+def cleanup_instance(instance_id: int) -> dict:
+    """Remove workload resources in an owned instance's workload namespace."""
+    return _request('POST', f'/api/instances/{instance_id}/cleanup', json={})
+
+
+def hosted_app():
+    inner = mcp.streamable_http_app()
+
+    async def app(scope, receive, send):
+        if scope['type'] != 'http':
+            return await inner(scope, receive, send)
+        headers = dict(scope.get('headers', []))
+        auth = headers.get(b'authorization', b'')
+        cookie = auth[7:].decode('utf-8', 'replace') if auth.lower().startswith(b'bearer ') else ''
+        if not cookie or any(c in cookie for c in '\r\n;'):
+            return await JSONResponse({'error': 'launcher_session_required'}, status_code=401,
+                headers={'WWW-Authenticate': 'Bearer'})(scope, receive, send)
+        import anyio
+        def validate():
+            with requests.Session() as client:
+                client.trust_env = False
+                return client.get('http://127.0.0.1:5000/api/clusters',
+                    headers={'Cookie': 'session=' + cookie}, timeout=20, allow_redirects=False)
+        try:
+            response = await anyio.to_thread.run_sync(validate)
+        except requests.RequestException:
+            return await JSONResponse({'error': 'launcher_unavailable'}, status_code=503)(scope, receive, send)
+        if response.status_code != 200 or 'application/json' not in response.headers.get('Content-Type', ''):
+            return await JSONResponse({'error': 'launcher_session_invalid'}, status_code=401,
+                headers={'WWW-Authenticate': 'Bearer'})(scope, receive, send)
+        marker = _session.set(cookie)
+        try:
+            await inner(scope, receive, send)
+        finally:
+            _session.reset(marker)
+    return app
+
+
+if __name__ == '__main__':
+    import uvicorn
+    uvicorn.run(hosted_app(), host='127.0.0.1', port=int(os.environ.get('SERVEIT_MCP_PORT', '8765')))

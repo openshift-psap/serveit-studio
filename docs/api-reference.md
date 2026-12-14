@@ -1,5 +1,8 @@
 # ServeIt Studio API Reference
 
+For cluster registration and launcher administration, see
+[Launcher API reference](launcher-api-reference.md).
+
 ServeIt Studio exposes three API surfaces:
 
 | Surface | Transport | Use case |
@@ -1409,4 +1412,3 @@ curl -s -X POST $BASE_URL/api/config/unlock
 ```
 
 **Response:** `{"success": true, "locked": false}`
-
