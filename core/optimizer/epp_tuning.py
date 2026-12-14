@@ -604,6 +604,7 @@ class EPPTuningMixin:
         epp_test_config = TestConfig(
             test_id=test_id,
             architecture=base_cfg.architecture,
+            restricted_gpu_mode=getattr(base_cfg, 'restricted_gpu_mode', False),
             model_name=base_cfg.model_name,
             namespace=base_cfg.namespace,
             isl=base_cfg.isl,

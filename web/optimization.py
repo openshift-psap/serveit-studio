@@ -1019,6 +1019,7 @@ data:
             recipe_config = RecipeOptimizerConfig(
                 model_name=model,
                 namespace=TARGET_NAMESPACE,
+                restricted_gpu_mode=os.environ.get('SERVEIT_RESTRICTED_GPU_MODE', '').lower() == 'true',
                 isl=isl,
                 osl=osl,
                 parallel_workloads=parallel_workloads,
@@ -1517,6 +1518,7 @@ data:
                 config = TestConfig(
                     test_id=test_id,
                     architecture="pd",
+                    restricted_gpu_mode=os.environ.get('SERVEIT_RESTRICTED_GPU_MODE', '').lower() == 'true',
                     model_name=model,
                     namespace=TARGET_NAMESPACE,
                     isl=test_isl,
@@ -1542,6 +1544,7 @@ data:
                 config = TestConfig(
                     test_id=test_id,
                     architecture=test.architecture.value,
+                    restricted_gpu_mode=os.environ.get('SERVEIT_RESTRICTED_GPU_MODE', '').lower() == 'true',
                     model_name=model,
                     namespace=TARGET_NAMESPACE,
                     isl=test_isl,

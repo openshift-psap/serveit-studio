@@ -388,6 +388,13 @@ class TemplateManager:
         Templates receive a flat dict with no fallback logic needed.
         """
         vars_dict = asdict(config)
+        if config.restricted_gpu_mode and (config.architecture != 'aggregated' or config.network_type != 'eth0' or config.local_disk_path
+                                           or getattr(config, 'disk_offload_kv_path', None)
+                                           or config.lora_enabled
+                                           or (config.lws_size or 1) > 1
+                                           or (config.prefill_lws_size or 1) > 1
+                                           or (config.decode_lws_size or 1) > 1):
+            raise ValueError('Restricted GPU mode requires aggregated single-node TCP and PVC-backed storage; LoRA, hostPath, RDMA and multi-node are not supported')
         # Labels and LWS names key on the deployment identity so long-run
         # cycles (distinct test_ids) share one deployment
         vars_dict['test_id'] = config.deploy_selector_id
