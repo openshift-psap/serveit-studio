@@ -28,6 +28,11 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 4Gi
+{% if trusted_ca_configmap is defined and trusted_ca_configmap %}
+        - name: trusted-ca
+          configMap:
+            name: {{ trusted_ca_configmap }}
+{% endif %}
 {% if has_kubeconfig == 'true' %}
         - name: kubeconfig
           secret:
@@ -53,6 +58,12 @@ spec:
               value: "/mnt/storage/app"
             - name: HOME
               value: "/mnt/storage"
+{% if trusted_ca_configmap is defined and trusted_ca_configmap %}
+            - name: REQUESTS_CA_BUNDLE
+              value: "/etc/serveit-ca/ca-bundle.crt"
+            - name: SSL_CERT_FILE
+              value: "/etc/serveit-ca/ca-bundle.crt"
+{% endif %}
             - name: OPTIMIZATION_OUTPUT_DIR
               value: "/mnt/storage/optimization-runs"
             - name: HOME_STORAGE_DIR
@@ -105,6 +116,11 @@ spec:
               mountPath: /mnt/storage
             - name: tmp-mem
               mountPath: /tmp
+{% if trusted_ca_configmap is defined and trusted_ca_configmap %}
+            - name: trusted-ca
+              mountPath: /etc/serveit-ca
+              readOnly: true
+{% endif %}
 {% if has_kubeconfig == 'true' %}
             - name: kubeconfig
               mountPath: /etc/kubeconfig

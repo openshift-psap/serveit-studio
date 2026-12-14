@@ -1193,7 +1193,7 @@ def save_mlflow_config():
             username=data.get('username'),
             password=data.get('password'),
             experiment_name=data.get('experiment_name'),
-            insecure_tls=data.get('insecure_tls', True),
+            insecure_tls=data.get('insecure_tls', False),
             project_name=data.get('project_name'),
         )
         return jsonify({'success': True})

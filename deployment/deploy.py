@@ -92,7 +92,8 @@ def generate_yaml(namespace: str, image: str, pvc_name: str,
                   storage_class: str, storage_size: str,
                   create_pvc: bool, dev_mode: bool, force_nad: bool,
                   openshift: bool, name: str = 'serveit-optimizer',
-                  mode: str = 'local', git_branch: str = 'main', git_commit: str = '') -> str:
+                  mode: str = 'local', git_branch: str = 'main', git_commit: str = '',
+                  trusted_ca_configmap: str = '') -> str:
     parts = []
 
     # RBAC — launcher mode uses minimal permissions (no LWS/Istio/DRA)
@@ -113,7 +114,7 @@ def generate_yaml(namespace: str, image: str, pvc_name: str,
         pvc_name=pvc_name, dev_mode='true' if dev_mode else 'false',
         force_nad='true' if force_nad else 'false',
         serveit_mode='launcher' if mode == 'launcher' else '', git_branch=git_branch,
-        git_commit=git_commit))
+        git_commit=git_commit, trusted_ca_configmap=trusted_ca_configmap))
 
     # Service + Route
     parts.append(render_template('service.yaml.j2',
@@ -423,6 +424,7 @@ def main():
     dg.add_argument('--pod', help='Target a specific pod by name (for launcher-created instances whose labels do not match the serveit-optimizer/serveit-launcher selectors). Used with --sync and --restart-server.')
     dg.add_argument('--branch', help='Git branch to deploy or persist on target deployments; defaults to main for new deployments and preserves the current branch for sync')
     dg.add_argument('--commit', help='Full Git commit SHA to pin on a new deployment')
+    dg.add_argument('--trusted-ca-configmap', help='ConfigMap containing ca-bundle.crt for TLS trust')
     dg.add_argument('--force-nad', action='store_true', help='Force NAD mode instead of DRA')
 
     pg = p.add_argument_group('Port Forward & Server')
@@ -535,6 +537,7 @@ def main():
         mode=args.mode,
         git_branch=args.branch or 'main',
         git_commit=args.commit or '',
+        trusted_ca_configmap=args.trusted_ca_configmap or '',
     )
 
     if args.just_yaml:

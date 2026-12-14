@@ -302,7 +302,7 @@ class DatabaseManager:
 
     def save_mlflow_config(self, tracking_uri: str, username: str = None,
                            password: str = None, experiment_name: str = None,
-                           insecure_tls: bool = True, project_name: str = None):
+                           insecure_tls: bool = False, project_name: str = None):
         with self.get_connection() as conn:
             # Add missing columns (older installs)
             for col, default in (('insecure_tls', 'INTEGER DEFAULT 1'),

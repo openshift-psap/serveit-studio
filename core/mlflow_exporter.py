@@ -423,7 +423,7 @@ def export_to_mlflow(
     run_id: int,
     test_ids: Optional[List[str]] = None,
     artifact_dir: str = '/mnt/storage/test-artifacts',
-    insecure_tls: bool = True,
+    insecure_tls: bool = False,
     project_name: Optional[str] = None,
     include_artifacts: bool = True,
     include_tests: bool = True,
@@ -741,7 +741,7 @@ def export_all_to_mlflow(
     password: Optional[str],
     experiment_name: str,
     artifact_dir: str = '/mnt/storage/test-artifacts',
-    insecure_tls: bool = True,
+    insecure_tls: bool = False,
     project_name: Optional[str] = None,
     run_ids: Optional[List[int]] = None,
     limit: Optional[int] = None,
@@ -802,4 +802,3 @@ def export_all_to_mlflow(
             results.append({'run_id': rd['id'], 'name': name, 'error': str(e)})
     ok = sum(1 for r in results if r.get('result', {}).get('success') or r.get('name') and dry_run)
     return {'success': True, 'runs': len(results), 'exported': ok, 'details': results}
-

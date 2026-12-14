@@ -1016,6 +1016,7 @@ def create_instance(owner_id: int, username: str, name: str,
             auto_login_token=auto_login_token,
             git_branch=os.environ.get('GIT_BRANCH', 'main'),
             git_commit=git_commit,
+            trusted_ca_configmap=os.environ.get('SERVEIT_TRUSTED_CA_CONFIGMAP', ''),
             https_proxy=cluster_proxy or '')
 
         r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=deploy_yaml)
@@ -1561,8 +1562,16 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
         tmp.write(kubeconfig_data)
         tmp_path = tmp.name
     try:
+        safe_name = workload_namespace.removeprefix('serveit-')
+        for kind, name in (
+            ('clusterrolebinding', f'serveit-prometheus-{safe_name}'),
+            ('scc', f'llm-d-modelserver-scc-{workload_namespace}'),
+        ):
+            subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', kind,
+                            name, '--ignore-not-found=true', '--request-timeout=15s'],
+                           capture_output=True, text=True, timeout=20)
         subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
-                        workload_namespace, '--ignore-not-found=true'],
+                        workload_namespace, '--ignore-not-found=true', '--wait=false'],
                        capture_output=True, text=True, timeout=60)
     except Exception:
         pass

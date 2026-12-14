@@ -61,8 +61,6 @@ class MetricsCollector:
         self.session = requests.Session()
         if config.token:
             self.session.headers["Authorization"] = f"Bearer {config.token}"
-        if config.thanos_url and config.thanos_url.startswith("https"):
-            self.session.verify = False
 
     def _query_prometheus(self, query: str, start_time: int, end_time: int) -> Dict[str, Any]:
         """
@@ -87,7 +85,7 @@ class MetricsCollector:
 
         try:
             logger.info(f"Querying: {query[:100]}...")
-            response = self.session.get(url, verify=False, timeout=30)
+            response = self.session.get(url, timeout=30)
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
