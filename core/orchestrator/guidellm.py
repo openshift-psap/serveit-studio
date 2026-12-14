@@ -391,7 +391,8 @@ class GuidellmMixin:
         dataset_path = None
         data_arg = ""
         column_args = ""
-        _native_weka = bool(getattr(config, "wekatrace_native", False))
+        _native_weka = (getattr(config, "dataset_source_mode", "synthetic") == "wekatrace"
+                        and bool(getattr(config, "wekatrace_native", False)))
         if _native_weka:
             _src = (getattr(config, "wekatrace_source", None)
                     or "/app/traces/cc-traces-weka.jsonl")
@@ -1466,7 +1467,8 @@ class GuidellmMixin:
             workload_mode = getattr(config, "workload_mode", "synthetic") or "synthetic"
             turns = getattr(config, "turns", 1) or 1
             column_mapper = None
-            _native_weka = bool(getattr(config, "wekatrace_native", False))
+            _native_weka = (getattr(config, "dataset_source_mode", "synthetic") == "wekatrace"
+                            and bool(getattr(config, "wekatrace_native", False)))
 
             if _native_weka:
                 _src = (getattr(config, "wekatrace_source", None)

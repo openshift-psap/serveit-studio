@@ -254,7 +254,8 @@ class ConfigBuilderMixin:
             dataset_max_output=self.config.dataset_max_output or 256,
             epp_config=self._build_epp_config(),            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
             wekatrace_max_traces=int(getattr(self.config, "wekatrace_max_traces", 0) or 0),
-            wekatrace_native=bool(getattr(self.config, "wekatrace_native", False)),
+            wekatrace_native=(getattr(self.config, "dataset_source_mode", "synthetic") == "wekatrace"
+                              and bool(getattr(self.config, "wekatrace_native", False))),
             wekatrace_max_context_len=getattr(self.config, "wekatrace_max_context_len", None),
             wekatrace_schedule_turn=getattr(self.config, "wekatrace_schedule_turn", "idle_gap") or "idle_gap",
             wekatrace_max_wait=getattr(self.config, "wekatrace_max_wait", 1.0),
@@ -1264,7 +1265,8 @@ class ConfigBuilderMixin:
             dataset_max_output=self.config.dataset_max_output or 256,
             epp_config=self._build_epp_config(),            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
             wekatrace_max_traces=int(getattr(self.config, "wekatrace_max_traces", 0) or 0),
-            wekatrace_native=bool(getattr(self.config, "wekatrace_native", False)),
+            wekatrace_native=(getattr(self.config, "dataset_source_mode", "synthetic") == "wekatrace"
+                              and bool(getattr(self.config, "wekatrace_native", False))),
             wekatrace_max_context_len=getattr(self.config, "wekatrace_max_context_len", None),
             wekatrace_schedule_turn=getattr(self.config, "wekatrace_schedule_turn", "idle_gap") or "idle_gap",
             wekatrace_max_wait=getattr(self.config, "wekatrace_max_wait", 1.0),
@@ -1554,7 +1556,8 @@ class ConfigBuilderMixin:
             dataset_max_output=self.config.dataset_max_output or 256,
             epp_config=self._build_epp_config(),            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
             wekatrace_max_traces=int(getattr(self.config, "wekatrace_max_traces", 0) or 0),
-            wekatrace_native=bool(getattr(self.config, "wekatrace_native", False)),
+            wekatrace_native=(getattr(self.config, "dataset_source_mode", "synthetic") == "wekatrace"
+                              and bool(getattr(self.config, "wekatrace_native", False))),
             wekatrace_max_context_len=getattr(self.config, "wekatrace_max_context_len", None),
             wekatrace_schedule_turn=getattr(self.config, "wekatrace_schedule_turn", "idle_gap") or "idle_gap",
             wekatrace_max_wait=getattr(self.config, "wekatrace_max_wait", 1.0),

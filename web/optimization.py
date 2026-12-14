@@ -1074,7 +1074,8 @@ data:
                 dataset_source_mode=_get("dataset_source_mode", "synthetic") or "synthetic",
                 wekatrace_source=_get("wekatrace_source", "/mnt/storage/tmp/cc-traces-weka.jsonl"),
                 wekatrace_max_traces=int(_get("wekatrace_max_traces", 0) or 0),
-                wekatrace_native=bool(_get("wekatrace_native", True)),
+                wekatrace_native=(str(_get("dataset_source_mode", "synthetic") or "synthetic").lower() == "wekatrace"
+                                  and bool(_get("wekatrace_native", True))),
                 wekatrace_max_context_len=(int(_get("wekatrace_max_context_len"))
                                            if _get("wekatrace_max_context_len") else None),
                 wekatrace_schedule_turn=str(_get("wekatrace_schedule_turn", "idle_gap") or "idle_gap"),

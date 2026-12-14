@@ -199,6 +199,18 @@ def test_dataset_mode_without_source_uses_synthetic_workload(monkeypatch):
     assert any('Dataset mode has no source' in line for line in logs)
 
 
+def test_stale_weka_flag_does_not_override_synthetic_mode(monkeypatch):
+    monkeypatch.setattr(guidellm_module.time, 'sleep', lambda _: None)
+    monkeypatch.setattr(guidellm_module.subprocess, 'run',
+                        lambda *a, **k: _CP(0, json.dumps({'request_totals': {'successful': 1}})))
+    k = FakeKubectl(poll_results=['0'])
+    ok, _, _ = Harness(k)._run_guidellm_job('http://gw.example',
+        make_config(workload_mode='synthetic', dataset_source_mode='synthetic', wekatrace_native=True),
+        collect_metrics=False)
+    assert ok
+    assert 'kind=weka' not in k.script
+
+
 def test_guidellm_job_reports_nonzero_exit(monkeypatch):
     monkeypatch.setattr(guidellm_module.time, 'sleep', lambda s: None)
     k = FakeKubectl(poll_results=['RUNNING', '1'],
