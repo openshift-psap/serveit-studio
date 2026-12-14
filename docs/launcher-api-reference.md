@@ -69,13 +69,6 @@ prepare any SCC, EPP authentication and monitoring prerequisites needed by the
 chosen workload; scoped mode does not create cluster-wide security resources.
 Deleting a scoped instance does not delete its administrator-owned namespace.
 
-An experimental non-privileged GPU mode is available by setting
-`SERVEIT_RESTRICTED_GPU_MODE=true` on the instance. It accepts only a single
-aggregated test using TCP, single-node GPU allocation, and PVC-backed storage;
-it rejects RDMA, multi-node, LoRA, hostPath, and PD/EP configurations. The GPU
-device plugin must expose exactly the requested devices. This mode does not
-require the privileged SCC, but should be validated with the selected image and
-model before use. The ordinary GPU templates retain their existing requirements.
 
 For the existing ServeIt GPU workload templates on OpenShift, the administrator
 may add `--enable-inference-prereqs`. This grants the namespace's

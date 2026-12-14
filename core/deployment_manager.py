@@ -141,10 +141,6 @@ class DeploymentManager:
         if log_callback:
             log_callback(f"🚀 Deploying {config.architecture} configuration: {config.test_id}")
 
-        import os
-        if os.environ.get('SERVEIT_RESTRICTED_GPU_MODE', '').lower() == 'true':
-            config.restricted_gpu_mode = True
-
         # Render manifests (already ordered by GPU requirement for PD)
         manifests = self.template_manager.render_config(config)
 

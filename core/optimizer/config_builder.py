@@ -210,7 +210,6 @@ class ConfigBuilderMixin:
             turn_delay_min=None if is_calibration else getattr(self.config, "turn_delay_min", None),
             turn_delay_max=None if is_calibration else getattr(self.config, "turn_delay_max", None),
             image=self.config.image,
-            restricted_gpu_mode=getattr(self.config, 'restricted_gpu_mode', False),
             scheduler_image=self.config.scheduler_image,
             pvc_name=self.config.pvc_name,
             per_node_storage=getattr(self.config, "per_node_storage", False),
@@ -1181,7 +1180,6 @@ class ConfigBuilderMixin:
         cfg = TestConfig(
             test_id=f"step7-{split.prefill_pods}p{split.decode_pods}d-ptp{split.prefill_tp}-dtp{split.decode_tp}",
             architecture="pd",
-            restricted_gpu_mode=getattr(self.config, 'restricted_gpu_mode', False),
             model_name=self.config.model_name,
             # Workload
             namespace=self.config.namespace,
@@ -1475,7 +1473,6 @@ class ConfigBuilderMixin:
         cfg = TestConfig(
             test_id=f"step7-ep-{split.prefill_pods}p{split.decode_pods}d-ptp{split.prefill_tp}-dtp{split.decode_tp}",
             architecture="ep",
-            restricted_gpu_mode=getattr(self.config, 'restricted_gpu_mode', False),
             model_name=self.config.model_name,
             namespace=self.config.namespace,
             isl=self.config.isl,

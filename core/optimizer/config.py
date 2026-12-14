@@ -114,7 +114,6 @@ class RecipeOptimizerConfig:
     # Infrastructure
     thanos_url: Optional[str] = None
     image: str = "vllm/vllm-openai:v0.26.0"
-    restricted_gpu_mode: bool = False
     scheduler_image: str = ""
     pvc_name: str = "serveit-cache"
     nccl_ib_hca: str = "mlx"

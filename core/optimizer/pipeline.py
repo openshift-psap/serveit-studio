@@ -73,8 +73,6 @@ class RecipeOptimizer(
             stop_check: Optional callable that returns True if optimization should stop
         """
         self.config = config
-        if config.restricted_gpu_mode and (config.single_test_architecture != 'aggregated' or config.network_type != 'eth0'):
-            raise ValueError('Restricted GPU mode currently supports only a single aggregated test with TCP networking')
         self.log_callback = log_callback
         self.run_id = run_id
         self.db_path = db_path

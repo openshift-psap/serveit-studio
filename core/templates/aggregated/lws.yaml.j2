@@ -31,9 +31,7 @@ spec:
 {% endif %}
       spec:
         serviceAccountName: llm-d-modelserver
-{% if not restricted_gpu_mode %}
         hostPID: true
-{% endif %}
         {% if selected_nodes %}
         affinity:
           nodeAffinity:
@@ -89,11 +87,9 @@ spec:
             configMap:
               name: rdma-discovery-script
               defaultMode: 0755
-{% if not restricted_gpu_mode %}
           - name: dev-infiniband
             hostPath:
               path: /dev/infiniband
-{% endif %}
 {% if disk_offload_kv_path %}
           - name: kv-cache-disk
             hostPath:
@@ -138,12 +134,6 @@ spec:
           - name: vllm
             image: {{ image }}
             securityContext:
-{% if restricted_gpu_mode %}
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop: [ALL]
-              runAsNonRoot: true
-{% else %}
               privileged: true
               capabilities:
                 add:
@@ -151,7 +141,6 @@ spec:
                   - SYS_RAWIO
               runAsGroup: 0
               runAsUser: 0
-{% endif %}
             imagePullPolicy: Always
             command:
               - /bin/bash
@@ -215,11 +204,6 @@ spec:
                 # Never run unpinned: fail loudly instead.
                 _tp_size={{ tensor_parallelism | default(1) }}
                 _nnodes={{ lws_size | default(1) }}
-{% if restricted_gpu_mode %}
-                if ! command -v nvidia-smi >/dev/null 2>&1; then echo "--- FATAL: nvidia-smi required in restricted GPU mode"; exit 1; fi
-                _nvis=$(nvidia-smi --query-gpu=index --format=csv,noheader 2>/dev/null | grep -c . || true)
-                if [ "$_nvis" -ne "$_tp_size" ]; then echo "--- FATAL: expected $_tp_size isolated GPUs, found $_nvis"; exit 1; fi
-{% endif %}
                 if command -v nvidia-smi >/dev/null 2>&1 && [ -z "${CUDA_VISIBLE_DEVICES:-}" ]; then
                   _tot=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | sort -n | head -1 | tr -d ' ')
                   [ -n "$_tot" ] || _tot=143155
@@ -261,11 +245,6 @@ spec:
                   # keep the race-free ordinal pin.
                   _vis=$(nvidia-smi --query-gpu=index --format=csv,noheader 2>/dev/null | tr -d ' ' | paste -sd, -)
                   _nvis=$(printf '%s' "$_vis" | tr ',' '\n' | grep -c . || true)
-{% if restricted_gpu_mode %}
-                  if [ -z "$_vis" ] || [ "$_nvis" -ne "$_tp_size" ]; then
-                    echo "--- FATAL: restricted mode requires exactly $_tp_size device-plugin GPUs, found $_nvis"; exit 1
-                  fi
-{% endif %}
                   if [ -n "$_vis" ] && [ "$_nvis" -le "$_tp_size" ]; then
                     _picked="$_vis"
                     echo "--- Container-visible GPU(s) $_picked (DRA/CDI; no ordinal pin)"
@@ -613,10 +592,8 @@ spec:
 {% endif %}
               - name: rdma-script
                 mountPath: /scripts
-{% if not restricted_gpu_mode %}
               - name: dev-infiniband
                 mountPath: /dev/infiniband
-{% endif %}
 {% if disk_offload_kv_path %}
               - name: kv-cache-disk
                 mountPath: {{ disk_offload_kv_path }}
@@ -632,9 +609,7 @@ spec:
     workerTemplate:
       spec:
         serviceAccountName: llm-d-modelserver
-{% if not restricted_gpu_mode %}
         hostPID: true
-{% endif %}
         {% if selected_nodes %}
         affinity:
           nodeAffinity:
@@ -690,11 +665,9 @@ spec:
             configMap:
               name: rdma-discovery-script
               defaultMode: 0755
-{% if not restricted_gpu_mode %}
           - name: dev-infiniband
             hostPath:
               path: /dev/infiniband
-{% endif %}
 {% if disk_offload_kv_path %}
           - name: kv-cache-disk
             hostPath:
@@ -739,12 +712,6 @@ spec:
           - name: vllm
             image: {{ image }}
             securityContext:
-{% if restricted_gpu_mode %}
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop: [ALL]
-              runAsNonRoot: true
-{% else %}
               privileged: true
               capabilities:
                 add:
@@ -752,7 +719,6 @@ spec:
                   - SYS_RAWIO
               runAsGroup: 0
               runAsUser: 0
-{% endif %}
             imagePullPolicy: Always
             command:
               - /bin/bash
@@ -853,11 +819,6 @@ spec:
                   # keep the race-free ordinal pin.
                   _vis=$(nvidia-smi --query-gpu=index --format=csv,noheader 2>/dev/null | tr -d ' ' | paste -sd, -)
                   _nvis=$(printf '%s' "$_vis" | tr ',' '\n' | grep -c . || true)
-{% if restricted_gpu_mode %}
-                  if [ -z "$_vis" ] || [ "$_nvis" -ne "$_tp_size" ]; then
-                    echo "--- FATAL: restricted mode requires exactly $_tp_size device-plugin GPUs, found $_nvis"; exit 1
-                  fi
-{% endif %}
                   if [ -n "$_vis" ] && [ "$_nvis" -le "$_tp_size" ]; then
                     _picked="$_vis"
                     echo "--- Container-visible GPU(s) $_picked (DRA/CDI; no ordinal pin)"
@@ -1179,10 +1140,8 @@ spec:
 {% endif %}
               - name: rdma-script
                 mountPath: /scripts
-{% if not restricted_gpu_mode %}
               - name: dev-infiniband
                 mountPath: /dev/infiniband
-{% endif %}
 {% if disk_offload_kv_path %}
               - name: kv-cache-disk
                 mountPath: {{ disk_offload_kv_path }}
