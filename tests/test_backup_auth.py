@@ -90,6 +90,18 @@ def test_backup_token_is_independent_from_mcp_token(app, monkeypatch):
     assert client.get('/api/backup/database', headers={'Authorization': 'Bearer backup-secret'}).status_code == 200
 
 
+def test_revoked_launcher_session_cannot_access_backup(app, monkeypatch):
+    import web.auth as auth
+    monkeypatch.setattr(auth, 'instance_session_valid', lambda: False)
+    monkeypatch.delenv('SERVEIT_BACKUP_TOKEN', raising=False)
+    monkeypatch.delenv('AUTO_LOGIN_TOKEN', raising=False)
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session['user'] = 'revoked'
+        session['launcher_session_token'] = 'revoked-token'
+    assert client.get('/api/backup/database').status_code == 401
+
+
 def test_backup_includes_committed_wal_data(app, monkeypatch, tmp_path):
     import web.routes_api as api
 

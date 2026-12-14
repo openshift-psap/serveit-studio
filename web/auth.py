@@ -55,7 +55,7 @@ def _has_backup_token():
 
 def _require_backup_auth():
     if request.endpoint in _BACKUP_ENDPOINTS:
-        allowed = 'user' in session or _has_backup_token()
+        allowed = ('user' in session and instance_session_valid()) or _has_backup_token()
         audit('instance.backup_access', actor=session.get('user') or 'service',
               outcome='success' if allowed else 'denied', operation=request.endpoint)
         if not allowed:
