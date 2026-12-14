@@ -997,6 +997,12 @@ def create_instance(owner_id: int, username: str, name: str,
         if r.returncode != 0:
             raise RuntimeError(f"Deployment creation failed: {r.stderr}")
 
+        if _is_oc():
+            policy = _render('management-network-policy.yaml.j2', name=deployment_name, namespace=namespace)
+            r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=policy)
+            if r.returncode != 0:
+                raise RuntimeError(f"NetworkPolicy creation failed: {r.stderr}")
+
         is_ocp = _is_oc()
         svc_yaml = _render('service.yaml.j2',
             name=deployment_name, namespace=namespace, is_openshift=is_ocp)
@@ -1487,6 +1493,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             f"service/{row['service_name']}",
             f"pvc/{row['pvc_name']}",
             f"serviceaccount/{row['deployment_name']}",
+            f"networkpolicy/{row['deployment_name']}-ingress",
         ]:
             _kubectl(['delete', resource, '-n', ns, '--ignore-not-found=true'])
 

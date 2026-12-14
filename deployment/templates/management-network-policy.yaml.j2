@@ -1,0 +1,23 @@
+# Additive ingress isolation for ServeIt control-plane pods. The router and
+# launcher are the only peers allowed to initiate connections on port 5000.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ name }}-ingress
+  namespace: {{ namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ name }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-ingress
+        - podSelector:
+            matchLabels:
+              serveit.io/launcher: "true"
+      ports:
+        - protocol: TCP
+          port: 5000

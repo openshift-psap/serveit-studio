@@ -16,6 +16,9 @@ spec:
     metadata:
       labels:
         app: {{ name }}
+{% if serveit_mode is defined and serveit_mode == 'launcher' %}
+        serveit.io/launcher: "true"
+{% endif %}
     spec:
       serviceAccountName: default
       initContainers:
