@@ -1065,6 +1065,9 @@ def create_instance(owner_id: int, username: str, name: str,
         _kubectl(['delete', 'deployment', deployment_name, '-n', namespace, '--ignore-not-found=true'])
         _kubectl(['delete', 'svc', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])
         _kubectl(['delete', 'pvc', pvc_name, '-n', namespace, '--ignore-not-found=true'])
+        _kubectl(['delete', 'serviceaccount', instance_sa, '-n', namespace, '--ignore-not-found=true'])
+        _kubectl(['delete', 'secret', f'{deployment_name}-auth', '-n', namespace, '--ignore-not-found=true'])
+        _kubectl(['delete', 'networkpolicy', f'{deployment_name}-ingress', '-n', namespace, '--ignore-not-found=true'])
         raise
 
 
