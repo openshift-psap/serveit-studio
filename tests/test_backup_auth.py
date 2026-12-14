@@ -102,6 +102,24 @@ def test_backup_includes_committed_wal_data(app, monkeypatch, tmp_path):
     writer.close()
 
 
+def test_portable_backup_removes_mlflow_credentials(app, monkeypatch, tmp_path):
+    import web.routes_api as api
+    db = tmp_path / 'source.db'
+    with sqlite3.connect(db) as conn:
+        conn.execute('CREATE TABLE mlflow_config (password TEXT)')
+        conn.execute('INSERT INTO mlflow_config VALUES (?)', ('sensitive-password',))
+    monkeypatch.setattr(api, 'DB_PATH', str(db))
+    monkeypatch.setenv('AUTO_LOGIN_TOKEN', 'test-backup-token')
+    response = app.test_client().get('/api/backup/database', headers={'Authorization': 'Bearer test-backup-token'})
+    assert response.status_code == 200
+    data = gzip.decompress(response.data)
+    assert b'sensitive-password' not in data
+    snapshot = tmp_path / 'snapshot.db'
+    snapshot.write_bytes(data)
+    with sqlite3.connect(snapshot) as conn:
+        assert conn.execute('SELECT password FROM mlflow_config').fetchone()[0] is None
+
+
 def test_artifact_restore_rejects_links_and_unexpected_paths(app, monkeypatch):
     monkeypatch.setenv('AUTO_LOGIN_TOKEN', 'test-backup-token')
     buf = io.BytesIO()
