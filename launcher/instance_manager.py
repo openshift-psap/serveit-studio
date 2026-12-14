@@ -999,6 +999,9 @@ def create_instance(owner_id: int, username: str, name: str,
         if r.returncode:
             raise RuntimeError('Failed to create instance authentication Secret')
 
+        git_commit = os.environ.get('GIT_COMMIT', '')
+        if git_commit and not re.fullmatch(r'[0-9a-f]{40}', git_commit):
+            raise ValueError('Invalid pinned Git commit')
         deploy_yaml = _render('instance-deployment.yaml.j2',
             name=deployment_name, namespace=namespace, image=image,
             pvc_name=pvc_name, code_pvc_name='',
@@ -1012,7 +1015,7 @@ def create_instance(owner_id: int, username: str, name: str,
             preset_nodes=','.join(preset_nodes) if preset_nodes else '',
             auto_login_token=auto_login_token,
             git_branch=os.environ.get('GIT_BRANCH', 'main'),
-            git_commit=os.environ.get('GIT_COMMIT', ''),
+            git_commit=git_commit,
             https_proxy=cluster_proxy or '')
 
         r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=deploy_yaml)

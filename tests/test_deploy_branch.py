@@ -32,6 +32,16 @@ def test_instance_template_inherits_launcher_branch():
     assert env['GIT_BRANCH'] == 'feature/test'
 
 
+def test_pinned_instance_bootstraps_from_exact_commit():
+    commit = 'a' * 40
+    rendered = instance_manager._render('instance-deployment.yaml.j2', name='test', namespace='control',
+        image='image', pvc_name='pvc', workload_namespace='work', git_commit=commit)
+    container = yaml.safe_load(rendered)['spec']['template']['spec']['containers'][0]
+    assert any(e['name'] == 'GIT_COMMIT' and e['value'] == commit for e in container['env'])
+    assert 'git reset --hard ' + commit in container['command'][2]
+    assert 'exec bash docker/entrypoint.sh' in container['command'][2]
+
+
 def test_sync_persists_branch_and_fetches_specific_ref(monkeypatch):
     calls = []
     def run(cmd, args, **kwargs):

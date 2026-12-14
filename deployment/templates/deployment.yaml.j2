@@ -42,7 +42,11 @@ spec:
         - name: runner
           image: {{ image }}
           imagePullPolicy: Always
+{% if git_commit is defined and git_commit %}
+          command: ["/bin/bash", "-c", "set -e; git clone --no-checkout https://github.com/openshift-psap/serveit-studio.git /mnt/storage/app 2>/dev/null || test -d /mnt/storage/app/.git; cd /mnt/storage/app; git config --global --add safe.directory /mnt/storage/app; git cat-file -e {{ git_commit }}^{commit} || git fetch origin {{ git_commit }}; git reset --hard {{ git_commit }}; exec bash docker/entrypoint.sh"]
+{% else %}
           command: ["/usr/local/bin/entrypoint.sh"]
+{% endif %}
           env:
             - name: GIT_BRANCH
               value: "{{ git_branch | default('main') }}"
