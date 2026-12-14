@@ -56,6 +56,11 @@ def _get_or_create_experiment(tracking_uri, name, workspace, username, password,
             )
         return exp['experiment_id']
 
+    if resp.status_code not in (404,):
+        # Do not turn authentication, permission, or server errors into a
+        # create attempt; that masks the real failure and can create duplicates.
+        resp.raise_for_status()
+
     resp = requests.post(
         f'{tracking_uri}/api/2.0/mlflow/experiments/create',
         json={'name': name},
