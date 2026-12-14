@@ -33,7 +33,8 @@ def instance_session_valid():
             client.trust_env = False
             response = client.post(url, json={'instance_id': int(os.environ['SERVEIT_INSTANCE_ID']),
                 'user_id': session.get('launcher_user_id'), 'session_token': session['launcher_session_token']},
-                headers={'Authorization': 'Bearer ' + key}, timeout=3, allow_redirects=False)
+                headers={'Authorization': 'Bearer ' + key},
+                verify=os.environ.get('REQUESTS_CA_BUNDLE') or True, timeout=5, allow_redirects=False)
             return response.status_code == 200
     except (requests.RequestException, ValueError, KeyError):
         return False
