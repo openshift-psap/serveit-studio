@@ -450,7 +450,7 @@ def export_to_mlflow(
 
     import sqlite3
 
-    workspace = username or 'default'
+    workspace = os.environ.get('SERVEIT_MLFLOW_WORKSPACE') or username or 'default'
     if username:
         os.environ['MLFLOW_TRACKING_USERNAME'] = username
     if password:

@@ -69,6 +69,10 @@ prepare any SCC, EPP authentication and monitoring prerequisites needed by the
 chosen workload; scoped mode does not create cluster-wide security resources.
 Deleting a scoped instance does not delete its administrator-owned namespace.
 
+If the MLflow service account differs from the MLflow workspace name, set
+`SERVEIT_MLFLOW_WORKSPACE` on the instance. Workspace and experiment access must
+be granted by the MLflow administrator, and the server CA must be trusted.
+
 
 For the existing ServeIt GPU workload templates on OpenShift, the administrator
 may add `--enable-inference-prereqs`. This grants the namespace's
