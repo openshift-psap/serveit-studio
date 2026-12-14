@@ -52,6 +52,7 @@ def test_launcher_session_endpoint_issues_real_session(monkeypatch, tmp_path):
     monkeypatch.setenv('HOME_STORAGE_DIR', str(tmp_path))
     monkeypatch.setattr(auth, 'has_any_users', lambda: True)
     monkeypatch.setattr(auth, 'check_auth', lambda username, password: (7, False, False) if (username, password) == ('alice', 'correct') else (None, False, False))
+    monkeypatch.setattr(auth, '_session_epoch', lambda user_id: 0)
     auth._attempts.clear()
     app = create_app()
     app.config['TESTING'] = True
@@ -69,7 +70,7 @@ def test_deleted_user_session_is_rejected(monkeypatch, tmp_path):
     from launcher.app import create_app
     db = tmp_path / 'launcher.db'
     conn = sqlite3.connect(db)
-    conn.execute('CREATE TABLE users (id INTEGER, username TEXT, is_admin INTEGER, must_reset INTEGER)')
+    conn.execute('CREATE TABLE users (id INTEGER, username TEXT, is_admin INTEGER, must_reset INTEGER, session_epoch INTEGER)')
     conn.commit()
     conn.close()
     monkeypatch.setattr(auth, 'DB_PATH', str(db))
@@ -109,3 +110,24 @@ def test_instance_session_validation_denies_revoked_user(monkeypatch, tmp_path):
     with sqlite3.connect(db) as conn:
         conn.execute('DELETE FROM instance_access WHERE user_id = 2 AND instance_id = 7')
     assert client.post('/internal/instance-session/validate', **args).status_code == 401
+
+
+def test_password_change_revokes_other_launcher_sessions(monkeypatch, tmp_path):
+    import sqlite3
+    import launcher.database as database
+    import launcher.auth as auth
+    from launcher.app import create_app
+    db = tmp_path / 'launcher.db'
+    monkeypatch.setattr(database, 'DB_PATH', str(db))
+    monkeypatch.setattr(auth, 'DB_PATH', str(db))
+    monkeypatch.setenv('HOME_STORAGE_DIR', str(tmp_path))
+    database.init_db()
+    auth.create_user('alice', 'old-long-password')
+    monkeypatch.setattr('launcher.instance_manager.list_clusters', lambda *_: [])
+    app = create_app()
+    app.config['TESTING'] = True
+    client = app.test_client()
+    assert client.post('/api/session', json={'username': 'alice', 'password': 'old-long-password'}).status_code == 200
+    assert client.get('/api/clusters').status_code == 200
+    auth.change_own_password(1, 'new-long-password')
+    assert client.get('/api/clusters').status_code == 401

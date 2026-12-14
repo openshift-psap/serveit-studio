@@ -56,7 +56,7 @@ def check_auth(username, password):
 def reset_password(user_id, new_password):
     conn = sqlite3.connect(DB_PATH)
     conn.execute(
-        'UPDATE users SET password_hash = ?, must_reset = 1 WHERE id = ?',
+        'UPDATE users SET password_hash = ?, must_reset = 1, session_epoch = session_epoch + 1 WHERE id = ?',
         (generate_password_hash(new_password), user_id)
     )
     conn.execute('DELETE FROM instance_sessions WHERE user_id = ?', (user_id,))
@@ -67,7 +67,7 @@ def reset_password(user_id, new_password):
 def change_own_password(user_id, new_password):
     conn = sqlite3.connect(DB_PATH)
     conn.execute(
-        'UPDATE users SET password_hash = ?, must_reset = 0 WHERE id = ?',
+        'UPDATE users SET password_hash = ?, must_reset = 0, session_epoch = session_epoch + 1 WHERE id = ?',
         (generate_password_hash(new_password), user_id)
     )
     conn.execute('DELETE FROM instance_sessions WHERE user_id = ?', (user_id,))
@@ -77,6 +77,15 @@ def change_own_password(user_id, new_password):
 
 def get_user_id():
     return session.get('user_id')
+
+
+def _session_epoch(user_id):
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute('SELECT session_epoch FROM users WHERE id = ?', (user_id,)).fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
 
 
 def get_username():
@@ -111,6 +120,7 @@ def register_auth_routes(app):
                 session['user_id'] = user_id
                 session['username'] = username
                 session['is_admin'] = admin
+                session['session_epoch'] = _session_epoch(user_id)
                 return redirect(url_for('dashboard'))
         return render_template('login.html', setup=True, error=error)
 
@@ -133,6 +143,7 @@ def register_auth_routes(app):
                 session['user_id'] = user_id
                 session['username'] = username
                 session['is_admin'] = admin
+                session['session_epoch'] = _session_epoch(user_id)
                 session['must_reset'] = must_reset
                 if must_reset:
                     return redirect(url_for('reset_password_page'))
@@ -163,12 +174,16 @@ def register_auth_routes(app):
         session['user_id'] = user_id
         session['username'] = username
         session['is_admin'] = admin
+        session['session_epoch'] = _session_epoch(user_id)
         session['must_reset'] = False
         return jsonify({'ok': True, 'username': username})
 
     @app.route('/reset-password', methods=['GET', 'POST'])
     def reset_password_page():
         if 'user_id' not in session:
+            return redirect(url_for('login'))
+        if session.get('session_epoch', 0) != _session_epoch(session['user_id']):
+            session.clear()
             return redirect(url_for('login'))
         error = None
         if request.method == 'POST':
@@ -182,11 +197,20 @@ def register_auth_routes(app):
                 change_own_password(session['user_id'], password)
                 audit('launcher.password_change', actor=session.get('username'))
                 session['must_reset'] = False
+                session['session_epoch'] = _session_epoch(session['user_id'])
                 return redirect(url_for('dashboard'))
         return render_template('login.html', reset=True, error=error)
 
     @app.route('/logout')
     def logout():
+        if session.get('user_id'):
+            conn = sqlite3.connect(DB_PATH)
+            try:
+                conn.execute('UPDATE users SET session_epoch = session_epoch + 1 WHERE id = ?', (session['user_id'],))
+                conn.execute('DELETE FROM instance_sessions WHERE user_id = ?', (session['user_id'],))
+                conn.commit()
+            finally:
+                conn.close()
         session.clear()
         return redirect(url_for('login'))
 
@@ -204,11 +228,16 @@ def register_auth_routes(app):
             return redirect(url_for('login'))
         conn = sqlite3.connect(DB_PATH)
         try:
-            row = conn.execute('SELECT username, is_admin, must_reset FROM users WHERE id = ?',
+            row = conn.execute('SELECT username, is_admin, must_reset, session_epoch FROM users WHERE id = ?',
                                (session['user_id'],)).fetchone()
         finally:
             conn.close()
         if not row:
+            session.clear()
+            if request.path.startswith('/api/'):
+                return jsonify({'error': 'session_expired'}), 401
+            return redirect(url_for('login'))
+        if session.get('session_epoch', 0) != row[3]:
             session.clear()
             if request.path.startswith('/api/'):
                 return jsonify({'error': 'session_expired'}), 401
