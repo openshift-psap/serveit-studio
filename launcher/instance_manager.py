@@ -158,7 +158,7 @@ def _password_login_kubeconfig(server: str, username: str, password: str,
 
 
 def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip: str = None,
-                         allow_insecure_rewrite: bool = True, target_server: str = None) -> tuple:
+                         allow_insecure_rewrite: bool = False, target_server: str = None) -> tuple:
     """Validate kubeconfig connectivity and return (cluster_url, cleaned_kubeconfig).
 
     Tests each context in the kubeconfig to find one that connects to a
@@ -262,8 +262,6 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
         env['https_proxy'] = proxy
 
     if api_server_ip:
-        if not allow_insecure_rewrite:
-            raise ValueError('API IP override requires explicit TLS verification bypass')
         rewritten = _rewrite_kubeconfig_ip(kubeconfig_data, api_server_ip)
         if rewritten:
             kubeconfig_data = rewritten
@@ -276,7 +274,7 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
             f"Verify the cluster is reachable from this network."
             f"{' Try adding an HTTPS proxy.' if not proxy else ''}")
 
-    if r.returncode != 0 and 'lookup' in r.stderr.lower() and allow_insecure_rewrite:
+    if r.returncode != 0 and 'lookup' in r.stderr.lower():
         rewritten = _rewrite_kubeconfig_dns(kubeconfig_data)
         if rewritten:
             try:
@@ -299,22 +297,24 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
 
 
 def _rewrite_kubeconfig_ip(kubeconfig_data: str, ip: str) -> str:
-    """Rewrite kubeconfig server URLs to use a specific IP."""
+    """Connect to an IP while preserving hostname and CA verification."""
+    import ipaddress
     import yaml
     from urllib.parse import urlparse
     try:
         kc = yaml.safe_load(kubeconfig_data)
     except Exception:
         return None
+    ip = str(ipaddress.ip_address(ip))
+    address = f'[{ip}]' if ':' in ip else ip
     for cl in kc.get('clusters', []):
         server = cl.get('cluster', {}).get('server', '')
         if not server:
             continue
         parsed = urlparse(server)
         port = parsed.port or 6443
-        cl['cluster']['server'] = f"https://{ip}:{port}"
-        cl['cluster']['insecure-skip-tls-verify'] = True
-        cl['cluster'].pop('certificate-authority-data', None)
+        cl['cluster']['server'] = f"https://{address}:{port}"
+        cl['cluster']['tls-server-name'] = parsed.hostname
     return yaml.dump(kc, default_flow_style=False)
 
 
@@ -323,7 +323,7 @@ def _rewrite_kubeconfig_dns(kubeconfig_data: str) -> str:
 
     Extracts the API server hostname, resolves it to an IP using
     alternative methods (system resolver, dig with external DNS),
-    and rewrites the kubeconfig with the IP and insecure-skip-tls-verify.
+    and rewrites the kubeconfig while preserving hostname verification.
     """
     import yaml, socket
     from urllib.parse import urlparse
@@ -368,8 +368,7 @@ def _rewrite_kubeconfig_dns(kubeconfig_data: str) -> str:
         if ip and ip != hostname:
             port = parsed.port or 6443
             cl['cluster']['server'] = f"https://{ip}:{port}"
-            cl['cluster']['insecure-skip-tls-verify'] = True
-            cl['cluster'].pop('certificate-authority-data', None)
+            cl['cluster']['tls-server-name'] = hostname
             changed = True
 
     if changed:
@@ -1013,6 +1012,7 @@ def create_instance(owner_id: int, username: str, name: str,
             preset_nodes=','.join(preset_nodes) if preset_nodes else '',
             auto_login_token=auto_login_token,
             git_branch=os.environ.get('GIT_BRANCH', 'main'),
+            git_commit=os.environ.get('GIT_COMMIT', ''),
             https_proxy=cluster_proxy or '')
 
         r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=deploy_yaml)
@@ -1188,7 +1188,7 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
 
     def _try_url(base, use_proxy=False):
         try:
-            _req.get(f"{base}/api/health", timeout=5, proxies=proxies if use_proxy else None, verify=False)
+            _req.get(f"{base}/api/health", timeout=5, proxies=proxies if use_proxy else None)
             return True
         except Exception:
             return False
@@ -1210,7 +1210,7 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
                 with open(db_file, 'rb') as f:
                     resp = _req.post(f"{base_url}/api/upload_database",
                                      files={'database': ('serveit.db.gz', f, 'application/gzip')},
-                                     timeout=120, proxies=proxies, verify=False, headers=headers)
+                                     timeout=120, proxies=proxies, headers=headers)
                 data = resp.json()
                 if data.get('success'):
                     results.append(f"DB restored: {data.get('imported_runs', '?')} runs imported")
@@ -1228,7 +1228,7 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
                 with open(art_file, 'rb') as f:
                     resp = _req.post(f"{base_url}/api/restore/artifacts",
                                      files={'artifacts': ('serveit-artifacts.tar.gz', f, 'application/gzip')},
-                                     timeout=600, proxies=proxies, verify=False, headers=headers)
+                                     timeout=600, proxies=proxies, headers=headers)
                 data = resp.json()
                 if data.get('success'):
                     results.append(f"Artifacts restored: {data.get('files_restored', '?')} files")
@@ -1331,7 +1331,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                 url = f"{base}{endpoint}"
                 use_proxies = proxies if base == service_url else None
                 resp = _req.get(url, timeout=600, stream=True, proxies=use_proxies,
-                                verify=False, headers=headers)
+                                headers=headers)
                 if resp.status_code != 200:
                     continue
                 dest = backup_dir / dest_filename

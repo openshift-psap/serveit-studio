@@ -41,6 +41,10 @@ spec:
           env:
             - name: GIT_BRANCH
               value: "{{ git_branch | default('main') }}"
+{% if git_commit is defined and git_commit %}
+            - name: GIT_COMMIT
+              value: "{{ git_commit }}"
+{% endif %}
             - name: INFTUNE_PATH
               value: "/mnt/storage/app"
             - name: HOME

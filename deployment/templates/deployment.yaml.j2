@@ -20,7 +20,7 @@ spec:
         serveit.io/launcher: "true"
 {% endif %}
     spec:
-      serviceAccountName: default
+      serviceAccountName: {% if serveit_mode is defined and serveit_mode == 'launcher' %}serveit-launcher{% else %}default{% endif %}
       initContainers:
         - name: fix-permissions
           image: registry.access.redhat.com/ubi9/ubi-minimal:9.4
@@ -46,6 +46,10 @@ spec:
           env:
             - name: GIT_BRANCH
               value: "{{ git_branch | default('main') }}"
+{% if git_commit is defined and git_commit %}
+            - name: GIT_COMMIT
+              value: "{{ git_commit }}"
+{% endif %}
             - name: INFTUNE_PATH
               value: "/mnt/storage/app"
             - name: HOME

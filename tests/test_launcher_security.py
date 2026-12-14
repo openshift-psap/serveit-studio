@@ -37,12 +37,17 @@ def test_kubeconfig_rejects_exec_plugin():
         instance_manager._validate_kubeconfig(kubeconfig)
 
 
-def test_password_login_does_not_silently_disable_tls(monkeypatch):
-    kubeconfig = yaml.safe_dump({'clusters': [], 'users': []})
-    monkeypatch.setattr(instance_manager.subprocess, 'run',
-        lambda *a, **k: subprocess.CompletedProcess(a[0], 1, '', 'lookup failed'))
-    with pytest.raises(ValueError, match='explicit TLS'):
-        instance_manager._validate_kubeconfig(kubeconfig, api_server_ip='10.1.2.3', allow_insecure_rewrite=False)
+def test_api_ip_override_preserves_tls_hostname_and_ca():
+    kubeconfig = yaml.safe_dump({'clusters': [{'cluster': {'server': 'https://api.example:6443',
+                                                            'certificate-authority-data': 'Y2E='}}]})
+    rewritten = yaml.safe_load(instance_manager._rewrite_kubeconfig_ip(kubeconfig, '10.1.2.3'))
+    cluster = rewritten['clusters'][0]['cluster']
+    assert cluster['server'] == 'https://10.1.2.3:6443'
+    assert cluster['tls-server-name'] == 'api.example'
+    assert cluster['certificate-authority-data'] == 'Y2E='
+    assert 'insecure-skip-tls-verify' not in cluster
+    with pytest.raises(ValueError):
+        instance_manager._rewrite_kubeconfig_ip(kubeconfig, 'host.example')
 
 
 def test_password_login_against_openshift_when_configured():
