@@ -388,6 +388,7 @@ class GuidellmMixin:
 
         # Data argument
         workload_mode = getattr(config, "workload_mode", "synthetic") or "synthetic"
+        dataset_path = None
         data_arg = ""
         column_args = ""
         _native_weka = bool(getattr(config, "wekatrace_native", False))
