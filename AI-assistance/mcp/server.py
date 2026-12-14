@@ -36,9 +36,8 @@ class ServeItClient:
         if self.authenticated:
             return
         if self.token:
-            response = self.session.post(self.url + '/auto-login', data={'token': self.token},
-                                        verify=self.verify, timeout=20, allow_redirects=False)
-            response.raise_for_status()
+            # MCP API tokens authenticate individual requests, not browser login.
+            self.session.headers['Authorization'] = 'Bearer ' + self.token
         elif self.username and self.password:
             response = self.session.post(self.url + '/login', data={'username': self.username, 'password': self.password},
                                          verify=self.verify, timeout=20, allow_redirects=False)
@@ -72,7 +71,7 @@ def _client():
         token = _request_token.get()
         if not token:
             raise RuntimeError('Authenticated MCP request required')
-        api_token = os.environ.get('AUTO_LOGIN_TOKEN', '')
+        api_token = os.environ.get('SERVEIT_MCP_TOKEN') or os.environ.get('AUTO_LOGIN_TOKEN', '')
         username = os.environ.get('SERVEIT_MCP_USERNAME', '')
         password = os.environ.get('SERVEIT_MCP_PASSWORD', '')
         if not api_token and not (username and password):

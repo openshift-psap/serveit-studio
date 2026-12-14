@@ -517,7 +517,7 @@
         <label for="new-username">Username</label>
         <input type="text" id="new-username" placeholder="username" autocomplete="off">
         <label for="new-user-password">Password</label>
-        <input type="text" id="new-user-password" placeholder="min 6 characters" autocomplete="off" style="-webkit-text-security:disc;">
+        <input type="text" id="new-user-password" placeholder="min 12 characters" autocomplete="off" style="-webkit-text-security:disc;">
         <label for="new-user-password-confirm">Confirm Password</label>
         <input type="text" id="new-user-password-confirm" placeholder="re-enter password" autocomplete="off" style="-webkit-text-security:disc;">
         <div id="add-user-error" style="display:none;color:#dc2626;font-size:0.85em;margin-bottom:12px;padding:8px 12px;background:#fef2f2;border-radius:6px;border-left:3px solid #dc2626;"></div>
@@ -931,7 +931,7 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
             var baseUrl = hasHttps ? inst.service_url : 'http://localhost:'+localPort;
             var openUrl = baseUrl;
             var isRunning = ps === 'Running';
-            var openBtn = '<button class="btn btn-open" data-url="'+escapeHtml(openUrl)+'" data-token="'+escapeHtml(inst.auto_login_token||'')+'" onclick="openInstance(this.dataset.url,'+inst.id+','+localPort+','+Boolean(hasHttps)+',this.dataset.token)"'+(isRunning?'':' disabled style="opacity:0.4;cursor:not-allowed"')+'>Open</button>';
+            var openBtn = '<button class="btn btn-open" data-url="'+escapeHtml(openUrl)+'" onclick="openInstance(this.dataset.url,'+inst.id+','+localPort+','+Boolean(hasHttps)+')"'+(isRunning?'':' disabled style="opacity:0.4;cursor:not-allowed"')+'>Open</button>';
             var connectBar;
             if (hasHttps) {
                 connectBar = '<div class="connect-bar" style="justify-content:center"><button class="btn" style="background:#2A7B88;color:white;font-size:0.78em;padding:8px 16px;" onclick="copyCmd(this,\''+inst.service_url.replace(/'/g,"\\'")+'\')">📋 Copy instance URL</button></div>';
@@ -977,7 +977,7 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                 '<button class="btn" style="background:#f59e0b;color:white;font-size:0.75em;padding:5px 8px;width:100%" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="event.stopPropagation();cleanupInstance('+inst.id+',this.dataset.name)">&#128465; Cleanup</button>' +
                 '<button class="btn btn-danger" style="font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="deleteInstance('+inst.id+',this.dataset.name)">&#9888; Delete</button>' +
                 (IS_ADMIN ? '<button class="btn btn-cancel" style="font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="showAssignModal('+inst.id+',this.dataset.name)">&#128101; Users</button>' : '') +
-                (inst.auto_login_token ? '<button class="btn" style="background:#0f766e;color:white;font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" onclick="event.stopPropagation();copyCmd(this,\''+inst.auto_login_token+'\')">&#128273; Copy API Key</button>' : '')) +
+                (inst.api_key_available ? '<button class="btn" style="background:#0f766e;color:white;font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" onclick="event.stopPropagation();copyInstanceApiKey(this,'+inst.id+')">&#128273; Copy API Key</button>' : '')) +
                 '</div>' +
                 connectBar;
             list.appendChild(card);
@@ -1346,12 +1346,19 @@ function loadClusters(){
     }).catch(function(){});
 }
 
-function openInstance(url, instId, localPort, isHttps, token){
+function copyInstanceApiKey(button, instId){
+    fetch('/api/instances/'+instId+'/api-key', {method:'POST'}).then(function(r){if(!r.ok) throw new Error('Unable to get API key');return r.json();}).then(function(data){copyCmd(button,data.api_key);}).catch(function(e){showWarn('Error',escapeHtml(e.message));});
+}
+function openInstance(url, instId, localPort, isHttps){
     function openAuthenticated(){
-        if (!token) { window.open(url, '_blank', 'noopener'); return; }
-        var form=document.createElement('form'); form.method='POST'; form.action=url+'/auto-login'; form.target='_blank';
-        var input=document.createElement('input'); input.type='hidden'; input.name='token'; input.value=token; form.appendChild(input);
-        document.body.appendChild(form); form.submit(); form.remove();
+        var target='serveit_'+instId+'_'+Date.now();
+        var popup=window.open('about:blank',target);
+        if(!popup){showWarn('Popup blocked','Please allow popups for ServeIt.');return;}
+        fetch('/api/instances/'+instId+'/handoff',{method:'POST'}).then(function(r){if(!r.ok) throw new Error('Unable to open instance');return r.json();}).then(function(data){
+            var form=document.createElement('form'); form.method='POST'; form.action=url+'/auto-login'; form.target=target;
+            var input=document.createElement('input'); input.type='hidden'; input.name='token'; input.value=data.handoff; form.appendChild(input);
+            document.body.appendChild(form); form.submit(); form.remove();
+        }).catch(function(e){popup.close();showWarn('Error',escapeHtml(e.message));});
     }
     if(isHttps){
         openAuthenticated();
@@ -1737,8 +1744,8 @@ function addUser(){
         errEl.textContent='Username is required.';errEl.style.display='block';
         document.getElementById('new-username').focus();return;
     }
-    if(password.length < 6){
-        errEl.textContent='Password must be at least 6 characters.';errEl.style.display='block';
+    if(password.length < 12){
+        errEl.textContent='Password must be at least 12 characters.';errEl.style.display='block';
         document.getElementById('new-user-password').focus();return;
     }
     if(password !== confirm){
@@ -1755,9 +1762,9 @@ function addUser(){
 }
 
 function resetUserPassword(id, name){
-    var pwd = prompt('Set new temporary password for "'+name+'" (min 6 characters):');
+    var pwd = prompt('Set new temporary password for "'+name+'" (min 12 characters):');
     if(!pwd) return;
-    if(pwd.length < 6){showWarn('Invalid Password', 'Password must be at least 6 characters.');return;}
+    if(pwd.length < 12){showWarn('Invalid Password', 'Password must be at least 12 characters.');return;}
     fetch('/api/users/'+id+'/reset-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pwd})})
     .then(function(r){return r.json()})
     .then(function(data){

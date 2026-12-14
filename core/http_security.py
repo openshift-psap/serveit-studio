@@ -57,6 +57,13 @@ def init_http_security(app):
         response.headers.setdefault('X-Frame-Options', 'DENY')
         response.headers.setdefault('Referrer-Policy', 'no-referrer')
         response.headers.setdefault('Cache-Control', 'no-store')
+        # The existing UI uses inline scripts and event handlers; keep those
+        # working while restricting remote scripts to the two known UI CDNs.
+        response.headers.setdefault('Content-Security-Policy',
+            "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.socket.io https://cdn.plot.ly; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; "
+            "connect-src 'self' ws: wss: http://localhost:*; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https: http://localhost:*")
         # TLS terminates at the OpenShift router. Loopback port-forward sessions
         # remain usable; non-loopback route cookies are always Secure.
         host = _request_host()

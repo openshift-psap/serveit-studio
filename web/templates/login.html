@@ -132,10 +132,6 @@
                         <span>Save username</span>
                     </label>
                     <label class="remember">
-                        <input type="checkbox" id="save-password">
-                        <span>Save password</span>
-                    </label>
-                    <label class="remember">
                         <input type="checkbox" name="remember" id="remember" checked>
                         <span>Remember session</span>
                     </label>
@@ -147,17 +143,14 @@
 <script>
 (function() {
     var usernameEl = document.getElementById('username');
-    var passwordEl = document.getElementById('password');
     var saveUserEl = document.getElementById('save-username');
-    var savePassEl = document.getElementById('save-password');
     var saved = JSON.parse(localStorage.getItem('serveit_creds') || '{}');
     if (saved.username) { usernameEl.value = saved.username; saveUserEl.checked = true; }
-    if (saved.password) { passwordEl.value = atob(saved.password); savePassEl.checked = true; }
+    if (saved.password) { delete saved.password; localStorage.setItem('serveit_creds', JSON.stringify(saved)); }
     document.querySelector('form').addEventListener('submit', function() {
         var creds = {};
         if (saveUserEl.checked) creds.username = usernameEl.value;
-        if (savePassEl.checked) creds.password = btoa(passwordEl.value);
-        if (creds.username || creds.password) localStorage.setItem('serveit_creds', JSON.stringify(creds));
+        if (creds.username) localStorage.setItem('serveit_creds', JSON.stringify(creds));
         else localStorage.removeItem('serveit_creds');
     });
 })();

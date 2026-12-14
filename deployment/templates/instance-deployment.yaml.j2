@@ -86,6 +86,16 @@ spec:
                 secretKeyRef:
                   name: {{ name }}-auth
                   key: token
+            - name: SERVEIT_BACKUP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ name }}-auth
+                  key: backup
+            - name: SERVEIT_MCP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ name }}-auth
+                  key: mcp
 {% endif %}
 {% if preset_gpus %}
             - name: PRESET_MAX_GPUS

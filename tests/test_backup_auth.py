@@ -80,6 +80,16 @@ def test_backup_accepts_session_and_launcher_token(app, monkeypatch):
     assert client.get('/api/backup/database').status_code == 200
 
 
+def test_backup_token_is_independent_from_mcp_token(app, monkeypatch):
+    monkeypatch.setenv('AUTO_LOGIN_TOKEN', 'browser-secret')
+    monkeypatch.setenv('SERVEIT_BACKUP_TOKEN', 'backup-secret')
+    monkeypatch.setenv('SERVEIT_MCP_TOKEN', 'mcp-secret')
+    client = app.test_client()
+    assert client.get('/api/backup/database', headers={'Authorization': 'Bearer browser-secret'}).status_code == 401
+    assert client.get('/api/backup/database', headers={'Authorization': 'Bearer mcp-secret'}).status_code == 401
+    assert client.get('/api/backup/database', headers={'Authorization': 'Bearer backup-secret'}).status_code == 200
+
+
 def test_backup_includes_committed_wal_data(app, monkeypatch, tmp_path):
     import web.routes_api as api
 

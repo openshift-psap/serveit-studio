@@ -19,7 +19,7 @@ curl -sk -c /tmp/sck -X POST "$URL/login" \
 Option B — API key (copy from launcher → 🔑 Copy API Key button):
 ```bash
 TOKEN="<paste token from launcher>"
-curl -sk -c /tmp/sck -X POST "$URL/auto-login" --data-urlencode "token=$TOKEN" -o /dev/null
+curl -sk -H "Authorization: Bearer $TOKEN" "$URL/api/version"
 ```
 
 ---

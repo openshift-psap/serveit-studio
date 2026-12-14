@@ -86,8 +86,8 @@ def create_app():
         password = data.get('password', '')
         if not username or len(username) < 3:
             return jsonify({'error': 'Username must be at least 3 characters'}), 400
-        if not password or len(password) < 6:
-            return jsonify({'error': 'Password must be at least 6 characters'}), 400
+        if not isinstance(password, str) or len(password) < 12:
+            return jsonify({'error': 'Password must be at least 12 characters'}), 400
         try:
             create_user(username, password)
             return jsonify({'ok': True, 'username': username})
@@ -111,8 +111,8 @@ def create_app():
     def api_reset_password(user_id):
         data = request.get_json() or {}
         password = data.get('password', '')
-        if not password or len(password) < 6:
-            return jsonify({'error': 'Password must be at least 6 characters'}), 400
+        if not isinstance(password, str) or len(password) < 12:
+            return jsonify({'error': 'Password must be at least 12 characters'}), 400
         reset_password(user_id, password)
         return jsonify({'ok': True})
 
@@ -252,6 +252,35 @@ def create_app():
             instance_manager.invalidate_instances_cache(uid or get_user_id(), cluster_id)
         owner = uid if (uid and is_admin()) else get_user_id()
         return jsonify(instance_manager.list_instances(owner, cluster_id=cluster_id))
+
+    def _authorized_instance(instance_id, owner_only=False):
+        with get_db() as conn:
+            row = conn.execute('''SELECT i.* FROM instances i
+                WHERE i.id = ? AND (i.owner_id = ? OR (? = 0 AND EXISTS
+                  (SELECT 1 FROM instance_access a WHERE a.instance_id = i.id AND a.user_id = ?)))''',
+                (instance_id, get_user_id(), int(owner_only), get_user_id())).fetchone()
+        return dict(row) if row else None
+
+    @app.route('/api/instances/<int:instance_id>/handoff', methods=['POST'])
+    def api_instance_handoff(instance_id):
+        from core.token_handoff import issue_handoff
+        instance = _authorized_instance(instance_id)
+        if not instance:
+            return jsonify({'error': 'Instance not found'}), 404
+        token = instance_manager._instance_token(instance)
+        if not token:
+            return jsonify({'error': 'Instance credential unavailable'}), 503
+        return jsonify({'handoff': issue_handoff(token), 'expires_in': 60})
+
+    @app.route('/api/instances/<int:instance_id>/api-key', methods=['POST'])
+    def api_instance_api_key(instance_id):
+        instance = _authorized_instance(instance_id, owner_only=True)
+        if not instance:
+            return jsonify({'error': 'Instance not found'}), 404
+        token = instance_manager._instance_token(instance, 'mcp') or instance_manager._instance_token(instance)
+        if not token:
+            return jsonify({'error': 'Instance credential unavailable'}), 503
+        return jsonify({'api_key': token})
 
     @app.route('/api/instances', methods=['POST'])
     def api_create_instance():

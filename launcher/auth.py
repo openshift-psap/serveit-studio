@@ -97,8 +97,8 @@ def register_auth_routes(app):
             confirm = request.form.get('confirm_password', '')
             if len(username) < 3:
                 error = 'Username must be at least 3 characters.'
-            elif len(password) < 6:
-                error = 'Password must be at least 6 characters.'
+            elif len(password) < 12:
+                error = 'Password must be at least 12 characters.'
             elif password != confirm:
                 error = 'Passwords do not match.'
             else:
@@ -166,8 +166,8 @@ def register_auth_routes(app):
         if request.method == 'POST':
             password = request.form.get('password', '')
             confirm = request.form.get('confirm_password', '')
-            if len(password) < 6:
-                error = 'Password must be at least 6 characters.'
+            if len(password) < 12:
+                error = 'Password must be at least 12 characters.'
             elif password != confirm:
                 error = 'Passwords do not match.'
             else:

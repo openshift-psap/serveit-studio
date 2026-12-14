@@ -699,24 +699,24 @@ def get_user_assigned_instances(user_id: int) -> List[Dict]:
 
 # ── Instance CRUD ───────────────────────────────────────────────────────────
 
-def _instance_token(instance: dict) -> str:
+def _instance_token(instance: dict, scope: str = 'token') -> str:
     """Read the instance credential from its Secret; support legacy records."""
     name = instance.get('deployment_name')
     namespace = instance.get('namespace')
     if name and namespace:
         result = _kubectl(['get', 'secret', f'{name}-auth', '-n', namespace,
-                           '-o', 'jsonpath={.data.token}'])
+                           '-o', f'jsonpath={{.data.{scope}}}'])
         if result.returncode == 0 and result.stdout.strip():
             try:
                 return base64.b64decode(result.stdout.strip(), validate=True).decode()
             except (ValueError, UnicodeError):
                 raise RuntimeError('Invalid instance authentication Secret')
-    return instance.get('auto_login_token') or ''
+    return (instance.get('auto_login_token') or '') if scope == 'token' else ''
 
 
 def _backup_auth_headers(instance: dict) -> dict:
     """Authenticate launcher backup calls using the existing instance token."""
-    token = _instance_token(instance)
+    token = _instance_token(instance, 'backup') or _instance_token(instance)
     return {'Authorization': f'Bearer {token}'} if token else {}
 
 
@@ -994,7 +994,9 @@ def create_instance(owner_id: int, username: str, name: str,
 
         token_secret = json.dumps({'apiVersion': 'v1', 'kind': 'Secret', 'type': 'Opaque',
                                    'metadata': {'name': f'{deployment_name}-auth', 'namespace': namespace},
-                                   'stringData': {'token': auto_login_token}})
+                                   'stringData': {'token': auto_login_token,
+                                                  'backup': secrets.token_urlsafe(32),
+                                                  'mcp': secrets.token_urlsafe(32)}})
         r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=token_secret)
         if r.returncode:
             raise RuntimeError('Failed to create instance authentication Secret')
@@ -1712,7 +1714,8 @@ def list_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
     raw_instances = []
     for row in rows:
         inst = dict(row)
-        inst['auto_login_token'] = _instance_token(inst)
+        inst['api_key_available'] = bool(_instance_token(inst, 'mcp') or _instance_token(inst))
+        inst.pop('auto_login_token', None)
         ci = cluster_info.get(inst.get('cluster_id'), {})
         inst['cluster_name'] = ci.get('name', 'local')
         raw_instances.append(inst)

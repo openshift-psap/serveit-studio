@@ -25,7 +25,7 @@ _BACKUP_ENDPOINTS = frozenset({
 
 
 def _has_backup_token():
-    expected = os.environ.get('AUTO_LOGIN_TOKEN', '')
+    expected = os.environ.get('SERVEIT_BACKUP_TOKEN') or os.environ.get('AUTO_LOGIN_TOKEN', '')
     auth = request.authorization
     return bool(expected and auth and auth.type.lower() == 'bearer' and auth.token
                 and hmac.compare_digest(auth.token.encode(), expected.encode()))
@@ -98,8 +98,8 @@ def register_auth_routes():
             confirm = request.form.get('confirm_password', '')
             if len(username) < 3:
                 error = 'Username must be at least 3 characters.'
-            elif len(password) < 6:
-                error = 'Password must be at least 6 characters.'
+            elif len(password) < 12:
+                error = 'Password must be at least 12 characters.'
             elif password != confirm:
                 error = 'Passwords do not match.'
             else:
@@ -172,6 +172,11 @@ def register_auth_routes():
     def require_auth():
         if request.endpoint in _BACKUP_ENDPOINTS:
             return _require_backup_auth()
+        if request.path.startswith('/api/'):
+            auth = request.authorization
+            expected = os.environ.get('SERVEIT_MCP_TOKEN') or os.environ.get('AUTO_LOGIN_TOKEN', '')
+            if expected and auth and auth.type.lower() == 'bearer' and auth.token and hmac.compare_digest(auth.token.encode(), expected.encode()):
+                return
         if AUTH_DISABLED:
             return
         if request.endpoint in ('login', 'setup', 'auto_login', 'static', 'proxy_mcp'):
