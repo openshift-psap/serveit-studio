@@ -242,6 +242,9 @@ def scoped_rbac_manifest(username: str, namespace: str) -> dict:
     # The application creates narrowly scoped Roles/RoleBindings for its EPP
     # and modelserver. Admission requires the caller already holds their verbs.
     scoped_rules += [
+        # OpenShift's project API only lists namespaces for which the user can
+        # get the corresponding Project; this is read-only and namespace-bound.
+        {'apiGroups': ['project.openshift.io'], 'resources': ['projects'], 'verbs': ['get']},
         {'apiGroups': ['inference.networking.x-k8s.io', 'llm-d.ai'],
          'resources': ['inferenceobjectives', 'inferencemodelrewrites'], 'verbs': ['get', 'list', 'watch']},
     ]
