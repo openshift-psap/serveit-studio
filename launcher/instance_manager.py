@@ -292,7 +292,9 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
             tmp_path = tmp.name
         try:
             return subprocess.run(
-                ['kubectl', '--kubeconfig', tmp_path, 'cluster-info'],
+                # cluster-info lists kube-system Services, which normal users
+                # need not access. whoami performs an authenticated self-review.
+                ['kubectl', '--kubeconfig', tmp_path, 'auth', 'whoami'],
                 capture_output=True, text=True, timeout=15, env=env
             )
         finally:

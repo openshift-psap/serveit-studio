@@ -51,6 +51,21 @@ def test_kubeconfig_rejects_exec_plugin():
         instance_manager._validate_kubeconfig(kubeconfig)
 
 
+def test_kubeconfig_connectivity_does_not_require_system_namespace_access(monkeypatch):
+    calls = []
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if 'cluster-info' in cmd:
+            return subprocess.CompletedProcess(cmd, 1, '', 'forbidden')
+        return subprocess.CompletedProcess(cmd, 0, 'system:user', '')
+    monkeypatch.setattr(instance_manager.subprocess, 'run', run)
+    config = yaml.safe_dump({'current-context': 'target', 'clusters': [{'name': 'target', 'cluster': {'server': 'https://api.example:6443'}}],
+                             'contexts': [{'name': 'target', 'context': {'cluster': 'target', 'user': 'user'}}],
+                             'users': [{'name': 'user', 'user': {'token': 'token'}}]})
+    assert instance_manager._validate_kubeconfig(config, target_server='https://api.example:6443')[0] == 'https://api.example:6443'
+    assert any('whoami' in cmd for cmd in calls)
+
+
 def test_api_ip_override_preserves_tls_hostname_and_ca():
     kubeconfig = yaml.safe_dump({'clusters': [{'cluster': {'server': 'https://api.example:6443',
                                                             'certificate-authority-data': 'Y2E='}}]})
