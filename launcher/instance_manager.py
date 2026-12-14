@@ -732,6 +732,7 @@ def revoke_instance_user(instance_id: int, user_id: int) -> bool:
         )
         changed = cursor.rowcount > 0
         if changed:
+            conn.execute('DELETE FROM instance_sessions WHERE user_id = ? AND instance_id = ?', (user_id, instance_id))
             _invalidate_user_instances_cache(user_id)
         return changed
 
@@ -1082,6 +1083,8 @@ def create_instance(owner_id: int, username: str, name: str,
             pvc_name=pvc_name, code_pvc_name='',
             workload_namespace=workload_namespace,
             preprovisioned_namespace=bool(scoped_namespace),
+            launcher_session_url=os.environ.get('SERVEIT_LAUNCHER_SESSION_URL', ''),
+            instance_id=instance_id,
             dev_mode='false', force_nad='false',
             auth_disabled='false',
             kubeconfig_secret=kubeconfig_secret or '',

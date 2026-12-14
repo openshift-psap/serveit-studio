@@ -277,8 +277,37 @@ def create_app():
         token = instance_manager._instance_token(instance)
         if not token:
             return jsonify({'error': 'Instance credential unavailable'}), 503
+        import secrets
+        import hashlib
+        session_token = secrets.token_urlsafe(32)
+        with get_db() as conn:
+            conn.execute('DELETE FROM instance_sessions WHERE expires_at < strftime("%s", "now")')
+            conn.execute('INSERT INTO instance_sessions (token_hash, user_id, instance_id, expires_at) VALUES (?, ?, ?, strftime("%s", "now") + 86400)',
+                         (hashlib.sha256(session_token.encode()).hexdigest(), get_user_id(), instance_id))
         audit('launcher.instance_handoff', actor=get_username(), instance_id=instance_id)
-        return jsonify({'handoff': issue_handoff(token), 'expires_in': 60})
+        enabled = bool(os.environ.get('SERVEIT_LAUNCHER_SESSION_URL'))
+        return jsonify({'handoff': issue_handoff(token, get_user_id() if enabled else None,
+                                                  session_token if enabled else None), 'expires_in': 60})
+
+    @app.route('/internal/instance-session/validate', methods=['POST'])
+    def validate_instance_session():
+        import hashlib
+        import hmac
+        data = request.get_json(silent=True) or {}
+        instance_id, user_id, session_token = data.get('instance_id'), data.get('user_id'), data.get('session_token')
+        if not isinstance(instance_id, int) or not isinstance(user_id, int) or not isinstance(session_token, str) or len(session_token) > 128:
+            return jsonify({'error': 'invalid_session'}), 401
+        with get_db() as conn:
+            row = conn.execute('''SELECT i.* FROM instances i JOIN users u ON u.id = ?
+                JOIN instance_sessions s ON s.instance_id = i.id AND s.user_id = u.id
+                WHERE i.id = ? AND s.token_hash = ? AND s.expires_at > strftime('%s', 'now')
+                AND (i.owner_id = u.id OR EXISTS (SELECT 1 FROM instance_access a WHERE a.instance_id = i.id AND a.user_id = u.id))''',
+                (user_id, instance_id, hashlib.sha256(session_token.encode()).hexdigest())).fetchone()
+        auth = request.authorization
+        expected = instance_manager._instance_token(dict(row)) if row else ''
+        if not expected or not auth or auth.type.lower() != 'bearer' or not auth.token or not hmac.compare_digest(auth.token, expected):
+            return jsonify({'error': 'invalid_session'}), 401
+        return jsonify({'ok': True})
 
     @app.route('/api/instances/<int:instance_id>/api-key', methods=['POST'])
     def api_instance_api_key(instance_id):

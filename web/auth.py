@@ -18,6 +18,26 @@ _login_attempts = {}
 _LOGIN_MAX_ATTEMPTS = 5
 _LOGIN_WINDOW_SECONDS = 60
 
+
+def instance_session_valid():
+    """Recheck launcher-granted access on every HTTP or Socket.IO request."""
+    if not session.get('launcher_session_token'):
+        return not os.environ.get('SERVEIT_LAUNCHER_SESSION_URL') or not session.get('launcher_user_id')
+    import requests
+    url = os.environ.get('SERVEIT_LAUNCHER_SESSION_URL', '')
+    key = os.environ.get('AUTO_LOGIN_TOKEN', '')
+    if not url or not key:
+        return False
+    try:
+        with requests.Session() as client:
+            client.trust_env = False
+            response = client.post(url, json={'instance_id': int(os.environ['SERVEIT_INSTANCE_ID']),
+                'user_id': session.get('launcher_user_id'), 'session_token': session['launcher_session_token']},
+                headers={'Authorization': 'Bearer ' + key}, timeout=3, allow_redirects=False)
+            return response.status_code == 200
+    except (requests.RequestException, ValueError, KeyError):
+        return False
+
 # These routes expose or modify complete backups and require authentication even
 # when the ordinary UI authentication is disabled. The launcher uses the
 # existing per-instance token during the transition to dedicated credentials.
@@ -160,7 +180,8 @@ def register_auth_routes():
         if not token:
             return redirect(url_for('login'))
         expected = os.environ.get('AUTO_LOGIN_TOKEN', '')
-        if not consume_handoff(expected, token, DB_PATH):
+        payload = consume_handoff(expected, token, DB_PATH)
+        if not payload:
             audit('instance.handoff', outcome='denied')
             return redirect(url_for('login'))
         # Find the first user and log them in
@@ -172,6 +193,9 @@ def register_auth_routes():
             session.clear()
             session.permanent = True
             session['user'] = row[0]
+            if payload.get('session_token') and payload.get('user_id'):
+                session['launcher_session_token'] = payload['session_token']
+                session['launcher_user_id'] = payload['user_id']
             session['_created'] = datetime.now().timestamp()
         response = redirect(url_for('index'))
         response.headers['Cache-Control'] = 'no-store'
@@ -194,4 +218,9 @@ def register_auth_routes():
         if not _has_any_users():
             return redirect(url_for('setup'))
         if 'user' not in session:
+            return redirect(url_for('login'))
+        if not instance_session_valid():
+            session.clear()
+            if request.path.startswith('/api/'):
+                return jsonify({'error': 'session_expired'}), 401
             return redirect(url_for('login'))

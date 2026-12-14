@@ -10,10 +10,15 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 _SALT = 'serveit-browser-handoff-v1'
 
 
-def issue_handoff(key):
+def issue_handoff(key, user_id=None, session_token=None):
     if not key:
         raise ValueError('Instance handoff credential is unavailable')
-    return URLSafeTimedSerializer(key, salt=_SALT).dumps({'nonce': secrets.token_urlsafe(32)})
+    payload = {'nonce': secrets.token_urlsafe(32)}
+    if user_id is not None:
+        payload['user_id'] = user_id
+    if session_token:
+        payload['session_token'] = session_token
+    return URLSafeTimedSerializer(key, salt=_SALT).dumps(payload)
 
 
 def consume_handoff(key, token, db_path, max_age=60):
@@ -35,4 +40,4 @@ def consume_handoff(key, token, db_path, max_age=60):
             conn.execute('INSERT INTO consumed_handoffs VALUES (?, ?)', (digest, now))
         except sqlite3.IntegrityError:
             return False
-    return True
+    return payload

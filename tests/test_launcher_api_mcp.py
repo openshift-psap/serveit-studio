@@ -82,3 +82,30 @@ def test_deleted_user_session_is_rejected(monkeypatch, tmp_path):
         session['user_id'] = 7
         session['is_admin'] = True
     assert client.get('/api/clusters').status_code == 401
+
+
+def test_instance_session_validation_denies_revoked_user(monkeypatch, tmp_path):
+    import hashlib
+    import sqlite3
+    import launcher.database as database
+    import launcher.instance_manager as manager
+    from launcher.app import create_app
+    db = tmp_path / 'launcher.db'
+    monkeypatch.setattr(database, 'DB_PATH', str(db))
+    monkeypatch.setenv('HOME_STORAGE_DIR', str(tmp_path))
+    database.init_db()
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO users (id,username,password_hash,created_at) VALUES (1,'owner','x','now'),(2,'shared','x','now')")
+        conn.execute("INSERT INTO instances (id,name,owner_id,status,namespace,workload_namespace,deployment_name,pvc_name,service_name,created_at) VALUES (7,'test',1,'running','mgmt','work','test','pvc','svc','now')")
+        conn.execute("INSERT INTO instance_access VALUES (2,7,'now',1)")
+        conn.execute("INSERT INTO instance_sessions VALUES (?,2,7,unixepoch()+3600)", (hashlib.sha256(b'session').hexdigest(),))
+    monkeypatch.setattr(manager, '_instance_token', lambda row, scope='token': 'instance-secret')
+    app = create_app()
+    app.config['TESTING'] = True
+    client = app.test_client()
+    args = {'json': {'instance_id': 7, 'user_id': 2, 'session_token': 'session'},
+            'headers': {'Authorization': 'Bearer instance-secret'}}
+    assert client.post('/internal/instance-session/validate', **args).status_code == 200
+    with sqlite3.connect(db) as conn:
+        conn.execute('DELETE FROM instance_access WHERE user_id = 2 AND instance_id = 7')
+    assert client.post('/internal/instance-session/validate', **args).status_code == 401

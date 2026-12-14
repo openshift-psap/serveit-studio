@@ -70,6 +70,14 @@ def init_db():
             FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE CASCADE,
             FOREIGN KEY (granted_by) REFERENCES users(id)
         );
+        CREATE TABLE IF NOT EXISTS instance_sessions (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            instance_id INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE CASCADE
+        );
     ''')
 
     # Migrations for existing databases

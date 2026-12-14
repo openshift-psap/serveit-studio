@@ -85,6 +85,12 @@ spec:
               value: "/mnt/storage/serveit.db"
             - name: INSTANCE_NAME
               value: "{{ name }}"
+{% if launcher_session_url is defined and launcher_session_url %}
+            - name: SERVEIT_LAUNCHER_SESSION_URL
+              value: "{{ launcher_session_url }}"
+            - name: SERVEIT_INSTANCE_ID
+              value: "{{ instance_id }}"
+{% endif %}
             - name: AUTH_DISABLED
               value: "{{ auth_disabled }}"
             - name: INFTUNE_FORCE_NAD

@@ -60,8 +60,8 @@ def handle_connect():
     """Handle client connection — enforce single active UI tab."""
     import time as _time
     from flask import request as flask_request
-    from web.auth import AUTH_DISABLED
-    if not AUTH_DISABLED and not session.get('user'):
+    from web.auth import AUTH_DISABLED, instance_session_valid
+    if not AUTH_DISABLED and (not session.get('user') or not instance_session_valid()):
         return False
     sid = flask_request.sid
     username = session.get('user', 'unknown')
@@ -252,6 +252,11 @@ def handle_disconnect():
 @socketio.on('heartbeat')
 def handle_heartbeat():
     """Update last heartbeat timestamp for the active session."""
+    from web.auth import instance_session_valid
+    if not instance_session_valid():
+        from flask_socketio import disconnect
+        disconnect()
+        return
     import time as _time
     from flask import request as flask_request
     sid = flask_request.sid

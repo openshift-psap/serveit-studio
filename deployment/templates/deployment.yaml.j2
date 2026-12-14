@@ -99,6 +99,10 @@ spec:
             - name: SERVEIT_EGRESS_TCP_PORTS
               value: "{{ egress_tcp_ports }}"
 {% endif %}
+{% if launcher_session_url is defined and launcher_session_url %}
+            - name: SERVEIT_LAUNCHER_SESSION_URL
+              value: "{{ launcher_session_url }}"
+{% endif %}
             - name: HF_TOKEN
               valueFrom:
                 secretKeyRef:

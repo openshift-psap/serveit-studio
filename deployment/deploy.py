@@ -94,7 +94,7 @@ def generate_yaml(namespace: str, image: str, pvc_name: str,
                   openshift: bool, name: str = 'serveit-optimizer',
                   mode: str = 'local', git_branch: str = 'main', git_commit: str = '',
                   trusted_ca_configmap: str = '', allow_local_provisioning: bool = False,
-                  egress_tcp_ports: str = '') -> str:
+                  egress_tcp_ports: str = '', launcher_session_url: str = '') -> str:
     parts = []
 
     # RBAC — launcher mode uses minimal permissions (no LWS/Istio/DRA)
@@ -115,7 +115,8 @@ def generate_yaml(namespace: str, image: str, pvc_name: str,
         pvc_name=pvc_name, dev_mode='true' if dev_mode else 'false',
         force_nad='true' if force_nad else 'false',
         serveit_mode='launcher' if mode == 'launcher' else '', git_branch=git_branch,
-        git_commit=git_commit, trusted_ca_configmap=trusted_ca_configmap, egress_tcp_ports=egress_tcp_ports))
+        git_commit=git_commit, trusted_ca_configmap=trusted_ca_configmap, egress_tcp_ports=egress_tcp_ports,
+        launcher_session_url=launcher_session_url))
 
     if openshift and egress_tcp_ports:
         ports = [int(p) for p in egress_tcp_ports.split(',')]
@@ -433,6 +434,7 @@ def main():
     dg.add_argument('--trusted-ca-configmap', help='ConfigMap containing ca-bundle.crt for TLS trust')
     dg.add_argument('--allow-local-provisioning', action='store_true', help='Grant launcher cluster-scoped privileges for local workload provisioning')
     dg.add_argument('--egress-tcp-ports', help='Comma-separated TCP ports permitted by OpenShift egress policy')
+    dg.add_argument('--launcher-session-url', help='Internal HTTPS launcher instance-session validation endpoint')
     dg.add_argument('--force-nad', action='store_true', help='Force NAD mode instead of DRA')
 
     pg = p.add_argument_group('Port Forward & Server')
@@ -551,6 +553,7 @@ def main():
         trusted_ca_configmap=args.trusted_ca_configmap or '',
         allow_local_provisioning=args.allow_local_provisioning,
         egress_tcp_ports=args.egress_tcp_ports or '',
+        launcher_session_url=args.launcher_session_url or '',
     )
 
     if args.just_yaml:
