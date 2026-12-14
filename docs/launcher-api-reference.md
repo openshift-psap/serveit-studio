@@ -53,6 +53,16 @@ token is stored as a Kubernetes Secret in the launcher namespace. For a
 self-signed API, provide `ca_certificate`; `insecure_tls: true` explicitly
 disables certificate verification. Token expiry requires reconnection.
 
+Before registration or reconnect, the launcher runs Kubernetes
+`SelfSubjectAccessReview` checks for its cluster-wide inventory, namespace
+provisioning, and workload-management permissions. Missing or unverified checks
+return HTTP 403 with `permission_check.missing` entries (`group`, `resource`,
+`verb`, `status`); no cluster credential Secret is created or replaced. The
+current provisioner creates separate workload namespaces, so checks for
+namespaced resources are cluster-wide. Passing RBAC checks does not guarantee
+that the relevant operators are installed or that admission policies will allow
+the resources. Grant the needed access with your cluster administrator.
+
 Alternatively provide `{"name":"...","remote":true,"kubeconfig":"<YAML>"}`.
 Executable credential plugins and local credential-file references are rejected.
 Omit remote credentials and set `remote: false` for the launcher's local cluster.

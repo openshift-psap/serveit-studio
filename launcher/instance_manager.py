@@ -21,6 +21,7 @@ from typing import List, Dict
 logger = logging.getLogger(__name__)
 
 from launcher.database import get_db
+from launcher.cluster_permissions import PermissionCheckError
 
 TEMPLATES_DIR = Path(__file__).parent.parent / 'deployment' / 'templates'
 BACKUP_ROOT = Path('/mnt/storage/backups')
@@ -389,11 +390,14 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
     """Create a cluster entry. If kubeconfig is provided, validates it and stores as K8s Secret."""
     target_cluster = 'local'
     kubeconfig_secret = None
+    permission_report = None
 
     if kubeconfig_data:
         target_cluster, kubeconfig_data = _validate_kubeconfig(kubeconfig_data, proxy=proxy, api_server_ip=api_server_ip,
                                                                allow_insecure_rewrite=allow_insecure_rewrite,
                                                                target_server=target_server)
+        from launcher.cluster_permissions import require_cluster_permissions
+        permission_report = require_cluster_permissions(kubeconfig_data, proxy)
 
         # Check duplicate cluster URL
         with get_db() as conn:
@@ -443,7 +447,8 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
             _kubectl(['delete', 'secret', kubeconfig_secret, '-n', namespace, '--ignore-not-found=true'])
         raise
 
-    return {'id': cid, 'name': name, 'icon': icon, 'target_cluster': target_cluster}
+    return {'id': cid, 'name': name, 'icon': icon, 'target_cluster': target_cluster,
+            'permission_check': permission_report}
 
 
 def delete_cluster(cluster_id: int, owner_id: int, is_admin: bool = False, namespace: str = 'serveit') -> bool:
@@ -545,6 +550,8 @@ def reconnect_cluster(cluster_id: int, owner_id: int, namespace: str, login: dic
         insecure_tls=login.get('insecure_tls') is True)
     _target, config = _validate_kubeconfig(config, proxy=row['proxy'], target_server=server,
         allow_insecure_rewrite=login.get('insecure_tls') is True)
+    from launcher.cluster_permissions import require_cluster_permissions
+    permission_report = require_cluster_permissions(config, row['proxy'])
     secret = json.dumps({'apiVersion': 'v1', 'kind': 'Secret',
         'metadata': {'name': row['kubeconfig_secret'], 'namespace': namespace},
         'type': 'Opaque', 'stringData': {'kubeconfig': config}})
@@ -554,6 +561,7 @@ def reconnect_cluster(cluster_id: int, owner_id: int, namespace: str, login: dic
     with get_db() as conn:
         conn.execute('UPDATE clusters SET scan_data = NULL, scanned_at = NULL WHERE id = ? AND owner_id = ?',
                      (cluster_id, owner_id))
+    return permission_report
 
 
 def _seed_instance_user(deployment_name: str, namespace: str, username: str, password_hash: str):

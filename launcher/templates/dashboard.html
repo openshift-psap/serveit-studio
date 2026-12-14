@@ -376,8 +376,8 @@
         <div id="kubeconfig-section" style="display:none;">
             <label for="cluster-auth-method">Authentication method</label>
             <select id="cluster-auth-method" onchange="toggleClusterAuth()">
-                <option value="kubeconfig">Kubeconfig file</option>
                 <option value="password">OpenShift username and password</option>
+                <option value="kubeconfig">Kubeconfig file</option>
             </select>
             <div id="cluster-kubeconfig-fields">
                 <label>Kubeconfig File</label>
@@ -394,7 +394,7 @@
                 <label for="cluster-ca">CA certificate PEM <span style="color:#999;font-weight:400;">(optional)</span></label>
                 <textarea id="cluster-ca" rows="3" placeholder="Optional custom CA certificate"></textarea>
                 <label><input type="checkbox" id="cluster-insecure-tls"> Skip TLS verification</label>
-                <div style="font-size:0.8em;color:#666;margin-bottom:12px;">The password is used to obtain an OpenShift token and is not stored. Token expiry may require reconnecting the cluster.</div>
+                <div style="font-size:0.8em;color:#666;margin-bottom:12px;">The password is used to obtain an OpenShift token and is not stored. Required cluster permissions are checked before registration. Token expiry may require reconnecting the cluster.</div>
             </div>
             <label for="cluster-proxy" style="margin-top:10px;">HTTPS Proxy <span style="color:#999;font-weight:400;">(optional)</span></label>
             <input type="text" id="cluster-proxy" placeholder="http://proxy.example.com:3128" autocomplete="off" style="margin-bottom:0;">
@@ -590,7 +590,7 @@ function showClusterModal(){
     document.getElementById('new-cluster-description').value='';
     document.getElementById('remote-toggle').checked=false;
     document.getElementById('kubeconfig-section').style.display='none';
-    document.getElementById('cluster-auth-method').value='kubeconfig';
+    document.getElementById('cluster-auth-method').value='password';
     ['cluster-api-url','cluster-username','cluster-password','cluster-ca'].forEach(function(id){document.getElementById(id).value='';});
     document.getElementById('cluster-insecure-tls').checked=false;
     toggleClusterAuth();
@@ -624,7 +624,7 @@ function saveCluster(){
     var overlay=document.createElement('div');
     overlay.id='cluster-create-overlay';
     overlay.style.cssText='position:absolute;inset:0;background:rgba(255,255,255,0.9);display:flex;align-items:center;justify-content:center;border-radius:14px;z-index:10;';
-    var msg = document.getElementById('remote-toggle').checked ? 'Authenticating and creating cluster…' : 'Creating cluster…';
+    var msg = document.getElementById('remote-toggle').checked ? 'Authenticating and checking cluster permissions…' : 'Creating cluster…';
     overlay.innerHTML='<div style="display:flex;flex-direction:column;align-items:center;gap:12px"><svg width="32" height="32" viewBox="0 0 24 24" style="animation:spin 1s linear infinite"><circle cx="12" cy="12" r="10" stroke="#2A7B88" stroke-width="3" fill="none" stroke-dasharray="31.4 31.4" stroke-linecap="round"/></svg><span style="color:#4A4A4A;font-weight:600;font-size:1.05em">'+msg+'</span><span style="color:#999;font-size:0.85em">This may take a moment</span></div>';
     modal.style.position='relative';
     modal.style.overflow='hidden';
@@ -650,7 +650,8 @@ function saveCluster(){
         if(ov)ov.remove();
         btn.disabled=false;
         if(data.error){
-            document.getElementById('cluster-error-text').textContent=data.error;
+            var missing = data.permission_check && data.permission_check.missing;
+            document.getElementById('cluster-error-text').textContent=data.error + (missing && missing.length ? '\n' + missing.map(function(p){return p.verb + ' ' + p.resource + (p.group ? '.' + p.group : '') + ' (' + p.status + ')';}).join('\n') : '');
             document.getElementById('cluster-error').style.display='block';
             return;
         }
@@ -733,7 +734,10 @@ function submitReconnect() {
     fetch('/api/clusters/' + encodeURIComponent(id) + '/reconnect', {
         method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
     }).then(function(r){return r.json();}).then(function(data){
-        if (data.error) throw new Error(data.error);
+        if (data.error) {
+            var missing = data.permission_check && data.permission_check.missing;
+            throw new Error(data.error + (missing && missing.length ? '\n' + missing.map(function(p){return p.verb + ' ' + p.resource + (p.group ? '.' + p.group : '') + ' (' + p.status + ')';}).join('\n') : ''));
+        }
         hideReconnect();
         showWarn('Cluster reconnected', 'Credentials updated. Rescan the cluster to refresh inventory.');
     }).catch(function(error){

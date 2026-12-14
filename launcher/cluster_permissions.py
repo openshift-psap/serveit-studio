@@ -1,0 +1,113 @@
+"""Check remote-cluster permissions without creating workload resources."""
+
+import json
+import os
+import subprocess
+import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+
+
+# These permissions cover the current remote provisioner and its namespaced
+# runner Role. Namespaced permissions are checked cluster-wide because the
+# workload namespace has not been created yet. OpenShift privilege-escalation
+# checks and admission policies can still reject individual operations.
+CLUSTER_CHECKS = {
+    ('', 'namespaces'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('', 'nodes'): ('get', 'list'),
+    ('', 'persistentvolumes'): ('get', 'list'),
+    ('storage.k8s.io', 'storageclasses'): ('get', 'list'),
+    ('apiextensions.k8s.io', 'customresourcedefinitions'): ('get', 'list'),
+    ('rbac.authorization.k8s.io', 'clusterrolebindings'): ('get', 'create', 'patch', 'delete'),
+    ('rbac.authorization.k8s.io', 'clusterroles'): ('get',),
+    ('security.openshift.io', 'securitycontextconstraints'): ('get', 'create', 'patch', 'delete', 'use'),
+}
+
+NAMESPACE_CHECKS = {
+    ('', 'pods'): ('get', 'list', 'create', 'delete', 'patch', 'watch'),
+    ('', 'pods/log'): ('get',),
+    ('', 'pods/exec'): ('create',),
+    ('', 'pods/portforward'): ('create',),
+    ('', 'services'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('', 'persistentvolumeclaims'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('', 'serviceaccounts'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('', 'serviceaccounts/token'): ('create',),
+    ('', 'configmaps'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('', 'secrets'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('', 'endpoints'): ('get', 'list'),
+    ('apps', 'deployments'): ('get', 'list', 'create', 'delete', 'patch', 'update'),
+    ('apps', 'statefulsets'): ('get', 'list', 'create', 'delete', 'patch', 'update'),
+    ('batch', 'jobs'): ('get', 'list', 'create', 'delete', 'patch', 'watch'),
+    ('rbac.authorization.k8s.io', 'roles'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('rbac.authorization.k8s.io', 'rolebindings'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('leaderworkerset.x-k8s.io', 'leaderworkersets'): ('get', 'list', 'create', 'delete', 'patch', 'update'),
+    ('inference.networking.k8s.io', 'inferencepools'): ('get', 'list', 'create', 'delete', 'patch', 'watch'),
+    ('gateway.networking.k8s.io', 'gateways'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('gateway.networking.k8s.io', 'httproutes'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('networking.istio.io', 'destinationrules'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('resource.k8s.io', 'resourceclaims'): ('get', 'list', 'create', 'delete', 'patch', 'update'),
+    ('resource.k8s.io', 'resourceclaimtemplates'): ('get', 'list', 'create', 'delete', 'patch', 'update'),
+    ('resource.k8s.io', 'deviceclasses'): ('get', 'list'),
+    ('k8s.cni.cncf.io', 'network-attachment-definitions'): ('get', 'list'),
+    ('sriov.openshift.io', 'sriovnetworknodepolicies'): ('get', 'list'),
+    ('monitoring.coreos.com', 'podmonitors'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('monitoring.coreos.com', 'servicemonitors'): ('get', 'list', 'create', 'delete', 'patch'),
+}
+
+
+class PermissionCheckError(ValueError):
+    def __init__(self, report):
+        self.report = report
+        missing = report['missing']
+        super().__init__(f"Cluster permission check failed: {len(missing)} required permissions are missing or unverified")
+
+
+def check_cluster_permissions(kubeconfig_data: str, proxy: str = None) -> dict:
+    """Check each required verb, returning every denial and review failure."""
+    checks = [(group, resource, verb) for group, resource in CLUSTER_CHECKS
+              for verb in CLUSTER_CHECKS[(group, resource)]]
+    checks += [(group, resource, verb) for group, resource in NAMESPACE_CHECKS
+               for verb in NAMESPACE_CHECKS[(group, resource)]]
+    env = os.environ.copy()
+    if proxy:
+        env['HTTPS_PROXY'] = proxy
+        env['https_proxy'] = proxy
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig') as tmp:
+        tmp.write(kubeconfig_data)
+        tmp.flush()
+
+        def review(check):
+            group, resource, verb = check
+            base, _, subresource = resource.partition('/')
+            attrs = {'group': group, 'resource': base, 'verb': verb}
+            if subresource:
+                attrs['subresource'] = subresource
+            body = {'apiVersion': 'authorization.k8s.io/v1', 'kind': 'SelfSubjectAccessReview',
+                    'spec': {'resourceAttributes': attrs}}
+            try:
+                response = subprocess.run(['kubectl', '--kubeconfig', tmp.name, 'create', '--validate=false', '-f', '-', '-o', 'json',
+                                           '--request-timeout=15s'], input=json.dumps(body), capture_output=True,
+                                          text=True, timeout=20, env=env)
+                if response.returncode != 0:
+                    return {'group': group, 'resource': resource, 'verb': verb, 'status': 'unverified'}
+                status = json.loads(response.stdout).get('status', {})
+                if status.get('allowed') is True and not status.get('evaluationError'):
+                    return None
+                return {'group': group, 'resource': resource, 'verb': verb,
+                        'status': 'unverified' if status.get('evaluationError') else 'denied'}
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                return {'group': group, 'resource': resource, 'verb': verb, 'status': 'unverified'}
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = [future.result() for future in as_completed([pool.submit(review, check) for check in checks])]
+    missing = sorted((item for item in results if item), key=lambda x: (x['group'], x['resource'], x['verb']))
+    return {'checked_at': datetime.now(timezone.utc).isoformat(), 'checked': len(checks),
+            'allowed': len(checks) - len(missing), 'missing': missing,
+            'scope': 'cluster-wide and all workload namespaces'}
+
+
+def require_cluster_permissions(kubeconfig_data: str, proxy: str = None) -> dict:
+    report = check_cluster_permissions(kubeconfig_data, proxy)
+    if report['missing']:
+        raise PermissionCheckError(report)
+    return report

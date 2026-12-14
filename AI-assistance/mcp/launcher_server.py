@@ -27,11 +27,15 @@ def _request(method: str, path: str, **kwargs) -> Any:
         _thread.client = client
     response = client.request(method, 'http://127.0.0.1:5000' + path,
         headers={'Cookie': 'session=' + cookie}, timeout=120, allow_redirects=False, **kwargs)
-    if response.status_code in (301, 302, 303, 307, 308, 401, 403):
+    if response.status_code in (301, 302, 303, 307, 308, 401):
         raise RuntimeError('Launcher session expired or access was denied')
     if response.status_code >= 400:
         try:
-            message = response.json().get('error', 'Launcher request failed')
+            data = response.json()
+            message = data.get('error', 'Launcher request failed')
+            missing = data.get('permission_check', {}).get('missing', [])
+            if missing:
+                message += ': ' + ', '.join(f"{item['verb']} {item['resource']}{'.' + item['group'] if item['group'] else ''} ({item['status']})" for item in missing)
         except ValueError:
             message = 'Launcher request failed'
         raise RuntimeError(str(message))

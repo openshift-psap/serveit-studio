@@ -160,6 +160,8 @@ def create_app():
                 allow_insecure_rewrite=not login or login.get('insecure_tls') is True,
                 target_server=login.get('server') if login else None)
             return jsonify(result)
+        except instance_manager.PermissionCheckError as e:
+            return jsonify({'error': str(e), 'permission_check': e.report}), 403
         except ValueError as e:
             return jsonify({'error': str(e)}), 400
         except Exception as e:
@@ -203,8 +205,10 @@ def create_app():
     @app.route('/api/clusters/<int:cluster_id>/reconnect', methods=['POST'])
     def api_reconnect_cluster(cluster_id):
         try:
-            instance_manager.reconnect_cluster(cluster_id, get_user_id(), namespace, request.get_json() or {})
-            return jsonify({'ok': True})
+            report = instance_manager.reconnect_cluster(cluster_id, get_user_id(), namespace, request.get_json() or {})
+            return jsonify({'ok': True, 'permission_check': report})
+        except instance_manager.PermissionCheckError as e:
+            return jsonify({'error': str(e), 'permission_check': e.report}), 403
         except ValueError as e:
             return jsonify({'error': str(e)}), 400
         except Exception as e:
