@@ -978,6 +978,13 @@ def create_instance(owner_id: int, username: str, name: str,
         if r.returncode != 0:
             raise RuntimeError(f"PVC creation failed: {r.stderr}")
 
+        token_secret = json.dumps({'apiVersion': 'v1', 'kind': 'Secret', 'type': 'Opaque',
+                                   'metadata': {'name': f'{deployment_name}-auth', 'namespace': namespace},
+                                   'stringData': {'token': auto_login_token}})
+        r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=token_secret)
+        if r.returncode:
+            raise RuntimeError('Failed to create instance authentication Secret')
+
         deploy_yaml = _render('instance-deployment.yaml.j2',
             name=deployment_name, namespace=namespace, image=image,
             pvc_name=pvc_name, code_pvc_name='',
@@ -1493,6 +1500,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             f"service/{row['service_name']}",
             f"pvc/{row['pvc_name']}",
             f"serviceaccount/{row['deployment_name']}",
+            f"secret/{row['deployment_name']}-auth",
             f"networkpolicy/{row['deployment_name']}-ingress",
         ]:
             _kubectl(['delete', resource, '-n', ns, '--ignore-not-found=true'])
