@@ -117,7 +117,9 @@ def register_auth_routes():
             return redirect(url_for('setup'))
         error = None
         if request.method == 'POST':
-            client_ip = request.headers.get('X-Forwarded-For', request.remote_addr)
+            # Forwarded headers are attacker-controlled unless a trusted proxy
+            # explicitly normalizes them before Flask sees the request.
+            client_ip = request.remote_addr or 'unknown'
             if _is_rate_limited(client_ip):
                 error = 'Too many login attempts. Try again in 60 seconds.'
             else:
@@ -150,7 +152,7 @@ def register_auth_routes():
         if not token:
             return redirect(url_for('login'))
         expected = os.environ.get('AUTO_LOGIN_TOKEN', '')
-        if not expected or token != expected:
+        if not expected or not hmac.compare_digest(token.encode(), expected.encode()):
             return redirect(url_for('login'))
         # Find the first user and log them in
         conn = sqlite3.connect(DB_PATH)

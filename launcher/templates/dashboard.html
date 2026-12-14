@@ -231,8 +231,8 @@
             <span class="count">{{ g.instance_count }}</span>
             <span class="cluster-actions">
                 {% if g.is_cluster_owner and g.target_cluster != 'local' %}<span class="cl-btn" onclick="event.stopPropagation();showReconnect({{ g.id }})" title="Reconnect">&#128273;</span>{% endif %}
-                <span class="cl-btn" onclick="event.stopPropagation();editCluster({{ g.id }},'{{ g.name }}','{{ g.icon }}','{{ g.description or '' }}')" title="Edit">✏️</span>
-                <span class="cl-btn cl-del" onclick="event.stopPropagation();deleteCluster({{ g.id }},'{{ g.name }}')" title="Delete">&times;</span>
+                <span class="cl-btn" data-name="{{ g.name }}" data-icon="{{ g.icon }}" data-description="{{ g.description or '' }}" onclick="event.stopPropagation();editCluster({{ g.id }},this.dataset.name,this.dataset.icon,this.dataset.description)" title="Edit">✏️</span>
+                <span class="cl-btn cl-del" data-name="{{ g.name }}" onclick="event.stopPropagation();deleteCluster({{ g.id }},this.dataset.name)" title="Delete">&times;</span>
             </span>
         </button>
         {% endfor %}
@@ -682,6 +682,12 @@ function showConfirm(title, msg, warn, btnText, onConfirm, showBackup){
 }
 function hideConfirm(){document.getElementById('confirm-modal').classList.remove('active');}
 
+function escapeHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function(ch) {
+        return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];
+    });
+}
+
 var editSelectedIcon = '';
 
 // Build edit icon grid
@@ -757,7 +763,7 @@ function saveEditCluster() {
     })
     .then(function(r) { return r.json(); })
     .then(function(data) {
-        if (data.error) { showWarn('Error', data.error); return; }
+        if (data.error) { showWarn('Error', escapeHtml(data.error)); return; }
         hideEditCluster();
         loadClusters();
         if (parseInt(id) === currentClusterId) {
@@ -799,7 +805,7 @@ function _processDeleteQueue(){
             }
             if(btn){btn.style.transition='opacity 0.3s';btn.style.opacity='0';setTimeout(function(){btn.remove()},300);}
         } else {
-            showWarn('Error', 'Failed to delete "'+item.name+'": '+(data.error||'unknown'));
+            showWarn('Error', 'Failed to delete "'+escapeHtml(item.name)+'": '+escapeHtml(data.error||'unknown'));
             if(btn){btn.style.opacity='';btn.style.pointerEvents='';btn.querySelector('.name').textContent=item.name;}
         }
         _deleteRunning = false;
@@ -827,11 +833,12 @@ function selectCluster(id){
     if(active){
         var icon = active.querySelector('.icon').textContent;
         var nameEl = active.querySelector('.name');
-        var name = nameEl.childNodes[0].textContent.trim();
+        var nameText = nameEl.querySelector('.name-text');
+        var name = nameText ? nameText.textContent.trim() : nameEl.childNodes[0].textContent.trim();
         var target = nameEl.querySelector('.target');
         var targetText = target ? target.textContent.trim() : '';
-        var targetHtml = (targetText && targetText !== 'local') ? '<span style="font-size:0.55em;color:#999;margin-left:8px;font-weight:400">'+targetText+'</span>' : '';
-        document.getElementById('topbar-title').innerHTML = '<span class="g-icon">'+icon+'</span>'+name+targetHtml+'<span class="count"></span>';
+        var targetHtml = (targetText && targetText !== 'local') ? '<span style="font-size:0.55em;color:#999;margin-left:8px;font-weight:400">'+escapeHtml(targetText)+'</span>' : '';
+        document.getElementById('topbar-title').innerHTML = '<span class="g-icon">'+escapeHtml(icon)+'</span>'+escapeHtml(name)+targetHtml+'<span class="count"></span>';
     }
     var _nib=document.getElementById('new-instance-btn');if(_nib)_nib.style.display='';
     var vizPanel = document.getElementById('cluster-viz-panel');
@@ -950,12 +957,12 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                 service: inst.service_name||'',
                 created: inst.created_at||'',
                 status: ps
-            }).replace(/'/g,'&#39;').replace(/"/g,'&quot;');
+            });
             card.innerHTML = '<div class="card-body">' +
-                '<button onclick="showInstanceInfo(this)" data-info="'+infoData+'" title="Instance properties" style="position:absolute;top:8px;right:8px;background:none;border:none;cursor:pointer;font-size:16px;color:#94a3b8;padding:4px;border-radius:4px;line-height:1;z-index:1;" onmouseover="this.style.color=\'#2A7B88\';this.style.background=\'#f0fdfa\'" onmouseout="this.style.color=\'#94a3b8\';this.style.background=\'none\'">&#9432;</button>' +
+                '<button onclick="showInstanceInfo(this)" data-info="'+escapeHtml(infoData)+'" title="Instance properties" style="position:absolute;top:8px;right:8px;background:none;border:none;cursor:pointer;font-size:16px;color:#94a3b8;padding:4px;border-radius:4px;line-height:1;z-index:1;" onmouseover="this.style.color=\'#2A7B88\';this.style.background=\'#f0fdfa\'" onmouseout="this.style.color=\'#94a3b8\';this.style.background=\'none\'">&#9432;</button>' +
                 '<div class="card-header">' +
                 '<div class="card-icon" style="background:'+iconBg+'"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="'+iconColor+'" stroke-width="1.5"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12.01l8.73-5.05M12 22.08V12"/></svg></div>' +
-                '<div style="text-align:center"><div class="card-name">'+(inst.display_name||inst.name)+'</div><span class="status status-'+cls+'">'+ps+'</span></div>' +
+                '<div style="text-align:center"><div class="card-name">'+escapeHtml(inst.display_name||inst.name)+'</div><span class="status status-'+cls+'">'+escapeHtml(ps)+'</span></div>' +
                 '</div>' +
                 '<div class="card-details">' +
                 '<span>🌐 '+(inst.target_cluster==='local'?'Local cluster':'Remote cluster')+'</span>' +
@@ -966,10 +973,10 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                 '</div>' +
                 '<div class="card-actions" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">'+openBtn+
                 (inst.is_owner === 0 ? '<span style="font-size:0.75em;background:#eff6ff;color:#3b82f6;padding:3px 8px;border-radius:10px;font-weight:600;text-align:center">Shared</span><span></span>' :
-                (IS_ADMIN ? '<button class="btn" style="background:#475569;color:white;font-size:0.75em;padding:5px 8px;width:100%" onclick="event.stopPropagation();backupInstance('+inst.id+',\''+((inst.display_name||inst.name).replace(/'/g,"\\'"))+'\')">&#128190; Backup</button>' : '') +
-                '<button class="btn" style="background:#f59e0b;color:white;font-size:0.75em;padding:5px 8px;width:100%" onclick="event.stopPropagation();cleanupInstance('+inst.id+',\''+((inst.display_name||inst.name).replace(/'/g,"\\'"))+'\')">&#128465; Cleanup</button>' +
-                '<button class="btn btn-danger" style="font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" onclick="deleteInstance('+inst.id+',\''+((inst.display_name||inst.name).replace(/'/g,"\\'"))+'\')">&#9888; Delete</button>' +
-                (IS_ADMIN ? '<button class="btn btn-cancel" style="font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" onclick="showAssignModal('+inst.id+',\''+((inst.display_name||inst.name).replace(/'/g,"\\'"))+'\')">&#128101; Users</button>' : '') +
+                (IS_ADMIN ? '<button class="btn" style="background:#475569;color:white;font-size:0.75em;padding:5px 8px;width:100%" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="event.stopPropagation();backupInstance('+inst.id+',this.dataset.name)">&#128190; Backup</button>' : '') +
+                '<button class="btn" style="background:#f59e0b;color:white;font-size:0.75em;padding:5px 8px;width:100%" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="event.stopPropagation();cleanupInstance('+inst.id+',this.dataset.name)">&#128465; Cleanup</button>' +
+                '<button class="btn btn-danger" style="font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="deleteInstance('+inst.id+',this.dataset.name)">&#9888; Delete</button>' +
+                (IS_ADMIN ? '<button class="btn btn-cancel" style="font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="showAssignModal('+inst.id+',this.dataset.name)">&#128101; Users</button>' : '') +
                 (inst.auto_login_token ? '<button class="btn" style="background:#0f766e;color:white;font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" onclick="event.stopPropagation();copyCmd(this,\''+inst.auto_login_token+'\')">&#128273; Copy API Key</button>' : '')) +
                 '</div>' +
                 connectBar;
@@ -1258,7 +1265,7 @@ function backupInstance(id,name){
             document.getElementById('backup-modal-content').innerHTML =
                 '<div style="font-size:2.5em;margin-bottom:12px">&#10060;</div>' +
                 '<div style="font-weight:700;font-size:1.1em;color:#dc2626;margin-bottom:6px">Backup Failed</div>' +
-                '<div style="color:#64748b;font-size:0.88em">'+(data.error||'Unknown error')+'</div>' +
+                '<div style="color:#64748b;font-size:0.88em">'+escapeHtml(data.error||'Unknown error')+'</div>' +
                 '<button class="btn" style="margin-top:16px;background:#64748b;color:white;padding:8px 24px" onclick="document.getElementById(\'backup-modal\').classList.remove(\'active\')">Close</button>';
         }
     }).catch(function(e){
@@ -1282,13 +1289,13 @@ function cleanupInstance(id,name){
         fetch('/api/instances/'+id+'/cleanup',{method:'POST'}).then(function(r){return r.json()}).then(function(data){
             if(card){var o=card.querySelector('.delete-overlay');if(o)o.remove();}
             if(data.ok){
-                showWarn('Cleanup Complete', '<strong>'+name+'</strong>: '+data.message);
+                showWarn('Cleanup Complete', '<strong>'+escapeHtml(name)+'</strong>: '+escapeHtml(data.message));
             } else {
-                showWarn('Cleanup Failed', data.error||'Unknown error');
+                showWarn('Cleanup Failed', escapeHtml(data.error||'Unknown error'));
             }
         }).catch(function(e){
             if(card){var o=card.querySelector('.delete-overlay');if(o)o.remove();}
-            showWarn('Cleanup Failed', e.message);
+            showWarn('Cleanup Failed', escapeHtml(e.message));
         });
     });
 }
@@ -1316,11 +1323,20 @@ function loadClusters(){
             b.className='cluster-item'+(g.id===currentClusterId?' active':'');
             b.dataset.id=g.id;
             b.onclick=function(){selectCluster(g.id)};
-            var esc = g.name.replace(/'/g,"\\'");
-            var escDesc = (g.description||'').replace(/'/g,"\\'");
             var canManage = g.is_cluster_owner || IS_ADMIN;
-            var actions = canManage ? '<span class="cluster-actions">'+(g.is_cluster_owner && g.target_cluster !== 'local' ? '<span class="cl-btn" onclick="event.stopPropagation();showReconnect('+g.id+')" title="Reconnect">&#128273;</span>' : '')+'<span class="cl-btn" onclick="event.stopPropagation();editCluster('+g.id+',\''+esc+'\',\''+g.icon+'\',\''+escDesc+'\')" title="Edit">✏️</span><span class="cl-btn cl-del" onclick="event.stopPropagation();deleteCluster('+g.id+',\''+esc+'\')" title="Delete">&times;</span></span>' : '';
-            b.innerHTML='<span class="icon">'+g.icon+'</span><span class="name">'+g.name+'<span class="target">'+(g.description||'')+'</span></span><span class="count">'+g.instance_count+'</span>'+actions;
+            b.innerHTML='<span class="icon"></span><span class="name"><span class="name-text"></span><span class="target"></span></span><span class="count"></span>';
+            b.querySelector('.icon').textContent=g.icon;
+            b.querySelector('.name-text').textContent=g.name;
+            b.querySelector('.target').textContent=g.description||'';
+            b.querySelector('.count').textContent=g.instance_count;
+            if(canManage){
+                var actions=document.createElement('span'); actions.className='cluster-actions';
+                function action(title, label, callback){var el=document.createElement('span');el.className='cl-btn';el.title=title;el.textContent=label;el.onclick=function(e){e.stopPropagation();callback();};actions.appendChild(el);}
+                if(g.is_cluster_owner && g.target_cluster !== 'local') action('Reconnect','🔑',function(){showReconnect(g.id);});
+                action('Edit','✏️',function(){editCluster(g.id,g.name,g.icon,g.description||'');});
+                action('Delete','×',function(){deleteCluster(g.id,g.name);});
+                b.appendChild(actions);
+            }
             list.appendChild(b);
         });
         // Auto-select first cluster if current was deleted
@@ -1457,14 +1473,14 @@ function showRestore(){
 
             html += '<div style="background:white;border:1px solid #e2e8f0;border-radius:10px;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px">';
             html += '<div style="flex:1;min-width:0">';
-            html += '<div style="font-weight:600;color:#1e293b;font-size:0.95em">Instance: '+b.instance+'</div>';
-            if(b.cluster) html += '<div style="font-weight:500;color:#6d28d9;font-size:0.85em;margin-top:1px">Cluster: '+b.cluster+'</div>';
-            html += '<div style="font-size:0.78em;color:#64748b;margin-top:3px">'+dateStr+' &middot; '+b.size_mb+' MB &middot; '+badges+(detailStr?' &middot; '+detailStr:'')+'</div>';
+            html += '<div style="font-weight:600;color:#1e293b;font-size:0.95em">Instance: '+escapeHtml(b.instance)+'</div>';
+            if(b.cluster) html += '<div style="font-weight:500;color:#6d28d9;font-size:0.85em;margin-top:1px">Cluster: '+escapeHtml(b.cluster)+'</div>';
+            html += '<div style="font-size:0.78em;color:#64748b;margin-top:3px">'+escapeHtml(dateStr)+' &middot; '+escapeHtml(b.size_mb)+' MB &middot; '+badges+(detailStr?' &middot; '+escapeHtml(detailStr):'')+'</div>';
             html += '</div>';
             html += '<div style="display:flex;gap:6px;flex-shrink:0">';
-            html += '<button class="btn" style="background:#475569;color:white;font-size:0.78em;padding:6px 10px" onclick="downloadBackup(\''+b.path.replace(/'/g,"\\'")+'\')">&#11015; Download</button>';
-            html += '<button class="btn" style="background:#2A7B88;color:white;font-size:0.78em;padding:6px 12px" onclick="restoreBackup(\''+b.path.replace(/'/g,"\\'")+'\',\''+b.instance.replace(/'/g,"\\'")+'\','+b.has_db+','+b.has_artifacts+')">Restore to&hellip;</button>';
-            html += '<button class="btn" style="background:#dc2626;color:white;font-size:0.78em;padding:6px 10px" onclick="deleteBackup(\''+b.path.replace(/'/g,"\\'")+'\')">&#128465;</button>';
+            html += '<button class="btn" style="background:#475569;color:white;font-size:0.78em;padding:6px 10px" data-path="'+escapeHtml(b.path)+'" onclick="downloadBackup(this.dataset.path)">&#11015; Download</button>';
+            html += '<button class="btn" style="background:#2A7B88;color:white;font-size:0.78em;padding:6px 12px" data-path="'+escapeHtml(b.path)+'" data-name="'+escapeHtml(b.instance)+'" onclick="restoreBackup(this.dataset.path,this.dataset.name,'+Boolean(b.has_db)+','+Boolean(b.has_artifacts)+')">Restore to&hellip;</button>';
+            html += '<button class="btn" style="background:#dc2626;color:white;font-size:0.78em;padding:6px 10px" data-path="'+escapeHtml(b.path)+'" onclick="deleteBackup(this.dataset.path)">&#128465;</button>';
             html += '</div>';
             html += '</div>';
         });
@@ -1531,7 +1547,7 @@ function restoreBackup(path, instanceName, hasDb, hasArtifacts){
                     document.getElementById('backup-modal-content').innerHTML =
                         '<div style="font-size:2.5em;margin-bottom:12px">&#10060;</div>' +
                         '<div style="font-weight:700;font-size:1.1em;color:#dc2626;margin-bottom:6px">Restore Failed</div>' +
-                        '<div style="color:#64748b;font-size:0.88em">'+(data.error||'Unknown error')+'</div>' +
+                        '<div style="color:#64748b;font-size:0.88em">'+escapeHtml(data.error||'Unknown error')+'</div>' +
                         '<button class="btn" style="margin-top:16px;background:#64748b;color:white;padding:8px 24px" onclick="document.getElementById(\'backup-modal\').classList.remove(\'active\')">Close</button>';
                 }
             }).catch(function(e){
@@ -1574,10 +1590,9 @@ function showUsers(){
         users.forEach(function(u, idx){
             var initial = u.username.charAt(0).toUpperCase();
             var bg = colors[idx % colors.length];
-            var esc = u.username.replace(/'/g,"\\'");
             html += '<div class="user-row">';
-            html += '<div class="user-avatar" style="background:'+bg+'">'+initial+'</div>';
-            html += '<div class="user-info"><div class="user-name">'+u.username+' '+(u.is_admin?'<span class="badge-admin">Admin</span>':'<span class="badge-user">User</span>')+'</div>';
+            html += '<div class="user-avatar" style="background:'+bg+'">'+escapeHtml(initial)+'</div>';
+            html += '<div class="user-info"><div class="user-name">'+escapeHtml(u.username)+' '+(u.is_admin?'<span class="badge-admin">Admin</span>':'<span class="badge-user">User</span>')+'</div>';
             html += '<div class="user-meta">Joined '+u.created_at.slice(0,10)+'</div></div>';
             html += '<div class="user-stats">';
             html += '<div class="user-stat"><div class="user-stat-val">'+u.cluster_count+'</div><div class="user-stat-lbl">Clusters</div></div>';
@@ -1586,9 +1601,9 @@ function showUsers(){
             html += '</div>';
             html += '<div class="user-actions">';
             if(!u.is_admin){
-                html += '<button class="btn btn-open" style="font-size:0.75em;padding:5px 10px" onclick="viewUserClusters('+u.id+',\''+esc+'\')">View</button>';
-                html += '<button class="btn btn-cancel" style="font-size:0.75em;padding:5px 10px" onclick="resetUserPassword('+u.id+',\''+esc+'\')">Reset</button>';
-                html += '<button class="btn btn-danger" style="font-size:0.75em;padding:5px 10px" onclick="deleteUser('+u.id+',\''+esc+'\')">Delete</button>';
+                html += '<button class="btn btn-open" style="font-size:0.75em;padding:5px 10px" data-name="'+escapeHtml(u.username)+'" onclick="viewUserClusters('+u.id+',this.dataset.name)">View</button>';
+                html += '<button class="btn btn-cancel" style="font-size:0.75em;padding:5px 10px" data-name="'+escapeHtml(u.username)+'" onclick="resetUserPassword('+u.id+',this.dataset.name)">Reset</button>';
+                html += '<button class="btn btn-danger" style="font-size:0.75em;padding:5px 10px" data-name="'+escapeHtml(u.username)+'" onclick="deleteUser('+u.id+',this.dataset.name)">Delete</button>';
             }
             html += '</div></div>';
         });
@@ -1740,8 +1755,8 @@ function resetUserPassword(id, name){
     fetch('/api/users/'+id+'/reset-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pwd})})
     .then(function(r){return r.json()})
     .then(function(data){
-        if(data.ok) showWarn('Password Reset', 'Password for <strong>'+name+'</strong> has been reset. They will be asked to change it on next login.');
-        else showWarn('Error', data.error||'Password reset failed.');
+        if(data.ok) showWarn('Password Reset', 'Password for <strong>'+escapeHtml(name)+'</strong> has been reset. They will be asked to change it on next login.');
+        else showWarn('Error', escapeHtml(data.error||'Password reset failed.'));
     });
 }
 
@@ -1749,7 +1764,7 @@ function deleteUser(id, name){
     showConfirm('Delete User', 'Delete user "'+name+'"?', 'This will delete ALL their clusters, instances, and data. This cannot be undone.', 'Delete User', function(){
         fetch('/api/users/'+id,{method:'DELETE'}).then(function(r){return r.json()}).then(function(data){
             if(data.ok) showUsers();
-            else showWarn('Error', data.error||'Failed');
+            else showWarn('Error', escapeHtml(data.error||'Failed'));
         });
     });
 }
@@ -1761,7 +1776,7 @@ function viewUserClusters(uid, uname){
     if(_instancesAbort) { try { _instancesAbort.abort(); } catch(e){} }
     var navUsers = document.getElementById('nav-users');
     if(navUsers) navUsers.classList.remove('active');
-    document.getElementById('topbar-title').innerHTML = 'Viewing: <strong>'+uname+'</strong>';
+    document.getElementById('topbar-title').innerHTML = 'Viewing: <strong>'+escapeHtml(uname)+'</strong>';
     var _nib=document.getElementById('new-instance-btn');if(_nib)_nib.style.display='none';var _vp=document.getElementById('cluster-viz-panel');if(_vp)_vp.style.display='none';var _ip=document.getElementById('instances-panel');if(_ip){_ip.style.display='';_ip.querySelector('.cluster-viz-header').style.display='none';}
     // Load that user's clusters into sidebar
     fetch('/api/clusters?user_id='+uid).then(function(r){return r.json()}).then(function(clusters){
@@ -1774,10 +1789,10 @@ function viewUserClusters(uid, uname){
                 currentClusterId=g.id;
                 document.querySelectorAll('.cluster-item').forEach(function(el){el.classList.remove('active')});
                 b.classList.add('active');
-                document.getElementById('topbar-title').innerHTML = '<span class="g-icon">'+g.icon+'</span>'+g.name+' <span style="font-size:0.7em;color:#3b82f6">('+uname+')</span><span class="count"></span>';
+                document.getElementById('topbar-title').innerHTML = '<span class="g-icon">'+escapeHtml(g.icon)+'</span>'+escapeHtml(g.name)+' <span style="font-size:0.7em;color:#3b82f6">('+escapeHtml(uname)+')</span><span class="count"></span>';
                 loadInstances(g.id, false, uid);
             };
-            b.innerHTML='<span class="icon">'+g.icon+'</span><span class="name">'+g.name+'</span><span class="count">'+g.instance_count+'</span>';
+            b.innerHTML='<span class="icon">'+escapeHtml(g.icon)+'</span><span class="name">'+escapeHtml(g.name)+'</span><span class="count">'+escapeHtml(g.instance_count)+'</span>';
             glist.appendChild(b);
         });
         if(!clusters.length){
@@ -1818,7 +1833,7 @@ function loadAssignedUsers(instId){
             var initial = u.username.charAt(0).toUpperCase();
             html += '<div style="display:flex;align-items:center;gap:10px;padding:8px 12px;background:white;">' +
                 '<div style="width:28px;height:28px;border-radius:50%;background:'+bg+';display:flex;align-items:center;justify-content:center;color:white;font-weight:700;font-size:0.72em;flex-shrink:0;">'+initial+'</div>' +
-                '<span style="font-weight:600;font-size:0.88em;flex:1;">'+u.username+'</span>' +
+                '<span style="font-weight:600;font-size:0.88em;flex:1;">'+escapeHtml(u.username)+'</span>' +
                 '<span style="color:#94a3b8;font-size:0.75em;">'+u.granted_at.slice(0,10)+'</span>' +
                 '<button style="background:none;border:1px solid #fca5a5;color:#dc2626;font-size:0.72em;padding:3px 10px;border-radius:6px;cursor:pointer;font-weight:600;" onmouseover="this.style.background=\'#fef2f2\'" onmouseout="this.style.background=\'none\'" onclick="revokeUser('+instId+','+u.id+')">Remove</button>' +
                 '</div>';
