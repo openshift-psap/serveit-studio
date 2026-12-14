@@ -27,6 +27,16 @@ TEMPLATES_DIR = Path(__file__).parent.parent / 'deployment' / 'templates'
 BACKUP_ROOT = Path('/mnt/storage/backups')
 
 
+def _private_backup_dir(path: Path):
+    root = BACKUP_ROOT
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for directory in (path, path.parent):
+        if directory == root or root in directory.parents:
+            os.chmod(directory, 0o700)
+
+
 def _validated_backup_path(value: str) -> Path:
     """Resolve a timestamped backup under the backup root without symlinks."""
     if not value:
@@ -523,6 +533,8 @@ def delete_cluster(cluster_id: int, owner_id: int, is_admin: bool = False, names
     # Delete kubeconfig secret if it exists
     if row.get('kubeconfig_secret'):
         _kubectl(['delete', 'secret', row['kubeconfig_secret'], '-n', namespace, '--ignore-not-found=true'])
+    if row.get('scan_kubeconfig_secret'):
+        _kubectl(['delete', 'secret', row['scan_kubeconfig_secret'], '-n', namespace, '--ignore-not-found=true'])
 
     with get_db() as conn:
         # Force-delete any remaining instance rows (in case async threads timed out)
@@ -769,6 +781,7 @@ def create_instance(owner_id: int, username: str, name: str,
 
     # Look up cluster for kubeconfig and storage class
     kubeconfig_secret = None
+    scan_kubeconfig_secret = None
     target_cluster = 'local'
     storage_class = None
     kubeconfig_data = None
@@ -779,6 +792,7 @@ def create_instance(owner_id: int, username: str, name: str,
             if cluster:
                 cluster = dict(cluster)
                 kubeconfig_secret = cluster.get('kubeconfig_secret')
+                scan_kubeconfig_secret = cluster.get('scan_kubeconfig_secret')
                 target_cluster = cluster.get('target_cluster', 'local')
                 storage_class = cluster.get('storage_class')
                 # Retrieve kubeconfig data from K8s secret if needed for remote setup
@@ -1048,6 +1062,7 @@ def create_instance(owner_id: int, username: str, name: str,
             auth_disabled='false',
             kubeconfig_secret=kubeconfig_secret or '',
             has_kubeconfig='true' if kubeconfig_secret else 'false',
+            scan_kubeconfig_secret=scan_kubeconfig_secret or '',
             service_account=instance_sa,
             preset_gpus=preset_gpus or '',
             preset_nodes=','.join(preset_nodes) if preset_nodes else '',
@@ -1286,9 +1301,9 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
 
 def _backup_instance_db(deployment_name: str, namespace: str, instance_name: str):
     """Copy instance database to launcher storage before deletion."""
-    backup_dir = Path('/mnt/storage/backups') / instance_name
+    backup_dir = BACKUP_ROOT / instance_name
     try:
-        backup_dir.mkdir(parents=True, exist_ok=True)
+        _private_backup_dir(backup_dir)
         r = _kubectl(['get', 'pod', '-l', f'app={deployment_name}', '-n', namespace,
                       '-o', 'jsonpath={.items[0].metadata.name}'])
         pod_name = r.stdout.strip() if r.returncode == 0 else ''
@@ -1300,8 +1315,11 @@ def _backup_instance_db(deployment_name: str, namespace: str, instance_name: str
             [cmd, 'cp', f'{namespace}/{pod_name}:/mnt/storage/serveit.db', dest],
             capture_output=True, timeout=60
         )
+        if os.path.exists(dest):
+            os.chmod(dest, 0o600)
         ts_file = backup_dir / 'backup_info.txt'
         ts_file.write_text(f"Instance: {instance_name}\nBackup: {datetime.now().isoformat()}\nPod: {pod_name}\n")
+        os.chmod(ts_file, 0o600)
     except Exception:
         pass
 
@@ -1362,8 +1380,8 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
     internal_url = f"http://{service_name}.{namespace}.svc.cluster.local:5000"
 
     timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
-    backup_dir = Path('/mnt/storage/backups') / instance_name / timestamp
-    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup_dir = BACKUP_ROOT / instance_name / timestamp
+    _private_backup_dir(backup_dir)
 
     errors = []
 
@@ -1378,7 +1396,9 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                     continue
                 dest = backup_dir / dest_filename
                 md5 = hashlib.md5()
-                with open(dest, 'wb') as f:
+                fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, 'wb') as f:
                     for chunk in resp.iter_content(chunk_size=256 * 1024):
                         f.write(chunk)
                         md5.update(chunk)
@@ -1410,6 +1430,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
     if errors:
         info += f"Warnings: {'; '.join(errors)}\n"
     (backup_dir / 'backup_info.txt').write_text(info)
+    os.chmod(backup_dir / 'backup_info.txt', 0o600)
 
     metadata = {
         'instance': instance_name,
@@ -1422,6 +1443,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
         'has_artifacts': (backup_dir / 'serveit-artifacts.tar.gz').exists(),
     }
     (backup_dir / 'metadata.json').write_text(json.dumps(metadata, indent=2))
+    os.chmod(backup_dir / 'metadata.json', 0o600)
 
     return {
         'ok': len(errors) == 0 or size_mb > 0,

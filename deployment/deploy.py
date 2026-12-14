@@ -93,12 +93,12 @@ def generate_yaml(namespace: str, image: str, pvc_name: str,
                   create_pvc: bool, dev_mode: bool, force_nad: bool,
                   openshift: bool, name: str = 'serveit-optimizer',
                   mode: str = 'local', git_branch: str = 'main', git_commit: str = '',
-                  trusted_ca_configmap: str = '') -> str:
+                  trusted_ca_configmap: str = '', allow_local_provisioning: bool = False) -> str:
     parts = []
 
     # RBAC — launcher mode uses minimal permissions (no LWS/Istio/DRA)
     rbac_template = 'rbac-launcher.yaml.j2' if mode == 'launcher' else 'rbac.yaml.j2'
-    parts.append(render_template(rbac_template, namespace=namespace))
+    parts.append(render_template(rbac_template, namespace=namespace, allow_local_provisioning=allow_local_provisioning))
 
     # PVC (conditional) — both modes only need RWO (single pod per instance)
     if create_pvc:
@@ -425,6 +425,7 @@ def main():
     dg.add_argument('--branch', help='Git branch to deploy or persist on target deployments; defaults to main for new deployments and preserves the current branch for sync')
     dg.add_argument('--commit', help='Full Git commit SHA to pin on a new deployment')
     dg.add_argument('--trusted-ca-configmap', help='ConfigMap containing ca-bundle.crt for TLS trust')
+    dg.add_argument('--allow-local-provisioning', action='store_true', help='Grant launcher cluster-scoped privileges for local workload provisioning')
     dg.add_argument('--force-nad', action='store_true', help='Force NAD mode instead of DRA')
 
     pg = p.add_argument_group('Port Forward & Server')
@@ -538,6 +539,7 @@ def main():
         git_branch=args.branch or 'main',
         git_commit=args.commit or '',
         trusted_ca_configmap=args.trusted_ca_configmap or '',
+        allow_local_provisioning=args.allow_local_provisioning,
     )
 
     if args.just_yaml:

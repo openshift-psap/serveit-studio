@@ -104,6 +104,8 @@ def init_db():
             conn.execute("ALTER TABLE clusters ADD COLUMN proxy TEXT")
         if 'description' not in cluster_cols:
             conn.execute("ALTER TABLE clusters ADD COLUMN description TEXT")
+        if 'scan_kubeconfig_secret' not in cluster_cols:
+            conn.execute("ALTER TABLE clusters ADD COLUMN scan_kubeconfig_secret TEXT")
 
     # Migrate group_id → cluster_id
     cur = conn.execute("PRAGMA table_info(instances)")

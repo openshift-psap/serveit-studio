@@ -46,7 +46,7 @@ def _request(method: str, path: str, **kwargs) -> Any:
 def list_clusters() -> list[dict[str, Any]]:
     """List clusters visible to the authenticated launcher user."""
     clusters = _request('GET', '/api/clusters')
-    return [{k: v for k, v in item.items() if k not in ('kubeconfig_secret', 'proxy', 'scan_data')} for item in clusters]
+    return [{k: v for k, v in item.items() if k not in ('kubeconfig_secret', 'scan_kubeconfig_secret', 'proxy', 'scan_data')} for item in clusters]
 
 
 @mcp.tool()

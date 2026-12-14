@@ -38,6 +38,11 @@ spec:
           secret:
             secretName: {{ kubeconfig_secret }}
 {% endif %}
+{% if scan_kubeconfig_secret is defined and scan_kubeconfig_secret %}
+        - name: scan-kubeconfig
+          secret:
+            secretName: {{ scan_kubeconfig_secret }}
+{% endif %}
       containers:
         - name: runner
           image: {{ image }}
@@ -109,6 +114,10 @@ spec:
             - name: KUBECONFIG
               value: "/etc/kubeconfig/kubeconfig"
 {% endif %}
+{% if scan_kubeconfig_secret is defined and scan_kubeconfig_secret %}
+            - name: SERVEIT_SCAN_KUBECONFIG
+              value: "/etc/scan-kubeconfig/kubeconfig"
+{% endif %}
 {% if https_proxy %}
             - name: HTTPS_PROXY
               value: "{{ https_proxy }}"
@@ -134,6 +143,11 @@ spec:
 {% if has_kubeconfig == 'true' %}
             - name: kubeconfig
               mountPath: /etc/kubeconfig
+              readOnly: true
+{% endif %}
+{% if scan_kubeconfig_secret is defined and scan_kubeconfig_secret %}
+            - name: scan-kubeconfig
+              mountPath: /etc/scan-kubeconfig
               readOnly: true
 {% endif %}
           ports:

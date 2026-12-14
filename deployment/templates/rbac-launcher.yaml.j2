@@ -12,56 +12,23 @@ metadata:
   namespace: {{ namespace }}
 rules:
 - apiGroups: [""]
-  resources: ["pods", "pods/log", "pods/exec"]
-  verbs: ["get", "list", "create", "delete", "patch", "watch"]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods/log", "pods/exec"]
+  verbs: ["get", "create"]
 - apiGroups: [""]
   resources: ["persistentvolumeclaims", "services", "serviceaccounts", "secrets", "configmaps"]
   verbs: ["get", "list", "create", "delete", "patch"]
 - apiGroups: ["apps"]
-  resources: ["deployments", "statefulsets"]
+  resources: ["deployments"]
   verbs: ["get", "list", "create", "delete", "patch", "update"]
-- apiGroups: ["batch"]
-  resources: ["jobs"]
-  verbs: ["get", "list", "create", "delete", "patch", "watch"]
-- apiGroups: ["leaderworkerset.x-k8s.io"]
-  resources: ["leaderworkersets"]
-  verbs: ["get", "list", "create", "delete", "patch", "update"]
-- apiGroups: ["rbac.authorization.k8s.io"]
-  resources: ["roles", "rolebindings"]
-  verbs: ["get", "list", "create", "delete", "patch"]
-- apiGroups: [""]
-  resources: ["endpoints"]
-  verbs: ["get", "list"]
-- apiGroups: ["monitoring.coreos.com"]
-  resources: ["podmonitors", "servicemonitors"]
-  verbs: ["get", "list", "create", "delete", "patch"]
-- apiGroups: ["inference.networking.k8s.io"]
-  resources: ["inferencepools"]
-  verbs: ["get", "list", "create", "delete", "patch", "watch"]
-- apiGroups: ["gateway.networking.k8s.io"]
-  resources: ["gateways", "httproutes"]
-  verbs: ["get", "list", "create", "delete", "patch"]
-- apiGroups: ["networking.istio.io"]
-  resources: ["destinationrules"]
-  verbs: ["get", "list", "create", "delete", "patch"]
-- apiGroups: ["resource.k8s.io"]
-  resources: ["resourceclaimtemplates", "resourceclaims"]
-  verbs: ["get", "list", "create", "delete", "patch", "update"]
-- apiGroups: [""]
-  resources: ["endpoints"]
-  verbs: ["get", "list"]
-- apiGroups: ["monitoring.coreos.com"]
-  resources: ["podmonitors", "servicemonitors"]
-  verbs: ["get", "list", "create", "delete", "patch"]
 - apiGroups: ["route.openshift.io"]
   resources: ["routes"]
   verbs: ["get", "list", "create", "delete", "patch"]
 - apiGroups: ["networking.k8s.io"]
   resources: ["networkpolicies"]
   verbs: ["get", "list", "create", "delete", "patch"]
-- apiGroups: ["security.openshift.io"]
-  resources: ["securitycontextconstraints"]
-  verbs: ["use", "create", "delete", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -112,18 +79,27 @@ rules:
 - apiGroups: [""]
   resources: ["pods"]
   verbs: ["get", "list"]
-- apiGroups: ["rbac.authorization.k8s.io"]
-  resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
-  verbs: ["get", "list", "create", "delete", "patch", "bind", "escalate"]
 - apiGroups: [""]
-  resources: ["endpoints"]
+  resources: ["persistentvolumeclaims", "configmaps"]
   verbs: ["get", "list"]
-- apiGroups: ["monitoring.coreos.com"]
-  resources: ["podmonitors", "servicemonitors"]
-  verbs: ["get", "list", "create", "delete", "patch"]
-- apiGroups: ["security.openshift.io"]
-  resources: ["securitycontextconstraints"]
-  verbs: ["get", "list", "create", "delete", "patch", "use"]
+- apiGroups: ["apps"]
+  resources: ["daemonsets", "deployments"]
+  verbs: ["get", "list"]
+- apiGroups: ["resource.k8s.io"]
+  resources: ["resourceslices"]
+  verbs: ["get", "list"]
+- apiGroups: ["operators.coreos.com"]
+  resources: ["clusterserviceversions"]
+  verbs: ["get", "list"]
+- apiGroups: ["mellanox.com"]
+  resources: ["nicclusterpolicies"]
+  verbs: ["get", "list"]
+- apiGroups: ["operator.istio.io"]
+  resources: ["istios"]
+  verbs: ["get", "list"]
+- apiGroups: ["config.openshift.io"]
+  resources: ["infrastructures", "clusterversions"]
+  verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -137,3 +113,32 @@ roleRef:
   kind: ClusterRole
   name: serveit-launcher-cluster-{{ namespace }}
   apiGroup: rbac.authorization.k8s.io
+{% if allow_local_provisioning | default(false) %}
+---
+# Optional: local workload namespaces require cluster-scoped provisioning.
+# Remote-only launchers do not receive these permissions.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: serveit-launcher-local-provisioner-{{ namespace }}
+rules:
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
+  verbs: ["get", "list", "create", "delete", "patch", "bind", "escalate"]
+- apiGroups: ["security.openshift.io"]
+  resources: ["securitycontextconstraints"]
+  verbs: ["get", "list", "create", "delete", "patch", "use"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: serveit-launcher-local-provisioner-{{ namespace }}
+subjects:
+- kind: ServiceAccount
+  name: serveit-launcher
+  namespace: {{ namespace }}
+roleRef:
+  kind: ClusterRole
+  name: serveit-launcher-local-provisioner-{{ namespace }}
+  apiGroup: rbac.authorization.k8s.io
+{% endif %}

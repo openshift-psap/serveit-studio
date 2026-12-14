@@ -198,7 +198,12 @@ class SystemScanner:
             kubeconfig: Path to kubeconfig file (uses default if None)
         """
         self.namespace = namespace
-        self.kubectl = KubectlRunner(kubeconfig=kubeconfig, namespace=namespace)
+        # A separate read-only credential prevents inventory scans from using
+        # the workload provisioner's write privileges. Explicit credentials
+        # (used by launcher scans) always take precedence.
+        import os
+        scan_config = kubeconfig or os.environ.get('SERVEIT_SCAN_KUBECONFIG')
+        self.kubectl = KubectlRunner(kubeconfig=scan_config, namespace=namespace)
 
     def _get_gpu_count(self, node_data: Dict) -> tuple[int, str, str, str]:
         """

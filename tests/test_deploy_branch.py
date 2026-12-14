@@ -42,6 +42,39 @@ def test_pinned_instance_bootstraps_from_exact_commit():
     assert 'exec bash docker/entrypoint.sh' in container['command'][2]
 
 
+def test_launcher_cluster_privileges_are_opt_in():
+    kwargs = dict(namespace='test', image='image', pvc_name='pvc', storage_class='',
+                  storage_size='10Gi', create_pvc=False, dev_mode=False, force_nad=False,
+                  openshift=True, mode='launcher')
+    default = list(yaml.safe_load_all(deploy.generate_yaml(**kwargs)))
+    elevated = list(yaml.safe_load_all(deploy.generate_yaml(**kwargs, allow_local_provisioning=True)))
+    assert not any('local-provisioner' in x.get('metadata', {}).get('name', '') for x in default if x)
+    assert any('local-provisioner' in x.get('metadata', {}).get('name', '') for x in elevated if x)
+    roles = [x for x in default if x and x.get('kind') == 'ClusterRole']
+    assert not any('escalate' in rule.get('verbs', []) for role in roles for rule in role['rules'])
+
+
+def test_scanner_role_read_only_and_instance_mount():
+    role = yaml.safe_load(instance_manager._render('rbac-cluster-scanner.yaml.j2', role_name='scan'))
+    for rule in role['rules']:
+        assert set(rule['verbs']) <= {'get', 'list'}
+        assert 'secrets' not in rule['resources']
+        assert 'pods/exec' not in rule['resources']
+    rendered = instance_manager._render('instance-deployment.yaml.j2', name='test', namespace='control',
+        image='image', pvc_name='pvc', workload_namespace='work', scan_kubeconfig_secret='readonly-scan')
+    pod = yaml.safe_load(rendered)['spec']['template']['spec']
+    assert any(v.get('secret', {}).get('secretName') == 'readonly-scan' for v in pod['volumes'])
+    assert any(e['name'] == 'SERVEIT_SCAN_KUBECONFIG' for e in pod['containers'][0]['env'])
+
+
+def test_scanner_prefers_read_only_config(monkeypatch):
+    from core.system_scanner import SystemScanner
+    monkeypatch.setenv('SERVEIT_SCAN_KUBECONFIG', '/readonly')
+    monkeypatch.setenv('KUBECONFIG', '/write')
+    assert SystemScanner(namespace='test').kubectl.kubeconfig == '/readonly'
+    assert SystemScanner(namespace='test', kubeconfig='/explicit').kubectl.kubeconfig == '/explicit'
+
+
 def test_sync_persists_branch_and_fetches_specific_ref(monkeypatch):
     calls = []
     def run(cmd, args, **kwargs):

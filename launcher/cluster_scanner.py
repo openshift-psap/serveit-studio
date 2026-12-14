@@ -17,10 +17,11 @@ def scan_cluster_resources(cluster: Dict, namespace: str = 'serveit', proxy: str
     """
     kubeconfig_path = None
 
-    if cluster.get('kubeconfig_secret'):
+    secret_name = cluster.get('scan_kubeconfig_secret') or cluster.get('kubeconfig_secret')
+    if secret_name:
         cmd = 'oc' if _is_oc() else 'kubectl'
         r = subprocess.run(
-            [cmd, 'get', 'secret', cluster['kubeconfig_secret'], '-n', namespace,
+            [cmd, 'get', 'secret', secret_name, '-n', namespace,
              '-o', 'jsonpath={.data.kubeconfig}'],
             capture_output=True, text=True, timeout=60
         )
