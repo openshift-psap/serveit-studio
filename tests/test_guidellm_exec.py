@@ -191,10 +191,12 @@ def test_dataset_mode_without_source_uses_synthetic_workload(monkeypatch):
     monkeypatch.setattr(guidellm_module.subprocess, 'run',
                         lambda *a, **k: _CP(0, json.dumps({'request_totals': {'successful': 1}})))
     k = FakeKubectl(poll_results=['0'])
+    logs = []
     ok, _, _ = Harness(k)._run_guidellm_job('http://gw.example',
-        make_config(workload_mode='dataset', dataset_source=None), collect_metrics=False)
+        make_config(workload_mode='dataset', dataset_source=None), log_callback=logs.append, collect_metrics=False)
     assert ok
     assert k.script and 'guidellm run' in k.script
+    assert any('Dataset mode has no source' in line for line in logs)
 
 
 def test_guidellm_job_reports_nonzero_exit(monkeypatch):

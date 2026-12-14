@@ -443,6 +443,8 @@ class GuidellmMixin:
                 data_arg = f"kind=csv_file,path={dataset_path}"
             column_args = f' --data-column-mapper \'{{"kind":"generative_column_mapper","column_mappings":{{"text_column":"{col}","output_tokens_count_column":"output_tokens_count"}}}}\''
         else:
+            if workload_mode == 'dataset' and not _native_weka and log_callback:
+                log_callback('   ⚠️ Dataset mode has no source; using synthetic workload')
             data_arg = _build_synthetic_data_dict(config, turns)
 
         # Profile argument (rate type + rate)
