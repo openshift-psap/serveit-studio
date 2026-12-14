@@ -30,6 +30,10 @@ def init_http_security(app):
 
     @app.before_request
     def block_cross_origin_writes():
+        # Instance auto-login is an intentional cross-origin POST from the
+        # launcher. Its unguessable token is the authentication credential.
+        if request.endpoint == 'auto_login':
+            return
         host = _request_host()
         if request.method not in ('POST', 'PUT', 'PATCH', 'DELETE'):
             return

@@ -31,3 +31,15 @@ def test_cross_origin_write_is_rejected():
     assert client.post('/change', base_url='https://serveit.example', headers={'Origin': 'https://attacker.example'}).status_code == 403
     assert client.post('/change', base_url='https://serveit.example', headers={'Origin': 'https://serveit.example'}).status_code == 200
     assert client.post('/change', base_url='http://localhost:5000', headers={'Origin': 'http://localhost:9999'}).status_code == 403
+
+
+def test_launcher_may_post_instance_login():
+    app = Flask(__name__)
+    app.secret_key = 'test-key'
+    init_http_security(app)
+    @app.route('/auto-login', methods=['POST'])
+    def auto_login():
+        return 'token validation runs here'
+    client = app.test_client()
+    assert client.post('/auto-login', base_url='https://instance.example',
+                       headers={'Origin': 'https://launcher.example'}).status_code == 200

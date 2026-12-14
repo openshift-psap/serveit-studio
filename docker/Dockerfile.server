@@ -30,6 +30,7 @@ RUN python3.11 -m pip install --no-cache-dir \
     Jinja2 \
     PyYAML \
     requests \
+    cryptography \
     httpx \
     openai \
     optuna \

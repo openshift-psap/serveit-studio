@@ -14,6 +14,7 @@ from pathlib import Path
 from .config_generator import TestConfig
 from .test_orchestrator import TestResult
 from .metrics_analyzer import MetricsAnalyzer
+from .secret_store import encrypt, decrypt, PREFIX
 
 
 def _attempt_is_better(p99_a, tps_a, p99_b, tps_b):
@@ -284,11 +285,19 @@ class DatabaseManager:
                 )
             ''')
 
+            existing = conn.execute('SELECT password FROM mlflow_config WHERE id = 1').fetchone()
+            if existing and existing['password'] and not existing['password'].startswith(PREFIX):
+                conn.execute('PRAGMA secure_delete = ON')
+                conn.execute('UPDATE mlflow_config SET password = ? WHERE id = 1',
+                             (encrypt(existing['password'], self.db_path),))
+
     def get_mlflow_config(self) -> Optional[Dict]:
         with self.get_connection() as conn:
             row = conn.execute('SELECT * FROM mlflow_config WHERE id = 1').fetchone()
             if row:
-                return dict(row)
+                result = dict(row)
+                result['password'] = decrypt(result.get('password'), self.db_path)
+                return result
             return None
 
     def save_mlflow_config(self, tracking_uri: str, username: str = None,
@@ -310,6 +319,7 @@ class DatabaseManager:
                 existing = conn.execute('SELECT project_name FROM mlflow_config WHERE id = 1').fetchone()
                 if existing and existing['project_name']:
                     project_name = existing['project_name']
+            password = encrypt(password, self.db_path)
             conn.execute('''
                 INSERT INTO mlflow_config (id, tracking_uri, username, password, experiment_name, project_name, insecure_tls, updated_at)
                 VALUES (1, ?, ?, ?, ?, ?, ?, ?)
