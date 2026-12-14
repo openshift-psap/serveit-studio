@@ -5,6 +5,7 @@ Provides immediate persistence of test results to SQLite database.
 
 import sqlite3
 import json
+import os
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Optional, Dict, Any, List
@@ -50,6 +51,8 @@ class DatabaseManager:
     def get_connection(self):
         """Get database connection with automatic commit/rollback."""
         conn = sqlite3.connect(self.db_path)
+        if self.db_path != ':memory:':
+            os.chmod(self.db_path, 0o600)
         conn.row_factory = sqlite3.Row
         try:
             yield conn

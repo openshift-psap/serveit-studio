@@ -36,11 +36,14 @@ def init_http_security(app):
         origin = request.headers.get('Origin')
         if not origin:
             return  # non-browser clients authenticate separately
-        parsed = urlsplit(origin)
-        target = urlsplit('//' + request.host)
-        origin_host = (parsed.hostname or '').lower()
-        origin_port = parsed.port or (443 if parsed.scheme == 'https' else 80)
-        target_port = target.port or (443 if parsed.scheme == 'https' else 80)
+        try:
+            parsed = urlsplit(origin)
+            target = urlsplit('//' + request.host)
+            origin_host = (parsed.hostname or '').lower()
+            origin_port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+            target_port = target.port or (443 if parsed.scheme == 'https' else 80)
+        except ValueError:
+            return jsonify({'error': 'cross_origin_request_denied'}), 403
         if parsed.scheme not in ('http', 'https') or not origin_host or origin_host != host or origin_port != target_port:
             return jsonify({'error': 'cross_origin_request_denied'}), 403
 

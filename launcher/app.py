@@ -25,12 +25,14 @@ def create_app():
 
     key_file = os.path.join(os.environ.get('HOME_STORAGE_DIR', '/mnt/storage'), '.launcher_secret')
     if os.path.exists(key_file):
+        os.chmod(key_file, 0o600)
         app.config['SECRET_KEY'] = open(key_file).read().strip()
     else:
         key = os.urandom(32).hex()
         os.makedirs(os.path.dirname(key_file), exist_ok=True)
         with open(key_file, 'w') as f:
             f.write(key)
+        os.chmod(key_file, 0o600)
         app.config['SECRET_KEY'] = key
 
     app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=24)

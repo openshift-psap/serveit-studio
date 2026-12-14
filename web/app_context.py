@@ -52,11 +52,13 @@ def _get_secret_key():
         return os.environ['SECRET_KEY']
     key_file = os.path.join(os.path.dirname(DB_PATH), '.flask_secret_key')
     if os.path.exists(key_file):
+        os.chmod(key_file, 0o600)
         return open(key_file).read().strip()
     key = os.urandom(32).hex()
     os.makedirs(os.path.dirname(key_file), exist_ok=True)
     with open(key_file, 'w') as f:
         f.write(key)
+    os.chmod(key_file, 0o600)
     return key
 
 

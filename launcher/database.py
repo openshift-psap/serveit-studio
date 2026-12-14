@@ -10,6 +10,7 @@ DB_PATH = os.environ.get('LAUNCHER_DB_PATH', '/mnt/storage/launcher.db')
 def init_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
+    os.chmod(DB_PATH, 0o600)
     conn.executescript('''
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
