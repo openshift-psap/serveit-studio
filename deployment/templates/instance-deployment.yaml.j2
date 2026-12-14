@@ -20,6 +20,8 @@ spec:
         component: serveit-instance
     spec:
       serviceAccountName: {{ service_account | default('default') }}
+      securityContext:
+        fsGroupChangePolicy: OnRootMismatch
       volumes:
         - name: storage-volume
           persistentVolumeClaim:

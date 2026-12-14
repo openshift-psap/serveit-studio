@@ -1081,6 +1081,18 @@ def create_instance(owner_id: int, username: str, name: str,
             r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=policy)
             if r.returncode != 0:
                 raise RuntimeError(f"NetworkPolicy creation failed: {r.stderr}")
+            egress_ports = os.environ.get('SERVEIT_EGRESS_TCP_PORTS', '')
+            if egress_ports:
+                ports = []
+                for value in egress_ports.split(','):
+                    if not value.strip().isdigit() or not 1 <= int(value) <= 65535:
+                        raise ValueError('Invalid SERVEIT_EGRESS_TCP_PORTS')
+                    ports.append(int(value))
+                policy = _render('management-egress-policy.yaml.j2', name=deployment_name,
+                                 namespace=namespace, tcp_ports=ports)
+                r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=policy)
+                if r.returncode != 0:
+                    raise RuntimeError(f"Egress NetworkPolicy creation failed: {r.stderr}")
 
         is_ocp = _is_oc()
         svc_yaml = _render('service.yaml.j2',
@@ -1140,6 +1152,7 @@ def create_instance(owner_id: int, username: str, name: str,
         _kubectl(['delete', 'serviceaccount', instance_sa, '-n', namespace, '--ignore-not-found=true'])
         _kubectl(['delete', 'secret', f'{deployment_name}-auth', '-n', namespace, '--ignore-not-found=true'])
         _kubectl(['delete', 'networkpolicy', f'{deployment_name}-ingress', '-n', namespace, '--ignore-not-found=true'])
+        _kubectl(['delete', 'networkpolicy', f'{deployment_name}-egress', '-n', namespace, '--ignore-not-found=true'])
         raise
 
 
@@ -1584,6 +1597,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             f"serviceaccount/{row['deployment_name']}",
             f"secret/{row['deployment_name']}-auth",
             f"networkpolicy/{row['deployment_name']}-ingress",
+            f"networkpolicy/{row['deployment_name']}-egress",
         ]:
             _kubectl(['delete', resource, '-n', ns, '--ignore-not-found=true'])
 

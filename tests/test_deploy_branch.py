@@ -75,6 +75,17 @@ def test_scanner_prefers_read_only_config(monkeypatch):
     assert SystemScanner(namespace='test', kubeconfig='/explicit').kubectl.kubeconfig == '/explicit'
 
 
+def test_egress_policy_allows_openshift_dns_and_selected_ports():
+    rendered = instance_manager._render('management-egress-policy.yaml.j2',
+        name='test', namespace='control', tcp_ports=[443, 6443])
+    policy = yaml.safe_load(rendered)
+    rules = policy['spec']['egress']
+    assert {'protocol': 'UDP', 'port': 5353} in rules[0]['ports']
+    assert {'protocol': 'TCP', 'port': 443} in rules[1]['ports']
+    assert {'protocol': 'TCP', 'port': 6443} in rules[1]['ports']
+    assert {'protocol': 'TCP', 'port': 22} not in rules[1]['ports']
+
+
 def test_sync_persists_branch_and_fetches_specific_ref(monkeypatch):
     calls = []
     def run(cmd, args, **kwargs):

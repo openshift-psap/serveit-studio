@@ -21,6 +21,8 @@ spec:
 {% endif %}
     spec:
       serviceAccountName: {% if serveit_mode is defined and serveit_mode == 'launcher' %}serveit-launcher{% else %}default{% endif %}
+      securityContext:
+        fsGroupChangePolicy: OnRootMismatch
       initContainers:
         - name: fix-permissions
           image: registry.access.redhat.com/ubi9/ubi-minimal:9.4
@@ -92,6 +94,10 @@ spec:
 {% if serveit_mode is defined and serveit_mode %}
             - name: INFTUNE_MODE
               value: "{{ serveit_mode }}"
+{% endif %}
+{% if egress_tcp_ports is defined and egress_tcp_ports %}
+            - name: SERVEIT_EGRESS_TCP_PORTS
+              value: "{{ egress_tcp_ports }}"
 {% endif %}
             - name: HF_TOKEN
               valueFrom:

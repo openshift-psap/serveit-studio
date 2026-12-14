@@ -93,7 +93,8 @@ def generate_yaml(namespace: str, image: str, pvc_name: str,
                   create_pvc: bool, dev_mode: bool, force_nad: bool,
                   openshift: bool, name: str = 'serveit-optimizer',
                   mode: str = 'local', git_branch: str = 'main', git_commit: str = '',
-                  trusted_ca_configmap: str = '', allow_local_provisioning: bool = False) -> str:
+                  trusted_ca_configmap: str = '', allow_local_provisioning: bool = False,
+                  egress_tcp_ports: str = '') -> str:
     parts = []
 
     # RBAC — launcher mode uses minimal permissions (no LWS/Istio/DRA)
@@ -114,7 +115,12 @@ def generate_yaml(namespace: str, image: str, pvc_name: str,
         pvc_name=pvc_name, dev_mode='true' if dev_mode else 'false',
         force_nad='true' if force_nad else 'false',
         serveit_mode='launcher' if mode == 'launcher' else '', git_branch=git_branch,
-        git_commit=git_commit, trusted_ca_configmap=trusted_ca_configmap))
+        git_commit=git_commit, trusted_ca_configmap=trusted_ca_configmap, egress_tcp_ports=egress_tcp_ports))
+
+    if openshift and egress_tcp_ports:
+        ports = [int(p) for p in egress_tcp_ports.split(',')]
+        parts.append(render_template('management-egress-policy.yaml.j2', name=name,
+                                     namespace=namespace, tcp_ports=ports))
 
     # Service + Route
     parts.append(render_template('service.yaml.j2',
@@ -426,6 +432,7 @@ def main():
     dg.add_argument('--commit', help='Full Git commit SHA to pin on a new deployment')
     dg.add_argument('--trusted-ca-configmap', help='ConfigMap containing ca-bundle.crt for TLS trust')
     dg.add_argument('--allow-local-provisioning', action='store_true', help='Grant launcher cluster-scoped privileges for local workload provisioning')
+    dg.add_argument('--egress-tcp-ports', help='Comma-separated TCP ports permitted by OpenShift egress policy')
     dg.add_argument('--force-nad', action='store_true', help='Force NAD mode instead of DRA')
 
     pg = p.add_argument_group('Port Forward & Server')
@@ -439,6 +446,9 @@ def main():
     args = p.parse_args()
     if args.commit and not re.fullmatch(r'[0-9a-f]{40}', args.commit):
         p.error('--commit must be a full lowercase Git SHA')
+    if args.egress_tcp_ports and (not re.fullmatch(r'\d+(,\d+)*', args.egress_tcp_ports) or
+                                  any(not 1 <= int(port) <= 65535 for port in args.egress_tcp_ports.split(','))):
+        p.error('--egress-tcp-ports must contain comma-separated port numbers')
     if args.commit and (args.sync or args.sync_all):
         p.error('--commit currently applies to new deployments; update an existing deployment using a tested release rollout')
     if args.branch:
@@ -540,6 +550,7 @@ def main():
         git_commit=args.commit or '',
         trusted_ca_configmap=args.trusted_ca_configmap or '',
         allow_local_provisioning=args.allow_local_provisioning,
+        egress_tcp_ports=args.egress_tcp_ports or '',
     )
 
     if args.just_yaml:
