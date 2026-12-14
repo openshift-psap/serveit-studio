@@ -27,6 +27,7 @@ def init_db():
             owner_id INTEGER NOT NULL,
             kubeconfig_secret TEXT,
             target_cluster TEXT DEFAULT 'local',
+            workload_namespace TEXT,
             storage_class TEXT,
             proxy TEXT,
             description TEXT,
@@ -106,6 +107,8 @@ def init_db():
             conn.execute("ALTER TABLE clusters ADD COLUMN description TEXT")
         if 'scan_kubeconfig_secret' not in cluster_cols:
             conn.execute("ALTER TABLE clusters ADD COLUMN scan_kubeconfig_secret TEXT")
+        if 'workload_namespace' not in cluster_cols:
+            conn.execute("ALTER TABLE clusters ADD COLUMN workload_namespace TEXT")
 
     # Migrate group_id → cluster_id
     cur = conn.execute("PRAGMA table_info(instances)")

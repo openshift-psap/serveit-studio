@@ -42,3 +42,27 @@ def test_registration_does_not_create_secret_when_permissions_missing(monkeypatc
     with pytest.raises(cluster_permissions.PermissionCheckError):
         instance_manager.create_cluster(1, 'test', kubeconfig_data='config')
     assert calls == []
+
+
+def test_scoped_reviews_limit_secret_and_mutating_permissions_to_namespace(monkeypatch):
+    seen = []
+    def run(cmd, **kwargs):
+        attrs = json.loads(kwargs['input'])['spec']['resourceAttributes']
+        seen.append(attrs)
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({'status': {'allowed': True}}), '')
+    monkeypatch.setattr(cluster_permissions.subprocess, 'run', run)
+    report = cluster_permissions.check_cluster_permissions('apiVersion: v1', workload_namespace='dedicated')
+    assert not report['missing']
+    assert all(x.get('namespace') == 'dedicated' for x in seen if x['resource'] == 'secrets')
+    assert all(x.get('namespace') == 'dedicated' for x in seen if x['verb'] in ('create', 'delete', 'patch', 'update'))
+    assert not any(x['resource'] in ('clusterrolebindings', 'securitycontextconstraints') for x in seen)
+
+
+def test_scoped_rbac_has_no_cluster_secret_or_privilege_escalation():
+    items = cluster_permissions.scoped_rbac_manifest('alice', 'dedicated')['items']
+    cluster = next(x for x in items if x['kind'] == 'ClusterRole')
+    role = next(x for x in items if x['kind'] == 'Role')
+    assert role['metadata']['namespace'] == 'dedicated'
+    assert all(set(rule['verbs']) <= {'get', 'list'} for rule in cluster['rules'])
+    assert all('secrets' not in rule['resources'] for rule in cluster['rules'])
+    assert not any(v in ('bind', 'escalate') for rule in cluster['rules'] + role['rules'] for v in rule['verbs'])

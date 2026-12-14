@@ -5,6 +5,7 @@ Manages deployment of prerequisite infrastructure (GAIE, Gateway, etc.)
 """
 
 import logging
+import os
 import time
 from typing import Optional, Dict
 from .k8s_utils import KubectlRunner
@@ -540,7 +541,7 @@ class PrereqManager:
                             context[k] = v
 
             # Label namespace for DRA webhook (if DRA is in use)
-            if self.gateway_class != "istio" or True:  # Always label — harmless if webhook isn't deployed
+            if os.environ.get('SERVEIT_PREPROVISIONED_NAMESPACE', '').lower() != 'true':
                 self.kubectl.run(
                     ["label", "namespace", self.namespace, "dra.llm-d.io/webhook-enabled=true", "--overwrite"],
                     check=False,
@@ -587,6 +588,8 @@ class PrereqManager:
                 ("ClusterRole", "prereq/gaie-clusterrole.yaml.j2"),
                 ("ClusterRoleBinding", "prereq/gaie-clusterrolebinding.yaml.j2"),
             ]
+            if os.environ.get('SERVEIT_PREPROVISIONED_NAMESPACE', '').lower() == 'true':
+                resources = [entry for entry in resources if entry[0] not in ('ClusterRole', 'ClusterRoleBinding')]
             if epp_use_defaults:
                 # Pick the upstream default matching the EPP version.
                 # Numeric comparison — the old string compare misclassified
@@ -1374,6 +1377,8 @@ class PrereqManager:
             log(f"   ✅ {resource_type} llm-d-modelserver created")
 
         # OpenShift: create SCC for modelserver (allows IPC_LOCK, SYS_RAWIO, runAsUser: 0)
+        if os.environ.get('SERVEIT_PREPROVISIONED_NAMESPACE', '').lower() == 'true':
+            return
         scc_check = self.kubectl.run(["get", "scc", f"llm-d-modelserver-scc-{self.namespace}"], check=False)
         if scc_check.returncode != 0:
             api_check = self.kubectl.run(["api-resources", "--api-group=security.openshift.io"], check=False)
@@ -1847,6 +1852,8 @@ class PrereqManager:
                 ("Role", "llm-d-modelserver"),
                 ("ServiceAccount", "llm-d-modelserver"),
             ]
+            if os.environ.get('SERVEIT_PREPROVISIONED_NAMESPACE', '').lower() == 'true':
+                resources = [entry for entry in resources if entry[0] not in ('ClusterRole', 'ClusterRoleBinding')]
 
             for resource_type, resource_name in resources:
                 cmd = ["delete", resource_type.lower(), resource_name, "--ignore-not-found=true"]

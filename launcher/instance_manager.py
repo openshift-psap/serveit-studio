@@ -431,18 +431,23 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
                    proxy: str = None,
                    api_server_ip: str = None,
                    description: str = None, allow_insecure_rewrite: bool = True,
-                   target_server: str = None) -> Dict:
+                   target_server: str = None, workload_namespace: str = None) -> Dict:
     """Create a cluster entry. If kubeconfig is provided, validates it and stores as K8s Secret."""
     target_cluster = 'local'
     kubeconfig_secret = None
     permission_report = None
+    if workload_namespace:
+        if not re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', workload_namespace) or len(workload_namespace) > 63:
+            raise ValueError('Invalid workload namespace')
+        if not kubeconfig_data:
+            raise ValueError('A dedicated workload namespace requires remote cluster credentials')
 
     if kubeconfig_data:
         target_cluster, kubeconfig_data = _validate_kubeconfig(kubeconfig_data, proxy=proxy, api_server_ip=api_server_ip,
                                                                allow_insecure_rewrite=allow_insecure_rewrite,
                                                                target_server=target_server)
         from launcher.cluster_permissions import require_cluster_permissions
-        permission_report = require_cluster_permissions(kubeconfig_data, proxy)
+        permission_report = require_cluster_permissions(kubeconfig_data, proxy, workload_namespace)
 
         # Check duplicate cluster URL
         with get_db() as conn:
@@ -483,8 +488,8 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
     try:
         with get_db() as conn:
             conn.execute(
-                "INSERT INTO clusters (name, icon, owner_id, kubeconfig_secret, target_cluster, storage_class, proxy, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (name, icon, owner_id, kubeconfig_secret, target_cluster, storage_class, proxy or None, description or None, datetime.now().isoformat())
+                "INSERT INTO clusters (name, icon, owner_id, kubeconfig_secret, target_cluster, storage_class, proxy, description, workload_namespace, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (name, icon, owner_id, kubeconfig_secret, target_cluster, storage_class, proxy or None, description or None, workload_namespace, datetime.now().isoformat())
             )
             cid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
     except Exception:
@@ -598,7 +603,7 @@ def reconnect_cluster(cluster_id: int, owner_id: int, namespace: str, login: dic
     _target, config = _validate_kubeconfig(config, proxy=row['proxy'], target_server=server,
         allow_insecure_rewrite=login.get('insecure_tls') is True)
     from launcher.cluster_permissions import require_cluster_permissions
-    permission_report = require_cluster_permissions(config, row['proxy'])
+    permission_report = require_cluster_permissions(config, row['proxy'], row['workload_namespace'])
     secret = json.dumps({'apiVersion': 'v1', 'kind': 'Secret',
         'metadata': {'name': row['kubeconfig_secret'], 'namespace': namespace},
         'type': 'Opaque', 'stringData': {'kubeconfig': config}})
@@ -818,10 +823,18 @@ def create_instance(owner_id: int, username: str, name: str,
             if cr:
                 cluster_suffix = f"-{_sanitize(cr['name'])}"
     safe_name = _sanitize(f"{username}-{name}{cluster_suffix}")
-    workload_namespace = f"serveit-{safe_name}"
+    scoped_namespace = cluster.get('workload_namespace') if cluster_id and cluster else None
+    workload_namespace = scoped_namespace or f"serveit-{safe_name}"
     deployment_name = f"serveit-{safe_name}"
     pvc_name = f"serveit-{safe_name}-storage"
     service_name = f"serveit-{safe_name}-ui"
+
+    if scoped_namespace:
+        with get_db() as conn:
+            occupied = conn.execute('SELECT id FROM instances WHERE cluster_id = ? AND workload_namespace = ?',
+                                    (cluster_id, scoped_namespace)).fetchone()
+        if occupied:
+            raise ValueError('The dedicated workload namespace is already assigned to an instance')
 
     instance_sa = deployment_name
     sa = json.dumps({'apiVersion': 'v1', 'kind': 'ServiceAccount',
@@ -847,15 +860,22 @@ def create_instance(owner_id: int, username: str, name: str,
                 return subprocess.run(['kubectl', '--kubeconfig', tmp_path] + args,
                                       input=input, capture_output=True, text=True, timeout=30, env=env)
 
-            r = _remote(['get', 'namespace', workload_namespace])
-            if r.returncode != 0:
-                r2 = _remote(['create', 'namespace', workload_namespace])
-                if r2.returncode != 0:
-                    raise RuntimeError(
-                        f"Failed to create namespace '{workload_namespace}' on remote cluster: {r2.stderr.strip()[:200]}")
+            if scoped_namespace:
+                # The namespace and cluster-scoped security prerequisites are
+                # administrator-provisioned; do not mutate cluster RBAC or SCCs.
+                r = _remote(['get', 'serviceaccount', 'default', '-n', workload_namespace])
+                if r.returncode:
+                    raise RuntimeError(f"Cannot access dedicated workload namespace '{workload_namespace}'")
+            else:
+                r = _remote(['get', 'namespace', workload_namespace])
+                if r.returncode != 0:
+                    r2 = _remote(['create', 'namespace', workload_namespace])
+                    if r2.returncode != 0:
+                        raise RuntimeError(
+                            f"Failed to create namespace '{workload_namespace}' on remote cluster: {r2.stderr.strip()[:200]}")
 
-            r = _remote(['api-resources', '--api-group=route.openshift.io'])
-            remote_is_openshift = r.returncode == 0 and 'Route' in r.stdout
+            r = _remote(['api-resources', '--api-group=route.openshift.io']) if not scoped_namespace else None
+            remote_is_openshift = bool(r and r.returncode == 0 and 'Route' in r.stdout)
 
             if remote_is_openshift:
                 prom_yaml = json.dumps({
@@ -931,7 +951,8 @@ def create_instance(owner_id: int, username: str, name: str,
                                  "apiGroup": "rbac.authorization.k8s.io"}},
                 ]
             })
-            _remote(['apply', '-f', '-'], input=remote_rbac)
+            if not scoped_namespace:
+                _remote(['apply', '-f', '-'], input=remote_rbac)
         finally:
             os.unlink(tmp_path)
     else:
@@ -1058,6 +1079,7 @@ def create_instance(owner_id: int, username: str, name: str,
             name=deployment_name, namespace=namespace, image=image,
             pvc_name=pvc_name, code_pvc_name='',
             workload_namespace=workload_namespace,
+            preprovisioned_namespace=bool(scoped_namespace),
             dev_mode='false', force_nad='false',
             auth_disabled='false',
             kubeconfig_secret=kubeconfig_secret or '',
@@ -1606,7 +1628,14 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
 
         if row.get('kubeconfig_secret'):
             try:
-                _cleanup_remote_cluster(row['kubeconfig_secret'], ns, row.get('workload_namespace', ''))
+                scoped = False
+                if row.get('cluster_id'):
+                    with get_db() as conn:
+                        cluster = conn.execute('SELECT workload_namespace FROM clusters WHERE id = ?',
+                                               (row['cluster_id'],)).fetchone()
+                        scoped = bool(cluster and cluster['workload_namespace'])
+                if not scoped:
+                    _cleanup_remote_cluster(row['kubeconfig_secret'], ns, row.get('workload_namespace', ''))
             except Exception:
                 logger.warning(f"Remote cleanup failed for instance {instance_id}, continuing with deletion")
 

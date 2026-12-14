@@ -77,6 +77,10 @@ spec:
               value: "/mnt/storage"
             - name: TARGET_NAMESPACE
               value: "{{ workload_namespace }}"
+{% if preprovisioned_namespace is defined and preprovisioned_namespace %}
+            - name: SERVEIT_PREPROVISIONED_NAMESPACE
+              value: "true"
+{% endif %}
             - name: DB_PATH
               value: "/mnt/storage/serveit.db"
             - name: INSTANCE_NAME

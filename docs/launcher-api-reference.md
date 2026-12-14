@@ -43,6 +43,7 @@ Register a remote OpenShift cluster with credentials:
     "ca_certificate": "<PEM certificate or null>",
     "insecure_tls": false
   },
+  "workload_namespace": "serveit-my-team",
   "proxy": null,
   "storage_class": null
 }
@@ -53,13 +54,28 @@ token is stored as a Kubernetes Secret in the launcher namespace. For a
 self-signed API, provide `ca_certificate`; `insecure_tls: true` explicitly
 disables certificate verification. Token expiry requires reconnection.
 
+For least-privilege access, provide a dedicated, administrator-prepared
+`workload_namespace`. One instance is supported per namespace. An administrator
+can generate the user-specific RBAC manifest with:
+
+```bash
+python3 deployment/scoped-rbac.py --user <openshift-user> --namespace <dedicated-namespace> | kubectl apply -f -
+```
+
+This grants read-only cluster inventory and workload management in that namespace.
+Pod creation and exec remain powerful within the namespace; use a dedicated
+namespace without unrelated secrets or workloads. Cluster administrators must
+prepare any SCC, EPP authentication and monitoring prerequisites needed by the
+chosen workload; scoped mode does not create cluster-wide security resources.
+Deleting a scoped instance does not delete its administrator-owned namespace.
+
 Before registration or reconnect, the launcher runs Kubernetes
-`SelfSubjectAccessReview` checks for its cluster-wide inventory, namespace
-provisioning, and workload-management permissions. Missing or unverified checks
+`SelfSubjectAccessReview` checks for cluster inventory and workload permissions
+scoped to the dedicated namespace. Missing or unverified checks
 return HTTP 403 with `permission_check.missing` entries (`group`, `resource`,
 `verb`, `status`); no cluster credential Secret is created or replaced. The
-current provisioner creates separate workload namespaces, so checks for
-namespaced resources are cluster-wide. Passing RBAC checks does not guarantee
+legacy mode without `workload_namespace` creates workload namespaces and
+requires broad cluster-wide permissions. Passing RBAC checks does not guarantee
 that the relevant operators are installed or that admission policies will allow
 the resources. Grant the needed access with your cluster administrator.
 

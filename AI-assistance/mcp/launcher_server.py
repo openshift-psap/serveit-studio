@@ -71,10 +71,11 @@ def get_cluster_inventory(cluster_id: int) -> dict:
 @mcp.tool()
 def create_cluster(name: str, api_url: str, username: str, password: str,
                    ca_certificate: str | None = None, insecure_tls: bool = False,
-                   proxy: str | None = None, storage_class: str | None = None) -> dict:
+                   proxy: str | None = None, storage_class: str | None = None,
+                   workload_namespace: str | None = None) -> dict:
     """Register an OpenShift cluster using username/password; the password is not stored."""
     return _request('POST', '/api/clusters', json={'name': name, 'remote': True,
-        'storage_class': storage_class, 'proxy': proxy, 'login': {'server': api_url,
+        'storage_class': storage_class, 'workload_namespace': workload_namespace, 'proxy': proxy, 'login': {'server': api_url,
         'username': username, 'password': password, 'ca_certificate': ca_certificate,
         'insecure_tls': insecure_tls}})
 

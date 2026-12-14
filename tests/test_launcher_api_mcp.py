@@ -22,9 +22,10 @@ def test_launcher_tools_forward_operations_and_hide_tokens(monkeypatch):
         return {'ok': True}
     monkeypatch.setattr(server, '_request', request)
     assert server.list_instances() == [{'id': 1}]
-    server.create_cluster('test', 'https://api.example:6443', 'alice', 'password')
+    server.create_cluster('test', 'https://api.example:6443', 'alice', 'password', workload_namespace='dedicated')
     assert calls[1][1] == '/api/clusters'
     assert calls[1][2]['json']['login']['username'] == 'alice'
+    assert calls[1][2]['json']['workload_namespace'] == 'dedicated'
     server.reconnect_cluster(4, 'alice', 'password')
     assert calls[2][1] == '/api/clusters/4/reconnect'
 

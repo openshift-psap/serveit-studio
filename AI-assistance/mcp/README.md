@@ -40,7 +40,9 @@ Launcher tools include `list_clusters`, `scan_cluster`, `get_cluster_inventory`,
 `create_cluster`, `reconnect_cluster`, `list_instances`, `create_instance`,
 `cleanup_instance`, `delete_instance` and `delete_cluster`. Registration and
 reconnection use OpenShift credentials to obtain a token; passwords are not
-stored. Instance creation is asynchronous: poll `list_instances` for status.
+stored. For least-privilege registration, pass `workload_namespace` containing
+an administrator-prepared dedicated namespace; see the launcher API reference.
+Instance creation is asynchronous: poll `list_instances` for status.
 
 ## Local stdio mode
 

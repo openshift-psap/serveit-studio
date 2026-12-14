@@ -54,6 +54,46 @@ NAMESPACE_CHECKS = {
     ('monitoring.coreos.com', 'servicemonitors'): ('get', 'list', 'create', 'delete', 'patch'),
 }
 
+# Scoped mode uses a pre-provisioned, dedicated namespace. Cluster-wide reads
+# are limited to inventory data; all workload writes are namespace-bound.
+SCOPED_CLUSTER_CHECKS = {
+    ('', 'nodes'): ('list',),
+    ('', 'pods'): ('list',),
+    ('', 'persistentvolumes'): ('list',),
+    ('', 'persistentvolumeclaims'): ('list',),
+    ('', 'configmaps'): ('get',),
+    ('apps', 'daemonsets'): ('list',),
+    ('apps', 'deployments'): ('list',),
+    ('storage.k8s.io', 'storageclasses'): ('list',),
+    ('resource.k8s.io', 'resourceclaims'): ('list',),
+    ('apiextensions.k8s.io', 'customresourcedefinitions'): ('get',),
+}
+
+SCOPED_NAMESPACE_CHECKS = {
+    ('', 'pods'): ('get', 'list', 'create', 'delete', 'patch', 'watch'),
+    ('', 'pods/log'): ('get',),
+    ('', 'pods/exec'): ('create',),
+    ('', 'services'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('', 'persistentvolumeclaims'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('', 'serviceaccounts'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('', 'configmaps'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('', 'secrets'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('', 'endpoints'): ('get', 'list'),
+    ('apps', 'deployments'): ('get', 'list', 'create', 'delete', 'patch', 'update'),
+    ('apps', 'statefulsets'): ('get', 'list', 'create', 'delete', 'patch', 'update'),
+    ('batch', 'jobs'): ('get', 'list', 'create', 'delete', 'patch', 'watch'),
+    ('rbac.authorization.k8s.io', 'roles'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('rbac.authorization.k8s.io', 'rolebindings'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('leaderworkerset.x-k8s.io', 'leaderworkersets'): ('get', 'list', 'create', 'delete', 'patch', 'update'),
+    ('inference.networking.k8s.io', 'inferencepools'): ('get', 'list', 'create', 'delete', 'patch', 'watch'),
+    ('gateway.networking.k8s.io', 'gateways'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('gateway.networking.k8s.io', 'httproutes'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('networking.istio.io', 'destinationrules'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('resource.k8s.io', 'resourceclaims'): ('get', 'list', 'create', 'delete', 'patch', 'update'),
+    ('resource.k8s.io', 'resourceclaimtemplates'): ('get', 'list', 'create', 'delete', 'patch', 'update'),
+    ('monitoring.coreos.com', 'podmonitors'): ('get', 'list', 'create', 'delete', 'patch'),
+}
+
 
 class PermissionCheckError(ValueError):
     def __init__(self, report):
@@ -62,12 +102,14 @@ class PermissionCheckError(ValueError):
         super().__init__(f"Cluster permission check failed: {len(missing)} required permissions are missing or unverified")
 
 
-def check_cluster_permissions(kubeconfig_data: str, proxy: str = None) -> dict:
+def check_cluster_permissions(kubeconfig_data: str, proxy: str = None, workload_namespace: str = None) -> dict:
     """Check each required verb, returning every denial and review failure."""
-    checks = [(group, resource, verb) for group, resource in CLUSTER_CHECKS
-              for verb in CLUSTER_CHECKS[(group, resource)]]
-    checks += [(group, resource, verb) for group, resource in NAMESPACE_CHECKS
-               for verb in NAMESPACE_CHECKS[(group, resource)]]
+    cluster_checks = SCOPED_CLUSTER_CHECKS if workload_namespace else CLUSTER_CHECKS
+    namespace_checks = SCOPED_NAMESPACE_CHECKS if workload_namespace else NAMESPACE_CHECKS
+    checks = [(group, resource, verb, None) for group, resource in cluster_checks
+              for verb in cluster_checks[(group, resource)]]
+    checks += [(group, resource, verb, workload_namespace) for group, resource in namespace_checks
+               for verb in namespace_checks[(group, resource)]]
     env = os.environ.copy()
     if proxy:
         env['HTTPS_PROXY'] = proxy
@@ -77,9 +119,11 @@ def check_cluster_permissions(kubeconfig_data: str, proxy: str = None) -> dict:
         tmp.flush()
 
         def review(check):
-            group, resource, verb = check
+            group, resource, verb, namespace = check
             base, _, subresource = resource.partition('/')
             attrs = {'group': group, 'resource': base, 'verb': verb}
+            if namespace:
+                attrs['namespace'] = namespace
             if subresource:
                 attrs['subresource'] = subresource
             body = {'apiVersion': 'authorization.k8s.io/v1', 'kind': 'SelfSubjectAccessReview',
@@ -89,25 +133,70 @@ def check_cluster_permissions(kubeconfig_data: str, proxy: str = None) -> dict:
                                            '--request-timeout=15s'], input=json.dumps(body), capture_output=True,
                                           text=True, timeout=20, env=env)
                 if response.returncode != 0:
-                    return {'group': group, 'resource': resource, 'verb': verb, 'status': 'unverified'}
+                    return {'group': group, 'resource': resource, 'verb': verb, 'status': 'unverified', **({'namespace': namespace} if namespace else {})}
                 status = json.loads(response.stdout).get('status', {})
                 if status.get('allowed') is True and not status.get('evaluationError'):
                     return None
-                return {'group': group, 'resource': resource, 'verb': verb,
+                return {'group': group, 'resource': resource, 'verb': verb, **({'namespace': namespace} if namespace else {}),
                         'status': 'unverified' if status.get('evaluationError') else 'denied'}
             except (OSError, ValueError, subprocess.TimeoutExpired):
-                return {'group': group, 'resource': resource, 'verb': verb, 'status': 'unverified'}
+                return {'group': group, 'resource': resource, 'verb': verb, 'status': 'unverified', **({'namespace': namespace} if namespace else {})}
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = [future.result() for future in as_completed([pool.submit(review, check) for check in checks])]
     missing = sorted((item for item in results if item), key=lambda x: (x['group'], x['resource'], x['verb']))
     return {'checked_at': datetime.now(timezone.utc).isoformat(), 'checked': len(checks),
             'allowed': len(checks) - len(missing), 'missing': missing,
-            'scope': 'cluster-wide and all workload namespaces'}
+            'scope': f'cluster inventory and namespace {workload_namespace}' if workload_namespace else 'cluster-wide and all workload namespaces'}
 
 
-def require_cluster_permissions(kubeconfig_data: str, proxy: str = None) -> dict:
-    report = check_cluster_permissions(kubeconfig_data, proxy)
+def require_cluster_permissions(kubeconfig_data: str, proxy: str = None, workload_namespace: str = None) -> dict:
+    report = check_cluster_permissions(kubeconfig_data, proxy, workload_namespace)
     if report['missing']:
         raise PermissionCheckError(report)
     return report
+
+
+def scoped_rbac_manifest(username: str, namespace: str) -> dict:
+    """Administrator-applied RBAC for a dedicated workload namespace.
+
+    Workload pod creation/exec is intentionally limited to this namespace and
+    remains powerful there. Cluster inventory access does not include Secrets.
+    """
+    import hashlib
+    if not username or not namespace:
+        raise ValueError('Username and namespace are required')
+    suffix = hashlib.sha256((username + '\0' + namespace).encode()).hexdigest()[:12]
+    name = 'serveit-scoped-' + suffix
+    cluster_rules = [
+        {'apiGroups': [''], 'resources': ['nodes', 'pods', 'persistentvolumes', 'persistentvolumeclaims', 'configmaps'], 'verbs': ['get', 'list']},
+        {'apiGroups': ['apps'], 'resources': ['daemonsets', 'deployments'], 'verbs': ['get', 'list']},
+        {'apiGroups': ['storage.k8s.io'], 'resources': ['storageclasses'], 'verbs': ['get', 'list']},
+        {'apiGroups': ['resource.k8s.io'], 'resources': ['resourceclaims', 'resourceclaimtemplates', 'deviceclasses', 'resourceslices'], 'verbs': ['get', 'list']},
+        {'apiGroups': ['apiextensions.k8s.io'], 'resources': ['customresourcedefinitions'], 'verbs': ['get', 'list']},
+        {'apiGroups': ['operators.coreos.com'], 'resources': ['clusterserviceversions'], 'verbs': ['get', 'list']},
+        {'apiGroups': ['mellanox.com'], 'resources': ['nicclusterpolicies'], 'verbs': ['get', 'list']},
+        {'apiGroups': ['operator.istio.io'], 'resources': ['istios'], 'verbs': ['get', 'list']},
+        {'apiGroups': ['config.openshift.io'], 'resources': ['infrastructures', 'clusterversions'], 'verbs': ['get', 'list']},
+    ]
+    scoped_rules = [{'apiGroups': [group], 'resources': [resource], 'verbs': list(verbs)}
+                    for (group, resource), verbs in SCOPED_NAMESPACE_CHECKS.items()]
+    # The application creates narrowly scoped Roles/RoleBindings for its EPP
+    # and modelserver. Admission requires the caller already holds their verbs.
+    scoped_rules += [
+        {'apiGroups': ['inference.networking.x-k8s.io', 'llm-d.ai'],
+         'resources': ['inferenceobjectives', 'inferencemodelrewrites'], 'verbs': ['get', 'list', 'watch']},
+    ]
+    subject = [{'kind': 'User', 'name': username, 'apiGroup': 'rbac.authorization.k8s.io'}]
+    return {'apiVersion': 'v1', 'kind': 'List', 'items': [
+        {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'ClusterRole',
+         'metadata': {'name': name}, 'rules': cluster_rules},
+        {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'ClusterRoleBinding',
+         'metadata': {'name': name}, 'subjects': subject,
+         'roleRef': {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'ClusterRole', 'name': name}},
+        {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'Role',
+         'metadata': {'name': name, 'namespace': namespace}, 'rules': scoped_rules},
+        {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'RoleBinding',
+         'metadata': {'name': name, 'namespace': namespace}, 'subjects': subject,
+         'roleRef': {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'Role', 'name': name}},
+    ]}

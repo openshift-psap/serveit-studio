@@ -396,6 +396,9 @@
                 <label><input type="checkbox" id="cluster-insecure-tls"> Skip TLS verification</label>
                 <div style="font-size:0.8em;color:#666;margin-bottom:12px;">The password is used to obtain an OpenShift token and is not stored. Required cluster permissions are checked before registration. Token expiry may require reconnecting the cluster.</div>
             </div>
+            <label for="cluster-workload-namespace">Dedicated workload namespace <span style="color:#999;font-weight:400;">(pre-provisioned)</span></label>
+            <input type="text" id="cluster-workload-namespace" placeholder="e.g. serveit-my-team" autocomplete="off">
+            <div style="font-size:0.8em;color:#666;margin-bottom:12px;">Use an administrator-prepared namespace for least-privilege access. One instance is supported per namespace.</div>
             <label for="cluster-proxy" style="margin-top:10px;">HTTPS Proxy <span style="color:#999;font-weight:400;">(optional)</span></label>
             <input type="text" id="cluster-proxy" placeholder="http://proxy.example.com:3128" autocomplete="off" style="margin-bottom:0;">
             <div style="font-size:0.8em;color:#999;margin-bottom:16px;">Required if the cluster API is only reachable through a proxy</div>
@@ -591,7 +594,7 @@ function showClusterModal(){
     document.getElementById('remote-toggle').checked=false;
     document.getElementById('kubeconfig-section').style.display='none';
     document.getElementById('cluster-auth-method').value='password';
-    ['cluster-api-url','cluster-username','cluster-password','cluster-ca'].forEach(function(id){document.getElementById(id).value='';});
+    ['cluster-api-url','cluster-username','cluster-password','cluster-ca','cluster-workload-namespace'].forEach(function(id){document.getElementById(id).value='';});
     document.getElementById('cluster-insecure-tls').checked=false;
     toggleClusterAuth();
     kubeconfigContent=null;
@@ -642,6 +645,7 @@ function saveCluster(){
             insecure_tls:document.getElementById('cluster-insecure-tls').checked} : null,
         proxy: document.getElementById('remote-toggle').checked ? (document.getElementById('cluster-proxy').value.trim() || null) : null,
         api_server_ip: document.getElementById('cluster-api-ip').value.trim() || null,
+        workload_namespace: isRemote ? (document.getElementById('cluster-workload-namespace').value.trim() || null) : null,
         storage_class: document.getElementById('storage-class-select').value || null};
     fetch('/api/clusters',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     .then(function(r){return r.json()})

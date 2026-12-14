@@ -163,6 +163,7 @@ def create_app():
                 proxy=proxy,
                 api_server_ip=api_server_ip,
                 description=description,
+                workload_namespace=data.get('workload_namespace') or None,
                 allow_insecure_rewrite=not login or login.get('insecure_tls') is True,
                 target_server=login.get('server') if login else None)
             audit('launcher.cluster_create', actor=get_username(), cluster_id=result.get('id'))
