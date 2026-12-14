@@ -67,6 +67,7 @@ SCOPED_CLUSTER_CHECKS = {
     ('storage.k8s.io', 'storageclasses'): ('list',),
     ('resource.k8s.io', 'resourceclaims'): ('list',),
     ('apiextensions.k8s.io', 'customresourcedefinitions'): ('get',),
+    ('resource.k8s.io', 'deviceclasses'): ('list',),
 }
 
 SCOPED_NAMESPACE_CHECKS = {
@@ -158,6 +159,59 @@ def require_cluster_permissions(kubeconfig_data: str, proxy: str = None, workloa
     if report['missing']:
         raise PermissionCheckError(report)
     return report
+
+
+def discover_workload_namespaces(kubeconfig_data: str, proxy: str = None, max_candidates: int = 200) -> dict:
+    """Discover visible projects and verify every required scoped permission.
+
+    Openshift project listing is already filtered by authorization. A standard
+    namespace list is a fallback for non-OpenShift clusters; the kubeconfig's
+    selected namespace remains usable if listing is not granted.
+    """
+    import re
+    import yaml
+    try:
+        cfg = yaml.safe_load(kubeconfig_data) or {}
+        context = next((x for x in cfg.get('contexts', []) if x.get('name') == cfg.get('current-context')), {})
+        configured = (context.get('context') or {}).get('namespace')
+    except (ValueError, TypeError, yaml.YAMLError):
+        configured = None
+    env = os.environ.copy()
+    if proxy:
+        env['HTTPS_PROXY'] = env['https_proxy'] = proxy
+    candidates = set()
+    if configured:
+        candidates.add(configured)
+    source = 'context'
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig') as tmp:
+        tmp.write(kubeconfig_data)
+        tmp.flush()
+        for resource in ('projects.project.openshift.io', 'namespaces'):
+            try:
+                response = subprocess.run(['kubectl', '--kubeconfig', tmp.name, 'get', resource,
+                    '-o', 'json', '--request-timeout=10s'], capture_output=True, text=True, timeout=15, env=env)
+                if response.returncode == 0:
+                    payload = json.loads(response.stdout)
+                    candidates.update(item.get('metadata', {}).get('name', '') for item in payload.get('items', []))
+                    if payload.get('metadata', {}).get('continue'):
+                        raise ValueError('Namespace discovery returned a partial list; specify workload_namespace explicitly')
+                    source = 'projects' if resource.startswith('projects') else 'namespaces'
+                    break
+            except (OSError, json.JSONDecodeError, subprocess.TimeoutExpired):
+                continue
+    candidates = sorted(n for n in candidates if isinstance(n, str) and len(n) <= 63
+                        and re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', n))
+    if len(candidates) > max_candidates:
+        raise ValueError(f'Too many visible namespaces ({len(candidates)}); provide workload_namespace explicitly')
+    eligible = []
+    with ThreadPoolExecutor(max_workers=min(4, max(1, len(candidates)))) as pool:
+        futures = {pool.submit(check_cluster_permissions, kubeconfig_data, proxy, n): n for n in candidates}
+        for future in as_completed(futures):
+            result = future.result()
+            if not result['missing']:
+                eligible.append({'name': futures[future], 'checked': result['checked']})
+    return {'namespaces': sorted(eligible, key=lambda x: x['name']), 'candidates_checked': len(candidates),
+            'source': source}
 
 
 def scoped_rbac_manifest(username: str, namespace: str) -> dict:

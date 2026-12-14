@@ -29,6 +29,7 @@ an account requiring a password reset returns 403; rate limiting returns 429.
 | GET | `/api/clusters/{id}/scan` | Read the owner's cached inventory |
 | POST | `/api/clusters/{id}/scan` | Refresh the owner's inventory |
 | POST | `/api/clusters/{id}/reconnect` | Refresh an owned remote cluster's OpenShift token |
+| POST | `/api/clusters/discover-namespaces` | Discover namespaces passing scoped access checks |
 
 Register a remote OpenShift cluster with credentials:
 
@@ -89,9 +90,12 @@ scoped to the dedicated namespace. Missing or unverified checks
 return HTTP 403 with `permission_check.missing` entries (`group`, `resource`,
 `verb`, `status`); no cluster credential Secret is created or replaced. The
 legacy mode without `workload_namespace` creates workload namespaces and
-requires broad cluster-wide permissions. Passing RBAC checks does not guarantee
+requires broad cluster-wide permissions for existing registrations. New remote
+registrations without `workload_namespace` discover eligible namespaces and
+select one only when exactly one qualifies. Passing RBAC checks does not guarantee
 that the relevant operators are installed or that admission policies will allow
 the resources. Grant the needed access with your cluster administrator.
+See the [exact permissions and example manifests](security/least-privilege.md).
 
 Alternatively provide `{"name":"...","remote":true,"kubeconfig":"<YAML>"}`.
 Executable credential plugins and local credential-file references are rejected.

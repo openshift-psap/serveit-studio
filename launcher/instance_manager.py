@@ -426,6 +426,14 @@ def _rewrite_kubeconfig_dns(kubeconfig_data: str) -> str:
 
 # ── Cluster CRUD ─────────────────────────────────────────────────────────────
 
+class NamespaceSelectionRequired(ValueError):
+    def __init__(self, discovery):
+        self.discovery = discovery
+        names = [item['name'] for item in discovery['namespaces']]
+        super().__init__('Choose a dedicated workload namespace' if names else
+                         'No eligible workload namespace found; ask an administrator to provision one')
+
+
 def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
                    namespace: str = 'serveit',
                    kubeconfig_data: str = None,
@@ -448,7 +456,12 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
         target_cluster, kubeconfig_data = _validate_kubeconfig(kubeconfig_data, proxy=proxy, api_server_ip=api_server_ip,
                                                                allow_insecure_rewrite=allow_insecure_rewrite,
                                                                target_server=target_server)
-        from launcher.cluster_permissions import require_cluster_permissions
+        from launcher.cluster_permissions import require_cluster_permissions, discover_workload_namespaces
+        if not workload_namespace:
+            discovery = discover_workload_namespaces(kubeconfig_data, proxy)
+            if len(discovery['namespaces']) != 1:
+                raise NamespaceSelectionRequired(discovery)
+            workload_namespace = discovery['namespaces'][0]['name']
         permission_report = require_cluster_permissions(kubeconfig_data, proxy, workload_namespace)
 
         # Check duplicate cluster URL
@@ -500,6 +513,7 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
         raise
 
     return {'id': cid, 'name': name, 'icon': icon, 'target_cluster': target_cluster,
+            'workload_namespace': workload_namespace,
             'permission_check': permission_report}
 
 

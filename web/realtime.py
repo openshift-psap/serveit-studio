@@ -2739,7 +2739,8 @@ def handle_setup_storage(data):
                     "users": [f"system:serviceaccount:{namespace}:llm-d-modelserver"],
                     "volumes": ["*"]
                 })
-                kubectl_setup.run(['apply', '-f', '-'], input_data=scc_yaml, check=False)
+                if os.environ.get('SERVEIT_PREPROVISIONED_NAMESPACE', '').lower() != 'true':
+                    kubectl_setup.run(['apply', '-f', '-'], input_data=scc_yaml, check=False)
             except Exception:
                 pass
 

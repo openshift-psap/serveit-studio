@@ -1,0 +1,113 @@
+# ServeIt scoped OpenShift permissions
+
+This example uses OpenShift user `alice` and a **dedicated**, pre-created
+namespace `serveit-alice`. Replace both values consistently for your cluster.
+The namespace must not contain unrelated workloads or secrets: pod creation,
+exec, Secret reads and service-account token creation give the user substantial
+control over everything in that namespace.
+
+## Administrator setup
+
+Create the namespace and apply the generated RBAC:
+
+```bash
+oc create namespace serveit-alice
+python3 deployment/scoped-rbac.py --user alice --namespace serveit-alice | oc apply -f -
+```
+
+For the current GPU inference templates, an administrator may instead add
+`--enable-inference-prereqs`. The generated SCC and EPP binding are optional
+cluster-admin-managed resources, separate from the user's RBAC:
+
+```bash
+python3 deployment/scoped-rbac.py --user alice --namespace serveit-alice --enable-inference-prereqs | oc apply -f -
+```
+
+The equivalent static examples are [RBAC](serveit-scoped-rbac-example.yaml)
+and [OpenShift SCC/EPP binding](serveit-scoped-scc-example.yaml). The generated
+RBAC is authoritative; a regression test checks the static RBAC matches it.
+
+## Exact user access
+
+The cluster-scoped inventory role grants only `get` and `list`:
+
+| API group | Resources | Why |
+|---|---|---|
+| core | nodes, pods, persistentvolumes, persistentvolumeclaims, configmaps | GPU/node inventory, cluster GPU use, storage coverage, RDMA plugin configuration |
+| apps | daemonsets, deployments | network/plugin and infrastructure discovery |
+| storage.k8s.io | storageclasses | storage selection |
+| resource.k8s.io | resourceclaims, resourceclaimtemplates, deviceclasses, resourceslices | DRA inventory and allocation |
+| apiextensions.k8s.io | customresourcedefinitions | infrastructure capability checks |
+| operators.coreos.com | clusterserviceversions | operator version inventory |
+| mellanox.com | nicclusterpolicies | network version inventory |
+| operator.istio.io | istios | service mesh version inventory |
+| config.openshift.io | infrastructures, clusterversions | cluster type and version |
+| sriov.openshift.io | sriovnetworknodepolicies | read-only SR-IOV discovery |
+
+Cluster-wide pod, PVC, ConfigMap and deployment reads expose metadata/specs
+from other namespaces. They do not grant access to Secret objects. A cluster
+that cannot allow those inventory reads needs a separately trusted inventory
+service; removing them can make cluster-wide GPU availability unknown.
+
+Inside `serveit-alice`, the Role grants:
+
+| API group | Resources | Verbs |
+|---|---|---|
+| core | pods | get, list, create, delete, patch, watch |
+| core | pods/log | get |
+| core | pods/exec; serviceaccounts/token | create |
+| core | services, persistentvolumeclaims, serviceaccounts, configmaps, secrets | get, list, create, delete, patch |
+| core | endpoints | get, list |
+| apps | deployments, statefulsets | get, list, create, delete, patch, update |
+| batch | jobs | get, list, create, delete, patch, watch |
+| rbac.authorization.k8s.io | roles, rolebindings | get, list, create, delete, patch |
+| leaderworkerset.x-k8s.io | leaderworkersets | get, list, create, delete, patch, update |
+| inference.networking.k8s.io | inferencepools | get, list, create, delete, patch, watch |
+| gateway.networking.k8s.io | gateways, httproutes | get, list, create, delete, patch |
+| route.openshift.io | routes | get, list, create, delete, patch |
+| networking.istio.io | destinationrules | get, list, create, delete, patch |
+| resource.k8s.io | resourceclaims, resourceclaimtemplates | get, list, create, delete, patch, update |
+| monitoring.coreos.com | podmonitors | get, list, create, delete, patch |
+| k8s.cni.cncf.io | network-attachment-definitions | get, list |
+| inference.networking.x-k8s.io, llm-d.ai | inferenceobjectives, inferencemodelrewrites | get, list, watch |
+
+The last row lets Kubernetes admit the EPP Role that ServeIt creates; Kubernetes
+still enforces its RBAC escalation rules. No cluster-scoped Secret access,
+cluster role/binding writes, SCC writes, `bind`, or `escalate` are granted.
+
+## SCC and workload caveats
+
+The current aggregated, PD and EP templates request `privileged: true`, root,
+`hostPID: true`, and a `/dev/infiniband` hostPath; some configurations also use
+hostPath model or KV storage. Therefore the optional example SCC permits these
+for **only** `system:serviceaccount:serveit-alice:llm-d-modelserver`. A user
+able to create pods as that service account can exercise those host-level
+privileges. Namespace scoping is not a host-security boundary in that case.
+Grant it only to trusted users on appropriately isolated worker nodes. The
+separate EPP binding grants TokenReview and SubjectAccessReview creation to
+the three named EPP service accounts.
+
+Standalone CUDA and vLLM were validated on H200 using OpenShift `restricted-v2`
+without privileged/hostPID access, but the equivalent ServeIt LWS did not yet
+serve reliably. The existing ServeIt templates retain their required privileges
+until that full deployment path is validated. DRA namespace labels, SR-IOV
+operator resources, registry pull secrets and monitoring access may need
+separate administrator setup; the scoped user cannot modify cluster storage
+classes or install cluster operators.
+
+## Namespace discovery and registration
+
+In **New Cluster**, provide OpenShift credentials and choose **Find eligible
+namespaces**. The launcher lists visible OpenShift projects (or Kubernetes
+namespaces / the current kubeconfig namespace when available) and performs
+SelfSubjectAccessReviews for each candidate. Only namespaces passing every
+required review are returned. A single eligible namespace is selected
+automatically at registration; with multiple, choose one explicitly. Discovery
+does not reserve the namespace or prove SCC, controller or scheduling readiness.
+Only one ServeIt instance may use a dedicated namespace per registration;
+deleting the instance does not delete the administrator-owned namespace.
+
+MCP clients can call `discover_workload_namespaces`, then pass
+`workload_namespace` to `create_cluster`; omitting it triggers discovery.
+For large clusters (over 200 visible candidates), specify the namespace
+explicitly. See [launcher API reference](../launcher-api-reference.md).

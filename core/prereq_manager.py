@@ -1771,6 +1771,10 @@ class PrereqManager:
 
     def _ensure_nfs_mount_options(self, sc_name, log=None):
         """Ensure NFS storage class has vers=3 mount option (NFSv3 fallback)."""
+        if os.environ.get('SERVEIT_PREPROVISIONED_NAMESPACE', '').lower() == 'true':
+            if log:
+                log(f"   ℹ️ StorageClass {sc_name} is administrator-managed; mount options are unchanged")
+            return
         r = self.kubectl.run(["get", "sc", sc_name, "-o", "jsonpath={.mountOptions}"], check=False)
         if r.returncode == 0 and "vers=3" not in (r.stdout or ""):
             import json as _json

@@ -36,7 +36,7 @@ First POST launcher credentials to `/api/session` and retain the returned
 the session for each MCP request and applies the caller's cluster ownership and
 instance access permissions. See `docs/launcher-api-reference.md`.
 
-Launcher tools include `list_clusters`, `scan_cluster`, `get_cluster_inventory`,
+Launcher tools include `list_clusters`, `scan_cluster`, `get_cluster_inventory`, `discover_workload_namespaces`,
 `create_cluster`, `reconnect_cluster`, `list_instances`, `create_instance`,
 `cleanup_instance`, `delete_instance` and `delete_cluster`. Registration and
 reconnection use OpenShift credentials to obtain a token; passwords are not

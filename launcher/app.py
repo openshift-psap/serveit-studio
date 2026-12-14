@@ -170,11 +170,37 @@ def create_app():
             return jsonify(result)
         except instance_manager.PermissionCheckError as e:
             return jsonify({'error': str(e), 'permission_check': e.report}), 403
+        except instance_manager.NamespaceSelectionRequired as e:
+            return jsonify({'error': str(e), 'namespace_discovery': e.discovery}), 400
         except ValueError as e:
             return jsonify({'error': str(e)}), 400
         except Exception as e:
             if 'UNIQUE' in str(e):
                 return jsonify({'error': f'Cluster "{name}" already exists'}), 409
+            return jsonify({'error': str(e)}), 500
+
+    @app.route('/api/clusters/discover-namespaces', methods=['POST'])
+    def api_discover_namespaces():
+        from launcher.cluster_permissions import discover_workload_namespaces
+        data = request.get_json(silent=True) or {}
+        login, config, proxy = data.get('login'), data.get('kubeconfig'), data.get('proxy') or None
+        try:
+            if bool(login) == bool(config):
+                raise ValueError('Choose either kubeconfig or OpenShift login')
+            if login:
+                if not isinstance(login, dict):
+                    raise ValueError('Invalid remote login configuration')
+                config = instance_manager._password_login_kubeconfig(
+                    login.get('server'), login.get('username'), login.get('password'),
+                    ca_certificate=login.get('ca_certificate') or None, proxy=proxy,
+                    insecure_tls=login.get('insecure_tls') is True)
+            _, config = instance_manager._validate_kubeconfig(
+                config, proxy=proxy, api_server_ip=data.get('api_server_ip') or None,
+                target_server=login.get('server') if login else None)
+            return jsonify(discover_workload_namespaces(config, proxy))
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
+        except Exception as e:
             return jsonify({'error': str(e)}), 500
 
     @app.route('/api/clusters/<int:cluster_id>', methods=['DELETE'])

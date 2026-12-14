@@ -398,6 +398,8 @@
             </div>
             <label for="cluster-workload-namespace">Dedicated workload namespace <span style="color:#999;font-weight:400;">(pre-provisioned)</span></label>
             <input type="text" id="cluster-workload-namespace" placeholder="e.g. serveit-my-team" autocomplete="off">
+            <button type="button" class="btn btn-cancel" onclick="discoverClusterNamespaces()" style="margin-bottom:8px">Find eligible namespaces</button>
+            <select id="cluster-namespace-results" style="display:none" onchange="document.getElementById('cluster-workload-namespace').value=this.value"></select>
             <div style="font-size:0.8em;color:#666;margin-bottom:12px;">Use an administrator-prepared namespace for least-privilege access. One instance is supported per namespace.</div>
             <label for="cluster-proxy" style="margin-top:10px;">HTTPS Proxy <span style="color:#999;font-weight:400;">(optional)</span></label>
             <input type="text" id="cluster-proxy" placeholder="http://proxy.example.com:3128" autocomplete="off" style="margin-bottom:0;">
@@ -596,6 +598,8 @@ function showClusterModal(){
     document.getElementById('cluster-auth-method').value='password';
     ['cluster-api-url','cluster-username','cluster-password','cluster-ca','cluster-workload-namespace'].forEach(function(id){document.getElementById(id).value='';});
     document.getElementById('cluster-insecure-tls').checked=false;
+    document.getElementById('cluster-namespace-results').style.display='none';
+    document.getElementById('cluster-namespace-results').replaceChildren();
     toggleClusterAuth();
     kubeconfigContent=null;
     var drop=document.getElementById('file-drop');
@@ -608,6 +612,28 @@ function showClusterModal(){
 function hideClusterModal(){
     document.getElementById('cluster-password').value='';
     document.getElementById('cluster-modal').classList.remove('active');
+}
+
+function discoverClusterNamespaces(){
+    var passwordAuth = document.getElementById('cluster-auth-method').value === 'password';
+    var body = {kubeconfig:passwordAuth ? null : kubeconfigContent,
+        login:passwordAuth ? {server:document.getElementById('cluster-api-url').value.trim(),
+            username:document.getElementById('cluster-username').value.trim(),
+            password:document.getElementById('cluster-password').value,
+            ca_certificate:document.getElementById('cluster-ca').value || null,
+            insecure_tls:document.getElementById('cluster-insecure-tls').checked} : null,
+        proxy:document.getElementById('cluster-proxy').value.trim() || null,
+        api_server_ip:document.getElementById('cluster-api-ip').value.trim() || null};
+    var result = document.getElementById('cluster-namespace-results');
+    result.style.display='block'; result.innerHTML='<option>Checking permissions…</option>';
+    fetch('/api/clusters/discover-namespaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(function(r){return r.json().then(function(d){if(!r.ok) throw new Error(d.error || 'Discovery failed');return d;});})
+    .then(function(data){
+        result.replaceChildren();
+        if(!data.namespaces.length){result.add(new Option('No eligible namespaces found',''));return;}
+        data.namespaces.forEach(function(n){result.add(new Option(n.name,n.name));});
+        document.getElementById('cluster-workload-namespace').value=result.value;
+    }).catch(function(e){result.replaceChildren(new Option(e.message,''));});
 }
 
 function saveCluster(){

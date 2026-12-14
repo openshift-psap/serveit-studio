@@ -37,6 +37,7 @@ def test_registration_does_not_create_secret_when_permissions_missing(monkeypatc
     monkeypatch.setattr(instance_manager, '_validate_kubeconfig', lambda *a, **k: ('https://cluster', 'config'))
     monkeypatch.setattr(cluster_permissions, 'require_cluster_permissions', lambda *a, **k: (_ for _ in ()).throw(
         cluster_permissions.PermissionCheckError({'missing': [{'resource': 'nodes', 'verb': 'list'}]})))
+    monkeypatch.setattr(cluster_permissions, 'discover_workload_namespaces', lambda *a, **k: {'namespaces': [{'name': 'dedicated'}]})
     calls = []
     monkeypatch.setattr(instance_manager, '_kubectl', lambda *a, **k: calls.append(a))
     with pytest.raises(cluster_permissions.PermissionCheckError):
@@ -69,3 +70,42 @@ def test_scoped_rbac_has_no_cluster_secret_or_privilege_escalation():
     assert all(set(rule['verbs']) <= {'get', 'list'} for rule in cluster['rules'])
     assert all('secrets' not in rule['resources'] for rule in cluster['rules'])
     assert not any(v in ('bind', 'escalate') for rule in cluster['rules'] + role['rules'] for v in rule['verbs'])
+
+
+def test_namespace_discovery_uses_projects_and_verifies_full_permissions(monkeypatch):
+    import yaml
+    config = yaml.safe_dump({'current-context': 'test', 'contexts': [{'name': 'test', 'context': {'namespace': 'default'}}]})
+    def run(cmd, **kwargs):
+        if 'projects.project.openshift.io' in cmd:
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({'items': [{'metadata': {'name': 'team-a'}}, {'metadata': {'name': 'team-b'}}]}), '')
+        raise AssertionError(cmd)
+    monkeypatch.setattr(cluster_permissions.subprocess, 'run', run)
+    monkeypatch.setattr(cluster_permissions, 'check_cluster_permissions',
+        lambda config, proxy, ns: {'checked': 10, 'missing': [] if ns == 'team-b' else [{'status': 'denied'}]})
+    result = cluster_permissions.discover_workload_namespaces(config)
+    assert result['namespaces'] == [{'name': 'team-b', 'checked': 10}]
+    assert result['candidates_checked'] == 3
+
+
+def test_namespace_discovery_does_not_fall_back_to_broad_access(monkeypatch):
+    monkeypatch.setattr(instance_manager, '_validate_kubeconfig', lambda *a, **k: ('https://cluster', 'config'))
+    monkeypatch.setattr(cluster_permissions, 'discover_workload_namespaces',
+                        lambda *a, **k: {'namespaces': [], 'candidates_checked': 1, 'source': 'projects'})
+    calls = []
+    monkeypatch.setattr(instance_manager, '_kubectl', lambda *a, **k: calls.append(a))
+    with pytest.raises(instance_manager.NamespaceSelectionRequired):
+        instance_manager.create_cluster(1, 'test', kubeconfig_data='config')
+    assert calls == []
+
+
+def test_documented_rbac_example_matches_generated_permissions():
+    from pathlib import Path
+    import yaml
+    example = yaml.safe_load((Path(__file__).resolve().parents[1] / 'docs/security/serveit-scoped-rbac-example.yaml').read_text())
+    generated = cluster_permissions.scoped_rbac_manifest('alice', 'serveit-alice')
+    def normalize(items, kind):
+        role = next(x for x in items if x['kind'] == kind)
+        return {(group, resource, tuple(sorted(rule['verbs'])))
+                for rule in role['rules'] for group in rule['apiGroups'] for resource in rule['resources']}
+    assert normalize(example['items'], 'ClusterRole') == normalize(generated['items'], 'ClusterRole')
+    assert normalize(example['items'], 'Role') == normalize(generated['items'], 'Role')

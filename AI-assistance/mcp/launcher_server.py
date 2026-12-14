@@ -69,6 +69,16 @@ def get_cluster_inventory(cluster_id: int) -> dict:
 
 
 @mcp.tool()
+def discover_workload_namespaces(api_url: str, username: str, password: str,
+                                 ca_certificate: str | None = None, insecure_tls: bool = False,
+                                 proxy: str | None = None) -> dict:
+    """Find namespaces where the supplied OpenShift user has deployment permissions."""
+    return _request('POST', '/api/clusters/discover-namespaces', json={'proxy': proxy,
+        'login': {'server': api_url, 'username': username, 'password': password,
+                  'ca_certificate': ca_certificate, 'insecure_tls': insecure_tls}})
+
+
+@mcp.tool()
 def create_cluster(name: str, api_url: str, username: str, password: str,
                    ca_certificate: str | None = None, insecure_tls: bool = False,
                    proxy: str | None = None, storage_class: str | None = None,

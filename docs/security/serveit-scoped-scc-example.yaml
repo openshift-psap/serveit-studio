@@ -1,0 +1,30 @@
+# Administrator-applied OpenShift prerequisites for namespace serveit-alice.
+# This SCC IS privileged and permits host PID and host volumes for current
+# ServeIt GPU templates. Apply only to a dedicated, trusted workload namespace.
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: security.openshift.io/v1
+    kind: SecurityContextConstraints
+    metadata: {name: serveit-example-alice-modelserver}
+    allowHostDirVolumePlugin: true
+    allowHostIPC: false
+    allowHostNetwork: false
+    allowHostPID: true
+    allowHostPorts: false
+    allowPrivilegedContainer: true
+    allowedCapabilities: [IPC_LOCK, SYS_RAWIO, SYS_RESOURCE]
+    fsGroup: {type: RunAsAny}
+    runAsUser: {type: RunAsAny}
+    seLinuxContext: {type: RunAsAny}
+    supplementalGroups: {type: RunAsAny}
+    users: ["system:serviceaccount:serveit-alice:llm-d-modelserver"]
+    volumes: ["*"]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata: {name: serveit-example-alice-epp-auth}
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:auth-delegator}
+    subjects:
+      - {kind: ServiceAccount, name: gaie-aggregated-epp, namespace: serveit-alice}
+      - {kind: ServiceAccount, name: gaie-ep-epp, namespace: serveit-alice}
+      - {kind: ServiceAccount, name: gaie-pd-epp, namespace: serveit-alice}
