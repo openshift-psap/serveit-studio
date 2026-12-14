@@ -1,0 +1,58 @@
+"""Security headers and browser-origin checks shared by Flask applications."""
+
+import ipaddress
+from urllib.parse import urlsplit
+
+from flask import jsonify, request
+from flask.sessions import SecureCookieSessionInterface
+
+
+def _loopback(host):
+    try:
+        return host == 'localhost' or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _request_host():
+    try:
+        return (urlsplit('//' + request.host).hostname or '').lower()
+    except ValueError:
+        return ''
+
+
+def init_http_security(app):
+    class RouteAwareSessionInterface(SecureCookieSessionInterface):
+        def get_cookie_secure(self, app):
+            return not _loopback(_request_host())
+
+    app.session_interface = RouteAwareSessionInterface()
+
+    @app.before_request
+    def block_cross_origin_writes():
+        host = _request_host()
+        if request.method not in ('POST', 'PUT', 'PATCH', 'DELETE'):
+            return
+        origin = request.headers.get('Origin')
+        if not origin:
+            return  # non-browser clients authenticate separately
+        parsed = urlsplit(origin)
+        target = urlsplit('//' + request.host)
+        origin_host = (parsed.hostname or '').lower()
+        origin_port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+        target_port = target.port or (443 if parsed.scheme == 'https' else 80)
+        if parsed.scheme not in ('http', 'https') or not origin_host or origin_host != host or origin_port != target_port:
+            return jsonify({'error': 'cross_origin_request_denied'}), 403
+
+    @app.after_request
+    def security_headers(response):
+        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        response.headers.setdefault('X-Frame-Options', 'DENY')
+        response.headers.setdefault('Referrer-Policy', 'no-referrer')
+        response.headers.setdefault('Cache-Control', 'no-store')
+        # TLS terminates at the OpenShift router. Loopback port-forward sessions
+        # remain usable; non-loopback route cookies are always Secure.
+        host = _request_host()
+        if not _loopback(host):
+            response.headers.setdefault('Strict-Transport-Security', 'max-age=31536000')
+        return response

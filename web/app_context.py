@@ -111,6 +111,8 @@ app.jinja_env.globals['SERVEIT_VERSION'] = SERVEIT_VERSION
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=24)
+from core.http_security import init_http_security
+init_http_security(app)
 
 _socket_origins = os.environ.get('CORS_ALLOWED_ORIGINS', '').strip()
 socketio = SocketIO(app,

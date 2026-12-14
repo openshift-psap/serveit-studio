@@ -36,6 +36,8 @@ def create_app():
     app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=24)
     app.config['SESSION_COOKIE_HTTPONLY'] = True
     app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+    from core.http_security import init_http_security
+    init_http_security(app)
 
     register_auth_routes(app)
 

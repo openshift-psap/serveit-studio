@@ -145,10 +145,10 @@ def register_auth_routes():
         session.clear()
         return redirect(url_for('login'))
 
-    @app.route('/auto-login')
+    @app.route('/auto-login', methods=['POST'])
     def auto_login():
-        """Token-based auto-login for launcher integration."""
-        token = request.args.get('token', '')
+        """Exchange an instance token for a browser session without a URL secret."""
+        token = request.form.get('token', '')
         if not token:
             return redirect(url_for('login'))
         expected = os.environ.get('AUTO_LOGIN_TOKEN', '')
@@ -159,10 +159,14 @@ def register_auth_routes():
         row = conn.execute('SELECT username FROM users ORDER BY id LIMIT 1').fetchone()
         conn.close()
         if row:
+            session.clear()
             session.permanent = True
             session['user'] = row[0]
             session['_created'] = datetime.now().timestamp()
-        return redirect(url_for('index'))
+        response = redirect(url_for('index'))
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        return response
 
     @app.before_request
     def require_auth():

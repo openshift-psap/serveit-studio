@@ -36,7 +36,7 @@ class ServeItClient:
         if self.authenticated:
             return
         if self.token:
-            response = self.session.get(self.url + '/auto-login', params={'token': self.token},
+            response = self.session.post(self.url + '/auto-login', data={'token': self.token},
                                         verify=self.verify, timeout=20, allow_redirects=False)
             response.raise_for_status()
         elif self.username and self.password:

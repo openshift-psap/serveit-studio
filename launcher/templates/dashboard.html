@@ -929,9 +929,9 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
             var hasHttps = inst.service_url && inst.service_url.indexOf('https://')===0;
             var localPort = 8080 + inst.id;
             var baseUrl = hasHttps ? inst.service_url : 'http://localhost:'+localPort;
-            var openUrl = inst.auto_login_token ? baseUrl + '/auto-login?token=' + inst.auto_login_token : baseUrl;
+            var openUrl = baseUrl;
             var isRunning = ps === 'Running';
-            var openBtn = '<button class="btn btn-open" onclick="openInstance(\''+openUrl.replace(/'/g,"\\'")+'\','+inst.id+','+localPort+','+hasHttps+')"'+(isRunning?'':' disabled style="opacity:0.4;cursor:not-allowed"')+'>Open</button>';
+            var openBtn = '<button class="btn btn-open" data-url="'+escapeHtml(openUrl)+'" data-token="'+escapeHtml(inst.auto_login_token||'')+'" onclick="openInstance(this.dataset.url,'+inst.id+','+localPort+','+Boolean(hasHttps)+',this.dataset.token)"'+(isRunning?'':' disabled style="opacity:0.4;cursor:not-allowed"')+'>Open</button>';
             var connectBar;
             if (hasHttps) {
                 connectBar = '<div class="connect-bar" style="justify-content:center"><button class="btn" style="background:#2A7B88;color:white;font-size:0.78em;padding:8px 16px;" onclick="copyCmd(this,\''+inst.service_url.replace(/'/g,"\\'")+'\')">📋 Copy instance URL</button></div>';
@@ -1346,9 +1346,15 @@ function loadClusters(){
     }).catch(function(){});
 }
 
-function openInstance(url, instId, localPort, isHttps){
+function openInstance(url, instId, localPort, isHttps, token){
+    function openAuthenticated(){
+        if (!token) { window.open(url, '_blank', 'noopener'); return; }
+        var form=document.createElement('form'); form.method='POST'; form.action=url+'/auto-login'; form.target='_blank';
+        var input=document.createElement('input'); input.type='hidden'; input.name='token'; input.value=token; form.appendChild(input);
+        document.body.appendChild(form); form.submit(); form.remove();
+    }
     if(isHttps){
-        window.open(url, '_blank');
+        openAuthenticated();
         return;
     }
     var btn = event.target;
@@ -1358,7 +1364,7 @@ function openInstance(url, instId, localPort, isHttps){
     .then(function(){
         btn.disabled = false;
         btn.textContent = 'Open';
-        window.open(url, '_blank');
+        openAuthenticated();
     })
     .catch(function(){
         btn.disabled = false;
