@@ -140,6 +140,11 @@ PREREQ_TEMPLATES = [
 ]
 
 
+def test_gateway_only_accepts_routes_from_its_namespace(tm):
+    gateway = yaml.safe_load(tm.render_template('prereq/gateway.yaml.j2', namespace='serveit', gateway_class='istio'))
+    assert gateway['spec']['listeners'][0]['allowedRoutes']['namespaces']['from'] == 'Same'
+
+
 @pytest.mark.parametrize('template', AGGREGATED_TEMPLATES)
 def test_aggregated_template_renders(tm, template):
     result = tm.render_template(template, **MOCK_VARS)
