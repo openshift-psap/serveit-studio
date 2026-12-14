@@ -1044,10 +1044,10 @@ function showCreateModal(){
         gpuNodes.forEach(function(n){
             var label = document.createElement('label');
             label.style.cssText='display:flex;align-items:center;gap:8px;padding:8px 10px;background:#F8F8F8;border:1.5px solid #E0E0E0;border-radius:8px;cursor:pointer;font-size:0.85em;transition:border-color 0.12s';
-            label.innerHTML = '<input type="checkbox" class="inst-node-cb" value="'+n.name+'" data-gpus="'+n.gpus+'" style="accent-color:#2A7B88;width:16px;height:16px" onchange="this.closest(\'label\').style.borderColor=this.checked?\'#2A7B88\':\'#E0E0E0\';updateGpuFromNodes()">' +
-                '<div style="flex:1"><strong style="color:#1A1A1A">'+n.name+'</strong>' +
-                '<div style="font-size:0.85em;color:#999">'+n.gpus+' GPUs · '+(n.gpu_model||'GPU')+' · '+n.memory_gb+' GB RAM</div></div>' +
-                '<span style="font-size:0.75em;padding:2px 6px;border-radius:4px;background:'+(n.status==='Ready'?'#f0fdf4':'#fef2f2')+';color:'+(n.status==='Ready'?'#3BAA3B':'#dc2626')+'">'+n.status+'</span>';
+            label.innerHTML = '<input type="checkbox" class="inst-node-cb" value="'+escapeHtml(n.name)+'" data-gpus="'+escapeHtml(n.gpus)+'" style="accent-color:#2A7B88;width:16px;height:16px" onchange="this.closest(\'label\').style.borderColor=this.checked?\'#2A7B88\':\'#E0E0E0\';updateGpuFromNodes()">' +
+                '<div style="flex:1"><strong style="color:#1A1A1A">'+escapeHtml(n.name)+'</strong>' +
+                '<div style="font-size:0.85em;color:#999">'+escapeHtml(n.gpus)+' GPUs · '+escapeHtml(n.gpu_model||'GPU')+' · '+escapeHtml(n.memory_gb)+' GB RAM</div></div>' +
+                '<span style="font-size:0.75em;padding:2px 6px;border-radius:4px;background:'+(n.status==='Ready'?'#f0fdf4':'#fef2f2')+';color:'+(n.status==='Ready'?'#3BAA3B':'#dc2626')+'">'+escapeHtml(n.status)+'</span>';
             nodeList.appendChild(label);
         });
         if(!gpuNodes.length) nodeList.innerHTML='<span style="color:#999;font-size:0.85em">No GPU nodes found</span>';

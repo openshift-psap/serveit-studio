@@ -84,3 +84,20 @@ def test_socket_requires_authenticated_session(monkeypatch, tmp_path):
     authenticated = socketio.test_client(app, flask_test_client=web_client)
     assert authenticated.is_connected()
     authenticated.disconnect()
+
+
+def test_revoking_instance_access_clears_all_user_cache_entries():
+    cache = instance_manager._instances_cache
+    lock = instance_manager._instances_cache_lock
+    with lock:
+        cache[(9123, None)] = {'data': [{'auto_login_token': 'sensitive'}]}
+        cache[(9123, 4)] = {'data': [{'auto_login_token': 'sensitive'}]}
+        cache[(9124, None)] = {'data': []}
+    try:
+        instance_manager._invalidate_user_instances_cache(9123)
+        assert (9123, None) not in cache
+        assert (9123, 4) not in cache
+        assert (9124, None) in cache
+    finally:
+        with lock:
+            cache.pop((9124, None), None)

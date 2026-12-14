@@ -664,6 +664,7 @@ def assign_instance_user(instance_id: int, user_id: int, granted_by: int) -> boo
                 'INSERT INTO instance_access (user_id, instance_id, granted_at, granted_by) VALUES (?, ?, ?, ?)',
                 (user_id, instance_id, datetime.now().isoformat(), granted_by)
             )
+            _invalidate_user_instances_cache(user_id)
             return True
         except Exception:
             return False
@@ -675,7 +676,10 @@ def revoke_instance_user(instance_id: int, user_id: int) -> bool:
             'DELETE FROM instance_access WHERE user_id = ? AND instance_id = ?',
             (user_id, instance_id)
         )
-        return cursor.rowcount > 0
+        changed = cursor.rowcount > 0
+        if changed:
+            _invalidate_user_instances_cache(user_id)
+        return changed
 
 
 def get_user_assigned_instances(user_id: int) -> List[Dict]:
@@ -1562,6 +1566,12 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
 _instances_cache = {}
 _instances_cache_lock = threading.Lock()
 _INSTANCES_CACHE_TTL = 30
+
+
+def _invalidate_user_instances_cache(owner_id: int):
+    with _instances_cache_lock:
+        for key in [key for key in _instances_cache if key[0] == owner_id]:
+            _instances_cache.pop(key, None)
 
 
 _STATUS_TIMEOUT = 15
