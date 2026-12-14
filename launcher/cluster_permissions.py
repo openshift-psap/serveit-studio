@@ -92,6 +92,7 @@ SCOPED_NAMESPACE_CHECKS = {
     ('resource.k8s.io', 'resourceclaims'): ('get', 'list', 'create', 'delete', 'patch', 'update'),
     ('resource.k8s.io', 'resourceclaimtemplates'): ('get', 'list', 'create', 'delete', 'patch', 'update'),
     ('monitoring.coreos.com', 'podmonitors'): ('get', 'list', 'create', 'delete', 'patch'),
+    ('k8s.cni.cncf.io', 'network-attachment-definitions'): ('get', 'list'),
 }
 
 
@@ -178,6 +179,7 @@ def scoped_rbac_manifest(username: str, namespace: str) -> dict:
         {'apiGroups': ['mellanox.com'], 'resources': ['nicclusterpolicies'], 'verbs': ['get', 'list']},
         {'apiGroups': ['operator.istio.io'], 'resources': ['istios'], 'verbs': ['get', 'list']},
         {'apiGroups': ['config.openshift.io'], 'resources': ['infrastructures', 'clusterversions'], 'verbs': ['get', 'list']},
+        {'apiGroups': ['sriov.openshift.io'], 'resources': ['sriovnetworknodepolicies'], 'verbs': ['get', 'list']},
     ]
     scoped_rules = [{'apiGroups': [group], 'resources': [resource], 'verbs': list(verbs)}
                     for (group, resource), verbs in SCOPED_NAMESPACE_CHECKS.items()]
