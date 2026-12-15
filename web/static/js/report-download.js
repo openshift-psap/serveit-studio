@@ -126,7 +126,7 @@ async function downloadHTMLReport(runId, data) {
 <head>
 <meta charset="UTF-8">
 <title>ServeIt Studio Report — Run #${runId}</title>
-<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" integrity="sha384-cCVCZkAjYNxaYKbM8lsArLznDF/SvMFr1jcZrvOpSTCa0W40ZAdLzHCEulnUa5i7" crossorigin="anonymous"></script>
 <style>
 ${REPORT_CSS}
 </style>

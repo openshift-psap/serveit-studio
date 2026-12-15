@@ -2,6 +2,7 @@
 
 import gzip
 import io
+import json
 import sqlite3
 import tarfile
 
@@ -130,16 +131,20 @@ def test_portable_backup_removes_mlflow_credentials(app, monkeypatch, tmp_path):
     with sqlite3.connect(db) as conn:
         conn.execute('CREATE TABLE mlflow_config (password TEXT)')
         conn.execute('INSERT INTO mlflow_config VALUES (?)', ('sensitive-password',))
+        conn.execute('CREATE TABLE optimization_runs (config_json TEXT)')
+        conn.execute('INSERT INTO optimization_runs VALUES (?)', ('{"model":"example","hf_token":"hf_sensitive_backup"}',))
     monkeypatch.setattr(api, 'DB_PATH', str(db))
     monkeypatch.setenv('AUTO_LOGIN_TOKEN', 'test-backup-token')
     response = app.test_client().get('/api/backup/database', headers={'Authorization': 'Bearer test-backup-token'})
     assert response.status_code == 200
     data = gzip.decompress(response.data)
     assert b'sensitive-password' not in data
+    assert b'hf_sensitive_backup' not in data
     snapshot = tmp_path / 'snapshot.db'
     snapshot.write_bytes(data)
     with sqlite3.connect(snapshot) as conn:
         assert conn.execute('SELECT password FROM mlflow_config').fetchone()[0] is None
+        assert json.loads(conn.execute('SELECT config_json FROM optimization_runs').fetchone()[0]) == {'model': 'example'}
 
 
 def test_artifact_restore_rejects_links_and_unexpected_paths(app, monkeypatch):

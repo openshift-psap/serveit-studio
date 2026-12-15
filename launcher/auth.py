@@ -31,6 +31,17 @@ def create_user(username, password, is_admin=False):
     conn.close()
 
 
+def create_initial_admin(username, password):
+    """Atomically admit one bootstrap administrator even under concurrent setup."""
+    with sqlite3.connect(DB_PATH, timeout=10) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('SELECT 1 FROM users LIMIT 1').fetchone():
+            return False
+        conn.execute('INSERT INTO users (username,password_hash,is_admin,must_reset,created_at) VALUES (?,?,1,0,?)',
+                     (username, generate_password_hash(password), datetime.now().isoformat()))
+    return True
+
+
 def check_auth(username, password):
     conn = sqlite3.connect(DB_PATH)
     row = conn.execute('SELECT id, password_hash, is_admin, must_reset FROM users WHERE username = ?', (username,)).fetchone()
@@ -101,7 +112,8 @@ def register_auth_routes(app):
             elif password != confirm:
                 error = 'Passwords do not match.'
             else:
-                create_user(username, password, is_admin=True)
+                if not create_initial_admin(username, password):
+                    return redirect(url_for('login'))
                 user_id, admin, _ = check_auth(username, password)
                 session.permanent = True
                 session['user_id'] = user_id

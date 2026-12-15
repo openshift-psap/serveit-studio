@@ -1348,11 +1348,15 @@ def backup_database():
             with sqlite3.connect(f'file:{DB_PATH}?mode=ro', uri=True) as source:
                 with sqlite3.connect(snapshot) as dest:
                     source.backup(dest)
+                    from core.credential_scrub import scrub_config_snapshots
+                    scrubbed = scrub_config_snapshots(dest)
                     # Credentials are installation-specific and must be
                     # re-entered after restoring a portable database backup.
                     if dest.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mlflow_config'").fetchone():
                         dest.execute('PRAGMA secure_delete = ON')
                         dest.execute('UPDATE mlflow_config SET password = NULL')
+                        scrubbed += 1
+                    if scrubbed:
                         dest.commit()
                         dest.execute('VACUUM')
             with open(snapshot, 'rb') as f_in, gzip_mod.GzipFile(fileobj=buf, mode='wb', compresslevel=6) as f_out:

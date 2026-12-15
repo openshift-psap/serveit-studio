@@ -68,13 +68,13 @@ def _has_any_users():
 
 
 def _create_user(username, password):
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute(
-        'INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)',
-        (username, generate_password_hash(password), datetime.now().isoformat())
-    )
-    conn.commit()
-    conn.close()
+    with sqlite3.connect(DB_PATH, timeout=10) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('SELECT 1 FROM users LIMIT 1').fetchone():
+            return False
+        conn.execute('INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)',
+                     (username, generate_password_hash(password), datetime.now().isoformat()))
+    return True
 
 
 def _check_auth(username, password):
@@ -103,7 +103,8 @@ def register_auth_routes():
             elif password != confirm:
                 error = 'Passwords do not match.'
             else:
-                _create_user(username, password)
+                if not _create_user(username, password):
+                    return redirect(url_for('login'))
                 session.permanent = True
                 app.permanent_session_lifetime = timedelta(hours=24)
                 session['user'] = username
