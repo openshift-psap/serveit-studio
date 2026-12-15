@@ -18,6 +18,8 @@ def scan_cluster_resources(cluster: Dict, namespace: str = 'serveit', proxy: str
     kubeconfig_path = None
 
     secret_name = cluster.get('scan_kubeconfig_secret') or cluster.get('kubeconfig_secret')
+    if cluster.get('target_cluster') not in (None, '', 'local') and not secret_name:
+        raise RuntimeError('Remote cluster credentials are unavailable; reconnect the cluster')
     if secret_name:
         cmd = 'oc' if _is_oc() else 'kubectl'
         r = subprocess.run(

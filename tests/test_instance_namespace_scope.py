@@ -112,6 +112,27 @@ def test_instance_deletion_removes_only_unshared_workload_credential(launcher_db
     assert any(args[:3] == ['delete', 'secret', credential] for args in calls) is deleted
 
 
+def test_remote_instance_without_credentials_never_deletes_local_namespace(launcher_db, monkeypatch):
+    with database.get_db() as conn:
+        conn.execute("""INSERT INTO instances (id, name, owner_id, cluster_id, status, namespace,
+                     workload_namespace, deployment_name, pvc_name, service_name, target_cluster, created_at)
+                     VALUES (7, 'test', 1, 1, 'running', 'management', 'dedicated', 'test', 'pvc', 'svc',
+                     'https://cluster.example', 'now')""")
+        row = dict(conn.execute('SELECT * FROM instances WHERE id=7').fetchone())
+    calls = []
+    monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw:
+        calls.append(args) or subprocess.CompletedProcess(args, 0, '', ''))
+    monkeypatch.setattr(instance_manager, '_is_oc', lambda: True)
+    instance_manager._delete_instance_async(7, row, False)
+    assert not any(args[:2] == ['delete', 'namespace'] for args in calls)
+
+
+def test_remote_scan_without_credentials_fails_closed():
+    from launcher.cluster_scanner import scan_cluster_resources
+    with pytest.raises(RuntimeError, match='credentials are unavailable'):
+        scan_cluster_resources({'target_cluster': 'https://cluster.example'})
+
+
 def test_concurrent_reservations_only_create_one_instance(launcher_db, monkeypatch):
     barrier = threading.Barrier(2)
     monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw:

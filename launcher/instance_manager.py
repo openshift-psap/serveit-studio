@@ -1517,7 +1517,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 _kubectl(['delete', 'secret', row['kubeconfig_secret'], '-n', ns, '--ignore-not-found=true'])
 
         wl_ns = row.get('workload_namespace', '')
-        if wl_ns and wl_ns != ns and not row.get('kubeconfig_secret'):
+        if wl_ns and wl_ns != ns and not row.get('kubeconfig_secret') and row.get('target_cluster') in (None, '', 'local'):
             _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
     except Exception as e:
         logger.error(f"Error during async deletion of instance {instance_id}: {e}")
