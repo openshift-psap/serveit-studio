@@ -296,7 +296,7 @@ def handle_save_config(data):
                     config_json = excluded.config_json,
                     current_step = excluded.current_step,
                     updated_at = excluded.updated_at
-            ''', (json.dumps(config), current_step, datetime.now().isoformat()))
+            ''', (json.dumps(redact_config(config)), current_step, datetime.now().isoformat()))
 
         # Broadcast config update to all connected clients (except sender)
         socketio.emit('config_updated', {
@@ -463,7 +463,7 @@ def handle_start_optimization(data):
                     config_json = excluded.config_json,
                     current_step = excluded.current_step,
                     updated_at = excluded.updated_at
-            ''', (json.dumps(_sync), datetime.now().isoformat()))
+            ''', (json.dumps(redact_config(_sync)), datetime.now().isoformat()))
         socketio.emit('config_updated', {'config': redact_config(_sync), 'current_step': 6})
     except Exception as e:
         print(f"Warning: session-state sync on start failed: {e}")
@@ -1858,7 +1858,7 @@ def handle_generate_test_plan(data):
                     UPDATE ui_session_state
                     SET config_json = ?, updated_at = ?
                     WHERE id = 1
-                ''', (json.dumps(config), datetime.now().isoformat()))
+                ''', (json.dumps(redact_config(config)), datetime.now().isoformat()))
 
                 print("✅ Test plan persisted to database")
         except Exception as e:
@@ -2173,6 +2173,8 @@ def handle_recreate_storage(data):
             except Exception:
                 pass
 
+        if not hf_token or hf_token == '***':
+            hf_token = os.environ.get('HF_TOKEN') or hf_token
         if not hf_token or hf_token == '***':
             emit('recreate_storage_done', {'run_id': run_id, 'error': 'HuggingFace token not available. Set it in the config page first.'})
             return
@@ -2515,7 +2517,7 @@ def handle_setup_storage(data):
                      'inferencex_sweep_enabled', 'concurrency_sweep_count',
                      'concurrency_sweep_all_configs', 'concurrency_sweep_max_configs',
                      'concurrency_sweep_step_pct', 'concurrency_sweep_use_epp_tuned',
-                     'max_requests', 'hf_token']
+                     'max_requests']
         _opt_data = {k: data[k] for k in _opt_keys if k in data and data[k] is not None}
         if _opt_data:
             try:
@@ -2523,6 +2525,7 @@ def handle_setup_storage(data):
                     row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
                     existing = json.loads(row['config_json']) if row and row['config_json'] else {}
                     existing.update(_opt_data)
+                    existing = redact_config(existing)
                     conn.execute('UPDATE ui_session_state SET config_json = ?, updated_at = ? WHERE id = 1',
                                  (json.dumps(existing), datetime.now().isoformat()))
             except Exception as e:
@@ -2873,7 +2876,7 @@ def handle_setup_storage(data):
             })
 
             for djn in download_job_names:
-                spawn(stream_job_logs, djn, namespace)
+                spawn(stream_job_logs, djn, namespace, hf_token)
             return
 
         if per_node_storage:
@@ -2970,7 +2973,7 @@ def handle_setup_storage(data):
             })
 
             for djn in download_job_names:
-                spawn(stream_job_logs, djn, namespace)
+                spawn(stream_job_logs, djn, namespace, hf_token)
             return
 
         # Create new PVC and download model
@@ -3089,7 +3092,7 @@ def handle_setup_storage(data):
 
         # Start background task to stream job logs (target + draft if applicable)
         for _djn in all_download_jobs:
-            spawn(stream_job_logs, _djn, namespace)
+            spawn(stream_job_logs, _djn, namespace, hf_token)
 
     except Exception as e:
         error_msg = f"Storage setup failed: {str(e)}"

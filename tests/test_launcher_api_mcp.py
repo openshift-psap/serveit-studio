@@ -63,10 +63,10 @@ def test_launcher_session_endpoint_issues_real_session(monkeypatch, tmp_path):
     import launcher.auth as auth
     from launcher.app import create_app
     monkeypatch.setenv('HOME_STORAGE_DIR', str(tmp_path))
+    monkeypatch.setattr(auth, 'DB_PATH', str(tmp_path / 'launcher.db'))
     monkeypatch.setattr(auth, 'has_any_users', lambda: True)
     monkeypatch.setattr(auth, 'check_auth', lambda username, password: (7, False, False) if (username, password) == ('alice', 'correct') else (None, False, False))
     monkeypatch.setattr(auth, '_session_epoch', lambda user_id: 0)
-    auth._attempts.clear()
     app = create_app()
     app.config['TESTING'] = True
     client = app.test_client()

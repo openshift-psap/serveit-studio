@@ -30,6 +30,7 @@ class ServeItClient:
         self.password = password
         self.verify = verify
         self.session = requests.Session()
+        self.session.headers['Origin'] = f'{parsed.scheme}://{parsed.netloc}'
         self.authenticated = False
 
     def authenticate(self):

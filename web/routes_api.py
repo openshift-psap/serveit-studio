@@ -354,6 +354,7 @@ def handle_config():
                 row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
                 existing = json.loads(row['config_json']) if row and row['config_json'] else {}
                 existing.update(data)
+                existing = redact_config(existing)
                 conn.execute(
                     'UPDATE ui_session_state SET config_json = ?, updated_at = ? WHERE id = 1',
                     (json.dumps(existing), datetime.now().isoformat()))

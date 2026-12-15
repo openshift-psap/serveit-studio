@@ -10,14 +10,10 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from web.app_context import app, DB_PATH
 from core.token_handoff import consume_handoff
 from core.security_audit import audit
+from core.login_throttle import LoginThrottle, request_client_address
 
 # When managed by the launcher, auth is disabled
 AUTH_DISABLED = os.environ.get('AUTH_DISABLED', 'false').lower() == 'true'
-
-_login_attempts = {}
-_LOGIN_MAX_ATTEMPTS = 5
-_LOGIN_WINDOW_SECONDS = 60
-
 
 def instance_session_valid():
     """Recheck launcher-granted access on every HTTP or Socket.IO request."""
@@ -88,29 +84,6 @@ def _check_auth(username, password):
     return row is not None and check_password_hash(row[0], password)
 
 
-def _is_rate_limited(ip):
-    now = datetime.now().timestamp()
-    if ip in _login_attempts:
-        count, first_time = _login_attempts[ip]
-        if now - first_time > _LOGIN_WINDOW_SECONDS:
-            del _login_attempts[ip]
-            return False
-        return count >= _LOGIN_MAX_ATTEMPTS
-    return False
-
-
-def _record_failed_attempt(ip):
-    now = datetime.now().timestamp()
-    if ip in _login_attempts:
-        count, first_time = _login_attempts[ip]
-        if now - first_time > _LOGIN_WINDOW_SECONDS:
-            _login_attempts[ip] = (1, now)
-        else:
-            _login_attempts[ip] = (count + 1, first_time)
-    else:
-        _login_attempts[ip] = (1, now)
-
-
 def register_auth_routes():
     """Register auth routes on the Flask app. Call once at startup."""
 
@@ -144,27 +117,20 @@ def register_auth_routes():
             return redirect(url_for('setup'))
         error = None
         if request.method == 'POST':
-            # Forwarded headers are attacker-controlled unless a trusted proxy
-            # explicitly normalizes them before Flask sees the request.
-            client_ip = request.remote_addr or 'unknown'
-            if _is_rate_limited(client_ip):
-                error = 'Too many login attempts. Try again in 60 seconds.'
+            username = request.form.get('username', '')
+            allowed, retry_after = LoginThrottle(DB_PATH, app.secret_key).reserve(request_client_address(request), username)
+            if not allowed:
+                audit('instance.login', actor=username, outcome='rate_limited')
+                return render_template('login.html', error='Too many login attempts. Try again shortly.'), 429, {'Retry-After': str(retry_after)}
             else:
-                username = request.form.get('username', '')
                 password = request.form.get('password', '')
                 if _check_auth(username, password):
                     audit('instance.login', actor=username)
-                    remember = request.form.get('remember')
                     session.permanent = True
-                    if remember:
-                        app.permanent_session_lifetime = timedelta(days=30)
-                    else:
-                        app.permanent_session_lifetime = timedelta(hours=24)
+                    app.permanent_session_lifetime = timedelta(hours=24)
                     session['user'] = username
                     session['_created'] = datetime.now().timestamp()
-                    _login_attempts.pop(client_ip, None)
                     return redirect(url_for('index'))
-                _record_failed_attempt(client_ip)
                 audit('instance.login', actor=username, outcome='denied')
                 error = 'Invalid username or password.'
         return render_template('login.html', error=error)

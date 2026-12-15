@@ -1,29 +1,16 @@
 """Launcher authentication — signup, login, session management."""
 
 import sqlite3
-import threading
-import time
 from datetime import datetime
-from flask import render_template, request, redirect, url_for, session, jsonify
+from flask import render_template, request, redirect, url_for, session, jsonify, current_app
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from launcher.database import DB_PATH
 from core.security_audit import audit
+from core.login_throttle import LoginThrottle, request_client_address
 
-_attempt_lock = threading.Lock()
-_attempts = {}
-
-
-def _allowed_attempt(ip):
-    now = time.monotonic()
-    with _attempt_lock:
-        count, started = _attempts.get(ip, (0, now))
-        if now - started >= 60:
-            count, started = 0, now
-        if count >= 5:
-            return False
-        _attempts[ip] = (count + 1, started)
-        return True
+def _allowed_attempt(username):
+    return LoginThrottle(DB_PATH, current_app.secret_key).reserve(request_client_address(request), username)
 
 
 def has_any_users():
@@ -130,10 +117,11 @@ def register_auth_routes(app):
             return redirect(url_for('setup'))
         error = None
         if request.method == 'POST':
-            if not _allowed_attempt(request.remote_addr or 'unknown'):
-                audit('launcher.login', outcome='rate_limited')
-                return render_template('login.html', setup=False, error='Too many login attempts. Try again in 60 seconds.'), 429
             username = request.form.get('username', '')
+            allowed, retry_after = _allowed_attempt(username)
+            if not allowed:
+                audit('launcher.login', outcome='rate_limited')
+                return render_template('login.html', setup=False, error='Too many login attempts. Try again shortly.'), 429, {'Retry-After': str(retry_after)}
             password = request.form.get('password', '')
             user_id, admin, must_reset = check_auth(username, password)
             if user_id:
@@ -155,13 +143,15 @@ def register_auth_routes(app):
     @app.route('/api/session', methods=['POST'])
     def api_session():
         """Authenticate an API/MCP client and issue a launcher session cookie."""
-        if not _allowed_attempt(request.remote_addr or 'unknown'):
-            return jsonify({'error': 'rate_limited'}), 429
         data = request.get_json(silent=True) or {}
         username = data.get('username', '')
         password = data.get('password', '')
         if not isinstance(username, str) or not isinstance(password, str):
             return jsonify({'error': 'invalid_credentials'}), 401
+        allowed, retry_after = _allowed_attempt(username)
+        if not allowed:
+            audit('launcher.api_login', actor=username, outcome='rate_limited')
+            return jsonify({'error': 'rate_limited'}), 429, {'Retry-After': str(retry_after)}
         user_id, admin, must_reset = check_auth(username, password)
         if not user_id:
             audit('launcher.api_login', actor=username, outcome='denied')

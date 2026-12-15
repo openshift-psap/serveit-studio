@@ -457,11 +457,12 @@ def save_state():
     """Save current application state to JSON file."""
     with state_lock:
         try:
+            from core.config_redaction import redact_config
             os.makedirs(STATE_DIR, exist_ok=True)
             with open(STATE_FILE, 'w') as f:
                 json.dump({
                     'running': state['optimization_running'],
-                    'config': state['current_config']
+                    'config': redact_config(state['current_config'])
                 }, f, indent=2)
         except Exception as e:
             print(f"Error saving state: {e}")

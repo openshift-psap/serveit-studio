@@ -550,16 +550,21 @@ def delete_cluster(cluster_id: int, owner_id: int, is_admin: bool = False, names
         if remaining == 0:
             break
         time.sleep(1)
+    if remaining:
+        raise RuntimeError('Instance cleanup has not completed; cluster and credentials retained')
 
-    # Delete kubeconfig secret if it exists
-    if row.get('kubeconfig_secret'):
-        _kubectl(['delete', 'secret', row['kubeconfig_secret'], '-n', namespace, '--ignore-not-found=true'])
-    if row.get('scan_kubeconfig_secret'):
-        _kubectl(['delete', 'secret', row['scan_kubeconfig_secret'], '-n', namespace, '--ignore-not-found=true'])
+    # Do not delete a credential still shared by another cluster or instance.
+    for secret in {row.get('kubeconfig_secret'), row.get('scan_kubeconfig_secret')} - {None, ''}:
+        with get_db() as conn:
+            used_by_cluster = conn.execute('''SELECT 1 FROM clusters WHERE id != ? AND
+                (kubeconfig_secret = ? OR scan_kubeconfig_secret = ?)''', (cluster_id, secret, secret)).fetchone()
+            used_by_instance = conn.execute('SELECT 1 FROM instances WHERE kubeconfig_secret = ?', (secret,)).fetchone()
+        if not used_by_cluster and not used_by_instance:
+            result = _kubectl(['delete', 'secret', secret, '-n', namespace, '--ignore-not-found=true'])
+            if result.returncode:
+                raise RuntimeError('Failed to delete cluster credential Secret')
 
     with get_db() as conn:
-        # Force-delete any remaining instance rows (in case async threads timed out)
-        conn.execute('DELETE FROM instances WHERE cluster_id = ?', (cluster_id,))
         conn.execute('DELETE FROM clusters WHERE id = ?', (cluster_id,))
     return True
 
@@ -689,7 +694,7 @@ def list_users() -> List[Dict]:
     return [dict(r) for r in rows]
 
 
-def delete_user(user_id: int) -> bool:
+def delete_user(user_id: int, namespace: str = 'serveit') -> bool:
     with get_db() as conn:
         row = conn.execute('SELECT id, is_admin FROM users WHERE id = ?', (user_id,)).fetchone()
         if not row:
@@ -699,7 +704,7 @@ def delete_user(user_id: int) -> bool:
         clusters = conn.execute('SELECT id FROM clusters WHERE owner_id = ?', (user_id,)).fetchall()
 
     for c in clusters:
-        delete_cluster(c['id'], user_id)
+        delete_cluster(c['id'], user_id, namespace=namespace)
 
     with get_db() as conn:
         conn.execute('DELETE FROM users WHERE id = ?', (user_id,))
@@ -842,6 +847,8 @@ def create_instance(owner_id: int, username: str, name: str,
     target_cluster = cluster.get('target_cluster', 'local')
     storage_class = cluster.get('storage_class')
     kubeconfig_data = prepared['kubeconfig']
+    # Instances read only the Secrets required for their own operation; an
+    # unscoped management-namespace default service account would be unsafe.
 
     # Include cluster name in resource names to avoid collisions across clusters
     cluster_suffix = f"-{_sanitize(cluster['name'])}"
@@ -935,6 +942,23 @@ def create_instance(owner_id: int, username: str, name: str,
         r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=token_secret)
         if r.returncode:
             raise RuntimeError('Failed to create instance authentication Secret')
+
+        role_name = deployment_name + '-credentials'
+        secret_names = [f'{deployment_name}-auth', kubeconfig_secret]
+        if scan_kubeconfig_secret:
+            secret_names.append(scan_kubeconfig_secret)
+        credential_rbac = {'apiVersion': 'v1', 'kind': 'List', 'items': [
+            {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'Role',
+             'metadata': {'name': role_name, 'namespace': namespace},
+             'rules': [{'apiGroups': [''], 'resources': ['secrets'],
+                        'resourceNames': secret_names, 'verbs': ['get']}]},
+            {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'RoleBinding',
+             'metadata': {'name': role_name, 'namespace': namespace},
+             'roleRef': {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'Role', 'name': role_name},
+             'subjects': [{'kind': 'ServiceAccount', 'name': instance_sa, 'namespace': namespace}]}]}
+        r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=json.dumps(credential_rbac))
+        if r.returncode:
+            raise RuntimeError('Failed to configure instance credential access')
 
         git_commit = os.environ.get('GIT_COMMIT', '')
         if git_commit and not re.fullmatch(r'[0-9a-f]{40}', git_commit):
@@ -1047,6 +1071,8 @@ def create_instance(owner_id: int, username: str, name: str,
             _kubectl(['delete', 'svc', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'pvc', pvc_name, '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'serviceaccount', instance_sa, '-n', namespace, '--ignore-not-found=true'])
+            _kubectl(['delete', 'role', deployment_name + '-credentials', '-n', namespace, '--ignore-not-found=true'])
+            _kubectl(['delete', 'rolebinding', deployment_name + '-credentials', '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'secret', f'{deployment_name}-auth', '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'networkpolicy', f'{deployment_name}-ingress', '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'networkpolicy', f'{deployment_name}-egress', '-n', namespace, '--ignore-not-found=true'])
@@ -1492,14 +1518,20 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             f"service/{row['service_name']}",
             f"pvc/{row['pvc_name']}",
             f"serviceaccount/{row['deployment_name']}",
+            f"role/{row['deployment_name']}-credentials",
+            f"rolebinding/{row['deployment_name']}-credentials",
             f"secret/{row['deployment_name']}-auth",
             f"networkpolicy/{row['deployment_name']}-ingress",
             f"networkpolicy/{row['deployment_name']}-egress",
         ]:
-            _kubectl(['delete', resource, '-n', ns, '--ignore-not-found=true'])
+            result = _kubectl(['delete', resource, '-n', ns, '--ignore-not-found=true'])
+            if result.returncode:
+                raise RuntimeError(f'Failed to delete {resource}')
 
         if _is_oc():
-            _kubectl(['delete', 'route', f"{row['deployment_name']}-ui", '-n', ns, '--ignore-not-found=true'])
+            result = _kubectl(['delete', 'route', f"{row['deployment_name']}-ui", '-n', ns, '--ignore-not-found=true'])
+            if result.returncode:
+                raise RuntimeError('Failed to delete instance route')
 
         if row.get('kubeconfig_secret'):
             try:
@@ -1512,7 +1544,8 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 if not scoped:
                     _cleanup_remote_cluster(row['kubeconfig_secret'], ns, row.get('workload_namespace', ''))
             except Exception:
-                logger.warning(f"Remote cleanup failed for instance {instance_id}, continuing with deletion")
+                logger.exception('Remote cleanup failed for instance %s', instance_id)
+                raise
             # Per-instance scoped credentials can differ from the registration's
             # credentials and must not be left behind after deletion.
             with get_db() as conn:
@@ -1522,14 +1555,20 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                           (instance_id, row['kubeconfig_secret'])).fetchone()
             shared = cluster and row['kubeconfig_secret'] in (cluster['kubeconfig_secret'], cluster['scan_kubeconfig_secret'])
             if not shared and not referenced:
-                _kubectl(['delete', 'secret', row['kubeconfig_secret'], '-n', ns, '--ignore-not-found=true'])
+                result = _kubectl(['delete', 'secret', row['kubeconfig_secret'], '-n', ns, '--ignore-not-found=true'])
+                if result.returncode:
+                    raise RuntimeError('Failed to delete instance credential Secret')
 
         wl_ns = row.get('workload_namespace', '')
         if wl_ns and wl_ns != ns and not row.get('kubeconfig_secret') and row.get('target_cluster') in (None, '', 'local'):
-            _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
+            result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
+            if result.returncode:
+                raise RuntimeError('Failed to delete local workload namespace')
     except Exception as e:
         logger.error(f"Error during async deletion of instance {instance_id}: {e}")
-    finally:
+        with get_db() as conn:
+            conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+    else:
         with get_db() as conn:
             conn.execute('DELETE FROM instances WHERE id = ?', (instance_id,))
 
@@ -1541,11 +1580,11 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
     r = _kubectl(['get', 'secret', kubeconfig_secret, '-n', namespace,
                   '-o', 'jsonpath={.data.kubeconfig}'])
     if r.returncode != 0 or not r.stdout.strip():
-        return
+        raise RuntimeError('Remote cleanup credential unavailable')
     try:
         kubeconfig_data = base64.b64decode(r.stdout.strip()).decode()
-    except Exception:
-        return
+    except Exception as exc:
+        raise RuntimeError('Remote cleanup credential invalid') from exc
     with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig', delete=False) as tmp:
         tmp.write(kubeconfig_data)
         tmp_path = tmp.name
@@ -1555,14 +1594,16 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
             ('clusterrolebinding', f'serveit-prometheus-{safe_name}'),
             ('scc', f'llm-d-modelserver-scc-{workload_namespace}'),
         ):
-            subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', kind,
+            result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', kind,
                             name, '--ignore-not-found=true', '--request-timeout=15s'],
                            capture_output=True, text=True, timeout=20)
-        subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
-                        workload_namespace, '--ignore-not-found=true', '--wait=false'],
-                       capture_output=True, text=True, timeout=60)
-    except Exception:
-        pass
+            if result.returncode:
+                raise RuntimeError(f'Failed to delete remote {kind}')
+        result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
+                         workload_namespace, '--ignore-not-found=true', '--wait=false'],
+                        capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            raise RuntimeError('Failed to delete remote workload namespace')
     finally:
         os.unlink(tmp_path)
 

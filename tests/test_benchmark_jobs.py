@@ -176,14 +176,14 @@ def test_launcher_forwards_to_authorized_instance_without_exposing_key(monkeypat
     client = app.test_client()
     with client.session_transaction() as session:
         session.update(user_id=2, username='shared', is_admin=False, session_epoch=0)
-    response = client.post('/api/instances/7/benchmark-jobs', json=document)
+    response = client.post('/api/instances/7/benchmark-jobs', json=document, headers={'Origin': 'http://localhost'})
     assert response.status_code == 201
     assert calls[0][1] == 'http://test-ui.management.svc.cluster.local:5000/api/benchmark-jobs'
     assert calls[0][2]['headers']['Authorization'] == 'Bearer private-key'
     assert 'private-key' not in response.get_data(as_text=True)
     with client.session_transaction() as session:
         session.update(user_id=3, username='other', is_admin=False, session_epoch=0)
-    assert client.post('/api/instances/7/benchmark-jobs', json=document).status_code == 404
+    assert client.post('/api/instances/7/benchmark-jobs', json=document, headers={'Origin': 'http://localhost'}).status_code == 404
     assert len(calls) == 1
 
 
@@ -234,8 +234,8 @@ def test_launcher_to_instance_preparation_round_trip(monkeypatch, tmp_path, docu
     client = launcher.test_client()
     with client.session_transaction() as session:
         session.update(user_id=1, username='owner', is_admin=False, session_epoch=0)
-    assert client.post('/api/instances/7/benchmark-jobs/validate', json=document).json['accepted']
-    assert client.post('/api/instances/7/benchmark-jobs', json=document).status_code == 201
+    assert client.post('/api/instances/7/benchmark-jobs/validate', json=document, headers={'Origin': 'http://localhost'}).json['accepted']
+    assert client.post('/api/instances/7/benchmark-jobs', json=document, headers={'Origin': 'http://localhost'}).status_code == 201
     assert client.get('/api/instances/7/benchmark-jobs/configiq-123').json['document'] == document
-    assert client.post('/api/instances/7/benchmark-jobs/configiq-123/start', json={}).status_code == 409
-    assert client.delete('/api/instances/7/benchmark-jobs/configiq-123').status_code == 200
+    assert client.post('/api/instances/7/benchmark-jobs/configiq-123/start', json={}, headers={'Origin': 'http://localhost'}).status_code == 409
+    assert client.delete('/api/instances/7/benchmark-jobs/configiq-123', headers={'Origin': 'http://localhost'}).status_code == 200

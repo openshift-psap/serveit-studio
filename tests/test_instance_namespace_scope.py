@@ -133,6 +133,34 @@ def test_remote_scan_without_credentials_fails_closed():
         scan_cluster_resources({'target_cluster': 'https://cluster.example'})
 
 
+def test_user_cleanup_uses_launcher_management_namespace(launcher_db, monkeypatch):
+    with database.get_db() as conn:
+        conn.execute("INSERT INTO users (id, username, password_hash, created_at) VALUES (2, 'bob', 'x', 'now')")
+        conn.execute("INSERT INTO clusters (id,name,owner_id,target_cluster,created_at) VALUES (2,'cluster',2,'local','now')")
+    calls = []
+    def delete_cluster(cid, uid, **kw):
+        calls.append((cid, uid, kw['namespace']))
+        with database.get_db() as conn:
+            conn.execute('DELETE FROM clusters WHERE id=?', (cid,))
+        return True
+    monkeypatch.setattr(instance_manager, 'delete_cluster', delete_cluster)
+    assert instance_manager.delete_user(2, namespace='inftune')
+    assert calls == [(2, 2, 'inftune')]
+
+
+def test_failed_instance_cleanup_keeps_record_for_retry(launcher_db, monkeypatch):
+    with database.get_db() as conn:
+        conn.execute("""INSERT INTO instances (id,name,owner_id,cluster_id,status,namespace,workload_namespace,
+                     deployment_name,pvc_name,service_name,created_at) VALUES
+                     (7,'test',1,1,'deleting','management','dedicated','test','pvc','svc','now')""")
+        row = dict(conn.execute('SELECT * FROM instances WHERE id=7').fetchone())
+    monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw:
+                        subprocess.CompletedProcess(args, 1, '', 'forbidden'))
+    instance_manager._delete_instance_async(7, row, False)
+    with database.get_db() as conn:
+        assert conn.execute('SELECT status FROM instances WHERE id=7').fetchone()[0] == 'error'
+
+
 def test_concurrent_reservations_only_create_one_instance(launcher_db, monkeypatch):
     barrier = threading.Barrier(2)
     monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw:
@@ -186,13 +214,13 @@ def test_launcher_api_requires_namespace_before_provisioning(launcher_db, monkey
     client = app.test_client()
     with client.session_transaction() as session:
         session.update(user_id=1, username='alice', is_admin=False, session_epoch=0)
-    missing = client.post('/api/instances', json={'cluster_id': 1, 'name': 'test'})
+    missing = client.post('/api/instances', json={'cluster_id': 1, 'name': 'test'}, headers={'Origin': 'http://localhost'})
     assert missing.status_code == 400
     assert 'dedicated workload namespace' in missing.get_json()['error']
     with database.get_db() as conn:
         conn.execute("UPDATE clusters SET workload_namespace='dedicated' WHERE id=1")
     mismatch = client.post('/api/instances', json={'cluster_id': 1, 'name': 'test',
-                                                    'workload_namespace': 'another'})
+                                                    'workload_namespace': 'another'}, headers={'Origin': 'http://localhost'})
     assert mismatch.status_code == 400
     assert 'must match' in mismatch.get_json()['error']
 
@@ -214,7 +242,7 @@ def test_launcher_api_reports_missing_namespace_permissions(launcher_db, monkeyp
     with client.session_transaction() as session:
         session.update(user_id=1, username='alice', is_admin=False, session_epoch=0)
     response = client.post('/api/instances', json={'cluster_id': 1, 'name': 'test',
-                                                    'workload_namespace': 'dedicated'})
+                                                    'workload_namespace': 'dedicated'}, headers={'Origin': 'http://localhost'})
     assert response.status_code == 403
     assert response.get_json()['permission_check'] == report
     with database.get_db() as conn:

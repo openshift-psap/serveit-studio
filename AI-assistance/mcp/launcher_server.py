@@ -26,7 +26,8 @@ def _request(method: str, path: str, **kwargs) -> Any:
         client.trust_env = False
         _thread.client = client
     response = client.request(method, 'http://127.0.0.1:5000' + path,
-        headers={'Cookie': 'session=' + cookie}, timeout=120, allow_redirects=False, **kwargs)
+        headers={'Cookie': 'session=' + cookie, 'Origin': 'http://127.0.0.1:5000'},
+        timeout=120, allow_redirects=False, **kwargs)
     if response.status_code in (301, 302, 303, 307, 308, 401):
         raise RuntimeError('Launcher session expired or access was denied')
     if response.status_code >= 400:

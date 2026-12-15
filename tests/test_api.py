@@ -62,6 +62,19 @@ def test_config_save_and_read(client):
     assert data.get('image') == 'vllm/vllm-openai:v0.26.0'
 
 
+def test_config_credentials_are_not_persisted(client):
+    import sqlite3
+    from web.app_context import DB_PATH, STATE_FILE
+    value = 'hf_private_validation_value'
+    response = client.post('/api/config', json={'hf_token': value, 'model': 'test/model'})
+    assert response.status_code == 200
+    with sqlite3.connect(DB_PATH) as conn:
+        saved = conn.execute('SELECT config_json FROM ui_session_state WHERE id=1').fetchone()[0]
+    assert value not in saved
+    with open(STATE_FILE) as state_file:
+        assert value not in state_file.read()
+
+
 def test_config_persists_image(client):
     """Image set via /api/config should persist in DB."""
     client.post('/api/config',

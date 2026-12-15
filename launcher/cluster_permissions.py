@@ -77,7 +77,6 @@ SCOPED_NAMESPACE_CHECKS = {
     ('', 'services'): ('get', 'list', 'create', 'delete', 'patch'),
     ('', 'persistentvolumeclaims'): ('get', 'list', 'create', 'delete', 'patch'),
     ('', 'serviceaccounts'): ('get', 'list', 'create', 'delete', 'patch'),
-    ('', 'serviceaccounts/token'): ('create',),
     ('', 'configmaps'): ('get', 'list', 'create', 'delete', 'patch'),
     ('', 'secrets'): ('get', 'list', 'create', 'delete', 'patch'),
     ('', 'endpoints'): ('get', 'list'),
@@ -98,6 +97,10 @@ SCOPED_NAMESPACE_CHECKS = {
     ('k8s.cni.cncf.io', 'network-attachment-definitions'): ('get', 'list'),
 }
 
+# EPP profiling and monitoring require tokens for these known identities;
+# service-account based deployments also need to renew their own token.
+SCOPED_TOKEN_ACCOUNTS = ('default', 'gaie-aggregated-epp', 'gaie-ep-epp', 'gaie-pd-epp')
+
 
 class PermissionCheckError(ValueError):
     def __init__(self, report):
@@ -114,6 +117,9 @@ def check_cluster_permissions(kubeconfig_data: str, proxy: str = None, workload_
               for verb in cluster_checks[(group, resource)]]
     checks += [(group, resource, verb, workload_namespace) for group, resource in namespace_checks
                for verb in namespace_checks[(group, resource)]]
+    if workload_namespace:
+        checks += [('', 'serviceaccounts/token', 'create', workload_namespace, name)
+                   for name in SCOPED_TOKEN_ACCOUNTS]
     env = os.environ.copy()
     if proxy:
         env['HTTPS_PROXY'] = proxy
@@ -123,13 +129,18 @@ def check_cluster_permissions(kubeconfig_data: str, proxy: str = None, workload_
         tmp.flush()
 
         def review(check):
-            group, resource, verb, namespace = check
+            group, resource, verb, namespace, *name = check
+            identity = {'group': group, 'resource': resource, 'verb': verb,
+                        **({'namespace': namespace} if namespace else {}),
+                        **({'name': name[0]} if name else {})}
             base, _, subresource = resource.partition('/')
             attrs = {'group': group, 'resource': base, 'verb': verb}
             if namespace:
                 attrs['namespace'] = namespace
             if subresource:
                 attrs['subresource'] = subresource
+            if name:
+                attrs['name'] = name[0]
             body = {'apiVersion': 'authorization.k8s.io/v1', 'kind': 'SelfSubjectAccessReview',
                     'spec': {'resourceAttributes': attrs}}
             try:
@@ -137,14 +148,13 @@ def check_cluster_permissions(kubeconfig_data: str, proxy: str = None, workload_
                                            '--request-timeout=15s'], input=json.dumps(body), capture_output=True,
                                           text=True, timeout=20, env=env)
                 if response.returncode != 0:
-                    return {'group': group, 'resource': resource, 'verb': verb, 'status': 'unverified', **({'namespace': namespace} if namespace else {})}
+                    return {**identity, 'status': 'unverified'}
                 status = json.loads(response.stdout).get('status', {})
                 if status.get('allowed') is True and not status.get('evaluationError'):
                     return None
-                return {'group': group, 'resource': resource, 'verb': verb, **({'namespace': namespace} if namespace else {}),
-                        'status': 'unverified' if status.get('evaluationError') else 'denied'}
+                return {**identity, 'status': 'unverified' if status.get('evaluationError') else 'denied'}
             except (OSError, ValueError, subprocess.TimeoutExpired):
-                return {'group': group, 'resource': resource, 'verb': verb, 'status': 'unverified', **({'namespace': namespace} if namespace else {})}
+                return {**identity, 'status': 'unverified'}
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = [future.result() for future in as_completed([pool.submit(review, check) for check in checks])]
@@ -242,6 +252,8 @@ def scoped_rbac_manifest(username: str, namespace: str) -> dict:
     # The application creates narrowly scoped Roles/RoleBindings for its EPP
     # and modelserver. Admission requires the caller already holds their verbs.
     scoped_rules += [
+        {'apiGroups': [''], 'resources': ['serviceaccounts/token'], 'verbs': ['create'],
+         'resourceNames': list(SCOPED_TOKEN_ACCOUNTS)},
         # OpenShift's project API only lists namespaces for which the user can
         # get the corresponding Project; this is read-only and namespace-bound.
         {'apiGroups': ['project.openshift.io'], 'resources': ['projects'], 'verbs': ['get']},
@@ -249,6 +261,12 @@ def scoped_rbac_manifest(username: str, namespace: str) -> dict:
         {'apiGroups': ['inference.networking.x-k8s.io', 'llm-d.ai'],
          'resources': ['inferenceobjectives', 'inferencemodelrewrites'], 'verbs': ['get', 'list', 'watch']},
     ]
+    prefix = 'system:serviceaccount:' + namespace + ':'
+    if username.startswith(prefix):
+        account = username[len(prefix):]
+        if account and account not in SCOPED_TOKEN_ACCOUNTS:
+            scoped_rules.append({'apiGroups': [''], 'resources': ['serviceaccounts/token'],
+                                 'resourceNames': [account], 'verbs': ['create']})
     subject = [{'kind': 'User', 'name': username, 'apiGroup': 'rbac.authorization.k8s.io'}]
     return {'apiVersion': 'v1', 'kind': 'List', 'items': [
         {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'ClusterRole',

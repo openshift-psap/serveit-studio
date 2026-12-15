@@ -60,6 +60,7 @@ def test_scoped_reviews_limit_secret_and_mutating_permissions_to_namespace(monke
     assert any(x['resource'] == 'network-attachment-definitions' and x.get('namespace') == 'dedicated' for x in seen)
     assert any(x['resource'] == 'routes' and x.get('namespace') == 'dedicated' for x in seen)
     assert any(x['resource'] == 'serviceaccounts' and x.get('subresource') == 'token' and x.get('namespace') == 'dedicated' for x in seen)
+    assert {x['name'] for x in seen if x.get('subresource') == 'token'} == set(cluster_permissions.SCOPED_TOKEN_ACCOUNTS)
 
 
 def test_scoped_rbac_has_no_cluster_secret_or_privilege_escalation():
@@ -70,6 +71,18 @@ def test_scoped_rbac_has_no_cluster_secret_or_privilege_escalation():
     assert all(set(rule['verbs']) <= {'get', 'list'} for rule in cluster['rules'])
     assert all('secrets' not in rule['resources'] for rule in cluster['rules'])
     assert not any(v in ('bind', 'escalate') for rule in cluster['rules'] + role['rules'] for v in rule['verbs'])
+    token_rules = [rule for rule in role['rules'] if 'serviceaccounts/token' in rule['resources']]
+    assert token_rules and all(rule.get('resourceNames') for rule in token_rules)
+    assert set(token_rules[0]['resourceNames']) == set(cluster_permissions.SCOPED_TOKEN_ACCOUNTS)
+
+
+def test_scoped_service_account_can_renew_only_its_named_token():
+    items = cluster_permissions.scoped_rbac_manifest('system:serviceaccount:dedicated:client', 'dedicated')['items']
+    role = next(item for item in items if item['kind'] == 'Role')
+    names = {name for rule in role['rules'] if 'serviceaccounts/token' in rule['resources']
+             for name in rule.get('resourceNames', [])}
+    assert names == set(cluster_permissions.SCOPED_TOKEN_ACCOUNTS) | {'client'}
+    assert 'llm-d-modelserver' not in names
 
 
 def test_namespace_discovery_uses_projects_and_verifies_full_permissions(monkeypatch):
@@ -105,7 +118,7 @@ def test_documented_rbac_example_matches_generated_permissions():
     generated = cluster_permissions.scoped_rbac_manifest('alice', 'serveit-alice')
     def normalize(items, kind):
         role = next(x for x in items if x['kind'] == kind)
-        return {(group, resource, tuple(sorted(rule['verbs'])))
+        return {(group, resource, tuple(sorted(rule['verbs'])), tuple(sorted(rule.get('resourceNames', []))))
                 for rule in role['rules'] for group in rule['apiGroups'] for resource in rule['resources']}
     assert normalize(example['items'], 'ClusterRole') == normalize(generated['items'], 'ClusterRole')
     assert normalize(example['items'], 'Role') == normalize(generated['items'], 'Role')

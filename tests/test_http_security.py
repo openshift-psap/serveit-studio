@@ -49,3 +49,37 @@ def test_launcher_may_post_instance_login():
     client = app.test_client()
     assert client.post('/auto-login', base_url='https://instance.example',
                        headers={'Origin': 'https://launcher.example'}).status_code == 200
+
+
+def test_api_form_posts_require_origin_or_bearer():
+    app = Flask(__name__)
+    app.secret_key = 'test-key'
+    init_http_security(app)
+    @app.post('/api/upload')
+    def upload():
+        return 'ok'
+    client = app.test_client()
+    assert client.post('/api/upload', base_url='https://serveit.example', data={'x': 'y'}).status_code == 403
+    assert client.post('/api/upload', base_url='https://serveit.example', data={'x': 'y'},
+                       headers={'Origin': 'https://serveit.example'}).status_code == 200
+    assert client.post('/api/upload', base_url='https://serveit.example', data={'x': 'y'},
+                       headers={'Authorization': 'Bearer machine-key'}).status_code == 200
+
+
+def test_cookie_writes_require_origin_and_mcp_requires_bearer():
+    app = Flask(__name__)
+    app.secret_key = 'test-key'
+    init_http_security(app)
+    @app.post('/api/change')
+    def change():
+        return 'ok'
+    @app.post('/mcp')
+    def proxy_mcp():
+        from flask import request
+        return request.get_data()
+    client = app.test_client()
+    client.set_cookie('session', 'cookie')
+    assert client.post('/api/change', json={}).status_code == 403
+    assert client.post('/api/change', json={}, headers={'Origin': 'http://localhost'}).status_code == 200
+    assert client.post('/mcp', json={}).status_code == 401
+    assert client.post('/mcp', data='hello', headers={'Authorization': 'Bearer key'}).data == b'hello'

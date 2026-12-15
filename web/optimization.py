@@ -90,7 +90,7 @@ def _reset_optimization_state(reason: str = ""):
 _active_stream_job = [None]  # mutable container for current active job name
 
 
-def stream_job_logs(job_name: str, namespace: str):
+def stream_job_logs(job_name: str, namespace: str, hf_token: str = None):
     """
     Stream Kubernetes job logs to UI in real-time.
 
@@ -342,7 +342,7 @@ def stream_job_logs(job_name: str, namespace: str):
                     "max_test_duration": saved_config.get("duration", 300),
                     "stop_mode": saved_config.get("stop_mode", "duration"),
                     "max_requests": saved_config.get("max_requests"),
-                    "hf_token": saved_config.get("hf_token"),
+                    "hf_token": hf_token or os.environ.get("HF_TOKEN"),
                     "max_gpus": test_plan.max_gpus_to_use if test_plan else saved_config.get("max_gpus", 16),
                     "use_achievable_qps": saved_config.get("use_achievable_qps", False),
                     "latency_constraint_enabled": saved_config.get("latency_constraint_enabled", False),

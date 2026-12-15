@@ -55,7 +55,8 @@ Inside `serveit-alice`, the Role grants:
 |---|---|---|
 | core | pods | get, list, create, delete, patch, watch |
 | core | pods/log | get |
-| core | pods/exec; serviceaccounts/token | create |
+| core | pods/exec | create |
+| core | serviceaccounts/token | create for `default` and the three EPP service accounts; managed workload identities may also renew their own token |
 | core | services, persistentvolumeclaims, serviceaccounts, configmaps, secrets | get, list, create, delete, patch |
 | core | endpoints | get, list |
 | apps | deployments, statefulsets | get, list, create, delete, patch, update |
@@ -143,10 +144,9 @@ reach the remote API before the current token expires; expired tokens require
 an administrator-issued replacement. Token renewal does not restart instance
 pods or interrupt active benchmarks.
 
-The remote Role and RoleBinding granting self-only TokenRequest access are
-administrator-managed. Existing user RBAC that grants `serviceaccounts/token`
-for EPP token creation is broader and must be evaluated separately before
-narrowing: removing it can break the current EPP deployment flow.
+The remote Role and RoleBinding granting scanner self-renewal are
+administrator-managed. Workload TokenRequest permissions are limited to the
+named EPP accounts, `default` for monitoring, and the workload identity itself.
 
 Security audit events are stored separately from the user-clearable console
 log in `launcher-security-audit.db` or `instance-security-audit.db` beside the

@@ -91,6 +91,7 @@ def create_app():
             return jsonify({'error': 'Password must be at least 12 characters'}), 400
         try:
             create_user(username, password)
+            audit('launcher.user_create', actor=get_username(), target_username=username)
             return jsonify({'ok': True, 'username': username})
         except Exception as e:
             if 'UNIQUE' in str(e):
@@ -102,7 +103,9 @@ def create_app():
     def api_delete_user(user_id):
         if user_id == get_user_id():
             return jsonify({'error': 'Cannot delete yourself'}), 400
-        success = instance_manager.delete_user(user_id)
+        success = instance_manager.delete_user(user_id, namespace=namespace)
+        audit('launcher.user_delete', actor=get_username(), target_user_id=user_id,
+              outcome='success' if success else 'denied')
         if success:
             return jsonify({'ok': True})
         return jsonify({'error': 'User not found or is admin'}), 404

@@ -36,13 +36,34 @@ def init_http_security(app):
             return
         if request.method not in ('POST', 'PUT', 'PATCH', 'DELETE'):
             return
+        if request.endpoint == 'proxy_mcp':
+            auth = request.authorization
+            if not auth or auth.type.lower() != 'bearer' or not auth.token:
+                return jsonify({'error': 'authentication_required'}), 401
+            if request.content_length is not None and request.content_length > 1024 * 1024:
+                return jsonify({'error': 'request_too_large'}), 413
+            body = request.stream.read(1024 * 1024 + 1)
+            if len(body) > 1024 * 1024:
+                return jsonify({'error': 'request_too_large'}), 413
+            request._cached_data = body
+        if request.mimetype in ('application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain') and request.path.startswith('/api/'):
+            # File uploads are accepted only with an explicit same-origin
+            # browser Origin; non-browser clients can use bearer auth.
+            auth = request.authorization
+            if not request.headers.get('Origin') and not (auth and auth.type.lower() == 'bearer' and auth.token):
+                return jsonify({'error': 'origin_required'}), 403
         origin = request.headers.get('Origin')
         if not origin:
             # Modern browsers send Fetch Metadata on form submissions even
             # when Origin is omitted. Non-browser API clients remain supported.
             if request.headers.get('Sec-Fetch-Site', '').lower() in ('cross-site', 'same-site'):
                 return jsonify({'error': 'cross_origin_request_denied'}), 403
-            return  # non-browser clients authenticate separately
+            # Browser cookies are ambient credentials. Non-browser clients
+            # without Origin must authenticate explicitly with a bearer key.
+            auth = request.authorization
+            if request.headers.get('Cookie') and not (auth and auth.type.lower() == 'bearer' and auth.token):
+                return jsonify({'error': 'origin_required'}), 403
+            return
         try:
             parsed = urlsplit(origin)
             target = urlsplit('//' + request.host)
