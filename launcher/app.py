@@ -469,8 +469,8 @@ def create_app():
 
         with get_db() as conn:
             existing = conn.execute(
-                'SELECT id FROM instances WHERE owner_id = ? AND name = ? AND cluster_id = ?',
-                (get_user_id(), instance_manager._sanitize(f"{get_username()}-{name}"), cluster_id)
+                'SELECT id FROM instances WHERE owner_id = ? AND display_name = ? AND cluster_id = ?',
+                (get_user_id(), name, cluster_id)
             ).fetchone()
             if existing:
                 return jsonify({'error': f'You already have an instance named "{name}" on this cluster.'}), 409
@@ -504,9 +504,8 @@ def create_app():
             except Exception as e:
                 print(f"Instance creation failed: {e}")
                 with get_db() as conn:
-                    safe = instance_manager._sanitize(f"{username}-{name}")
-                    conn.execute("UPDATE instances SET status = 'error' WHERE name = ? AND owner_id = ?",
-                                 (safe, owner_id))
+                    conn.execute("UPDATE instances SET status = 'error', creation_error = ? WHERE display_name = ? AND owner_id = ? AND cluster_id = ?",
+                                 (str(e)[:1000], name, owner_id, cluster_id))
             # Rescan cluster after instance creation to update GPU availability
             _rescan_cluster(int(cluster_id))
 

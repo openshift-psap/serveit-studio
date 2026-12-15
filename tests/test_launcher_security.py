@@ -151,3 +151,10 @@ def test_revoking_instance_access_clears_all_user_cache_entries():
     finally:
         with lock:
             cache.pop((9124, None), None)
+def test_instance_names_fit_generated_openshift_route():
+    from launcher.instance_manager import _instance_resource_name
+    namespace = 'serveit-e2e-control-f6e0df'
+    first = _instance_resource_name('a-very-long-user', 'first-instance', 'cluster-name', namespace)
+    second = _instance_resource_name('a-very-long-user', 'second-instance', 'cluster-name', namespace)
+    assert len(f'serveit-{first}-ui-{namespace}') <= 63
+    assert first != second

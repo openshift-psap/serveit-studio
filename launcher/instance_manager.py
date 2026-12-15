@@ -107,6 +107,19 @@ def _sanitize(name: str) -> str:
     return s or 'unnamed'
 
 
+def _instance_resource_name(username: str, name: str, cluster_name: str, namespace: str) -> str:
+    """Fit OpenShift's generated <route>-<namespace> DNS label in 63 bytes."""
+    import hashlib
+    full = _sanitize(f'{username}-{name}-{cluster_name}')
+    budget = 63 - len(namespace) - len('serveit--ui-')
+    if budget < 9:
+        raise ValueError('Launcher namespace is too long for an instance route')
+    if len(full) <= budget:
+        return full
+    suffix = hashlib.sha256(f'{username}\0{name}\0{cluster_name}'.encode()).hexdigest()[:8]
+    return full[:budget - 9].rstrip('-') + '-' + suffix
+
+
 def _validate_remote_origin(value: str, kind: str = 'cluster') -> str:
     """Reject local/metadata targets and URL credentials before network access."""
     import ipaddress
@@ -889,8 +902,7 @@ def create_instance(owner_id: int, username: str, name: str,
     # unscoped management-namespace default service account would be unsafe.
 
     # Include cluster name in resource names to avoid collisions across clusters
-    cluster_suffix = f"-{_sanitize(cluster['name'])}"
-    safe_name = _sanitize(f"{username}-{name}{cluster_suffix}")
+    safe_name = _instance_resource_name(username, name, cluster['name'], namespace)
     scoped_namespace = prepared['workload_namespace']
     workload_namespace = scoped_namespace
     deployment_name = f"serveit-{safe_name}"
@@ -1101,9 +1113,10 @@ def create_instance(owner_id: int, username: str, name: str,
             'status': 'running',
         }
 
-    except Exception:
+    except Exception as exc:
         with get_db() as conn:
-            conn.execute("DELETE FROM instances WHERE id = ?", (instance_id,))
+            conn.execute("UPDATE instances SET status='error', creation_error=? WHERE id=?",
+                         (str(exc)[:1000], instance_id))
         if sa_created:
             _kubectl(['delete', 'deployment', deployment_name, '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'svc', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])
@@ -1668,6 +1681,9 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
 
     if inst.get('status') == 'deleting':
         inst['pod_status'] = 'Deleting'
+        return inst
+    if inst.get('status') == 'error':
+        inst['pod_status'] = 'Error'
         return inst
 
     last_known = inst.get('status', 'Unknown').capitalize()
