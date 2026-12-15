@@ -446,6 +446,9 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
     target_cluster = 'local'
     kubeconfig_secret = None
     permission_report = None
+    if storage_class is not None and (not isinstance(storage_class, str) or len(storage_class) > 253
+            or not re.fullmatch(r'[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?', storage_class)):
+        raise ValueError('Invalid storage class')
     if workload_namespace:
         if not re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', workload_namespace) or len(workload_namespace) > 63:
             raise ValueError('Invalid workload namespace')

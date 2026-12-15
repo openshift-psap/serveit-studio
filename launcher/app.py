@@ -404,7 +404,10 @@ def create_app():
     @app.route('/api/instances', methods=['POST'])
     def api_create_instance():
         data = request.get_json() or {}
-        name = data.get('name', '').strip()
+        raw_name = data.get('name', '')
+        if not isinstance(raw_name, str) or len(raw_name) > 100:
+            return jsonify({'error': 'Invalid instance name'}), 400
+        name = raw_name.strip()
         cluster_id = data.get('cluster_id')
         if not name:
             return jsonify({'error': 'Name is required'}), 400
@@ -414,6 +417,20 @@ def create_app():
             cluster_id = int(cluster_id)
         except (TypeError, ValueError):
             return jsonify({'error': 'Invalid cluster ID'}), 400
+        preset_gpus = data.get('preset_gpus')
+        preset_nodes = data.get('preset_nodes')
+        storage_size = data.get('storage_size')
+        storage_class = data.get('storage_class')
+        if preset_gpus is not None and (type(preset_gpus) is not int or not 1 <= preset_gpus <= 1024):
+            return jsonify({'error': 'GPU limit must be between 1 and 1024'}), 400
+        if storage_size is not None and (type(storage_size) is not int or not 1 <= storage_size <= 500):
+            return jsonify({'error': 'Storage size must be between 1 and 500 GiB'}), 400
+        if preset_nodes is not None and (not isinstance(preset_nodes, list) or len(preset_nodes) > 100
+                or any(not isinstance(node, str) or not node or len(node) > 253 for node in preset_nodes)):
+            return jsonify({'error': 'Invalid node selection'}), 400
+        if storage_class is not None and (not isinstance(storage_class, str) or len(storage_class) > 253
+                or not __import__('re').fullmatch(r'[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?', storage_class)):
+            return jsonify({'error': 'Invalid storage class'}), 400
 
         with get_db() as conn:
             owned = conn.execute('SELECT * FROM clusters WHERE id = ? AND owner_id = ?',
@@ -456,11 +473,6 @@ def create_app():
         with get_db() as conn:
             user_row = conn.execute('SELECT password_hash FROM users WHERE id = ?', (get_user_id(),)).fetchone()
         pwd_hash = user_row['password_hash'] if user_row else None
-
-        preset_gpus = data.get('preset_gpus')
-        preset_nodes = data.get('preset_nodes')
-        storage_size = data.get('storage_size')
-        storage_class = data.get('storage_class')
 
         import threading
 
