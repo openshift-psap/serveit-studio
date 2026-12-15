@@ -93,7 +93,9 @@ def test_existing_service_account_is_not_deleted_on_collision(launcher_db, monke
                                          namespace='management', workload_namespace='dedicated')
     assert not any(args[0] == 'delete' and args[1] != 'instances' for args in calls)
     with database.get_db() as conn:
-        assert conn.execute('SELECT COUNT(*) FROM instances').fetchone()[0] == 0
+        row = conn.execute('SELECT status, creation_error FROM instances').fetchone()
+        assert row['status'] == 'error'
+        assert 'service account' in row['creation_error']
 
 
 @pytest.mark.parametrize('credential,deleted', [('instance-credential', True), ('credential', False)])
@@ -159,6 +161,15 @@ def test_failed_instance_cleanup_keeps_record_for_retry(launcher_db, monkeypatch
     instance_manager._delete_instance_async(7, row, False)
     with database.get_db() as conn:
         assert conn.execute('SELECT status FROM instances WHERE id=7').fetchone()[0] == 'error'
+
+
+def test_repeated_delete_does_not_start_duplicate_cleanup(launcher_db, monkeypatch):
+    with database.get_db() as conn:
+        conn.execute("""INSERT INTO instances (id,name,owner_id,cluster_id,status,namespace,workload_namespace,
+                     deployment_name,pvc_name,service_name,created_at) VALUES
+                     (7,'test',1,1,'deleting','management','dedicated','test','pvc','svc','now')""")
+    monkeypatch.setattr(threading, 'Thread', lambda **kwargs: pytest.fail('duplicate cleanup launched'))
+    assert instance_manager.delete_instance(7, 1)
 
 
 def test_concurrent_reservations_only_create_one_instance(launcher_db, monkeypatch):

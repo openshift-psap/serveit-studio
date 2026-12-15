@@ -68,6 +68,8 @@ def execute_benchmark_job(job, run_id):
         manifests = TemplateManager().render_config(config)
         if getattr(config, '_epp_configmap_yaml', None):
             manifests['epp-configmap'] = config._epp_configmap_yaml
+        if getattr(config, '_epp_deployment_json', None):
+            manifests['epp-deployment'] = config._epp_deployment_json
         DatabaseManager(DB_PATH).insert_test_result(run_id, config, result, manifests_yaml=json.dumps(manifests))
         if result.guidellm_success and (result.request_successful or 0) > 0:
             status = 'completed'

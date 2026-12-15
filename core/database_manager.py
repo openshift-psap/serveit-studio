@@ -669,20 +669,32 @@ class DatabaseManager:
         # affinity filter" while manifests.yaml deployed the 3.5 scorer, so
         # artifacts disagreed about what ran.
         try:
-            import re as _re
+            import yaml
             manifests = json.loads(manifests_yaml) if manifests_yaml else {}
             for name, body in (manifests.items() if isinstance(manifests, dict) else []):
                 txt = body if isinstance(body, str) else json.dumps(body)
                 low = str(name).lower()
                 if 'endpointpickerconfig' in txt.lower():
-                    tc_dict['epp_deployed_config'] = txt
-                    tc_dict['epp_deployed_plugins'] = _re.findall(r'-\s*type:\s*([^\s]+)', txt)
+                    parsed = yaml.safe_load(txt)
+                    data = parsed.get('data', {}) if isinstance(parsed, dict) else {}
+                    for candidate in data.values():
+                        if not isinstance(candidate, str):
+                            continue
+                        router = yaml.safe_load(candidate)
+                        if isinstance(router, dict) and router.get('kind') == 'EndpointPickerConfig':
+                            tc_dict['epp_deployed_config'] = candidate
+                            tc_dict['epp_deployed_plugins'] = [p['type'] for p in router.get('plugins', [])
+                                                               if isinstance(p, dict) and isinstance(p.get('type'), str)]
+                            break
                 if 'deployment' in low or 'image:' in txt:
-                    m = _re.search(r'image:\s*([^\s]+)', txt)
-                    if m:
-                        tc_dict.setdefault('epp_deployed_images', []).append(m.group(1))
-                        if 'endpoint-picker' in m.group(1) or 'gaie' in m.group(1):
-                            tc_dict['epp_deployed_image'] = m.group(1)
+                    if 'epp-deployment' in low:
+                        try:
+                            deployed = yaml.safe_load(txt)
+                            containers = deployed['spec']['template']['spec']['containers']
+                            image = next(c['image'] for c in containers if c.get('name') == 'epp')
+                            tc_dict['epp_deployed_image'] = image
+                        except (KeyError, TypeError, StopIteration):
+                            pass
         except Exception as e:
             import logging
             logging.getLogger(__name__).warning(f"Could not extract deployed EPP config: {e}")

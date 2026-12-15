@@ -308,6 +308,8 @@ def assess_job(document):
         add('runtime.additional', 'blocker', 'Additional runtime settings require explicit execution mapping')
     if workload.get('prefix_tokens'):
         add('workload.prefix_tokens', 'blocker', 'ConfigIQ prefix is included in ISL; ServeIt prefix accounting must be reconciled')
+    if workload.get('prefix_tokens') == 0:
+        add('workload.prefix_tokens', 'mapped', 'Explicitly disabled')
     if workload.get('turns', 1) != 1:
         add('workload.turns', 'blocker', 'Multi-turn equivalence requires a validated workload adapter')
     if workload['rate_type'] != 'concurrent':

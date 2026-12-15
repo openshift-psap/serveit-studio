@@ -1798,6 +1798,10 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                         actual = (live.get("data") or {}).get("aggregated-config.yaml")
                         if not isinstance(actual, str) or actual.encode() != expected:
                             raise ValueError("Deployed router config does not match the handoff bytes")
+                        epp_deployment = self.deployment_manager.kubectl.run_json(
+                            ["get", "deployment", "gaie-aggregated-epp", "-n", self.namespace]
+                        )
+                        config._epp_deployment_json = json.dumps(epp_deployment)
                         if log_callback:
                             log_callback("Verified deployed router SHA-256: " + hashlib.sha256(expected).hexdigest())
 

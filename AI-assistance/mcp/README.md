@@ -30,10 +30,12 @@ instance PVC from the pinned MCP requirements on first startup. This requires
 package-index access; startup retries if installation is unavailable. The hosted
 instance endpoint is scoped to its ServeIt instance.
 
-`validate_benchmark_job`, `prepare_benchmark_job`, `get_benchmark_job`, and `delete_benchmark_job`
-accept the versioned ConfigIQ handoff described in
-`docs/benchmark-job-contract.md`. These tools do not start a benchmark; the
-contract reports exact-execution blockers until fidelity is implemented.
+`validate_benchmark_job`, `prepare_benchmark_job`, `start_benchmark_job`,
+`get_benchmark_job`, `get_benchmark_job_measurements`, and `delete_benchmark_job`
+support the versioned ConfigIQ handoff described in
+`docs/benchmark-job-contract.md`. Validate first, prepare, start once, then
+poll the job and retrieve its correlated measurements. The executor supports a
+restricted aggregate subset; the assessment lists blockers for other cases.
 
 ## Hosted launcher endpoint
 
@@ -50,7 +52,10 @@ Launcher tools include `list_clusters`, `scan_cluster`, `get_cluster_inventory`,
 reconnection use OpenShift credentials to obtain a token; passwords are not
 stored. For least-privilege registration, pass `workload_namespace` containing
 an administrator-prepared dedicated namespace; see the launcher API reference.
-Instance creation is asynchronous: poll `list_instances` for status.
+Instance creation is asynchronous: poll `list_instances` for status and
+`creation_error` if it fails. The launcher exposes the same handoff tools with
+an `instance_id` argument, including measurement retrieval without sharing the
+instance API key.
 
 ## Local stdio mode
 

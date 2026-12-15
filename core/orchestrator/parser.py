@@ -307,6 +307,10 @@ class ParserMixin:
             # --- Benchmark Timing ---
             result.benchmark_duration_s = bench.get("duration")
             result.warmup_duration_s = bench.get("warmup_duration")
+            if isinstance(result.warmup_duration_s, (int, float)) and result.warmup_duration_s < 0:
+                # Some GuideLLM versions derive this by subtracting a drained
+                # measurement window from the configured duration.
+                result.warmup_duration_s = None
 
             # End conditions: prefer the fields reconstructed from the raw
             # GuideLLM JSON; fall back to scheduler_state when present.

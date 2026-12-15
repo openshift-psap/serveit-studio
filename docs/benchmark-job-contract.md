@@ -5,11 +5,10 @@ instance. It accepts the ConfigIQ `include=engine` section without flattening
 its role-specific values or their `evaluated`, `requested`, `backend-default`,
 and `not-modeled` sources. The source document is preserved as canonical JSON.
 
-**Execution is not yet enabled.** Current single-test execution may recompute
-engine settings, inherit saved UI state, change P/D topology when RDMA is
-unavailable, and alter an EPP affinity configuration. The assessment reports
-these blockers, and `POST .../start` returns HTTP 409 without creating a run.
-This avoids treating a different deployment as validation of a prediction.
+**A limited aggregate execution path is enabled.** It bypasses the optimizer
+and saved wizard state, verifies the deployed router bytes and running vLLM
+package version, and returns a durable run ID. Unsupported fields and modes
+remain blocked with HTTP 409; assessment is not a hardware-capacity check.
 
 ## API
 
@@ -17,20 +16,21 @@ Use an authenticated instance session or its MCP bearer key. Launcher users
 can use the same API under `/api/instances/{instance_id}/benchmark-jobs`;
 the launcher authorizes the user and forwards to the instance without exposing
 the instance credential. The instance's `GET /api/version` advertises the
-draft contract and `execution_supported: false`.
+draft contract and `execution_supported: true` for the subset below.
 
 | Method | Standalone instance path | Effect |
 |---|---|---|
 | POST | `/api/benchmark-jobs/validate` | Validate and assess without storing or running |
 | POST | `/api/benchmark-jobs` | Store the job; 201 if new, 200 for an identical retry, 409 if the same ID has different contents |
 | GET | `/api/benchmark-jobs/{request_id}` | Retrieve the preserved document and current assessment |
-| DELETE | `/api/benchmark-jobs/{request_id}` | Delete the prepared handoff |
-| POST | `/api/benchmark-jobs/{request_id}/start` | Returns 409 until exact execution is implemented |
+| DELETE | `/api/benchmark-jobs/{request_id}` | Delete a non-running handoff |
+| POST | `/api/benchmark-jobs/{request_id}/start` | Atomically reserve the instance and start; 202 with `run_id`, or 409 with blockers |
+| GET | `/api/benchmark-jobs/{request_id}/measurements` | Return the correlated measurement bundle |
 
 The launcher provides the same suffixes under
 `/api/instances/{instance_id}/benchmark-jobs`. Both hosted MCP servers expose
 `validate_benchmark_job`, `prepare_benchmark_job`, `get_benchmark_job`, and
-`delete_benchmark_job`.
+`start_benchmark_job`, `get_benchmark_job_measurements`, and `delete_benchmark_job`.
 The maximum request is 1 MiB. Documents are stored in the instance database;
 do not include credentials or raw prompts. Normal backup access rules apply.
 
@@ -63,16 +63,30 @@ The top-level object contains:
 
 The assessment's `mapped` entries mean a value can be represented in the
 handoff; they do not assert it has been deployed. `warnings` identify unknown
-or unverified values; `blockers` explain why exact execution is unavailable.
+or unverified values; `blockers` explain why execution is unavailable.
 Assessment is recomputed on retrieval, so a future executor can report newly
 supported capabilities without changing the original job or its digest.
 
-## Remaining execution work
+## Executable subset and prerequisites
 
-Implement an isolated job runner that atomically reserves an instance and
-returns durable job/run IDs, without overwriting active jobs. Map every accepted
-field through the actual vLLM and P/D deployment path, preserve router bytes
-and picker semantics, verify image/runtime versions and hardware requirements,
-and compare the rendered/deployed configuration with evaluated inputs. Exercise
-real aggregate and P/D workloads and expose status and measurement correlation
-before setting `execution_supported` to true.
+- One aggregated vLLM replica, pipeline parallelism 1, other parallelism 1,
+  explicit model length, batch/sequence limits, block size, GPU memory fraction,
+  and enabled prefix caching and chunked prefill. Unsupported arguments,
+  explicit quantization, false boolean flags, and P/D are rejected.
+- Digest-pinned model and scheduler images, exact vLLM package version, and a
+  complete digest-matching EndpointPickerConfig. The image version and live
+  ConfigMap bytes are checked before measurement; the router config is not
+  rewritten. The model weights must already be present on `serveit-cache`.
+- Synthetic, single-turn, concurrent workload with duration or request count;
+  no prefix, distributions, datasets, traces, or unevaluated requirements.
+- The launcher instance must have an explicitly assigned GPU node and enough
+  preset GPUs. The caller is responsible for hardware compatibility and model
+  revision selection; those are not yet verified. Admission, model templates,
+  and GuideLLM behavior can still affect results, so the measurement bundle
+  does not claim a fully verified effective configuration.
+
+Jobs report `prepared`, `running`, `completed`, `failed`, `stopped`, or
+`interrupted`. Repeated starts return the existing run rather than launching a
+second one. A failed or interrupted job is not automatically retried: submit a
+new request ID. Simulation remains a separate BLIS workflow and must not be
+confused with a measured GPU result.

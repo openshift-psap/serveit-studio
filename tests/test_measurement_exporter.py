@@ -90,3 +90,37 @@ def test_engine_image_comes_only_from_deployed_manifest():
     assert export_run(conn, 1)['records'][0]['runtime']['image'] == 'registry.example/vllm:1.0'
     conn.execute('UPDATE test_configurations SET manifests_yaml = NULL')
     assert export_run(conn, 1)['records'][0]['runtime']['image'] is None
+
+
+def test_database_captures_router_document_bytes_and_epp_image(tmp_path, monkeypatch):
+    import hashlib
+    import yaml
+    from core.config_generator import TestConfig as Config
+    from core.database_manager import DatabaseManager
+    from core.orchestrator.result import TestResult as Result
+
+    monkeypatch.setenv('SECRET_KEY', 'test')
+    import web.database as web_database
+    import web.app_context as app_context
+    path = str(tmp_path / 'db.sqlite')
+    monkeypatch.setattr(web_database, 'DB_PATH', path)
+    monkeypatch.setattr(app_context, 'DB_PATH', path)
+    web_database.init_db()
+    manager = DatabaseManager(path)
+    config = Config(test_id='t', architecture='aggregated', model_name='model/test', namespace='n',
+                    isl=128, osl=32, num_users=2, tensor_parallelism=1, replicas=1)
+    result = Result(test_id='t', architecture='aggregated', deployment_success=True,
+                    deployment_ready=True, guidellm_success=True, metrics_collected=False,
+                    deployment_start_time='now')
+    router = 'apiVersion: llm-d.ai/v1\nkind: EndpointPickerConfig\nplugins:\n- type: max-score-picker\n'
+    cm = yaml.safe_dump({'kind': 'ConfigMap', 'data': {'aggregated-config.yaml': router}})
+    deployment = json.dumps({'spec': {'template': {'spec': {'containers': [
+        {'name': 'epp', 'image': 'registry.example/router@sha256:' + 'a' * 64}]}}}})
+    with manager.get_connection() as conn:
+        conn.execute("INSERT INTO optimization_runs (id,run_name,model,isl,osl,num_users,status,created_at) VALUES (1,'t','model/test',128,32,2,'running','now')")
+    manager.insert_test_result(1, config, result, manifests_yaml=json.dumps({'epp-configmap': cm, 'epp-deployment': deployment}))
+    with manager.get_connection() as conn:
+        record = export_run(conn, 1)['records'][0]
+    assert record['runtime']['epp_config_sha256'] == 'sha256:' + hashlib.sha256(router.encode()).hexdigest()
+    assert record['runtime']['epp_image'] == 'registry.example/router@sha256:' + 'a' * 64
+    assert record['runtime']['epp_plugins'] == ['max-score-picker']

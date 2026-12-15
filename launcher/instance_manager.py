@@ -576,14 +576,15 @@ def delete_cluster(cluster_id: int, owner_id: int, is_admin: bool = False, names
             return False
         row = dict(row)
         instances = conn.execute(
-            'SELECT id FROM instances WHERE cluster_id = ?',
+            'SELECT id, status FROM instances WHERE cluster_id = ?',
             (cluster_id,)
         ).fetchall()
 
     # Delete instances — the async threads handle k8s cleanup, but we need
     # the DB rows gone before deleting the cluster (foreign key constraint)
     for inst in instances:
-        delete_instance(inst['id'], row['owner_id'])
+        if inst['status'] != 'deleting':
+            delete_instance(inst['id'], row['owner_id'])
 
     # Wait for instance rows to be deleted (async threads do DB cleanup in finally block)
     for _ in range(60):
@@ -1547,6 +1548,8 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
         if not row:
             return False
         row = dict(row)
+        if row['status'] == 'deleting':
+            return True
         conn.execute("UPDATE instances SET status = 'deleting' WHERE id = ?", (instance_id,))
 
     import threading

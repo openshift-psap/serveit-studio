@@ -43,3 +43,9 @@ def test_parse_single_benchmark_falls_back_to_scheduler_state():
     assert r.configured_duration_s == 300
     assert r.requests_exhausted is True
     assert r.created_requests == 12
+
+
+def test_negative_warmup_duration_is_unknown():
+    result = _result()
+    ParserMixin._parse_single_benchmark({'duration': 21, 'warmup_duration': -1, 'metrics': {}}, result)
+    assert result.warmup_duration_s is None
