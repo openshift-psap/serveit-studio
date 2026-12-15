@@ -24,8 +24,11 @@ For standalone installations without an `AUTO_LOGIN_TOKEN`, configure a
 dedicated `SERVEIT_MCP_TOKEN` and `SERVEIT_MCP_USERNAME` /
 `SERVEIT_MCP_PASSWORD` for an existing instance account. The dedicated token is
 used by MCP clients; the account credentials are used only for the local API.
-The server image installs the MCP dependencies in `/opt/serveit-mcp`. The
-hosted instance endpoint is scoped to its ServeIt instance.
+The server image installs the MCP dependencies in `/opt/serveit-mcp`. Older
+images without that runtime automatically create an isolated environment on the
+instance PVC from the pinned MCP requirements on first startup. This requires
+package-index access; startup retries if installation is unavailable. The hosted
+instance endpoint is scoped to its ServeIt instance.
 
 ## Hosted launcher endpoint
 

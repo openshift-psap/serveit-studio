@@ -177,8 +177,17 @@ def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None):
         r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c', fetch_script])
         if r.returncode:
             raise RuntimeError(f'Cannot fetch branch {branch} before rollout: {r.stderr.strip()}')
+        # Resolve the branch once and pin the rollout to that immutable SHA.
+        # Existing deployments already set GIT_COMMIT, which otherwise wins
+        # over GIT_BRANCH in the entrypoint and silently preserves old code.
+        r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'git', '-C',
+                              '/mnt/storage/app', 'rev-parse', f'refs/remotes/origin/{branch}'])
+        commit = r.stdout.strip()
+        if r.returncode or not re.fullmatch(r'[0-9a-f]{40}', commit):
+            raise RuntimeError(f'Cannot resolve branch {branch} to a full commit SHA')
         print(f'   Setting {deployment} to Git branch {branch} (rollout)...', file=sys.stderr)
-        r = kubectl_run(cmd, ['set', 'env', f'deployment/{deployment}', '-n', namespace, f'GIT_BRANCH={branch}'])
+        r = kubectl_run(cmd, ['set', 'env', f'deployment/{deployment}', '-n', namespace,
+                              f'GIT_BRANCH={branch}', f'GIT_COMMIT={commit}'])
         if r.returncode:
             raise RuntimeError(f'Failed to set branch: {r.stderr.strip()}')
         r = subprocess.run([cmd, 'rollout', 'status', f'deployment/{deployment}', '-n', namespace, '--timeout=300s'],
@@ -196,8 +205,7 @@ def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None):
         # The selected checkout supplies the templates and web server; the
         # entrypoint is image-bundled, so verify the actual live SHA after rollout.
         r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c',
-            'cd /mnt/storage/app && test "$(git rev-parse HEAD)" = "$(git rev-parse '
-            + shlex.quote(f'refs/remotes/origin/{branch}') + ')"'])
+            'cd /mnt/storage/app && test "$(git rev-parse HEAD)" = ' + shlex.quote(commit)])
         if r.returncode:
             raise RuntimeError(f'Pod {pod_name} did not start on branch {branch}')
         print(f'   ✅ {pod_name} is running branch {branch}', file=sys.stderr)

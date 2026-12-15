@@ -96,6 +96,8 @@ def test_sync_persists_branch_and_fetches_specific_ref(monkeypatch):
             return subprocess.CompletedProcess(args, 0, json.dumps({'metadata': {'ownerReferences': [{'kind': 'Deployment', 'name': 'instance'}]}}), '')
         if args[:2] == ['get', 'pods']:
             return subprocess.CompletedProcess(args, 0, json.dumps({'items': [{'metadata': {'name': 'new-pod'}, 'status': {'phase': 'Running'}}]}), '')
+        if args[:2] == ['exec', '-n'] and 'rev-parse' in args:
+            return subprocess.CompletedProcess(args, 0, 'a' * 40 + '\n', '')
         return subprocess.CompletedProcess(args, 0, '', '')
     monkeypatch.setattr(deploy, 'kubectl_run', run)
     monkeypatch.setattr(deploy.time, 'sleep', lambda _: None)
@@ -107,5 +109,6 @@ def test_sync_persists_branch_and_fetches_specific_ref(monkeypatch):
     monkeypatch.setattr(deploy.subprocess, 'run', subprocess_run)
     deploy.sync_code('kubectl', 'ns', 'old-pod', 'feature/test')
     assert any('GIT_BRANCH=feature/test' in args for args in calls)
+    assert any('GIT_COMMIT=' + 'a' * 40 in args for args in calls)
     assert any('refs/heads/feature/test' in ' '.join(args) for args in calls)
     assert any('new-pod' in args and 'git rev-parse HEAD' in ' '.join(args) for args in calls)

@@ -1,2 +1,2 @@
-mcp>=1.26,<2
-requests>=2.31,<3
+mcp==1.26.0
+requests==2.32.5

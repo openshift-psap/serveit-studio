@@ -43,8 +43,10 @@ RUN python3.11 -m pip install --no-cache-dir \
 
 # MCP is isolated from the application environment: its ASGI dependency stack
 # can evolve independently from gevent/Flask and the existing image libraries.
+COPY AI-assistance/mcp/requirements.txt /tmp/serveit-mcp-requirements.txt
 RUN python3.11 -m venv /opt/serveit-mcp && \
-    /opt/serveit-mcp/bin/pip install --no-cache-dir 'mcp>=1.26,<2' 'requests>=2.31,<3'
+    /opt/serveit-mcp/bin/pip install --no-cache-dir -r /tmp/serveit-mcp-requirements.txt && \
+    rm -f /tmp/serveit-mcp-requirements.txt
 
 # kubectl + oc (multi-arch)
 RUN KUBECTL_VERSION="1.30.2" && \
