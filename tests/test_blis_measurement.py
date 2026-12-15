@@ -1,0 +1,44 @@
+"""BLIS results must retain their simulation provenance and request counts."""
+
+from types import SimpleNamespace
+
+from core.config_generator import TestConfig as Config
+from core.optimizer.pipeline import RecipeOptimizer
+
+
+def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
+    class Runner:
+        last_engine_settings = {}
+        last_not_modelled = []
+        last_command = None
+        last_workload_spec = None
+        last_epp_config = None
+        last_scenario_arch = 'aggregated'
+
+        def __init__(self, **kwargs):
+            pass
+
+        def generate_scenario(self, *args, **kwargs):
+            return str(tmp_path / 'scenario.yaml')
+
+        def run(self, *args, **kwargs):
+            return {'window': {'duration_s': 2.5}, 'request_rows': [
+                {'fate': 'completed'}, {'fate': 'completed'}, {'fate': 'failed'}]}
+
+    monkeypatch.setattr('core.blis.BlisRunner', Runner)
+    Runner.summarize = staticmethod(lambda sim: {'ttft_p95_ms': 3, 'itl_mean_ms': 1, 'request_throughput': 1})
+    optimizer = object.__new__(RecipeOptimizer)
+    optimizer.config = SimpleNamespace(namespace='test', model_name='model/test', dataset_source_mode='synthetic',
+                                       epp_config={}, blis_cluster_nodes=0)
+    optimizer.log_callback = lambda *args: None
+    optimizer.run_id = 1
+    optimizer._blis_epp_doc = {'kind': 'EndpointPickerConfig'}
+    optimizer._gpu_catalog_name = lambda: 'h200'
+    optimizer.orchestrator = SimpleNamespace(ensure_guidellm_pod=lambda *args, **kwargs: True,
+        deployment_manager=SimpleNamespace(kubectl=object()), _guidellm_pod_name='workload')
+    config = Config(test_id='t', architecture='aggregated', model_name='model/test', namespace='test',
+                    isl=128, osl=32, num_users=2, tensor_parallelism=1, replicas=1)
+    result = optimizer._run_blis_test(config)
+    assert result.measurement_end_reason == 'blis_simulation'
+    assert result.benchmark_duration_s == 2.5
+    assert (result.request_total, result.request_successful) == (3, 2)

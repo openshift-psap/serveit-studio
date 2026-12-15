@@ -2249,6 +2249,7 @@ class RecipeOptimizer(
                 pass
 
         now = datetime.datetime.now().isoformat()
+        rows = sim.get("request_rows") if sim else None
         result = TestResult(
             test_id=test_config.test_id,
             architecture=test_config.architecture,
@@ -2261,6 +2262,11 @@ class RecipeOptimizer(
             test_start_time=now,
             test_end_time=now,
             service_endpoint="blis-simulation",
+            measurement_end_reason="blis_simulation",
+            benchmark_duration_s=((sim or {}).get("window") or {}).get("duration_s"),
+            request_total=len(rows) if isinstance(rows, list) else None,
+            request_successful=sum(1 for row in rows if row.get("fate") == "completed")
+                               if isinstance(rows, list) else None,
             ttft_p50=summary.get("ttft_p50_ms"),
             ttft_p90=summary.get("ttft_p90_ms"),
             ttft_p95=summary.get("ttft_p95_ms"),
