@@ -14,6 +14,12 @@ blueprint = Blueprint('benchmark_jobs', __name__)
 MAX_BODY = 1024 * 1024
 
 
+def active_handoff():
+    with get_db() as conn:
+        init_benchmark_jobs(conn)
+        return conn.execute("SELECT 1 FROM benchmark_jobs WHERE status='running' LIMIT 1").fetchone() is not None
+
+
 def init_benchmark_jobs(conn):
     conn.execute('''CREATE TABLE IF NOT EXISTS benchmark_jobs (
         request_id TEXT PRIMARY KEY,

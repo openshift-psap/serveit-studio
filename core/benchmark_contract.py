@@ -82,6 +82,27 @@ def _safe_content(value, path='$', depth=0, budget=None):
         raise ContractError(f'{path} contains an unsupported value')
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    pass
+
+
+def _unique_yaml_mapping(loader, node, deep=False):
+    result = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            duplicate = key in result
+        except TypeError as exc:
+            raise ContractError('router_config.content contains an invalid mapping key') from exc
+        if duplicate:
+            raise ContractError('router_config.content contains duplicate mapping keys')
+        result[key] = loader.construct_object(value_node, deep=deep)
+    return result
+
+
+_UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_yaml_mapping)
+
+
 def _positive_int(value, path):
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ContractError(f'{path} must be a positive integer')
@@ -223,7 +244,7 @@ def validate_job(document):
             # YAML aliases can expand an otherwise small document exponentially.
             if any(isinstance(event, yaml.events.AliasEvent) for event in yaml.parse(config['content'])):
                 raise ContractError('router_config.content cannot contain YAML aliases')
-            parsed = yaml.safe_load(config['content'])
+            parsed = yaml.load(config['content'], Loader=_UniqueKeyLoader)
         except (yaml.YAMLError, RecursionError) as exc:
             raise ContractError('router_config.content must be valid YAML') from exc
         if not isinstance(parsed, dict) or parsed.get('kind') != 'EndpointPickerConfig':

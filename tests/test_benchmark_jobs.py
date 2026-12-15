@@ -119,6 +119,11 @@ def test_router_digest_provenance_and_credentials_are_validated(document):
     bad['engine']['router']['sha256'] = hashlib.sha256(bad['router_config']['content'].encode()).hexdigest()
     with pytest.raises(ContractError, match='cannot contain YAML aliases'):
         validate_job(bad)
+    bad = copy.deepcopy(document)
+    bad['router_config']['content'] += 'plugins: []\n'
+    bad['engine']['router']['sha256'] = hashlib.sha256(bad['router_config']['content'].encode()).hexdigest()
+    with pytest.raises(ContractError, match='duplicate mapping keys'):
+        validate_job(bad)
 
 
 def test_duplicate_json_keys_are_rejected(instance_client, document):

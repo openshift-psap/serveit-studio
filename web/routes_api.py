@@ -229,6 +229,9 @@ def api_set_state():
 def api_setup_storage():
     """Setup storage and start model download. Returns immediately, work runs async.
     Progress is logged to console_logs — poll GET /api/logs and GET /api/status to track."""
+    from web.benchmark_jobs import active_handoff
+    if active_handoff():
+        return jsonify({'success': False, 'error': 'A benchmark handoff is already running'}), 409
     data = request.get_json() or {}
     from gevent import spawn as gspawn
     from web.realtime import handle_setup_storage
@@ -240,6 +243,9 @@ def api_setup_storage():
 @app.route('/api/start_optimization', methods=['POST'])
 def api_start_optimization():
     """Start a new optimization run. Returns immediately, optimization runs async."""
+    from web.benchmark_jobs import active_handoff
+    if active_handoff():
+        return jsonify({'success': False, 'error': 'A benchmark handoff is already running'}), 409
     with state_lock:
         if state.get('optimization_running'):
             return jsonify({'success': False, 'message': 'Optimization already running'}), 409
@@ -260,6 +266,9 @@ def api_start_optimization():
 @app.route('/api/resume_optimization', methods=['POST'])
 def api_resume_optimization():
     """Resume a stopped optimization run."""
+    from web.benchmark_jobs import active_handoff
+    if active_handoff():
+        return jsonify({'success': False, 'error': 'A benchmark handoff is already running'}), 409
     data = request.get_json() or {}
     from gevent import spawn as gspawn
     from web.realtime import handle_resume_optimization

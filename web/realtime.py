@@ -438,9 +438,8 @@ def handle_start_optimization(data):
 
     _gl = state.get('_optimization_greenlet')
     if state['optimization_running'] or (_gl and not _gl.dead):
-        with get_db() as conn:
-            active_handoff = conn.execute("SELECT 1 FROM benchmark_jobs WHERE status='running' LIMIT 1").fetchone()
-        if active_handoff:
+        from web.benchmark_jobs import active_handoff
+        if active_handoff():
             emit('error', {'message': 'A benchmark handoff is already running'})
             return
         _kill_existing_run()
@@ -574,6 +573,10 @@ def handle_start_optimization(data):
 def handle_resume_optimization(data):
     """Resume a previous optimization run directly from DB state."""
 
+    from web.benchmark_jobs import active_handoff
+    if active_handoff():
+        emit('error', {'message': 'A benchmark handoff is already running'})
+        return
     _gl = state.get('_optimization_greenlet')
     if state['optimization_running'] or (_gl and not _gl.dead):
         _kill_existing_run()
@@ -2511,6 +2514,11 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token):
 @socketio.on('setup_storage')
 def handle_setup_storage(data):
     """Create PVC and start model download job."""
+
+    from web.benchmark_jobs import active_handoff
+    if active_handoff():
+        emit('error', {'message': 'A benchmark handoff is already running'})
+        return
 
     try:
         from core import TemplateManager
