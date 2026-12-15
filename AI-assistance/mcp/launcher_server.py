@@ -93,10 +93,12 @@ def create_cluster(name: str, api_url: str, username: str, password: str,
 
 @mcp.tool()
 def reconnect_cluster(cluster_id: int, username: str, password: str,
-                      ca_certificate: str | None = None, insecure_tls: bool = False) -> dict:
+                      ca_certificate: str | None = None, insecure_tls: bool = False,
+                      workload_namespace: str | None = None) -> dict:
     """Refresh an owned OpenShift cluster's expired login token."""
     return _request('POST', f'/api/clusters/{cluster_id}/reconnect', json={'username': username,
-        'password': password, 'ca_certificate': ca_certificate, 'insecure_tls': insecure_tls})
+        'password': password, 'ca_certificate': ca_certificate, 'insecure_tls': insecure_tls,
+        'workload_namespace': workload_namespace})
 
 
 @mcp.tool()

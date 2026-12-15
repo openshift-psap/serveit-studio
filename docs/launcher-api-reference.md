@@ -108,8 +108,12 @@ To reconnect, POST the following to `/api/clusters/{id}/reconnect`; the API URL
 is taken from the existing registration:
 
 ```json
-{"username":"<cluster-user>","password":"<cluster-password>","ca_certificate":null,"insecure_tls":false}
+{"username":"<cluster-user>","password":"<cluster-password>","ca_certificate":null,"insecure_tls":false,"workload_namespace":"serveit-my-team"}
 ```
+
+`workload_namespace` is required when the registration does not already have a
+dedicated namespace. Reconnecting a registration restores its credential;
+an existing disconnected instance must be explicitly updated to use it.
 
 Scan responses contain a `summary` with `total_gpus`, `gpus_in_use` and
 `gpus_available`; the latter is a point-in-time count, not a reservation.

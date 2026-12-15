@@ -111,6 +111,28 @@ def test_namespace_discovery_does_not_fall_back_to_broad_access(monkeypatch):
     assert calls == []
 
 
+def test_disconnected_cluster_reconnect_requires_scoped_namespace(monkeypatch, tmp_path):
+    import launcher.database as database
+    path = str(tmp_path / 'launcher.db')
+    monkeypatch.setattr(database, 'DB_PATH', path)
+    database.init_db()
+    with database.get_db() as conn:
+        conn.execute("INSERT INTO users (id,username,password_hash,created_at) VALUES (1,'alice','x','now')")
+        conn.execute("INSERT INTO clusters (id,name,owner_id,target_cluster,created_at) VALUES (1,'test',1,'https://api.example','now')")
+    calls = []
+    monkeypatch.setattr(instance_manager, '_password_login_kubeconfig', lambda *a, **k: 'config')
+    monkeypatch.setattr(instance_manager, '_validate_kubeconfig', lambda *a, **k: ('https://api.example', 'config'))
+    monkeypatch.setattr(cluster_permissions, 'require_cluster_permissions', lambda config, proxy, ns: calls.append(('review', ns)) or {'missing': []})
+    monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw: calls.append(('secret', args)) or subprocess.CompletedProcess(args, 0, '', ''))
+    with pytest.raises(ValueError, match='namespace'):
+        instance_manager.reconnect_cluster(1, 1, 'management', {'username': 'alice', 'password': 'pass'})
+    report = instance_manager.reconnect_cluster(1, 1, 'management', {'username': 'alice', 'password': 'pass', 'workload_namespace': 'dedicated'})
+    assert report['missing'] == [] and calls[0] == ('review', 'dedicated')
+    with database.get_db() as conn:
+        row = conn.execute('SELECT kubeconfig_secret, workload_namespace FROM clusters WHERE id=1').fetchone()
+    assert row['kubeconfig_secret'].startswith('serveit-kubeconfig-1-') and row['workload_namespace'] == 'dedicated'
+
+
 def test_documented_rbac_example_matches_generated_permissions():
     from pathlib import Path
     import yaml

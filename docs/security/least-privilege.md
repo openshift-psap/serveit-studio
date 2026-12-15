@@ -154,6 +154,14 @@ application database, with mode `0600`. Events older than 90 days are pruned
 by default; `SERVEIT_AUDIT_RETENTION_DAYS` accepts 1–3650 days. Export these
 files to your centralized logging system if they must survive PVC loss.
 
+Login attempts are counted atomically in SQLite by a keyed hash of client and
+account, plus a client-wide limit. Limits survive process restarts and the
+service returns HTTP 429 with `Retry-After`. The peer address is used by default;
+after configuring the ingress to sanitize forwarded headers, set
+`SERVEIT_TRUSTED_PROXY_CIDRS` to the exact ingress-proxy networks so the server
+can identify the original client. Do not trust an entire pod network. Rate
+limits are per installation and are not a substitute for ingress abuse controls.
+
 `--egress-tcp-cidrs` together with `--egress-tcp-ports` allows administrators
 to restrict management-pod TCP destinations to explicit IPv4 networks; the
 launcher applies the same CIDRs when creating instance egress policies. DNS

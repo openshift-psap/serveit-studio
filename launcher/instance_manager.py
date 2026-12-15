@@ -642,29 +642,36 @@ def reconnect_cluster(cluster_id: int, owner_id: int, namespace: str, login: dic
     with get_db() as conn:
         row = conn.execute('SELECT * FROM clusters WHERE id = ? AND owner_id = ?',
                            (cluster_id, owner_id)).fetchone()
-    if not row or not row['kubeconfig_secret']:
+    if not row:
         raise ValueError('Remote cluster not found or not owned by you')
     server = row['target_cluster']
     if server == 'local':
         raise ValueError('Local cluster does not use remote credentials')
     if not isinstance(login, dict):
         raise ValueError('OpenShift username and password are required')
+    selected = row['workload_namespace'] or login.get('workload_namespace')
+    if not isinstance(selected, str) or len(selected) > 63 or not re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', selected):
+        raise ValueError('Select an administrator-prepared workload namespace before reconnecting')
+    if row['workload_namespace'] and login.get('workload_namespace') and login['workload_namespace'] != selected:
+        raise ValueError('Reconnect namespace must match the cluster dedicated namespace')
     config = _password_login_kubeconfig(server, login.get('username'), login.get('password'),
         ca_certificate=login.get('ca_certificate') or None, proxy=row['proxy'],
         insecure_tls=login.get('insecure_tls') is True)
     _target, config = _validate_kubeconfig(config, proxy=row['proxy'], target_server=server,
         allow_insecure_rewrite=login.get('insecure_tls') is True)
     from launcher.cluster_permissions import require_cluster_permissions
-    permission_report = require_cluster_permissions(config, row['proxy'], row['workload_namespace'])
+    permission_report = require_cluster_permissions(config, row['proxy'], selected)
+    import secrets
+    secret_name = row['kubeconfig_secret'] or f'serveit-kubeconfig-{owner_id}-{secrets.token_hex(8)}'
     secret = json.dumps({'apiVersion': 'v1', 'kind': 'Secret',
-        'metadata': {'name': row['kubeconfig_secret'], 'namespace': namespace},
+        'metadata': {'name': secret_name, 'namespace': namespace},
         'type': 'Opaque', 'stringData': {'kubeconfig': config}})
     result = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=secret)
     if result.returncode:
         raise RuntimeError('Failed to update cluster credential Secret')
     with get_db() as conn:
-        conn.execute('UPDATE clusters SET scan_data = NULL, scanned_at = NULL WHERE id = ? AND owner_id = ?',
-                     (cluster_id, owner_id))
+        conn.execute('UPDATE clusters SET kubeconfig_secret = ?, workload_namespace = ?, scan_data = NULL, scanned_at = NULL WHERE id = ? AND owner_id = ?',
+                     (secret_name, selected, cluster_id, owner_id))
     return permission_report
 
 

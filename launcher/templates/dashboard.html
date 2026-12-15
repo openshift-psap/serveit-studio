@@ -473,6 +473,8 @@
         <input id="reconnect-password" type="password" autocomplete="current-password">
         <label for="reconnect-ca">CA certificate PEM (optional)</label>
         <textarea id="reconnect-ca" rows="3"></textarea>
+        <label for="reconnect-namespace">Dedicated workload namespace</label>
+        <input id="reconnect-namespace" placeholder="Administrator-prepared namespace" autocomplete="off">
         <input type="hidden" id="reconnect-insecure">
         <div class="create-error" id="reconnect-error" role="alert" style="display:none"></div>
         <div class="actions">
@@ -761,7 +763,7 @@ function hideEditCluster() {
 
 function showReconnect(id) {
     document.getElementById('reconnect-id').value = id;
-    ['reconnect-username','reconnect-password','reconnect-ca'].forEach(function(key){document.getElementById(key).value='';});
+    ['reconnect-username','reconnect-password','reconnect-ca','reconnect-namespace'].forEach(function(key){document.getElementById(key).value='';});
     document.getElementById('reconnect-insecure').checked=false;
     document.getElementById('reconnect-error').style.display='none';
     document.getElementById('reconnect-modal').classList.add('active');
@@ -778,6 +780,7 @@ function submitReconnect() {
     var payload = {username:document.getElementById('reconnect-username').value.trim(),
         password:document.getElementById('reconnect-password').value,
         ca_certificate:document.getElementById('reconnect-ca').value || null,
+        workload_namespace:document.getElementById('reconnect-namespace').value.trim() || null,
         insecure_tls:document.getElementById('reconnect-insecure').checked};
     fetch('/api/clusters/' + encodeURIComponent(id) + '/reconnect', {
         method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
