@@ -34,6 +34,15 @@ if not os.environ.get('HF_HOME'):
 TARGET_NAMESPACE = os.environ.get('TARGET_NAMESPACE', 'serveit')
 
 
+def workload_namespace(requested=None):
+    """Keep pre-provisioned instances within their assigned workload namespace."""
+    if os.environ.get('SERVEIT_PREPROVISIONED_NAMESPACE', '').lower() == 'true':
+        if requested and requested != TARGET_NAMESPACE:
+            raise ValueError(f'Workload namespace is fixed to {TARGET_NAMESPACE}')
+        return TARGET_NAMESPACE
+    return requested or TARGET_NAMESPACE
+
+
 # ── Mutable Global State (shared dict so mutations are visible everywhere) ──
 state = {
     'optimization_running': False,

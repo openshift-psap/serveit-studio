@@ -274,7 +274,10 @@ def handle_save_config(data):
             - current_step: Current wizard step (0-4)
     """
     try:
-        config = data.get('config', {})
+        config = dict(data.get('config', {}))
+        from web.app_context import workload_namespace
+        if 'namespace' in config:
+            config['namespace'] = workload_namespace(config['namespace'])
         current_step = data.get('current_step', 0)
 
         # If config is locked by REST/API, skip all DB writes — API controls state
@@ -423,6 +426,13 @@ def handle_start_optimization(data):
     # The wizard spelling wins when both aliases are present: run-setting
     # snapshots may contain a stale num_users alongside an edited users value.
     data = dict(data or {})
+    from web.app_context import workload_namespace
+    try:
+        if 'namespace' in data:
+            data['namespace'] = workload_namespace(data['namespace'])
+    except ValueError as e:
+        emit('error', {'message': str(e)})
+        return
     if 'users' in data:
         data['num_users'] = data['users']
 
@@ -716,7 +726,11 @@ def handle_stop_optimization():
         save_state()
 
     # 2. Kill remote guidellm (stop the benchmark; keep test pods running)
-    ns = state.get('current_config', {}).get('namespace') or TARGET_NAMESPACE
+    from web.app_context import workload_namespace
+    try:
+        ns = workload_namespace(state.get('current_config', {}).get('namespace'))
+    except ValueError:
+        ns = TARGET_NAMESPACE
     try:
         r = subprocess.run(
             ['kubectl', 'get', 'pod', '-l', 'app=serveit-workload', '-n', ns,
@@ -2112,7 +2126,8 @@ def handle_recreate_storage(data):
 
         cfg = _json.loads(row[0])
         model_name = cfg.get('model_name') or row[1]
-        namespace = cfg.get('namespace') or TARGET_NAMESPACE
+        from web.app_context import workload_namespace
+        namespace = workload_namespace(cfg.get('namespace'))
         storage_class = cfg.get('storage_class') or ''
         pvc_size = str(cfg.get('pvc_size') or '256').replace('Gi', '').replace('gi', '')
         pvc_name = cfg.get('pvc_name') or 'serveit-cache'

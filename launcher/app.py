@@ -361,10 +361,34 @@ def create_app():
             return jsonify({'error': 'Invalid cluster ID'}), 400
 
         with get_db() as conn:
-            owned = conn.execute('SELECT id FROM clusters WHERE id = ? AND owner_id = ?',
+            owned = conn.execute('SELECT * FROM clusters WHERE id = ? AND owner_id = ?',
                                  (cluster_id, get_user_id())).fetchone()
         if not owned:
             return jsonify({'error': 'Cluster not found or not owned by you'}), 404
+        selected_namespace = data.get('workload_namespace') or owned['workload_namespace']
+        if not isinstance(selected_namespace, str) or not selected_namespace:
+            return jsonify({'error': 'Select a dedicated workload namespace before creating an instance'}), 400
+        if owned['workload_namespace'] and selected_namespace != owned['workload_namespace']:
+            return jsonify({'error': 'Instance namespace must match the cluster dedicated namespace'}), 400
+        import re
+        if len(selected_namespace) > 63 or not re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', selected_namespace):
+            return jsonify({'error': 'Invalid workload namespace'}), 400
+        if not owned['kubeconfig_secret']:
+            return jsonify({'error': 'A dedicated workload namespace requires remote cluster credentials'}), 400
+        with get_db() as conn:
+            occupied = conn.execute('''SELECT i.id FROM instances i JOIN clusters c ON c.id = i.cluster_id
+                                       WHERE c.target_cluster = ? AND i.workload_namespace = ?''',
+                                    (owned['target_cluster'], selected_namespace)).fetchone()
+        if occupied:
+            return jsonify({'error': 'The dedicated workload namespace is already assigned to an instance'}), 409
+        try:
+            prepared = instance_manager.prepare_instance_namespace(get_user_id(), cluster_id, namespace, selected_namespace)
+        except instance_manager.PermissionCheckError as e:
+            return jsonify({'error': str(e), 'permission_check': e.report}), 403
+        except (ValueError, PermissionError) as e:
+            return jsonify({'error': str(e)}), 400
+        except RuntimeError as e:
+            return jsonify({'error': str(e)}), 503
 
         with get_db() as conn:
             existing = conn.execute(
@@ -402,6 +426,8 @@ def create_app():
                     preset_nodes=preset_nodes if preset_nodes else None,
                     storage_size=int(storage_size) if storage_size else None,
                     storage_class_override=storage_class,
+                    workload_namespace=selected_namespace,
+                    prepared=prepared,
                 )
             except Exception as e:
                 print(f"Instance creation failed: {e}")

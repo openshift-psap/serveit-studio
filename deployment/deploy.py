@@ -424,7 +424,7 @@ def main():
 
     p.add_argument('--mode', choices=['local', 'launcher'], default='local',
                    help='Deploy mode: local (single instance) or launcher (multi-user control plane)')
-    p.add_argument('-n', '--namespace', default='serveit', help='Kubernetes namespace (default: llm-d)')
+    p.add_argument('-n', '--namespace', default='serveit', help='Namespace for ServeIt itself (default: serveit); remote workload namespaces are selected in the launcher')
     p.add_argument('-i', '--image', default='quay.io/bbenshab/serveit-studio:server', help='Container image')
 
     sg = p.add_argument_group('Storage')

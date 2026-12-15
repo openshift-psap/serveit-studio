@@ -315,6 +315,10 @@
             <label for="instance-name">Instance Name</label>
             <input type="text" id="instance-name" name="name" placeholder="my-optimization" autocomplete="off" required>
 
+            <label for="instance-workload-namespace">Dedicated workload namespace</label>
+            <input type="text" id="instance-workload-namespace" placeholder="Administrator-prepared namespace" autocomplete="off" required>
+            <div style="font-size:0.8em;color:#666;margin:-10px 0 16px">Workloads run only in this namespace. Use one dedicated namespace per instance.</div>
+
             <label for="instance-gpu-select">GPU Limit</label>
             <select id="instance-gpu-select" style="width:100%;padding:10px 12px;border:1.5px solid #E0E0E0;border-radius:8px;font-size:0.95em;margin-bottom:16px;background:#F8F8F8;color:#1A1A1A">
                 <option value="">All GPUs (default)</option>
@@ -629,11 +633,18 @@ function discoverClusterNamespaces(){
     fetch('/api/clusters/discover-namespaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     .then(function(r){return r.json().then(function(d){if(!r.ok) throw new Error(d.error || 'Discovery failed');return d;});})
     .then(function(data){
-        result.replaceChildren();
-        if(!data.namespaces.length){result.add(new Option('No eligible namespaces found',''));return;}
-        data.namespaces.forEach(function(n){result.add(new Option(n.name,n.name));});
-        document.getElementById('cluster-workload-namespace').value=result.value;
+        showNamespaceChoices(data);
     }).catch(function(e){result.replaceChildren(new Option(e.message,''));});
+}
+
+function showNamespaceChoices(data){
+    var result = document.getElementById('cluster-namespace-results');
+    result.style.display='block';
+    result.replaceChildren();
+    if(!data.namespaces.length){result.add(new Option('No eligible namespaces found',''));return;}
+    if(data.namespaces.length > 1) result.add(new Option('Select a namespace',''));
+    data.namespaces.forEach(function(n){result.add(new Option(n.name,n.name));});
+    document.getElementById('cluster-workload-namespace').value=result.value;
 }
 
 function saveCluster(){
@@ -680,6 +691,7 @@ function saveCluster(){
         if(ov)ov.remove();
         btn.disabled=false;
         if(data.error){
+            if(data.namespace_discovery) showNamespaceChoices(data.namespace_discovery);
             var missing = data.permission_check && data.permission_check.missing;
             document.getElementById('cluster-error-text').textContent=data.error + (missing && missing.length ? '\n' + missing.map(function(p){return p.verb + ' ' + p.resource + (p.group ? '.' + p.group : '') + ' (' + p.status + ')';}).join('\n') : '');
             document.getElementById('cluster-error').style.display='block';
@@ -1029,6 +1041,16 @@ function showCreateModal(){
     if(!currentClusterId){showWarn('No Cluster','Create a cluster first before adding instances.');return;}
     document.getElementById('create-modal').classList.add('active');
     document.getElementById('instance-name').value='';
+    var nsInput = document.getElementById('instance-workload-namespace');
+    nsInput.value = '';
+    nsInput.readOnly = true;
+    var namespaceClusterId = currentClusterId;
+    fetch('/api/clusters').then(function(r){return r.json()}).then(function(clusters){
+        if(namespaceClusterId !== currentClusterId) return;
+        var cluster = clusters.find(function(c){return c.id === namespaceClusterId;});
+        nsInput.value = cluster && cluster.workload_namespace || '';
+        nsInput.readOnly = !!nsInput.value;
+    });
     document.getElementById('instance-gpu-select').value='';
     document.getElementById('create-error').style.display='none';
     // Reset Create button state
@@ -1165,6 +1187,8 @@ function createInstance(e){
         document.getElementById('create-error-text').textContent='Name can only contain letters, numbers, spaces, dots, hyphens, and underscores.';
         errEl.style.display='block';nameInput.focus();return;
     }
+    var workloadNamespace = document.getElementById('instance-workload-namespace').value.trim();
+    if(!workloadNamespace){showCreateError('Select a dedicated workload namespace.');return;}
     var modal=document.querySelector('#create-modal .modal');
     var btn=document.getElementById('create-btn');
 
@@ -1180,7 +1204,7 @@ function createInstance(e){
     var gpuVal = document.getElementById('instance-gpu-select').value;
     var selectedNodes = [];
     document.querySelectorAll('.inst-node-cb:checked').forEach(function(cb){selectedNodes.push(cb.value)});
-    var body = {name:name, cluster_id:currentClusterId};
+    var body = {name:name, cluster_id:currentClusterId, workload_namespace:workloadNamespace};
     if(gpuVal) {
         body.preset_gpus = parseInt(gpuVal);
     } else if(selectedNodes.length) {
@@ -1197,7 +1221,9 @@ function createInstance(e){
     .then(function(r){return r.json()})
     .then(function(data){
         if(data.error){
-            overlay.remove();showCreateError(data.error);btn.disabled=false;btn.textContent='Create';
+            var missing = data.permission_check && data.permission_check.missing;
+            var details = missing && missing.length ? '\n' + missing.map(function(p){return p.verb + ' ' + p.resource + (p.group ? '.' + p.group : '') + ' (' + p.status + ')';}).join('\n') : '';
+            overlay.remove();showCreateError(data.error + details);btn.disabled=false;btn.textContent='Create';
             return;
         }
         // Update overlay text

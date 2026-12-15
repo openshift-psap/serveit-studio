@@ -790,6 +790,39 @@ def _backup_auth_headers(instance: dict) -> dict:
     return {'Authorization': f'Bearer {token}'} if token else {}
 
 
+def prepare_instance_namespace(owner_id: int, cluster_id: int, namespace: str,
+                               requested_namespace: str = None) -> dict:
+    """Validate the selected namespace and review the current remote credentials."""
+    if not cluster_id:
+        raise ValueError('A cluster and dedicated workload namespace are required')
+    with get_db() as conn:
+        cluster = conn.execute('SELECT * FROM clusters WHERE id = ? AND owner_id = ?', (cluster_id, owner_id)).fetchone()
+    if not cluster:
+        raise PermissionError('Cluster not found or not owned by this user')
+    cluster = dict(cluster)
+    selected = cluster.get('workload_namespace') or requested_namespace
+    if not isinstance(selected, str) or not selected:
+        raise ValueError('Select a dedicated workload namespace before creating an instance')
+    if not re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', selected) or len(selected) > 63:
+        raise ValueError('Invalid workload namespace')
+    if requested_namespace and cluster.get('workload_namespace') and requested_namespace != selected:
+        raise ValueError('Instance namespace must match the cluster dedicated namespace')
+    secret = cluster.get('kubeconfig_secret')
+    if not secret:
+        raise ValueError('A dedicated workload namespace requires remote cluster credentials')
+    import base64
+    r = _kubectl(['get', 'secret', secret, '-n', namespace, '-o', 'jsonpath={.data.kubeconfig}'])
+    try:
+        kubeconfig_data = base64.b64decode(r.stdout.strip(), validate=True).decode() if r.returncode == 0 else ''
+    except (ValueError, UnicodeError):
+        kubeconfig_data = ''
+    if not kubeconfig_data:
+        raise RuntimeError('Cannot read the remote cluster credential Secret')
+    from launcher.cluster_permissions import require_cluster_permissions
+    require_cluster_permissions(kubeconfig_data, cluster.get('proxy'), selected)
+    return {'cluster': cluster, 'workload_namespace': selected, 'kubeconfig': kubeconfig_data}
+
+
 def create_instance(owner_id: int, username: str, name: str,
                     cluster_id: int = None,
                     namespace: str = 'serveit',
@@ -798,261 +831,68 @@ def create_instance(owner_id: int, username: str, name: str,
                     preset_gpus: int = None,
                     preset_nodes: list = None,
                     storage_size: int = None,
-                    storage_class_override: str = None) -> Dict:
+                    storage_class_override: str = None,
+                    workload_namespace: str = None, prepared: dict = None) -> Dict:
     """Create an instance. Kubeconfig and storage class come from the cluster."""
 
-    # Look up cluster for kubeconfig and storage class
-    kubeconfig_secret = None
-    scan_kubeconfig_secret = None
-    target_cluster = 'local'
-    storage_class = None
-    kubeconfig_data = None
-
-    if cluster_id:
-        with get_db() as conn:
-            cluster = conn.execute('SELECT * FROM clusters WHERE id = ? AND owner_id = ?', (cluster_id, owner_id)).fetchone()
-            if cluster:
-                cluster = dict(cluster)
-                kubeconfig_secret = cluster.get('kubeconfig_secret')
-                scan_kubeconfig_secret = cluster.get('scan_kubeconfig_secret')
-                target_cluster = cluster.get('target_cluster', 'local')
-                storage_class = cluster.get('storage_class')
-                # Retrieve kubeconfig data from K8s secret if needed for remote setup
-                if kubeconfig_secret:
-                    import base64
-                    r = _kubectl(['get', 'secret', kubeconfig_secret, '-n', namespace,
-                                  '-o', 'jsonpath={.data.kubeconfig}'])
-                    if r.returncode == 0 and r.stdout.strip():
-                        try:
-                            kubeconfig_data = base64.b64decode(r.stdout.strip()).decode()
-                        except Exception:
-                            pass
-                    if not kubeconfig_data:
-                        raise RuntimeError('Cannot read the remote cluster credential Secret')
-            else:
-                raise PermissionError('Cluster not found or not owned by this user')
+    prepared = prepared or prepare_instance_namespace(owner_id, cluster_id, namespace, workload_namespace)
+    cluster = prepared['cluster']
+    kubeconfig_secret = cluster.get('kubeconfig_secret')
+    scan_kubeconfig_secret = cluster.get('scan_kubeconfig_secret')
+    target_cluster = cluster.get('target_cluster', 'local')
+    storage_class = cluster.get('storage_class')
+    kubeconfig_data = prepared['kubeconfig']
 
     # Include cluster name in resource names to avoid collisions across clusters
-    cluster_suffix = ''
-    if cluster_id:
-        with get_db() as conn:
-            cr = conn.execute('SELECT name FROM clusters WHERE id = ?', (cluster_id,)).fetchone()
-            if cr:
-                cluster_suffix = f"-{_sanitize(cr['name'])}"
+    cluster_suffix = f"-{_sanitize(cluster['name'])}"
     safe_name = _sanitize(f"{username}-{name}{cluster_suffix}")
-    scoped_namespace = cluster.get('workload_namespace') if cluster_id and cluster else None
-    workload_namespace = scoped_namespace or f"serveit-{safe_name}"
+    scoped_namespace = prepared['workload_namespace']
+    workload_namespace = scoped_namespace
     deployment_name = f"serveit-{safe_name}"
     pvc_name = f"serveit-{safe_name}-storage"
     service_name = f"serveit-{safe_name}-ui"
 
-    if scoped_namespace:
-        with get_db() as conn:
-            occupied = conn.execute('SELECT id FROM instances WHERE cluster_id = ? AND workload_namespace = ?',
-                                    (cluster_id, scoped_namespace)).fetchone()
-        if occupied:
-            raise ValueError('The dedicated workload namespace is already assigned to an instance')
+    with get_db() as conn:
+        occupied = conn.execute('''SELECT i.id FROM instances i JOIN clusters c ON c.id = i.cluster_id
+                                   WHERE c.target_cluster = ? AND i.workload_namespace = ?''',
+                                (target_cluster, scoped_namespace)).fetchone()
+    if occupied:
+        raise ValueError('The dedicated workload namespace is already assigned to an instance')
 
     instance_sa = deployment_name
-    sa = json.dumps({'apiVersion': 'v1', 'kind': 'ServiceAccount',
-                     'metadata': {'name': instance_sa, 'namespace': namespace}})
-    result = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=sa)
-    if result.returncode:
-        raise RuntimeError('Failed to create instance service account')
 
-    # Set up remote workload namespace if remote cluster
-    cluster_proxy = cluster.get('proxy') if cluster_id and cluster else None
-    if kubeconfig_data:
-        import tempfile
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig', delete=False) as tmp:
-            tmp.write(kubeconfig_data)
-            tmp_path = tmp.name
-        try:
-            def _remote(args, input=None):
-                env = None
-                if cluster_proxy:
-                    env = os.environ.copy()
-                    env['HTTPS_PROXY'] = cluster_proxy
-                    env['https_proxy'] = cluster_proxy
-                return subprocess.run(['kubectl', '--kubeconfig', tmp_path] + args,
-                                      input=input, capture_output=True, text=True, timeout=30, env=env)
-
-            if scoped_namespace:
-                # The namespace and cluster-scoped security prerequisites are
-                # administrator-provisioned; do not mutate cluster RBAC or SCCs.
-                r = _remote(['get', 'serviceaccount', 'default', '-n', workload_namespace])
-                if r.returncode:
-                    raise RuntimeError(f"Cannot access dedicated workload namespace '{workload_namespace}'")
-            else:
-                r = _remote(['get', 'namespace', workload_namespace])
-                if r.returncode != 0:
-                    r2 = _remote(['create', 'namespace', workload_namespace])
-                    if r2.returncode != 0:
-                        raise RuntimeError(
-                            f"Failed to create namespace '{workload_namespace}' on remote cluster: {r2.stderr.strip()[:200]}")
-
-            r = _remote(['api-resources', '--api-group=route.openshift.io']) if not scoped_namespace else None
-            remote_is_openshift = bool(r and r.returncode == 0 and 'Route' in r.stdout)
-
-            if remote_is_openshift:
-                prom_yaml = json.dumps({
-                    "apiVersion": "rbac.authorization.k8s.io/v1",
-                    "kind": "ClusterRoleBinding",
-                    "metadata": {"name": f"serveit-prometheus-{safe_name}"},
-                    "subjects": [{"kind": "ServiceAccount", "name": "default",
-                                  "namespace": workload_namespace}],
-                    "roleRef": {"kind": "ClusterRole", "name": "prometheus-k8s",
-                                "apiGroup": "rbac.authorization.k8s.io"}
-                })
-                _remote(['apply', '-f', '-'], input=prom_yaml)
-
-                # Create SCC for modelserver (allows IPC_LOCK, SYS_RAWIO, runAsUser:0)
-                scc_name = f"llm-d-modelserver-scc-{workload_namespace}"
-                scc_check = _remote(['get', 'scc', scc_name])
-                if scc_check.returncode != 0:
-                    scc_yaml = json.dumps({
-                        "apiVersion": "security.openshift.io/v1",
-                        "kind": "SecurityContextConstraints",
-                        "metadata": {"name": scc_name},
-                        "allowHostDirVolumePlugin": True,
-                        "allowHostIPC": False,
-                        "allowHostNetwork": False,
-                        "allowHostPID": True,
-                        "allowHostPorts": False,
-                        "allowPrivilegedContainer": True,
-                        "allowedCapabilities": ["IPC_LOCK", "SYS_RAWIO", "SYS_RESOURCE"],
-                        "fsGroup": {"type": "RunAsAny"},
-                        "runAsUser": {"type": "RunAsAny"},
-                        "seLinuxContext": {"type": "RunAsAny"},
-                        "supplementalGroups": {"type": "RunAsAny"},
-                        "users": [f"system:serviceaccount:{workload_namespace}:llm-d-modelserver"],
-                        "volumes": ["*"]
-                    })
-                    r_scc = _remote(['apply', '-f', '-'], input=scc_yaml)
-                    if r_scc.returncode == 0:
-                        logger.info(f"Created SCC {scc_name} for modelserver")
-
-            remote_rbac = json.dumps({
-                "apiVersion": "v1", "kind": "List", "items": [
-                    {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
-                     "metadata": {"name": "serveit-full-access", "namespace": workload_namespace},
-                     "rules": [
-                         {"apiGroups": [""], "resources": ["pods", "pods/log", "pods/exec", "services",
-                          "persistentvolumeclaims", "serviceaccounts", "configmaps", "secrets"],
-                          "verbs": ["get", "list", "create", "delete", "patch", "watch"]},
-                         {"apiGroups": ["apps"], "resources": ["deployments", "statefulsets"],
-                          "verbs": ["get", "list", "create", "delete", "patch", "update"]},
-                         {"apiGroups": ["batch"], "resources": ["jobs"],
-                          "verbs": ["get", "list", "create", "delete", "patch", "watch"]},
-                         {"apiGroups": ["leaderworkerset.x-k8s.io"], "resources": ["leaderworkersets"],
-                          "verbs": ["get", "list", "create", "delete", "patch", "update"]},
-                         {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles", "rolebindings"],
-                          "verbs": ["get", "list", "create", "delete", "patch"]},
-                         {"apiGroups": ["inference.networking.k8s.io"], "resources": ["inferencepools"],
-                          "verbs": ["get", "list", "create", "delete", "patch", "watch"]},
-                         {"apiGroups": ["gateway.networking.k8s.io"], "resources": ["gateways", "httproutes"],
-                          "verbs": ["get", "list", "create", "delete", "patch"]},
-                         {"apiGroups": ["networking.istio.io"], "resources": ["destinationrules"],
-                          "verbs": ["get", "list", "create", "delete", "patch"]},
-                         {"apiGroups": ["resource.k8s.io"], "resources": ["resourceclaimtemplates", "resourceclaims"],
-                          "verbs": ["get", "list", "create", "delete", "patch", "update"]},
-                         {"apiGroups": [""], "resources": ["endpoints"],
-                          "verbs": ["get", "list"]},
-                         {"apiGroups": ["monitoring.coreos.com"], "resources": ["podmonitors", "servicemonitors"],
-                          "verbs": ["get", "list", "create", "delete", "patch"]},
-                     ]},
-                    {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
-                     "metadata": {"name": "serveit-access", "namespace": workload_namespace},
-                 "subjects": [{"kind": "ServiceAccount", "name": "default", "namespace": workload_namespace}],
-                     "roleRef": {"kind": "Role", "name": "serveit-full-access",
-                                 "apiGroup": "rbac.authorization.k8s.io"}},
-                ]
-            })
-            if not scoped_namespace:
-                _remote(['apply', '-f', '-'], input=remote_rbac)
-        finally:
-            os.unlink(tmp_path)
-    else:
-        # Local cluster: create workload namespace and RBAC using launcher's kubectl
-        _kubectl(['apply', '-f', '-'], input_data=json.dumps({
-            "apiVersion": "v1", "kind": "Namespace",
-            "metadata": {"name": workload_namespace}
-        }))
-        local_rbac = json.dumps({
-            "apiVersion": "v1", "kind": "List", "items": [
-                {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
-                 "metadata": {"name": "serveit-full-access", "namespace": workload_namespace},
-                 "rules": [
-                     {"apiGroups": [""], "resources": ["pods", "pods/log", "pods/exec", "services",
-                      "persistentvolumeclaims", "serviceaccounts", "configmaps", "secrets"],
-                      "verbs": ["get", "list", "create", "delete", "patch", "watch"]},
-                     {"apiGroups": ["apps"], "resources": ["deployments", "statefulsets"],
-                      "verbs": ["get", "list", "create", "delete", "patch", "update"]},
-                     {"apiGroups": ["batch"], "resources": ["jobs"],
-                      "verbs": ["get", "list", "create", "delete", "patch", "watch"]},
-                     {"apiGroups": ["leaderworkerset.x-k8s.io"], "resources": ["leaderworkersets"],
-                      "verbs": ["get", "list", "create", "delete", "patch", "update"]},
-                     {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles", "rolebindings"],
-                      "verbs": ["get", "list", "create", "delete", "patch"]},
-                     {"apiGroups": ["inference.networking.k8s.io"], "resources": ["inferencepools"],
-                      "verbs": ["get", "list", "create", "delete", "patch", "watch"]},
-                     {"apiGroups": ["gateway.networking.k8s.io"], "resources": ["gateways", "httproutes"],
-                      "verbs": ["get", "list", "create", "delete", "patch"]},
-                     {"apiGroups": ["networking.istio.io"], "resources": ["destinationrules"],
-                      "verbs": ["get", "list", "create", "delete", "patch"]},
-                     {"apiGroups": ["resource.k8s.io"], "resources": ["resourceclaimtemplates", "resourceclaims"],
-                      "verbs": ["get", "list", "create", "delete", "patch", "update"]},
-                 ]},
-                {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
-                 "metadata": {"name": "serveit-access", "namespace": workload_namespace},
-                 "subjects": [{"kind": "ServiceAccount", "name": instance_sa, "namespace": namespace}],
-                 "roleRef": {"kind": "Role", "name": "serveit-full-access",
-                             "apiGroup": "rbac.authorization.k8s.io"}},
-                {"apiVersion": "v1", "kind": "ServiceAccount",
-                 "metadata": {"name": "llm-d-modelserver", "namespace": workload_namespace}},
-            ]
-        })
-        _kubectl(['apply', '-f', '-'], input_data=local_rbac)
-
-        # Create SCC for modelserver SA (privileged access for hostPath, RDMA)
-        is_openshift = False
-        try:
-            r_oc = _kubectl(['api-resources', '--api-group=security.openshift.io'])
-            is_openshift = r_oc.returncode == 0 and 'SecurityContextConstraints' in r_oc.stdout
-        except Exception:
-            pass
-        if is_openshift:
-            scc_name = f"llm-d-modelserver-scc-{workload_namespace}"
-            scc_yaml = json.dumps({
-                "apiVersion": "security.openshift.io/v1",
-                "kind": "SecurityContextConstraints",
-                "metadata": {"name": scc_name},
-                "allowHostDirVolumePlugin": True,
-                "allowHostIPC": False,
-                "allowHostNetwork": False,
-                "allowHostPID": True,
-                "allowHostPorts": False,
-                "allowPrivilegedContainer": True,
-                "allowedCapabilities": ["IPC_LOCK", "SYS_RAWIO", "SYS_RESOURCE"],
-                "fsGroup": {"type": "RunAsAny"},
-                "runAsUser": {"type": "RunAsAny"},
-                "seLinuxContext": {"type": "RunAsAny"},
-                "supplementalGroups": {"type": "RunAsAny"},
-                "users": [f"system:serviceaccount:{workload_namespace}:llm-d-modelserver"],
-                "volumes": ["*"]
-            })
-            _kubectl(['apply', '-f', '-'], input_data=scc_yaml)
+    # The namespace and cluster-scoped prerequisites are administrator-managed.
+    cluster_proxy = cluster.get('proxy')
+    import tempfile
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig') as tmp:
+        tmp.write(kubeconfig_data)
+        tmp.flush()
+        env = os.environ.copy()
+        if cluster_proxy:
+            env['HTTPS_PROXY'] = env['https_proxy'] = cluster_proxy
+        result = subprocess.run(['kubectl', '--kubeconfig', tmp.name, 'get',
+                                 'serviceaccount', 'default', '-n', workload_namespace],
+                                capture_output=True, text=True, timeout=30, env=env)
+        if result.returncode:
+            raise RuntimeError(f"Cannot access dedicated workload namespace {workload_namespace!r}")
 
     import secrets
     auto_login_token = secrets.token_urlsafe(32)
 
     with get_db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        occupied = conn.execute('''SELECT i.id FROM instances i JOIN clusters c ON c.id = i.cluster_id
+                                   WHERE c.target_cluster = ? AND i.workload_namespace = ?''',
+                                (target_cluster, scoped_namespace)).fetchone()
+        if occupied:
+            raise ValueError('The dedicated workload namespace is already assigned to an instance')
         conn.execute('''
             INSERT INTO instances (name, owner_id, cluster_id, display_name, status, namespace,
                                    workload_namespace, deployment_name, pvc_name, service_name,
                                    kubeconfig_secret, target_cluster, auto_login_token,
-                                   preset_gpus, preset_nodes, storage_class, storage_size, created_at)
-            VALUES (?, ?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   preset_gpus, preset_nodes, storage_class, storage_size, created_at,
+                                   preprovisioned_namespace)
+            VALUES (?, ?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         ''', (safe_name, owner_id, cluster_id, name, namespace, workload_namespace,
               deployment_name, pvc_name, service_name,
               kubeconfig_secret, target_cluster, None,
@@ -1062,7 +902,14 @@ def create_instance(owner_id: int, username: str, name: str,
               datetime.now().isoformat()))
         instance_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
 
+    sa_created = False
     try:
+        sa = json.dumps({'apiVersion': 'v1', 'kind': 'ServiceAccount',
+                         'metadata': {'name': instance_sa, 'namespace': namespace}})
+        result = _kubectl(['create', '-f', '-', '-n', namespace], input_data=sa)
+        if result.returncode:
+            raise RuntimeError('Failed to create instance service account')
+        sa_created = True
         sc_name = storage_class_override or storage_class or ''
         access_mode = 'ReadWriteOnce'
         if sc_name:
@@ -1187,13 +1034,14 @@ def create_instance(owner_id: int, username: str, name: str,
     except Exception:
         with get_db() as conn:
             conn.execute("DELETE FROM instances WHERE id = ?", (instance_id,))
-        _kubectl(['delete', 'deployment', deployment_name, '-n', namespace, '--ignore-not-found=true'])
-        _kubectl(['delete', 'svc', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])
-        _kubectl(['delete', 'pvc', pvc_name, '-n', namespace, '--ignore-not-found=true'])
-        _kubectl(['delete', 'serviceaccount', instance_sa, '-n', namespace, '--ignore-not-found=true'])
-        _kubectl(['delete', 'secret', f'{deployment_name}-auth', '-n', namespace, '--ignore-not-found=true'])
-        _kubectl(['delete', 'networkpolicy', f'{deployment_name}-ingress', '-n', namespace, '--ignore-not-found=true'])
-        _kubectl(['delete', 'networkpolicy', f'{deployment_name}-egress', '-n', namespace, '--ignore-not-found=true'])
+        if sa_created:
+            _kubectl(['delete', 'deployment', deployment_name, '-n', namespace, '--ignore-not-found=true'])
+            _kubectl(['delete', 'svc', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])
+            _kubectl(['delete', 'pvc', pvc_name, '-n', namespace, '--ignore-not-found=true'])
+            _kubectl(['delete', 'serviceaccount', instance_sa, '-n', namespace, '--ignore-not-found=true'])
+            _kubectl(['delete', 'secret', f'{deployment_name}-auth', '-n', namespace, '--ignore-not-found=true'])
+            _kubectl(['delete', 'networkpolicy', f'{deployment_name}-ingress', '-n', namespace, '--ignore-not-found=true'])
+            _kubectl(['delete', 'networkpolicy', f'{deployment_name}-egress', '-n', namespace, '--ignore-not-found=true'])
         raise
 
 
@@ -1647,12 +1495,12 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
 
         if row.get('kubeconfig_secret'):
             try:
-                scoped = False
+                scoped = bool(row.get('preprovisioned_namespace'))
                 if row.get('cluster_id'):
                     with get_db() as conn:
                         cluster = conn.execute('SELECT workload_namespace FROM clusters WHERE id = ?',
                                                (row['cluster_id'],)).fetchone()
-                        scoped = bool(cluster and cluster['workload_namespace'])
+                        scoped = scoped or bool(cluster and cluster['workload_namespace'])
                 if not scoped:
                     _cleanup_remote_cluster(row['kubeconfig_secret'], ns, row.get('workload_namespace', ''))
             except Exception:

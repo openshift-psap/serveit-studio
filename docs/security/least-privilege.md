@@ -106,8 +106,20 @@ SelfSubjectAccessReviews for each candidate. Only namespaces passing every
 required review are returned. A single eligible namespace is selected
 automatically at registration; with multiple, choose one explicitly. Discovery
 does not reserve the namespace or prove SCC, controller or scheduling readiness.
-Only one ServeIt instance may use a dedicated namespace per registration;
+Only one ServeIt instance may use a dedicated namespace per registered API endpoint;
 deleting the instance does not delete the administrator-owned namespace.
+
+For existing registrations without a configured namespace, select an
+administrator-prepared namespace when creating an instance. The launcher
+rechecks permissions before provisioning and rejects a namespace already used
+by another instance on the same registered API endpoint. New instance creation
+requires remote credentials; a local registration without credentials cannot
+provision an instance. Existing legacy instances continue to run.
+
+`deployment/deploy.py --namespace` selects where ServeIt itself runs; it does
+not select the remote workload namespace. Cluster credentials and Kubernetes
+RBAC are the security boundary: a credential with broader permissions retains
+them even when ServeIt is configured to use a dedicated namespace.
 
 MCP clients can call `discover_workload_namespaces`, then pass
 `workload_namespace` to `create_cluster`; omitting it triggers discovery.

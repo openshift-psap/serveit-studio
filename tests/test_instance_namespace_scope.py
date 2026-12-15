@@ -1,0 +1,184 @@
+"""Dedicated namespace selection must survive provisioning and cleanup."""
+
+import base64
+import subprocess
+import threading
+
+import pytest
+
+from launcher import cluster_permissions, database, instance_manager
+
+
+@pytest.fixture
+def launcher_db(monkeypatch, tmp_path):
+    monkeypatch.setattr(database, 'DB_PATH', str(tmp_path / 'launcher.db'))
+    database.init_db()
+    with database.get_db() as conn:
+        conn.execute("INSERT INTO users (id, username, password_hash, created_at) VALUES (1, 'alice', 'x', 'now')")
+        conn.execute("""INSERT INTO clusters (id, name, owner_id, kubeconfig_secret, target_cluster, created_at)
+                     VALUES (1, 'Janus', 1, 'credential', 'https://cluster.example', 'now')""")
+    return tmp_path
+
+
+def test_missing_namespace_rejected_before_kubernetes_changes(launcher_db, monkeypatch):
+    calls = []
+    monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw: (
+        calls.append(args) or subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode(), '')))
+    with pytest.raises(ValueError, match='Select a dedicated'):
+        instance_manager.create_instance(1, 'alice', 'test', cluster_id=1, namespace='management')
+    assert all(args[:2] == ['get', 'secret'] for args in calls)
+
+
+def test_selected_namespace_provisioning_and_cleanup(launcher_db, monkeypatch):
+    calls = []
+    reviews = []
+    def kubectl(args, **kwargs):
+        calls.append((args, kwargs.get('input_data')))
+        output = base64.b64encode(b'config').decode() if args[:2] == ['get', 'secret'] else ''
+        return subprocess.CompletedProcess(args, 0, output, '')
+    def run(args, **kwargs):
+        calls.append((args, kwargs.get('input')))
+        return subprocess.CompletedProcess(args, 0, '', '')
+    monkeypatch.setattr(instance_manager, '_kubectl', kubectl)
+    monkeypatch.setattr(instance_manager, '_is_oc', lambda: True)
+    monkeypatch.setattr(instance_manager.subprocess, 'run', run)
+    monkeypatch.setattr(cluster_permissions, 'require_cluster_permissions',
+                        lambda config, proxy, ns: reviews.append(ns))
+    result = instance_manager.create_instance(1, 'alice', 'test', cluster_id=1,
+        namespace='management', workload_namespace='dedicated')
+    assert reviews == ['dedicated']
+    deployment = next(text for args, text in calls if text and 'kind: Deployment' in text)
+    assert 'value: "dedicated"' in deployment
+    assert 'SERVEIT_PREPROVISIONED_NAMESPACE' in deployment
+    with database.get_db() as conn:
+        row = dict(conn.execute('SELECT * FROM instances WHERE id = ?', (result['id'],)).fetchone())
+    assert row['workload_namespace'] == 'dedicated'
+    assert row['preprovisioned_namespace'] == 1
+    assert not any('create' in args and 'namespace' in args for args, _ in calls)
+    calls.clear()
+    instance_manager._delete_instance_async(result['id'], row, False)
+    assert not any('namespace' in args and 'delete' in args for args, _ in calls)
+    with database.get_db() as conn:
+        assert not conn.execute('SELECT id FROM instances WHERE id = ?', (result['id'],)).fetchone()
+
+
+def test_namespace_cannot_be_shared_across_registrations(launcher_db, monkeypatch):
+    with database.get_db() as conn:
+        conn.execute("""INSERT INTO clusters (id, name, owner_id, kubeconfig_secret, target_cluster, created_at)
+                     VALUES (2, 'Another', 1, 'credential', 'https://cluster.example', 'now')""")
+        conn.execute("""INSERT INTO instances (name, owner_id, cluster_id, status, namespace, workload_namespace,
+                     deployment_name, pvc_name, service_name, created_at)
+                     VALUES ('existing', 1, 2, 'running', 'management', 'dedicated', 'existing', 'pvc', 'svc', 'now')""")
+    monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw:
+        subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode(), ''))
+    monkeypatch.setattr(cluster_permissions, 'require_cluster_permissions', lambda *a: None)
+    with pytest.raises(ValueError, match='already assigned'):
+        instance_manager.create_instance(1, 'alice', 'test', cluster_id=1,
+                                         namespace='management', workload_namespace='dedicated')
+
+
+def test_existing_service_account_is_not_deleted_on_collision(launcher_db, monkeypatch):
+    calls = []
+    def kubectl(args, **kwargs):
+        calls.append(args)
+        if args[:2] == ['get', 'secret']:
+            return subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode(), '')
+        return subprocess.CompletedProcess(args, 1, '', 'already exists')
+    monkeypatch.setattr(instance_manager, '_kubectl', kubectl)
+    monkeypatch.setattr(instance_manager.subprocess, 'run', lambda args, **kwargs:
+                        subprocess.CompletedProcess(args, 0, '', ''))
+    monkeypatch.setattr(cluster_permissions, 'require_cluster_permissions', lambda *a: None)
+    with pytest.raises(RuntimeError, match='service account'):
+        instance_manager.create_instance(1, 'alice', 'test', cluster_id=1,
+                                         namespace='management', workload_namespace='dedicated')
+    assert not any(args[0] == 'delete' and args[1] != 'instances' for args in calls)
+    with database.get_db() as conn:
+        assert conn.execute('SELECT COUNT(*) FROM instances').fetchone()[0] == 0
+
+
+def test_concurrent_reservations_only_create_one_instance(launcher_db, monkeypatch):
+    barrier = threading.Barrier(2)
+    monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw:
+        subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode() if args[:2] == ['get', 'secret'] else '', ''))
+    monkeypatch.setattr(instance_manager, '_is_oc', lambda: True)
+    def run(args, **kwargs):
+        if 'serviceaccount' in args:
+            barrier.wait(timeout=10)
+        return subprocess.CompletedProcess(args, 0, '', '')
+    monkeypatch.setattr(instance_manager.subprocess, 'run', run)
+    monkeypatch.setattr(cluster_permissions, 'require_cluster_permissions', lambda *a: None)
+    results = []
+    def create(name):
+        try:
+            results.append(instance_manager.create_instance(1, 'alice', name, cluster_id=1,
+                           namespace='management', workload_namespace='dedicated'))
+        except Exception as exc:
+            results.append(exc)
+    threads = [threading.Thread(target=create, args=(name,)) for name in ('first', 'second')]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+    assert len(results) == 2
+    assert sum(isinstance(value, dict) for value in results) == 1
+    assert any(isinstance(value, ValueError) and 'already assigned' in str(value) for value in results)
+
+
+def test_scoped_api_rejects_namespace_override(monkeypatch, tmp_path):
+    monkeypatch.setenv('DB_PATH', str(tmp_path / 'instance.db'))
+    import web.app_context as context
+    import web.routes_api
+    import web.realtime
+    monkeypatch.setenv('SERVEIT_PREPROVISIONED_NAMESPACE', 'true')
+    monkeypatch.setattr(context, 'TARGET_NAMESPACE', 'dedicated')
+    context.app.config['TESTING'] = True
+    client = context.app.test_client()
+    for path in ('/api/config', '/api/start_optimization'):
+        response = client.post(path, json={'namespace': 'unrelated'})
+        assert response.status_code == 400
+        assert 'fixed to dedicated' in response.get_json()['error']
+
+
+def test_launcher_api_requires_namespace_before_provisioning(launcher_db, monkeypatch):
+    import launcher.auth as auth
+    from launcher.app import create_app
+    monkeypatch.setattr(auth, 'DB_PATH', database.DB_PATH)
+    monkeypatch.setenv('HOME_STORAGE_DIR', str(launcher_db))
+    app = create_app()
+    app.config['TESTING'] = True
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session.update(user_id=1, username='alice', is_admin=False, session_epoch=0)
+    missing = client.post('/api/instances', json={'cluster_id': 1, 'name': 'test'})
+    assert missing.status_code == 400
+    assert 'dedicated workload namespace' in missing.get_json()['error']
+    with database.get_db() as conn:
+        conn.execute("UPDATE clusters SET workload_namespace='dedicated' WHERE id=1")
+    mismatch = client.post('/api/instances', json={'cluster_id': 1, 'name': 'test',
+                                                    'workload_namespace': 'another'})
+    assert mismatch.status_code == 400
+    assert 'must match' in mismatch.get_json()['error']
+
+
+def test_launcher_api_reports_missing_namespace_permissions(launcher_db, monkeypatch):
+    import launcher.auth as auth
+    from launcher.app import create_app
+    monkeypatch.setattr(auth, 'DB_PATH', database.DB_PATH)
+    monkeypatch.setenv('HOME_STORAGE_DIR', str(launcher_db))
+    monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw:
+        subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode(), ''))
+    report = {'missing': [{'resource': 'pods', 'verb': 'create', 'status': 'denied'}]}
+    def deny(*args):
+        raise cluster_permissions.PermissionCheckError(report)
+    monkeypatch.setattr(cluster_permissions, 'require_cluster_permissions', deny)
+    app = create_app()
+    app.config['TESTING'] = True
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session.update(user_id=1, username='alice', is_admin=False, session_epoch=0)
+    response = client.post('/api/instances', json={'cluster_id': 1, 'name': 'test',
+                                                    'workload_namespace': 'dedicated'})
+    assert response.status_code == 403
+    assert response.get_json()['permission_check'] == report
+    with database.get_db() as conn:
+        assert conn.execute('SELECT COUNT(*) FROM instances').fetchone()[0] == 0

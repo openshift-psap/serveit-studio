@@ -89,8 +89,8 @@ Before registration or reconnect, the launcher runs Kubernetes
 scoped to the dedicated namespace. Missing or unverified checks
 return HTTP 403 with `permission_check.missing` entries (`group`, `resource`,
 `verb`, `status`); no cluster credential Secret is created or replaced. The
-legacy mode without `workload_namespace` creates workload namespaces and
-requires broad cluster-wide permissions for existing registrations. New remote
+existing registrations without `workload_namespace` require an explicit
+`workload_namespace` when creating an instance. New remote
 registrations without `workload_namespace` discover eligible namespaces and
 select one only when exactly one qualifies. Passing RBAC checks does not guarantee
 that the relevant operators are installed or that admission policies will allow
@@ -99,7 +99,8 @@ See the [exact permissions and example manifests](security/least-privilege.md).
 
 Alternatively provide `{"name":"...","remote":true,"kubeconfig":"<YAML>"}`.
 Executable credential plugins and local credential-file references are rejected.
-Omit remote credentials and set `remote: false` for the launcher's local cluster.
+Existing local registrations can still be viewed, but new instances require
+remote credentials and an administrator-prepared namespace.
 
 To reconnect, POST the following to `/api/clusters/{id}/reconnect`; the API URL
 is taken from the existing registration:
