@@ -15,6 +15,8 @@ def init_db():
     """Initialize SQLite database for storing optimization results."""
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
+    from web.benchmark_jobs import init_benchmark_jobs
+    init_benchmark_jobs(conn)
     cursor = conn.cursor()
 
     # Create optimization_runs table

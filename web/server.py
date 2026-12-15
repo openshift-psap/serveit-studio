@@ -33,6 +33,8 @@ from web.database import init_db, load_state, cleanup_stale_optimizations
 
 # Import API routes (registers on import via @app.route decorators)
 import web.routes_api  # noqa: F401
+from web.benchmark_jobs import blueprint as benchmark_jobs_blueprint
+app.register_blueprint(benchmark_jobs_blueprint)
 
 # Import optimization runner (provides log_to_ui, run_optimization_background, etc.)
 import web.optimization  # noqa: F401

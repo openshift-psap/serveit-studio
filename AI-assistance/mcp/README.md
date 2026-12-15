@@ -30,6 +30,11 @@ instance PVC from the pinned MCP requirements on first startup. This requires
 package-index access; startup retries if installation is unavailable. The hosted
 instance endpoint is scoped to its ServeIt instance.
 
+`validate_benchmark_job`, `prepare_benchmark_job`, `get_benchmark_job`, and `delete_benchmark_job`
+accept the versioned ConfigIQ handoff described in
+`docs/benchmark-job-contract.md`. These tools do not start a benchmark; the
+contract reports exact-execution blockers until fidelity is implemented.
+
 ## Hosted launcher endpoint
 
 The launcher starts a separate MCP server at `https://<launcher-route>/mcp`.

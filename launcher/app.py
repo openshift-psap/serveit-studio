@@ -346,6 +346,58 @@ def create_app():
         audit('launcher.instance_api_key', actor=get_username(), instance_id=instance_id)
         return jsonify({'api_key': token})
 
+    def _forward_benchmark_job(instance_id, path):
+        """Forward to an authorized instance over its management-cluster Service."""
+        import requests
+        instance = _authorized_instance(instance_id)
+        if not instance:
+            return jsonify({'error': 'Instance not found'}), 404
+        token = instance_manager._instance_token(instance, 'mcp')
+        if not token:
+            return jsonify({'error': 'Instance credential unavailable'}), 503
+        if request.content_length is not None and request.content_length > 1024 * 1024:
+            return jsonify({'error': 'Job document exceeds 1 MiB'}), 413
+        body = request.stream.read(1024 * 1024 + 1) if request.method in ('POST', 'DELETE') else None
+        if body is not None and len(body) > 1024 * 1024:
+            return jsonify({'error': 'Job document exceeds 1 MiB'}), 413
+        service = instance['service_name']
+        instance_namespace = instance['namespace']
+        if not all(__import__('re').fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', x or '') for x in (service, instance_namespace)):
+            return jsonify({'error': 'Invalid instance service configuration'}), 503
+        url = f'http://{service}.{instance_namespace}.svc.cluster.local:5000' + path
+        try:
+            with requests.Session() as client:
+                client.trust_env = False
+                response = client.request(request.method, url, data=body,
+                    headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'},
+                    timeout=30, allow_redirects=False)
+            if 'application/json' not in response.headers.get('Content-Type', ''):
+                return jsonify({'error': 'Instance returned an invalid response'}), 502
+            if request.method != 'GET' and response.status_code < 400:
+                audit('launcher.benchmark_job_forwarded', actor=get_username(),
+                      instance_id=instance_id, method=request.method, operation=path)
+            return Response(response.content, status=response.status_code, content_type='application/json')
+        except requests.RequestException:
+            return jsonify({'error': 'Instance unavailable'}), 503
+
+    @app.route('/api/instances/<int:instance_id>/benchmark-jobs/validate', methods=['POST'])
+    def api_validate_instance_benchmark_job(instance_id):
+        return _forward_benchmark_job(instance_id, '/api/benchmark-jobs/validate')
+
+    @app.route('/api/instances/<int:instance_id>/benchmark-jobs', methods=['POST'])
+    def api_prepare_instance_benchmark_job(instance_id):
+        return _forward_benchmark_job(instance_id, '/api/benchmark-jobs')
+
+    @app.route('/api/instances/<int:instance_id>/benchmark-jobs/<request_id>', methods=['GET', 'DELETE'])
+    def api_get_instance_benchmark_job(instance_id, request_id):
+        from urllib.parse import quote
+        return _forward_benchmark_job(instance_id, '/api/benchmark-jobs/' + quote(request_id, safe=''))
+
+    @app.route('/api/instances/<int:instance_id>/benchmark-jobs/<request_id>/start', methods=['POST'])
+    def api_start_instance_benchmark_job(instance_id, request_id):
+        from urllib.parse import quote
+        return _forward_benchmark_job(instance_id, '/api/benchmark-jobs/' + quote(request_id, safe='') + '/start')
+
     @app.route('/api/instances', methods=['POST'])
     def api_create_instance():
         data = request.get_json() or {}

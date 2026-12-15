@@ -30,6 +30,21 @@ def test_tools_forward_to_the_documented_api(monkeypatch):
     assert calls[3][2]['params'] == {'limit': 1000, 'run_id': 42}
 
 
+def test_benchmark_handoff_tools_forward_without_starting(monkeypatch):
+    calls = []
+    class Client:
+        def request(self, method, path, **kwargs):
+            calls.append((method, path, kwargs))
+            return {'status': 'prepared'}
+    monkeypatch.setattr(server, '_instance', Client())
+    server.validate_benchmark_job({'request_id': 'test'})
+    server.prepare_benchmark_job({'request_id': 'test'})
+    server.get_benchmark_job('test:1')
+    server.delete_benchmark_job('test:1')
+    assert [item[1] for item in calls] == ['/api/benchmark-jobs/validate',
+        '/api/benchmark-jobs', '/api/benchmark-jobs/test%3A1', '/api/benchmark-jobs/test%3A1']
+
+
 @pytest.mark.parametrize('operation,args,path', [
     ('prepare_storage', ({'model': 'test/model'},), '/api/setup_storage'),
     ('generate_test_plan', ({'model': 'test/model'},), '/api/generate_test_plan'),

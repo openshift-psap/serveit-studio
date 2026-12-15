@@ -1,0 +1,296 @@
+"""Versioned, lossless ConfigIQ benchmark handoff and fidelity assessment."""
+
+import hashlib
+import json
+import math
+import re
+from copy import deepcopy
+
+import yaml
+
+CONTRACT = 'serveit.benchmark-job'
+VERSION = 1
+FIELD_SOURCES = {'evaluated', 'requested', 'backend-default', 'not-modeled'}
+ROLE_FIELDS = {
+    'replicas', 'tensor_parallel_size', 'pipeline_parallel_size', 'data_parallel_size',
+    'context_parallel_size', 'decode_context_parallel_size', 'moe_tensor_parallel_size',
+    'moe_expert_parallel_size', 'max_model_len', 'max_num_seqs', 'max_num_batched_tokens',
+    'block_size', 'gpu_memory_utilization', 'enable_prefix_caching',
+    'enable_chunked_prefill', 'kv_cache_dtype', 'quantization',
+}
+BOOL_FIELDS = {'enable_prefix_caching', 'enable_chunked_prefill'}
+STRING_FIELDS = {'kv_cache_dtype', 'quantization'}
+POSITIVE_INTEGER_FIELDS = ROLE_FIELDS - BOOL_FIELDS - STRING_FIELDS - {'gpu_memory_utilization'}
+ENGINE_KEYS = {'model', 'backend', 'backend_version', 'mode', 'agg', 'prefill', 'decode', 'router'}
+TOP_KEYS = {'contract', 'version', 'request_id', 'mode', 'engine', 'workload', 'runtime',
+            'router_config', 'prediction', 'provenance', 'requirements'}
+WORKLOAD_KEYS = {'kind', 'input_tokens', 'output_tokens', 'rate_type', 'concurrency',
+                 'requests_per_second', 'duration_seconds', 'max_requests', 'prefix_tokens',
+                 'prefix_count', 'turns', 'dataset', 'trace', 'distributions', 'additional'}
+RUNTIME_KEYS = {'model_image', 'scheduler_image', 'network_type', 'kv_connector', 'additional'}
+SENSITIVE_KEYS = {'password', 'token', 'api_key', 'apikey', 'secret', 'credential', 'kubeconfig', 'authorization'}
+MAX_DEPTH = 30
+MAX_VALUES = 20000
+
+
+class ContractError(ValueError):
+    pass
+
+
+def _mapping(value, path):
+    if not isinstance(value, dict):
+        raise ContractError(f'{path} must be an object')
+    return value
+
+
+def _unknown(value, allowed, path):
+    extra = set(value) - allowed
+    if extra:
+        raise ContractError(f'{path} contains unsupported fields: {", ".join(sorted(extra))}')
+
+
+def _safe_content(value, path='$', depth=0, budget=None):
+    if budget is None:
+        budget = [MAX_VALUES]
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise ContractError('Job document contains too many values')
+    if depth > MAX_DEPTH:
+        raise ContractError('Job document is nested too deeply')
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ContractError(f'{path} contains a non-string key')
+            normalized = key.lower().replace('-', '_')
+            parts = normalized.split('_')
+            if (normalized in SENSITIVE_KEYS or normalized.endswith(('_password', '_token', '_api_key', '_secret', '_credential'))
+                    or any(part in ('password', 'secret', 'credential', 'kubeconfig', 'authorization') for part in parts)
+                    or 'api_key' in normalized or 'access_token' in normalized or 'private_key' in normalized
+                    or normalized in ('prompt', 'prompts', 'messages', 'raw_prompt', 'raw_prompts')):
+                raise ContractError(f'{path}.{key} cannot contain credentials or raw prompts')
+            _safe_content(item, f'{path}.{key}', depth + 1, budget)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _safe_content(item, f'{path}[{index}]', depth + 1, budget)
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise ContractError(f'{path} must be finite')
+    elif isinstance(value, str) and (re.search(r'(?i)\b(bearer\s+\S+|hf_[A-Za-z0-9]{12,}|sk-[A-Za-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)', value)
+                                   or re.search(r'https?://[^\s/@:]+:[^\s/@]+@', value)
+                                   or re.search(r'(?i)(?:[?&]|\b)(?:token|password|secret|api[_-]?key|credential|authorization)\s*[=:]\s*\S+', value)):
+        raise ContractError(f'{path} cannot contain credentials')
+    elif not isinstance(value, (str, int, float, bool, type(None))):
+        raise ContractError(f'{path} contains an unsupported value')
+
+
+def _positive_int(value, path):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ContractError(f'{path} must be a positive integer')
+
+
+def _check_field(name, field, path):
+    _mapping(field, path)
+    _unknown(field, {'value', 'source'}, path)
+    if field.get('source') not in FIELD_SOURCES or 'value' not in field:
+        raise ContractError(f'{path} must include value and a valid source')
+    value, source = field['value'], field['source']
+    if source in ('evaluated', 'requested') and value is None:
+        raise ContractError(f'{path} requires a value for {source}')
+    if source == 'not-modeled' and value is not None:
+        raise ContractError(f'{path} cannot state a value when not modeled')
+    if value is None:
+        return
+    if name in POSITIVE_INTEGER_FIELDS:
+        _positive_int(value, path + '.value')
+    elif name in BOOL_FIELDS and not isinstance(value, bool):
+        raise ContractError(f'{path}.value must be boolean')
+    elif name in STRING_FIELDS and (not isinstance(value, str) or not value):
+        raise ContractError(f'{path}.value must be a nonempty string')
+    elif name == 'gpu_memory_utilization' and (isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 1):
+        raise ContractError(f'{path}.value must be greater than 0 and at most 1')
+
+
+def _check_role(role, path):
+    _mapping(role, path)
+    _unknown(role, ROLE_FIELDS | {'extra_args', 'env'}, path)
+    missing = ROLE_FIELDS - set(role)
+    if missing:
+        raise ContractError(f'{path} is missing fields: {", ".join(sorted(missing))}')
+    for name in ROLE_FIELDS:
+        _check_field(name, role[name], f'{path}.{name}')
+    if 'extra_args' in role and (not isinstance(role['extra_args'], list) or any(not isinstance(x, str) for x in role['extra_args'])):
+        raise ContractError(f'{path}.extra_args must be a string array')
+    if 'env' in role and (not isinstance(role['env'], dict) or any(not isinstance(v, str) for v in role['env'].values())):
+        raise ContractError(f'{path}.env must contain string values')
+
+
+def validate_job(document):
+    """Validate transport shape without changing the producer's data."""
+    _mapping(document, 'job')
+    _unknown(document, TOP_KEYS, 'job')
+    _safe_content(document)
+    if len(canonical_json(document).encode()) > 1024 * 1024:
+        raise ContractError('Job document exceeds 1 MiB')
+    if document.get('contract') != CONTRACT or type(document.get('version')) is not int or document.get('version') != VERSION:
+        raise ContractError('Unsupported benchmark job contract or version')
+    if not isinstance(document.get('request_id'), str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,127}', document['request_id']):
+        raise ContractError('request_id must be a stable identifier (1–128 characters)')
+    if document.get('mode') != 'exact_validation':
+        raise ContractError('mode must be exact_validation')
+    engine = _mapping(document.get('engine'), 'engine')
+    _unknown(engine, ENGINE_KEYS, 'engine')
+    for key in ('model', 'backend'):
+        if not isinstance(engine.get(key), str) or not engine[key].strip():
+            raise ContractError(f'engine.{key} must be a nonempty string')
+    if engine.get('backend_version') is not None and not isinstance(engine['backend_version'], str):
+        raise ContractError('engine.backend_version must be a string or null')
+    if engine.get('mode') not in ('agg', 'disagg'):
+        raise ContractError('engine.mode must be agg or disagg')
+    roles = ('agg',) if engine['mode'] == 'agg' else ('prefill', 'decode')
+    for name in ('agg', 'prefill', 'decode'):
+        role = engine.get(name)
+        if name in roles:
+            _check_role(role, 'engine.' + name)
+        elif role is not None:
+            raise ContractError(f'engine.{name} must be null for {engine["mode"]}')
+    router = engine.get('router')
+    if router is not None:
+        _mapping(router, 'engine.router')
+        _unknown(router, {'policy', 'path', 'sha256', 'version'}, 'engine.router')
+        if not all(isinstance(router.get(x), str) and router[x] for x in ('policy', 'path', 'sha256')):
+            raise ContractError('engine.router requires policy, path, and sha256')
+        if not re.fullmatch(r'(?:sha256:)?[0-9a-fA-F]{64}', router['sha256']):
+            raise ContractError('engine.router.sha256 must be a SHA-256 digest')
+        if router.get('version') is not None and not isinstance(router['version'], str):
+            raise ContractError('engine.router.version must be a string or null')
+    workload = _mapping(document.get('workload'), 'workload')
+    _unknown(workload, WORKLOAD_KEYS, 'workload')
+    for key in ('input_tokens', 'output_tokens'):
+        _positive_int(workload.get(key), 'workload.' + key)
+    if workload.get('kind') not in ('synthetic', 'dataset', 'trace'):
+        raise ContractError('workload.kind must be synthetic, dataset, or trace')
+    if workload.get('rate_type') not in ('concurrent', 'constant', 'poisson', 'throughput'):
+        raise ContractError('workload.rate_type is invalid')
+    if workload['rate_type'] == 'concurrent':
+        _positive_int(workload.get('concurrency'), 'workload.concurrency')
+        if workload.get('requests_per_second') is not None:
+            raise ContractError('concurrency load cannot also set requests_per_second')
+    elif workload['rate_type'] in ('constant', 'poisson'):
+        rate = workload.get('requests_per_second')
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate <= 0:
+            raise ContractError('workload.requests_per_second must be positive')
+        if workload.get('concurrency') is not None:
+            raise ContractError('request-rate load cannot also set concurrency')
+    if (workload.get('duration_seconds') is None) == (workload.get('max_requests') is None):
+        raise ContractError('Set exactly one of workload.duration_seconds or workload.max_requests')
+    for key in ('duration_seconds', 'max_requests', 'prefix_count', 'turns'):
+        if workload.get(key) is not None:
+            _positive_int(workload[key], 'workload.' + key)
+    if workload.get('prefix_tokens') is not None and (isinstance(workload['prefix_tokens'], bool) or not isinstance(workload['prefix_tokens'], int) or not 0 <= workload['prefix_tokens'] <= workload['input_tokens']):
+        raise ContractError('workload.prefix_tokens must be between zero and input_tokens')
+    if workload.get('prefix_count') and not workload.get('prefix_tokens'):
+        raise ContractError('workload.prefix_count requires prefix_tokens')
+    if workload['rate_type'] == 'throughput' and (workload.get('concurrency') is not None or workload.get('requests_per_second') is not None):
+        raise ContractError('throughput load cannot set a fixed concurrency or request rate')
+    for key in ('dataset', 'trace', 'distributions', 'additional'):
+        if workload.get(key) is not None:
+            _mapping(workload[key], 'workload.' + key)
+    runtime = _mapping(document.get('runtime'), 'runtime')
+    _unknown(runtime, RUNTIME_KEYS, 'runtime')
+    for key in ('model_image', 'scheduler_image', 'network_type', 'kv_connector'):
+        if runtime.get(key) is not None and (not isinstance(runtime[key], str) or not runtime[key]):
+            raise ContractError(f'runtime.{key} must be a nonempty string or null')
+    if runtime.get('additional') is not None:
+        _mapping(runtime['additional'], 'runtime.additional')
+    for key in ('prediction', 'provenance', 'requirements'):
+        if document.get(key) is not None:
+            _mapping(document[key], key)
+    if document.get('router_config') is not None:
+        config = _mapping(document['router_config'], 'router_config')
+        _unknown(config, {'content'}, 'router_config')
+        if not isinstance(config.get('content'), str) or not config['content'].strip():
+            raise ContractError('router_config.content must be nonempty text')
+        if router is None:
+            raise ContractError('router_config requires engine.router metadata')
+        digest = hashlib.sha256(config['content'].encode()).hexdigest()
+        if digest != router['sha256'].removeprefix('sha256:').lower():
+            raise ContractError('router_config content does not match engine.router.sha256')
+        try:
+            # YAML aliases can expand an otherwise small document exponentially.
+            if any(isinstance(event, yaml.events.AliasEvent) for event in yaml.parse(config['content'])):
+                raise ContractError('router_config.content cannot contain YAML aliases')
+            parsed = yaml.safe_load(config['content'])
+        except (yaml.YAMLError, RecursionError) as exc:
+            raise ContractError('router_config.content must be valid YAML') from exc
+        if not isinstance(parsed, dict) or parsed.get('kind') != 'EndpointPickerConfig':
+            raise ContractError('router_config.content must be an EndpointPickerConfig')
+        _safe_content(parsed, 'router_config.content')
+    return deepcopy(document)
+
+
+def canonical_json(document):
+    try:
+        return json.dumps(document, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    except (ValueError, TypeError) as exc:
+        raise ContractError('Job document must contain valid JSON values') from exc
+
+
+def assess_job(document):
+    """Explain what can be represented and block exact execution until proven."""
+    job = validate_job(document)
+    engine, workload, runtime = job['engine'], job['workload'], job['runtime']
+    mapped, blockers, warnings = [], [], []
+    def add(path, status, detail):
+        {'mapped': mapped, 'blocker': blockers, 'warning': warnings}[status].append({'field': path, 'detail': detail})
+    for field in ('model', 'mode'):
+        add('engine.' + field, 'mapped', 'Representable by ServeIt single-test topology')
+    if engine['backend'].lower() != 'vllm':
+        add('engine.backend', 'blocker', 'Current ServeIt execution uses vLLM; backend substitution is not allowed')
+    else:
+        add('engine.backend', 'mapped', 'vLLM backend')
+    if not engine.get('backend_version') or not runtime.get('model_image'):
+        add('runtime.model_image', 'blocker', 'A pinned image and evaluated backend version are required for exact validation')
+    else:
+        add('runtime.model_image', 'warning', 'The image digest and actual backend version must be verified before execution')
+        if not re.search(r'@sha256:[0-9a-f]{64}$', runtime['model_image']):
+            add('runtime.model_image', 'blocker', 'Exact validation requires a digest-pinned model image')
+    for role_name in (('agg',) if engine['mode'] == 'agg' else ('prefill', 'decode')):
+        role = engine[role_name]
+        for name in sorted(ROLE_FIELDS):
+            field = role[name]
+            path = f'engine.{role_name}.{name}'
+            if field['value'] is None:
+                add(path, 'warning', f'No value supplied ({field["source"]}); preserve as unknown/default')
+            elif name in ('data_parallel_size', 'context_parallel_size', 'decode_context_parallel_size', 'moe_tensor_parallel_size', 'moe_expert_parallel_size') and field['value'] != 1:
+                add(path, 'blocker', 'Nontrivial parallelism requires an exact execution adapter')
+            else:
+                add(path, 'mapped', f'Preserved {field["source"]} value; deployment fidelity must be verified')
+        if role.get('extra_args') or role.get('env'):
+            add('engine.' + role_name, 'blocker', 'Extra arguments and environment require explicit execution mapping')
+    if engine['mode'] == 'disagg':
+        add('engine.mode', 'blocker', 'P/D can currently fall back to aggregated; exact topology requires an execution guard')
+    if engine.get('router'):
+        if not job.get('router_config'):
+            add('router_config', 'blocker', 'Router digest alone is insufficient: provide matching configuration content')
+        else:
+            add('router_config', 'blocker', 'Router content digest matches, but exact deployed-byte preservation is not yet guaranteed')
+    else:
+        add('engine.router', 'blocker', 'Router was not specified; exact router fidelity cannot be verified')
+    if not runtime.get('scheduler_image'):
+        add('runtime.scheduler_image', 'blocker', 'A pinned scheduler image is required to verify router compatibility')
+    elif not re.search(r'@sha256:[0-9a-f]{64}$', runtime['scheduler_image']):
+        add('runtime.scheduler_image', 'blocker', 'Exact validation requires a digest-pinned scheduler image')
+    if workload['kind'] != 'synthetic' or workload.get('additional') or workload.get('distributions'):
+        add('workload', 'blocker', 'Dataset, trace, or additional workload semantics require a validated adapter')
+    for key in ('dataset', 'trace'):
+        if workload.get(key) and workload['kind'] != key:
+            add('workload.' + key, 'blocker', 'Workload metadata conflicts with the selected kind')
+    if runtime.get('additional'):
+        add('runtime.additional', 'blocker', 'Additional runtime settings require explicit execution mapping')
+    if workload.get('prefix_tokens'):
+        add('workload.prefix_tokens', 'blocker', 'ConfigIQ prefix is included in ISL; ServeIt prefix accounting must be reconciled')
+    if workload.get('turns', 1) != 1:
+        add('workload.turns', 'blocker', 'Multi-turn equivalence requires a validated workload adapter')
+    add('execution', 'blocker', 'Exact execution is not enabled: current runner can recompute engine settings and inherit UI state')
+    return {'contract': CONTRACT, 'version': VERSION, 'request_id': job['request_id'],
+            'accepted': True, 'ready_to_execute': False, 'execution_supported': False,
+            'mapped': mapped, 'blockers': blockers, 'warnings': warnings}

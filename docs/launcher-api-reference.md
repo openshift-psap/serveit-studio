@@ -114,6 +114,10 @@ Scan responses contain a `summary` with `total_gpus`, `gpus_in_use` and
 
 ## Instances
 
+For authorized benchmark handoff forwarding to an instance, see the
+[benchmark job contract](benchmark-job-contract.md). Preparation is supported;
+exact execution is not yet enabled.
+
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/instances` | List accessible instances; optional `cluster_id` query |

@@ -218,6 +218,32 @@ def get_measurements(run_id: int, include_simulated: bool = False) -> dict:
 
 
 @mcp.tool()
+def validate_benchmark_job(document: dict[str, Any]) -> dict:
+    """Validate a versioned benchmark handoff and report exact-execution gaps."""
+    return _client().request('POST', '/api/benchmark-jobs/validate', json=document)
+
+
+@mcp.tool()
+def prepare_benchmark_job(document: dict[str, Any]) -> dict:
+    """Persist a benchmark handoff idempotently; preparation does not start a run."""
+    return _client().request('POST', '/api/benchmark-jobs', json=document)
+
+
+@mcp.tool()
+def get_benchmark_job(request_id: str) -> dict:
+    """Retrieve a prepared handoff and its current compatibility assessment."""
+    from urllib.parse import quote
+    return _client().request('GET', '/api/benchmark-jobs/' + quote(request_id, safe=''))
+
+
+@mcp.tool()
+def delete_benchmark_job(request_id: str) -> dict:
+    """Delete a prepared benchmark handoff."""
+    from urllib.parse import quote
+    return _client().request('DELETE', '/api/benchmark-jobs/' + quote(request_id, safe=''))
+
+
+@mcp.tool()
 def get_report(run_id: int) -> dict:
     """Get the run's report data, charts and recommendation as JSON."""
     return _client().request('GET', f'/api/runs/{run_id}/charts')

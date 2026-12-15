@@ -80,7 +80,8 @@ def api_version():
         'git_commit': sha,
         'python': _platform.python_version(),
         'flask': getattr(_flask, '__version__', 'unknown'),
-        'contracts': {'serving_measurement': {'version': 1, 'status': 'draft'}},
+        'contracts': {'serving_measurement': {'version': 1, 'status': 'draft'},
+                      'benchmark_job': {'version': 1, 'status': 'draft', 'execution_supported': False}},
     })
 
 @app.route('/api/presets')

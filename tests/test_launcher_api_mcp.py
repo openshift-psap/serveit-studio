@@ -30,6 +30,19 @@ def test_launcher_tools_forward_operations_and_hide_tokens(monkeypatch):
     assert calls[2][1] == '/api/clusters/4/reconnect'
 
 
+def test_launcher_benchmark_tools_target_selected_instance(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, '_request', lambda method, path, **kwargs:
+                        calls.append((method, path, kwargs)) or {'status': 'prepared'})
+    server.validate_benchmark_job(7, {'request_id': 'test'})
+    server.prepare_benchmark_job(7, {'request_id': 'test'})
+    server.get_benchmark_job(7, 'test:1')
+    server.delete_benchmark_job(7, 'test:1')
+    assert [call[1] for call in calls] == ['/api/instances/7/benchmark-jobs/validate',
+        '/api/instances/7/benchmark-jobs', '/api/instances/7/benchmark-jobs/test%3A1',
+        '/api/instances/7/benchmark-jobs/test%3A1']
+
+
 def test_launcher_mcp_rejects_missing_and_invalid_session(monkeypatch):
     from starlette.testclient import TestClient
     import requests

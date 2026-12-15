@@ -109,6 +109,32 @@ def create_instance(cluster_id: int, name: str, preset_gpus: int | None = None,
 
 
 @mcp.tool()
+def validate_benchmark_job(instance_id: int, document: dict[str, Any]) -> dict:
+    """Validate a versioned benchmark handoff against an accessible instance."""
+    return _request('POST', f'/api/instances/{instance_id}/benchmark-jobs/validate', json=document)
+
+
+@mcp.tool()
+def prepare_benchmark_job(instance_id: int, document: dict[str, Any]) -> dict:
+    """Store a benchmark handoff in an accessible instance without starting it."""
+    return _request('POST', f'/api/instances/{instance_id}/benchmark-jobs', json=document)
+
+
+@mcp.tool()
+def get_benchmark_job(instance_id: int, request_id: str) -> dict:
+    """Retrieve a prepared benchmark handoff from an accessible instance."""
+    from urllib.parse import quote
+    return _request('GET', f'/api/instances/{instance_id}/benchmark-jobs/' + quote(request_id, safe=''))
+
+
+@mcp.tool()
+def delete_benchmark_job(instance_id: int, request_id: str) -> dict:
+    """Delete a prepared handoff from an accessible instance."""
+    from urllib.parse import quote
+    return _request('DELETE', f'/api/instances/{instance_id}/benchmark-jobs/' + quote(request_id, safe=''))
+
+
+@mcp.tool()
 def delete_cluster(cluster_id: int) -> dict:
     """Delete an owned cluster and its instances."""
     return _request('DELETE', f'/api/clusters/{cluster_id}')
