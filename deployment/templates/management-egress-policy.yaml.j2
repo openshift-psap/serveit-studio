@@ -24,9 +24,13 @@ spec:
         - {protocol: UDP, port: 5353}
         - {protocol: TCP, port: 5353}
     - to:
+{% for cidr in tcp_cidrs | default(['0.0.0.0/0']) %}
         - ipBlock:
-            cidr: 0.0.0.0/0
+            cidr: {{ cidr }}
+{% if cidr == '0.0.0.0/0' %}
             except: [169.254.0.0/16]
+{% endif %}
+{% endfor %}
       ports:
 {% for port in tcp_ports %}
         - {protocol: TCP, port: {{ port }}}

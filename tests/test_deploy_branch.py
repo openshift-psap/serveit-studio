@@ -52,6 +52,8 @@ def test_launcher_cluster_privileges_are_opt_in():
     assert any('local-provisioner' in x.get('metadata', {}).get('name', '') for x in elevated if x)
     roles = [x for x in default if x and x.get('kind') == 'ClusterRole']
     assert not any('escalate' in rule.get('verbs', []) for role in roles for rule in role['rules'])
+    assert not any('namespaces' in rule.get('resources', []) and 'create' in rule.get('verbs', [])
+                   for role in roles for rule in role['rules'])
 
 
 def test_scanner_role_read_only_and_instance_mount():
@@ -84,6 +86,18 @@ def test_egress_policy_allows_openshift_dns_and_selected_ports():
     assert {'protocol': 'TCP', 'port': 443} in rules[1]['ports']
     assert {'protocol': 'TCP', 'port': 6443} in rules[1]['ports']
     assert {'protocol': 'TCP', 'port': 22} not in rules[1]['ports']
+
+
+def test_deployer_renders_explicit_egress_destinations():
+    text = deploy.generate_yaml('test', 'image', 'pvc', '', '10Gi', False, False, False, True,
+                                mode='launcher', egress_tcp_ports='443,6443',
+                                egress_tcp_cidrs='10.0.0.0/8,192.0.2.4/32')
+    items = [x for x in yaml.safe_load_all(text) if x]
+    policy = next(x for x in items if x['kind'] == 'NetworkPolicy')
+    assert [x['ipBlock']['cidr'] for x in policy['spec']['egress'][1]['to']] == ['10.0.0.0/8', '192.0.2.4/32']
+    deployment = next(x for x in items if x['kind'] == 'Deployment')
+    env = {e['name']: e.get('value') for e in deployment['spec']['template']['spec']['containers'][0]['env']}
+    assert env['SERVEIT_EGRESS_TCP_CIDRS'] == '10.0.0.0/8,192.0.2.4/32'
 
 
 def test_sync_persists_branch_and_fetches_specific_ref(monkeypatch):

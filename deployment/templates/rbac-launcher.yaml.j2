@@ -75,7 +75,7 @@ rules:
   verbs: ["get", "list"]
 - apiGroups: [""]
   resources: ["namespaces"]
-  verbs: ["get", "list", "create"]
+  verbs: ["get", "list"]
 - apiGroups: [""]
   resources: ["pods"]
   verbs: ["get", "list"]
@@ -122,6 +122,9 @@ kind: ClusterRole
 metadata:
   name: serveit-launcher-local-provisioner-{{ namespace }}
 rules:
+- apiGroups: [""]
+  resources: ["namespaces"]
+  verbs: ["create"]
 - apiGroups: ["rbac.authorization.k8s.io"]
   resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
   verbs: ["get", "list", "create", "delete", "patch", "bind", "escalate"]

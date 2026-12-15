@@ -729,6 +729,10 @@ def main():
 
     init_db()
 
+    from core.security_audit import configure_audit_storage
+    from launcher.database import DB_PATH
+    configure_audit_storage(DB_PATH, 'launcher')
+
     app = create_app()
     from core.mcp_supervisor import start_mcp_supervisor
     start_mcp_supervisor('launcher')
@@ -738,6 +742,11 @@ def main():
     t = threading.Thread(target=_auto_rescan_loop, args=(app, namespace), daemon=True)
     t.start()
     print("  Auto-rescan thread started (default: every 10 min)")
+
+    from launcher.credential_rotation import rotation_loop
+    rotation = threading.Thread(target=rotation_loop, args=(namespace,), daemon=True)
+    rotation.start()
+    print("  Managed credential rotation thread started")
 
     app.run(host='0.0.0.0', port=5000, debug=False, threaded=True)
 

@@ -33,6 +33,7 @@ Examples:
 import argparse
 import os
 import json
+import ipaddress
 import re
 import shlex
 import subprocess
@@ -94,7 +95,7 @@ def generate_yaml(namespace: str, image: str, pvc_name: str,
                   openshift: bool, name: str = 'serveit-optimizer',
                   mode: str = 'local', git_branch: str = 'main', git_commit: str = '',
                   trusted_ca_configmap: str = '', allow_local_provisioning: bool = False,
-                  egress_tcp_ports: str = '', launcher_session_url: str = '') -> str:
+                  egress_tcp_ports: str = '', launcher_session_url: str = '', egress_tcp_cidrs: str = '') -> str:
     parts = []
 
     # RBAC — launcher mode uses minimal permissions (no LWS/Istio/DRA)
@@ -116,12 +117,13 @@ def generate_yaml(namespace: str, image: str, pvc_name: str,
         force_nad='true' if force_nad else 'false',
         serveit_mode='launcher' if mode == 'launcher' else '', git_branch=git_branch,
         git_commit=git_commit, trusted_ca_configmap=trusted_ca_configmap, egress_tcp_ports=egress_tcp_ports,
-        launcher_session_url=launcher_session_url))
+        launcher_session_url=launcher_session_url, egress_tcp_cidrs=egress_tcp_cidrs))
 
     if openshift and egress_tcp_ports:
         ports = [int(p) for p in egress_tcp_ports.split(',')]
+        cidrs = [str(ipaddress.ip_network(x, strict=True)) for x in egress_tcp_cidrs.split(',')] if egress_tcp_cidrs else ['0.0.0.0/0']
         parts.append(render_template('management-egress-policy.yaml.j2', name=name,
-                                     namespace=namespace, tcp_ports=ports))
+                                     namespace=namespace, tcp_ports=ports, tcp_cidrs=cidrs))
 
     # Service + Route
     parts.append(render_template('service.yaml.j2',
@@ -442,6 +444,7 @@ def main():
     dg.add_argument('--trusted-ca-configmap', help='ConfigMap containing ca-bundle.crt for TLS trust')
     dg.add_argument('--allow-local-provisioning', action='store_true', help='Grant launcher cluster-scoped privileges for local workload provisioning')
     dg.add_argument('--egress-tcp-ports', help='Comma-separated TCP ports permitted by OpenShift egress policy')
+    dg.add_argument('--egress-tcp-cidrs', help='Comma-separated IPv4 CIDRs permitted by OpenShift egress policy')
     dg.add_argument('--launcher-session-url', help='Internal HTTPS launcher instance-session validation endpoint')
     dg.add_argument('--force-nad', action='store_true', help='Force NAD mode instead of DRA')
 
@@ -459,6 +462,15 @@ def main():
     if args.egress_tcp_ports and (not re.fullmatch(r'\d+(,\d+)*', args.egress_tcp_ports) or
                                   any(not 1 <= int(port) <= 65535 for port in args.egress_tcp_ports.split(','))):
         p.error('--egress-tcp-ports must contain comma-separated port numbers')
+    if args.egress_tcp_cidrs:
+        if not args.egress_tcp_ports:
+            p.error('--egress-tcp-cidrs requires --egress-tcp-ports')
+        try:
+            cidrs = [ipaddress.ip_network(value, strict=True) for value in args.egress_tcp_cidrs.split(',')]
+            if any(cidr.version != 4 or (cidr.overlaps(ipaddress.ip_network('169.254.0.0/16')) and str(cidr) != '0.0.0.0/0') for cidr in cidrs):
+                raise ValueError
+        except ValueError:
+            p.error('--egress-tcp-cidrs must contain valid IPv4 networks excluding link-local addresses')
     if args.commit and (args.sync or args.sync_all):
         p.error('--commit currently applies to new deployments; update an existing deployment using a tested release rollout')
     if args.branch:
@@ -562,6 +574,7 @@ def main():
         allow_local_provisioning=args.allow_local_provisioning,
         egress_tcp_ports=args.egress_tcp_ports or '',
         launcher_session_url=args.launcher_session_url or '',
+        egress_tcp_cidrs=args.egress_tcp_cidrs or '',
     )
 
     if args.just_yaml:

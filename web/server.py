@@ -49,6 +49,8 @@ def main():
     print("=" * 60)
 
     init_db()
+    from core.security_audit import configure_audit_storage
+    configure_audit_storage(DB_PATH, 'instance')
     load_state()
     cleanup_stale_optimizations()
 

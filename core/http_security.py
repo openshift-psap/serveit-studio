@@ -34,7 +34,6 @@ def init_http_security(app):
         # launcher. Its unguessable token is the authentication credential.
         if request.endpoint in ('auto_login', 'validate_instance_session'):
             return
-        host = _request_host()
         if request.method not in ('POST', 'PUT', 'PATCH', 'DELETE'):
             return
         origin = request.headers.get('Origin')
@@ -52,7 +51,11 @@ def init_http_security(app):
             target_port = target.port or (443 if parsed.scheme == 'https' else 80)
         except ValueError:
             return jsonify({'error': 'cross_origin_request_denied'}), 403
-        if parsed.scheme not in ('http', 'https') or not origin_host or origin_host != host or origin_port != target_port:
+        # A remote browser must use the TLS route. Ignore forwarded scheme
+        # headers here: they are not trusted without proxy normalization.
+        scheme_ok = parsed.scheme in ('http', 'https') if _loopback(origin_host) else parsed.scheme == 'https'
+        if (not scheme_ok or not origin_host or origin_host != _request_host() or origin_port != target_port
+                or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment):
             return jsonify({'error': 'cross_origin_request_denied'}), 403
 
     @app.after_request
@@ -67,7 +70,7 @@ def init_http_security(app):
             "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.socket.io https://cdn.plot.ly; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; "
-            "connect-src 'self' ws: wss: http://localhost:*; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https: http://localhost:*")
+            "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https: http://localhost:*")
         # TLS terminates at the OpenShift router. Loopback port-forward sessions
         # remain usable; non-loopback route cookies are always Secure.
         host = _request_host()

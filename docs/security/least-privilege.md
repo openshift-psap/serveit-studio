@@ -125,3 +125,37 @@ MCP clients can call `discover_workload_namespaces`, then pass
 `workload_namespace` to `create_cluster`; omitting it triggers discovery.
 For large clusters (over 200 visible candidates), specify the namespace
 explicitly. See [launcher API reference](../launcher-api-reference.md).
+
+## Managed workload-token rotation
+
+An administrator can opt a service-account kubeconfig Secret into automatic
+rotation by labeling it `serveit.io/rotating-kubeconfig=true`. Its selected
+context must use the service account's namespace and verified TLS; the account
+must be allowed to create its own `serviceaccounts/token` resource. The
+launcher requests a 24-hour token and
+renews it when 12 hours remain, verifies the new identity, and updates the
+existing management Secret in place. An optional
+`serveit.io/credential-proxy` annotation supplies the cluster proxy URL.
+Rotation failures retain the current credential and are written to the security
+audit log. The Secret must be mounted as a directory, not `subPath`, for
+Kubernetes to propagate updates. The launcher must remain running and able to
+reach the remote API before the current token expires; expired tokens require
+an administrator-issued replacement. Token renewal does not restart instance
+pods or interrupt active benchmarks.
+
+The remote Role and RoleBinding granting self-only TokenRequest access are
+administrator-managed. Existing user RBAC that grants `serviceaccounts/token`
+for EPP token creation is broader and must be evaluated separately before
+narrowing: removing it can break the current EPP deployment flow.
+
+Security audit events are stored separately from the user-clearable console
+log in `launcher-security-audit.db` or `instance-security-audit.db` beside the
+application database, with mode `0600`. Events older than 90 days are pruned
+by default; `SERVEIT_AUDIT_RETENTION_DAYS` accepts 1–3650 days. Export these
+files to your centralized logging system if they must survive PVC loss.
+
+`--egress-tcp-cidrs` together with `--egress-tcp-ports` allows administrators
+to restrict management-pod TCP destinations to explicit IPv4 networks; the
+launcher applies the same CIDRs when creating instance egress policies. DNS
+policy and existing connections must be validated for the cluster before
+enforcing a narrower destination list.

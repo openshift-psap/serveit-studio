@@ -976,8 +976,16 @@ def create_instance(owner_id: int, username: str, name: str,
                     if not value.strip().isdigit() or not 1 <= int(value) <= 65535:
                         raise ValueError('Invalid SERVEIT_EGRESS_TCP_PORTS')
                     ports.append(int(value))
+                import ipaddress
+                cidr_values = os.environ.get('SERVEIT_EGRESS_TCP_CIDRS', '')
+                try:
+                    networks = [ipaddress.ip_network(value, strict=True) for value in cidr_values.split(',')] if cidr_values else [ipaddress.ip_network('0.0.0.0/0')]
+                    if any(net.version != 4 or (net.overlaps(ipaddress.ip_network('169.254.0.0/16')) and str(net) != '0.0.0.0/0') for net in networks):
+                        raise ValueError
+                except ValueError as exc:
+                    raise ValueError('Invalid SERVEIT_EGRESS_TCP_CIDRS') from exc
                 policy = _render('management-egress-policy.yaml.j2', name=deployment_name,
-                                 namespace=namespace, tcp_ports=ports)
+                                 namespace=namespace, tcp_ports=ports, tcp_cidrs=[str(net) for net in networks])
                 r = _kubectl(['apply', '-f', '-', '-n', namespace], input_data=policy)
                 if r.returncode != 0:
                     raise RuntimeError(f"Egress NetworkPolicy creation failed: {r.stderr}")
