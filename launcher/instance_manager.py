@@ -1505,6 +1505,16 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                     _cleanup_remote_cluster(row['kubeconfig_secret'], ns, row.get('workload_namespace', ''))
             except Exception:
                 logger.warning(f"Remote cleanup failed for instance {instance_id}, continuing with deletion")
+            # Per-instance scoped credentials can differ from the registration's
+            # credentials and must not be left behind after deletion.
+            with get_db() as conn:
+                cluster = conn.execute('SELECT kubeconfig_secret, scan_kubeconfig_secret FROM clusters WHERE id = ?',
+                                       (row.get('cluster_id'),)).fetchone()
+                referenced = conn.execute('SELECT 1 FROM instances WHERE id != ? AND kubeconfig_secret = ?',
+                                          (instance_id, row['kubeconfig_secret'])).fetchone()
+            shared = cluster and row['kubeconfig_secret'] in (cluster['kubeconfig_secret'], cluster['scan_kubeconfig_secret'])
+            if not shared and not referenced:
+                _kubectl(['delete', 'secret', row['kubeconfig_secret'], '-n', ns, '--ignore-not-found=true'])
 
         wl_ns = row.get('workload_namespace', '')
         if wl_ns and wl_ns != ns and not row.get('kubeconfig_secret'):

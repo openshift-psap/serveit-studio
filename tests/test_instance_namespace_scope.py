@@ -96,6 +96,22 @@ def test_existing_service_account_is_not_deleted_on_collision(launcher_db, monke
         assert conn.execute('SELECT COUNT(*) FROM instances').fetchone()[0] == 0
 
 
+@pytest.mark.parametrize('credential,deleted', [('instance-credential', True), ('credential', False)])
+def test_instance_deletion_removes_only_unshared_workload_credential(launcher_db, monkeypatch, credential, deleted):
+    with database.get_db() as conn:
+        conn.execute("""INSERT INTO instances (id, name, owner_id, cluster_id, status, namespace,
+                     workload_namespace, preprovisioned_namespace, deployment_name, pvc_name, service_name,
+                     kubeconfig_secret, created_at) VALUES (7, 'test', 1, 1, 'running', 'management',
+                     'dedicated', 1, 'test', 'pvc', 'svc', ?, 'now')""", (credential,))
+        row = dict(conn.execute('SELECT * FROM instances WHERE id=7').fetchone())
+    calls = []
+    monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw:
+        calls.append(args) or subprocess.CompletedProcess(args, 0, '', ''))
+    monkeypatch.setattr(instance_manager, '_is_oc', lambda: True)
+    instance_manager._delete_instance_async(7, row, False)
+    assert any(args[:3] == ['delete', 'secret', credential] for args in calls) is deleted
+
+
 def test_concurrent_reservations_only_create_one_instance(launcher_db, monkeypatch):
     barrier = threading.Barrier(2)
     monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw:
