@@ -397,7 +397,7 @@
                 <input type="password" id="cluster-password" autocomplete="current-password">
                 <label for="cluster-ca">CA certificate PEM <span style="color:#999;font-weight:400;">(optional)</span></label>
                 <textarea id="cluster-ca" rows="3" placeholder="Optional custom CA certificate"></textarea>
-                <label><input type="checkbox" id="cluster-insecure-tls"> Skip TLS verification</label>
+                <input type="hidden" id="cluster-insecure-tls">
                 <div style="font-size:0.8em;color:#666;margin-bottom:12px;">The password is used to obtain an OpenShift token and is not stored. Required cluster permissions are checked before registration. Token expiry may require reconnecting the cluster.</div>
             </div>
             <label for="cluster-workload-namespace">Dedicated workload namespace <span style="color:#999;font-weight:400;">(pre-provisioned)</span></label>
@@ -473,7 +473,7 @@
         <input id="reconnect-password" type="password" autocomplete="current-password">
         <label for="reconnect-ca">CA certificate PEM (optional)</label>
         <textarea id="reconnect-ca" rows="3"></textarea>
-        <label><input type="checkbox" id="reconnect-insecure"> Skip TLS verification</label>
+        <input type="hidden" id="reconnect-insecure">
         <div class="create-error" id="reconnect-error" role="alert" style="display:none"></div>
         <div class="actions">
             <button type="button" class="btn btn-cancel" onclick="hideReconnect()">Cancel</button>

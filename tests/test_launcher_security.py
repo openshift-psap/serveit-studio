@@ -66,6 +66,21 @@ def test_kubeconfig_connectivity_does_not_require_system_namespace_access(monkey
     assert any('whoami' in cmd for cmd in calls)
 
 
+def test_kubeconfig_minimization_removes_other_credentials_and_rejects_insecure_tls(monkeypatch):
+    config = {'current-context': 'one', 'clusters': [{'name': 'one', 'cluster': {'server': 'https://one.example'}},
+              {'name': 'two', 'cluster': {'server': 'https://two.example'}}],
+              'contexts': [{'name': 'one', 'context': {'cluster': 'one', 'user': 'one'}},
+                           {'name': 'two', 'context': {'cluster': 'two', 'user': 'two'}}],
+              'users': [{'name': 'one', 'user': {'token': 'one'}}, {'name': 'two', 'user': {'token': 'two'}}]}
+    result = instance_manager._minify_kubeconfig(config)
+    assert [user['name'] for user in result['users']] == ['one']
+    assert [cluster['name'] for cluster in result['clusters']] == ['one']
+    monkeypatch.delenv('SERVEIT_ALLOW_INSECURE_CLUSTER_TLS', raising=False)
+    config['clusters'][0]['cluster']['insecure-skip-tls-verify'] = True
+    with pytest.raises(ValueError, match='TLS verification'):
+        instance_manager._minify_kubeconfig(config)
+
+
 def test_api_ip_override_preserves_tls_hostname_and_ca():
     kubeconfig = yaml.safe_dump({'clusters': [{'cluster': {'server': 'https://api.example:6443',
                                                             'certificate-authority-data': 'Y2E='}}]})
@@ -85,7 +100,8 @@ def test_password_login_against_openshift_when_configured():
     if not server:
         pytest.skip('No OpenShift test endpoint configured')
     config = yaml.safe_load(instance_manager._password_login_kubeconfig(
-        server, os.environ['SERVEIT_TEST_OCP_USER'], os.environ['SERVEIT_TEST_OCP_PASSWORD'], insecure_tls=True))
+        server, os.environ['SERVEIT_TEST_OCP_USER'], os.environ['SERVEIT_TEST_OCP_PASSWORD'],
+        ca_certificate=os.environ.get('SERVEIT_TEST_OCP_CA')))
     assert config['users'][0]['user']['token']
 
 

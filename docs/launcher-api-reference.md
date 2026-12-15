@@ -52,8 +52,10 @@ Register a remote OpenShift cluster with credentials:
 
 The password is exchanged for an OpenShift OAuth token and is not stored. The
 token is stored as a Kubernetes Secret in the launcher namespace. For a
-self-signed API, provide `ca_certificate`; `insecure_tls: true` explicitly
-disables certificate verification. Token expiry requires reconnection.
+self-signed API, provide `ca_certificate`. Cluster TLS verification is required
+unless an administrator explicitly enables the legacy
+`SERVEIT_ALLOW_INSECURE_CLUSTER_TLS=true` compatibility setting. Token expiry
+requires reconnection.
 
 For least-privilege access, provide a dedicated, administrator-prepared
 `workload_namespace`. One instance is supported per namespace. An administrator

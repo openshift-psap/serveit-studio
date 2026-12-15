@@ -65,9 +65,9 @@ def calculate_engine_memory_config(
     # 1. Load model config if model_name provided but config not
     if model_name and not model_config:
         try:
-            from transformers import AutoConfig
+            from core.model_config import load_model_config
             logger.info(f"Loading model config for validation: {model_name}")
-            model_config = AutoConfig.from_pretrained(model_name, trust_remote_code=True).to_dict()
+            model_config = load_model_config(model_name)
         except Exception as e:
             logger.warning(f"Could not load model config from {model_name}: {e}")
             logger.warning("Skipping model context length validation")

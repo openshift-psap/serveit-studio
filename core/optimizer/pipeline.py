@@ -172,15 +172,10 @@ class RecipeOptimizer(
         self._model_size_b = 8.0
         self._model_dtype = "fp16"
         try:
-            from transformers import AutoConfig
+            from core.model_config import load_model_config
 
             self.log(f"Loading model config: {self.config.model_name}")
-            hf_kwargs = {}
-            if self.config.hf_token:
-                hf_kwargs["token"] = self.config.hf_token
-            self._model_config = AutoConfig.from_pretrained(
-                self.config.model_name, trust_remote_code=True, **hf_kwargs
-            ).to_dict()
+            self._model_config = load_model_config(self.config.model_name, token=self.config.hf_token)
 
             # Multimodal models nest LLM params under text_config
             if "text_config" in self._model_config and isinstance(self._model_config["text_config"], dict):

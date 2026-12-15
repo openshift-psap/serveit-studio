@@ -132,6 +132,28 @@ def _validate_remote_origin(value: str, kind: str = 'cluster') -> str:
     return value.rstrip('/')
 
 
+def _minify_kubeconfig(kc: dict) -> dict:
+    """Keep only the selected connection and credentials after authentication."""
+    import copy
+    current = kc.get('current-context')
+    contexts = [x for x in kc.get('contexts', []) if x.get('name') == current]
+    if len(contexts) != 1:
+        raise ValueError('Kubeconfig must have one selected context')
+    context = contexts[0].get('context') or {}
+    clusters = [x for x in kc.get('clusters', []) if x.get('name') == context.get('cluster')]
+    users = [x for x in kc.get('users', []) if x.get('name') == context.get('user')]
+    if len(clusters) != 1 or len(users) != 1:
+        raise ValueError('Kubeconfig selected context is incomplete')
+    cluster = clusters[0].get('cluster') or {}
+    user = users[0].get('user') or {}
+    if cluster.get('insecure-skip-tls-verify') and os.environ.get('SERVEIT_ALLOW_INSECURE_CLUSTER_TLS', '').lower() != 'true':
+        raise ValueError('Remote cluster TLS verification is required')
+    if set(user) not in ({'token'}, {'client-certificate-data', 'client-key-data'}):
+        raise ValueError('Kubeconfig must contain one embedded token or client certificate')
+    return {'apiVersion': 'v1', 'kind': 'Config', 'current-context': current,
+            'clusters': copy.deepcopy(clusters), 'contexts': copy.deepcopy(contexts), 'users': copy.deepcopy(users)}
+
+
 def _password_login_kubeconfig(server: str, username: str, password: str,
                                ca_certificate: str = None, proxy: str = None,
                                insecure_tls: bool = False) -> str:
@@ -150,6 +172,8 @@ def _password_login_kubeconfig(server: str, username: str, password: str,
         raise ValueError('Cluster username and password are required')
     if ca_certificate and insecure_tls:
         raise ValueError('Choose a CA certificate or insecure TLS, not both')
+    if insecure_tls and os.environ.get('SERVEIT_ALLOW_INSECURE_CLUSTER_TLS', '').lower() != 'true':
+        raise ValueError('Remote cluster TLS verification is required')
 
     # --password would expose the password in process arguments. oc reads an
     # interactive password from stdin when -u is specified without -p.
@@ -338,6 +362,10 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
             f"Cannot connect to cluster {target}.{hint}\n"
             f"Error: {r.stderr.strip()[:200]}")
 
+    try:
+        kubeconfig_data = yaml.safe_dump(_minify_kubeconfig(yaml.safe_load(kubeconfig_data)), sort_keys=False)
+    except yaml.YAMLError as exc:
+        raise ValueError('Invalid kubeconfig') from exc
     return target, kubeconfig_data
 
 

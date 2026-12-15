@@ -514,7 +514,7 @@ def run_optimization_background(data):
                 from transformers import AutoTokenizer
 
                 hf_token_val = _get("hf_token") or os.environ.get("HF_TOKEN")
-                tok = AutoTokenizer.from_pretrained(model, trust_remote_code=True, token=hf_token_val)
+                tok = AutoTokenizer.from_pretrained(model, trust_remote_code=False, token=hf_token_val)
                 sample = "The quick brown fox jumps over the lazy dog. " * 100
                 sample_tokens = len(tok.encode(sample, add_special_tokens=False))
                 chars_per_token = len(sample) / sample_tokens
