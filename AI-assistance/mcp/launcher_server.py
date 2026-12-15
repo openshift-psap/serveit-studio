@@ -131,6 +131,20 @@ def get_benchmark_job(instance_id: int, request_id: str) -> dict:
 
 
 @mcp.tool()
+def start_benchmark_job(instance_id: int, request_id: str) -> dict:
+    """Start an executable prepared handoff; returns its durable run ID."""
+    from urllib.parse import quote
+    return _request('POST', f'/api/instances/{instance_id}/benchmark-jobs/' + quote(request_id, safe='') + '/start', json={})
+
+
+@mcp.tool()
+def get_benchmark_job_measurements(instance_id: int, request_id: str) -> dict:
+    """Fetch measurements correlated to a handoff without an instance API key."""
+    from urllib.parse import quote
+    return _request('GET', f'/api/instances/{instance_id}/benchmark-jobs/' + quote(request_id, safe='') + '/measurements')
+
+
+@mcp.tool()
 def delete_benchmark_job(instance_id: int, request_id: str) -> dict:
     """Delete a prepared handoff from an accessible instance."""
     from urllib.parse import quote

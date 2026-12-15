@@ -71,7 +71,7 @@ def test_full_contract_round_trip_and_idempotency(instance_client, document):
     assert response.status_code == 201
     assert response.json['status'] == 'prepared'
     assert not response.json['assessment']['ready_to_execute']
-    assert any(x['field'] == 'execution' for x in response.json['assessment']['blockers'])
+    assert any(x['field'] == 'requirements' for x in response.json['assessment']['blockers'])
     retrieved = instance_client.get('/api/benchmark-jobs/configiq-123', headers=headers)
     assert retrieved.json['document'] == document
     assert instance_client.post('/api/benchmark-jobs', json=document, headers=headers).status_code == 200
@@ -80,7 +80,7 @@ def test_full_contract_round_trip_and_idempotency(instance_client, document):
     assert instance_client.post('/api/benchmark-jobs', json=changed, headers=headers).status_code == 409
     response = instance_client.post('/api/benchmark-jobs/configiq-123/start', json={}, headers=headers)
     assert response.status_code == 409
-    assert response.json['assessment']['execution_supported'] is False
+    assert response.json['assessment']['execution_supported'] is True
     assert instance_client.delete('/api/benchmark-jobs/configiq-123', headers=headers).status_code == 200
     assert instance_client.get('/api/benchmark-jobs/configiq-123', headers=headers).status_code == 404
 
@@ -138,6 +138,68 @@ def test_unsupported_and_conflicting_workload_is_rejected(document):
     bad['workload']['requests_per_second'] = 5
     with pytest.raises(ContractError, match='cannot also'):
         validate_job(bad)
+
+
+def executable_document(document):
+    doc = copy.deepcopy(document)
+    doc.pop('requirements')
+    doc['runtime']['network_type'] = 'eth0'
+    for name, value in [('gpu_memory_utilization', 0.9), ('enable_prefix_caching', True),
+                        ('enable_chunked_prefill', True)]:
+        doc['engine']['agg'][name] = {'value': value, 'source': 'evaluated'}
+    return doc
+
+
+def test_exact_adapter_preserves_router_and_engine(document, monkeypatch):
+    import yaml
+    from core.prereq_manager import PrereqManager
+    from core.template_manager import TemplateManager
+    from web.exact_benchmark import build_test_config
+    doc = executable_document(document)
+    assert assess_job(doc)['ready_to_execute']
+    monkeypatch.setenv('PRESET_NODES', 'node-a')
+    cfg = build_test_config(doc)
+    manifest = TemplateManager().render_config(cfg)['lws']
+    assert '--max-model-len 160' in manifest
+    assert '--max-num-seqs 2' in manifest
+    assert '--block-size 16' in manifest
+    assert 'node-a' in manifest
+    content = doc['router_config']['content']
+    cm = TemplateManager().render_template('prereq/gaie-configmap-aggregated.yaml.j2',
+        namespace='test', gaie_name='gaie-aggregated-epp', exact_router_json=json.dumps(content))
+    assert yaml.safe_load(cm)['data']['aggregated-config.yaml'] == content
+    assert PrereqManager is not None
+
+
+def test_exact_start_idempotency_and_exclusive_reservation(instance_client, document, monkeypatch):
+    import gevent
+    from web.app_context import get_db, state
+    from web.database import init_db
+    doc = executable_document(document)
+    monkeypatch.setattr('web.database.DB_PATH', str(instance_client.application.config.get('DB_PATH',
+                         __import__('web.app_context', fromlist=['DB_PATH']).DB_PATH)))
+    init_db()
+    class Pending:
+        dead = False
+    monkeypatch.setattr(gevent, 'spawn', lambda *args: Pending())
+    headers = {'Authorization': 'Bearer instance-key'}
+    try:
+        assert instance_client.post('/api/benchmark-jobs', json=doc, headers=headers).status_code == 201
+        start = instance_client.post('/api/benchmark-jobs/configiq-123/start', headers=headers)
+        assert start.status_code == 202
+        assert start.json['run_id']
+        retry = instance_client.post('/api/benchmark-jobs/configiq-123/start', headers=headers)
+        assert retry.status_code == 200 and retry.json['run_id'] == start.json['run_id']
+        assert instance_client.delete('/api/benchmark-jobs/configiq-123', headers=headers).status_code == 409
+        second = copy.deepcopy(doc)
+        second['request_id'] = 'second'
+        assert instance_client.post('/api/benchmark-jobs', json=second, headers=headers).status_code == 201
+        assert instance_client.post('/api/benchmark-jobs/second/start', headers=headers).status_code == 409
+        with get_db() as conn:
+            assert conn.execute('SELECT COUNT(*) FROM optimization_runs').fetchone()[0] == 1
+    finally:
+        state['optimization_running'] = False
+        state.pop('_optimization_greenlet', None)
     bad = copy.deepcopy(document)
     bad['engine']['agg']['unknown_knob'] = {'value': 2, 'source': 'evaluated'}
     with pytest.raises(ContractError, match='unsupported fields'):

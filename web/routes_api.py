@@ -81,7 +81,7 @@ def api_version():
         'python': _platform.python_version(),
         'flask': getattr(_flask, '__version__', 'unknown'),
         'contracts': {'serving_measurement': {'version': 1, 'status': 'draft'},
-                      'benchmark_job': {'version': 1, 'status': 'draft', 'execution_supported': False}},
+                      'benchmark_job': {'version': 1, 'status': 'draft', 'execution_supported': True}},
     })
 
 @app.route('/api/presets')
@@ -370,6 +370,13 @@ def handle_config():
 def api_stop_optimization():
     """Stop the running optimization (REST endpoint). Kills all backend processes."""
     import subprocess
+
+    with get_db() as conn:
+        handoff = conn.execute("SELECT 1 FROM benchmark_jobs WHERE status='running' LIMIT 1").fetchone()
+    if handoff:
+        with state_lock:
+            state['optimization_running'] = False
+        return jsonify({'success': True, 'message': 'Benchmark handoff stop requested; poll job status'})
 
     with state_lock:
         state['_stop_requested'] = True

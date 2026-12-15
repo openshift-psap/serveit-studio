@@ -401,6 +401,11 @@ def create_app():
         from urllib.parse import quote
         return _forward_benchmark_job(instance_id, '/api/benchmark-jobs/' + quote(request_id, safe='') + '/start')
 
+    @app.route('/api/instances/<int:instance_id>/benchmark-jobs/<request_id>/measurements', methods=['GET'])
+    def benchmark_job_measurements(instance_id, request_id):
+        from urllib.parse import quote
+        return _forward_benchmark_job(instance_id, '/api/benchmark-jobs/' + quote(request_id, safe='') + '/measurements')
+
     @app.route('/api/instances', methods=['POST'])
     def api_create_instance():
         data = request.get_json() or {}

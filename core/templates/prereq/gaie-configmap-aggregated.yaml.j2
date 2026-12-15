@@ -8,6 +8,9 @@ metadata:
     component: serveit-prereq
     architecture: aggregated
 data:
+{% if exact_router_json is defined %}
+  aggregated-config.yaml: {{ exact_router_json }}
+{% else %}
   aggregated-config.yaml: |
     apiVersion: llm-d.ai/v1alpha1
     kind: EndpointPickerConfig
@@ -154,5 +157,6 @@ data:
 {% endif %}
 {% endif %}
           - pluginRef: max-score-picker
+{% endif %}
 {% endif %}
 {% endif %}

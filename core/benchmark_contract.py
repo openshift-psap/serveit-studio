@@ -141,6 +141,8 @@ def validate_job(document):
     for key in ('model', 'backend'):
         if not isinstance(engine.get(key), str) or not engine[key].strip():
             raise ContractError(f'engine.{key} must be a nonempty string')
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*', engine['model']):
+        raise ContractError('engine.model must be an organization/repository identifier')
     if engine.get('backend_version') is not None and not isinstance(engine['backend_version'], str):
         raise ContractError('engine.backend_version must be a string or null')
     if engine.get('mode') not in ('agg', 'disagg'):
@@ -199,6 +201,9 @@ def validate_job(document):
     for key in ('model_image', 'scheduler_image', 'network_type', 'kv_connector'):
         if runtime.get(key) is not None and (not isinstance(runtime[key], str) or not runtime[key]):
             raise ContractError(f'runtime.{key} must be a nonempty string or null')
+    for key in ('model_image', 'scheduler_image'):
+        if runtime.get(key) and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/@:-]{0,255}', runtime[key]):
+            raise ContractError(f'runtime.{key} must be a valid image reference')
     if runtime.get('additional') is not None:
         _mapping(runtime['additional'], 'runtime.additional')
     for key in ('prediction', 'provenance', 'requirements'):
@@ -235,7 +240,7 @@ def canonical_json(document):
 
 
 def assess_job(document):
-    """Explain what can be represented and block exact execution until proven."""
+    """Report the deliberately narrow, reproducible execution subset."""
     job = validate_job(document)
     engine, workload, runtime = job['engine'], job['workload'], job['runtime']
     mapped, blockers, warnings = [], [], []
@@ -250,11 +255,13 @@ def assess_job(document):
     if not engine.get('backend_version') or not runtime.get('model_image'):
         add('runtime.model_image', 'blocker', 'A pinned image and evaluated backend version are required for exact validation')
     else:
-        add('runtime.model_image', 'warning', 'The image digest and actual backend version must be verified before execution')
+        add('runtime.model_image', 'mapped', 'The running vLLM package version is checked before measurement')
         if not re.search(r'@sha256:[0-9a-f]{64}$', runtime['model_image']):
             add('runtime.model_image', 'blocker', 'Exact validation requires a digest-pinned model image')
     for role_name in (('agg',) if engine['mode'] == 'agg' else ('prefill', 'decode')):
         role = engine[role_name]
+        if role['replicas']['value'] != 1:
+            add(f'engine.{role_name}.replicas', 'blocker', 'Exact execution currently supports one replica')
         for name in sorted(ROLE_FIELDS):
             field = role[name]
             path = f'engine.{role_name}.{name}'
@@ -264,6 +271,19 @@ def assess_job(document):
                 add(path, 'blocker', 'Nontrivial parallelism requires an exact execution adapter')
             else:
                 add(path, 'mapped', f'Preserved {field["source"]} value; deployment fidelity must be verified')
+            if name in ('replicas', 'tensor_parallel_size', 'pipeline_parallel_size', 'max_model_len',
+                        'max_num_seqs', 'max_num_batched_tokens', 'block_size', 'gpu_memory_utilization',
+                        'enable_prefix_caching', 'enable_chunked_prefill') and field['value'] is None:
+                add(path, 'blocker', 'An explicit value is required for exact execution')
+        if role['pipeline_parallel_size']['value'] != 1:
+            add(f'engine.{role_name}.pipeline_parallel_size', 'blocker', 'Only single-node pipeline size 1 is supported')
+        for name in ('enable_prefix_caching', 'enable_chunked_prefill'):
+            if role[name]['value'] is False:
+                add(f'engine.{role_name}.{name}', 'blocker', 'Explicit false is not represented by the current deployment template')
+        if role['quantization']['value'] is not None:
+            add(f'engine.{role_name}.quantization', 'blocker', 'Explicit quantization requires a validated deployment adapter')
+        if role['kv_cache_dtype']['value'] not in (None, 'auto', 'fp8', 'fp8_e4m3', 'fp8_e5m2', 'bfloat16'):
+            add(f'engine.{role_name}.kv_cache_dtype', 'blocker', 'Unsupported KV cache dtype')
         if role.get('extra_args') or role.get('env'):
             add('engine.' + role_name, 'blocker', 'Extra arguments and environment require explicit execution mapping')
     if engine['mode'] == 'disagg':
@@ -272,14 +292,14 @@ def assess_job(document):
         if not job.get('router_config'):
             add('router_config', 'blocker', 'Router digest alone is insufficient: provide matching configuration content')
         else:
-            add('router_config', 'blocker', 'Router content digest matches, but exact deployed-byte preservation is not yet guaranteed')
+            add('router_config', 'mapped', 'Router bytes are preserved and checked against the live ConfigMap')
     else:
         add('engine.router', 'blocker', 'Router was not specified; exact router fidelity cannot be verified')
     if not runtime.get('scheduler_image'):
         add('runtime.scheduler_image', 'blocker', 'A pinned scheduler image is required to verify router compatibility')
     elif not re.search(r'@sha256:[0-9a-f]{64}$', runtime['scheduler_image']):
         add('runtime.scheduler_image', 'blocker', 'Exact validation requires a digest-pinned scheduler image')
-    if workload['kind'] != 'synthetic' or workload.get('additional') or workload.get('distributions'):
+    if workload['kind'] != 'synthetic' or workload.get('additional') or workload.get('distributions') or workload.get('dataset') or workload.get('trace'):
         add('workload', 'blocker', 'Dataset, trace, or additional workload semantics require a validated adapter')
     for key in ('dataset', 'trace'):
         if workload.get(key) and workload['kind'] != key:
@@ -290,7 +310,21 @@ def assess_job(document):
         add('workload.prefix_tokens', 'blocker', 'ConfigIQ prefix is included in ISL; ServeIt prefix accounting must be reconciled')
     if workload.get('turns', 1) != 1:
         add('workload.turns', 'blocker', 'Multi-turn equivalence requires a validated workload adapter')
-    add('execution', 'blocker', 'Exact execution is not enabled: current runner can recompute engine settings and inherit UI state')
+    if workload['rate_type'] != 'concurrent':
+        add('workload.rate_type', 'blocker', 'Exact execution currently supports concurrent load only')
+    if workload.get('prefix_count'):
+        add('workload.prefix_count', 'blocker', 'Prefix workloads require a validated adapter')
+    if runtime.get('network_type') != 'eth0':
+        add('runtime.network_type', 'blocker', 'Explicit eth0 is required by the exact execution adapter')
+    if runtime.get('kv_connector'):
+        add('runtime.kv_connector', 'blocker', 'KV connectors require a validated disaggregated adapter')
+    if job.get('requirements'):
+        add('requirements', 'blocker', 'Hardware requirements are not yet verified by the execution adapter')
+    if engine.get('backend_version') and not re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,3}(?:[A-Za-z0-9.+-]*)?', engine['backend_version']):
+        add('engine.backend_version', 'blocker', 'Backend version must be a package version')
+    if engine['mode'] == 'agg' and engine['agg']['max_model_len']['value'] is not None:
+        if engine['agg']['max_model_len']['value'] < workload['input_tokens'] + workload['output_tokens']:
+            add('engine.agg.max_model_len', 'blocker', 'Model context must fit the requested input and output tokens')
     return {'contract': CONTRACT, 'version': VERSION, 'request_id': job['request_id'],
-            'accepted': True, 'ready_to_execute': False, 'execution_supported': False,
+            'accepted': True, 'ready_to_execute': not blockers, 'execution_supported': True,
             'mapped': mapped, 'blockers': blockers, 'warnings': warnings}

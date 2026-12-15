@@ -540,6 +540,16 @@ class PrereqManager:
                         if k not in ("namespace",):  # namespace already set
                             context[k] = v
 
+            # A benchmark handoff carries a digest of the exact UTF-8 router
+            # document. YAML block rendering normalizes newlines and headers;
+            # encode it as a JSON string instead so Kubernetes stores exact bytes.
+            exact_router = getattr(optimizer_config, "exact_router_content", None)
+            if exact_router is not None:
+                if architecture != "aggregated":
+                    raise ValueError("Exact router passthrough currently requires aggregated architecture")
+                import json as _json
+                context["exact_router_json"] = _json.dumps(exact_router, ensure_ascii=True)
+
             # Label namespace for DRA webhook (if DRA is in use)
             if os.environ.get('SERVEIT_PREPROVISIONED_NAMESPACE', '').lower() != 'true':
                 self.kubectl.run(
@@ -590,7 +600,7 @@ class PrereqManager:
             ]
             if os.environ.get('SERVEIT_PREPROVISIONED_NAMESPACE', '').lower() == 'true':
                 resources = [entry for entry in resources if entry[0] not in ('ClusterRole', 'ClusterRoleBinding')]
-            if epp_use_defaults:
+            if epp_use_defaults and exact_router is None:
                 # Pick the upstream default matching the EPP version.
                 # Numeric comparison — the old string compare misclassified
                 # v0.10/v0.11 ("v0.11.0" < "v0.9" is true lexicographically).

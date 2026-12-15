@@ -238,6 +238,20 @@ def get_benchmark_job(request_id: str) -> dict:
 
 
 @mcp.tool()
+def start_benchmark_job(request_id: str) -> dict:
+    """Start a prepared executable handoff; poll its status and run measurements."""
+    from urllib.parse import quote
+    return _client().request('POST', '/api/benchmark-jobs/' + quote(request_id, safe='') + '/start', json={})
+
+
+@mcp.tool()
+def get_benchmark_job_measurements(request_id: str) -> dict:
+    """Fetch the measurement bundle correlated to a handoff."""
+    from urllib.parse import quote
+    return _client().request('GET', '/api/benchmark-jobs/' + quote(request_id, safe='') + '/measurements')
+
+
+@mcp.tool()
 def delete_benchmark_job(request_id: str) -> dict:
     """Delete a prepared benchmark handoff."""
     from urllib.parse import quote

@@ -8,7 +8,7 @@ from flask import Blueprint, jsonify, request
 
 from core.benchmark_contract import ContractError, assess_job, canonical_json, validate_job
 from core.security_audit import audit
-from web.app_context import get_db
+from web.app_context import get_db, state, state_lock
 
 blueprint = Blueprint('benchmark_jobs', __name__)
 MAX_BODY = 1024 * 1024
@@ -22,6 +22,11 @@ def init_benchmark_jobs(conn):
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
     )''')
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(benchmark_jobs)')}
+    for name, kind in (('status', "TEXT NOT NULL DEFAULT 'prepared'"), ('run_id', 'INTEGER'),
+                       ('error', 'TEXT')):
+        if name not in columns:
+            conn.execute(f'ALTER TABLE benchmark_jobs ADD COLUMN {name} {kind}')
 
 
 def _read_document():
@@ -62,17 +67,17 @@ def create_benchmark_job():
         with get_db() as conn:
             init_benchmark_jobs(conn)
             conn.execute('BEGIN IMMEDIATE')
-            existing = conn.execute('SELECT document_sha256 FROM benchmark_jobs WHERE request_id = ?',
+            existing = conn.execute('SELECT document_sha256, status FROM benchmark_jobs WHERE request_id = ?',
                                     (document['request_id'],)).fetchone()
             if existing and existing['document_sha256'] != digest:
                 return jsonify({'error': 'request_id is already associated with a different job'}), 409
             created = not existing
             if created:
-                conn.execute('INSERT INTO benchmark_jobs VALUES (?, ?, ?, ?, ?)',
+                conn.execute('INSERT INTO benchmark_jobs (request_id, document_sha256, document_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
                              (document['request_id'], digest, text, now, now))
         if created:
             audit('instance.benchmark_job_prepared', request_id=document['request_id'], document_sha256=digest)
-        return jsonify({'request_id': document['request_id'], 'status': 'prepared',
+        return jsonify({'request_id': document['request_id'], 'status': 'prepared' if created else existing['status'],
                         'document_sha256': digest, 'assessment': assess_job(document)}), 201 if created else 200
     except ContractError as exc:
         return jsonify({'error': str(exc)}), 400
@@ -86,7 +91,8 @@ def get_benchmark_job(request_id):
     if not row:
         return jsonify({'error': 'benchmark job not found'}), 404
     document = json.loads(row['document_json'])
-    return jsonify({'request_id': request_id, 'status': 'prepared', 'created_at': row['created_at'],
+    return jsonify({'request_id': request_id, 'status': row['status'], 'run_id': row['run_id'],
+                    'error': row['error'], 'created_at': row['created_at'],
                     'updated_at': row['updated_at'], 'document_sha256': row['document_sha256'],
                     'document': document, 'assessment': assess_job(document)})
 
@@ -95,6 +101,9 @@ def get_benchmark_job(request_id):
 def delete_benchmark_job(request_id):
     with get_db() as conn:
         init_benchmark_jobs(conn)
+        row = conn.execute('SELECT status FROM benchmark_jobs WHERE request_id = ?', (request_id,)).fetchone()
+        if row and row['status'] == 'running':
+            return jsonify({'error': 'cannot delete a running benchmark job'}), 409
         result = conn.execute('DELETE FROM benchmark_jobs WHERE request_id = ?', (request_id,))
     if not result.rowcount:
         return jsonify({'error': 'benchmark job not found'}), 404
@@ -102,12 +111,56 @@ def delete_benchmark_job(request_id):
     return jsonify({'request_id': request_id, 'deleted': True})
 
 
-@blueprint.post('/api/benchmark-jobs/<request_id>/start')
-def start_benchmark_job(request_id):
+@blueprint.get('/api/benchmark-jobs/<request_id>/measurements')
+def benchmark_job_measurements(request_id):
+    from core.measurement_exporter import export_run
     with get_db() as conn:
         init_benchmark_jobs(conn)
-        row = conn.execute('SELECT document_json FROM benchmark_jobs WHERE request_id = ?', (request_id,)).fetchone()
-    if not row:
-        return jsonify({'error': 'benchmark job not found'}), 404
-    return jsonify({'error': 'exact benchmark execution is not yet supported',
-                    'assessment': assess_job(json.loads(row['document_json']))}), 409
+        row = conn.execute('SELECT run_id, status FROM benchmark_jobs WHERE request_id=?', (request_id,)).fetchone()
+        if not row:
+            return jsonify({'error': 'benchmark job not found'}), 404
+        if not row['run_id']:
+            return jsonify({'error': 'benchmark job has not started'}), 409
+        bundle = export_run(conn, row['run_id'], include_simulated=request.args.get('include_simulated') == 'true')
+    if bundle is None:
+        return jsonify({'error': 'benchmark run not found'}), 404
+    return jsonify({'request_id': request_id, 'status': row['status'], 'run_id': row['run_id'], 'bundle': bundle})
+
+
+@blueprint.post('/api/benchmark-jobs/<request_id>/start')
+def start_benchmark_job(request_id):
+    from gevent import spawn
+    from web.exact_benchmark import execute_benchmark_job
+
+    with state_lock:
+        with get_db() as conn:
+            init_benchmark_jobs(conn)
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute('SELECT * FROM benchmark_jobs WHERE request_id = ?', (request_id,)).fetchone()
+            if not row:
+                return jsonify({'error': 'benchmark job not found'}), 404
+            if row['status'] != 'prepared':
+                return jsonify({'request_id': request_id, 'status': row['status'], 'run_id': row['run_id']}), 200
+            assessment = assess_job(json.loads(row['document_json']))
+            if not assessment['ready_to_execute']:
+                return jsonify({'error': 'benchmark handoff is not executable', 'assessment': assessment}), 409
+            greenlet = state.get('_optimization_greenlet')
+            active = conn.execute("SELECT request_id FROM benchmark_jobs WHERE status = 'running' LIMIT 1").fetchone()
+            if state.get('optimization_running') or (greenlet and not greenlet.dead) or active:
+                return jsonify({'error': 'instance already has an active run'}), 409
+            document = json.loads(row['document_json'])
+            workload = document['workload']
+            now = datetime.now(timezone.utc).isoformat()
+            run_name = 'handoff-' + hashlib.sha256(request_id.encode()).hexdigest()[:24]
+            run = conn.execute('''INSERT INTO optimization_runs
+                (run_name, model, isl, osl, num_users, status, created_at, config_json)
+                VALUES (?, ?, ?, ?, ?, 'running', ?, ?)''',
+                (run_name, document['engine']['model'], workload['input_tokens'], workload['output_tokens'],
+                 workload['concurrency'], now, json.dumps({'benchmark_request_id': request_id})))
+            run_id = run.lastrowid
+            conn.execute("UPDATE benchmark_jobs SET status='running', run_id=?, updated_at=? WHERE request_id=?",
+                         (run_id, now, request_id))
+        state['optimization_running'] = True
+        state['_optimization_greenlet'] = spawn(execute_benchmark_job, document, run_id)
+    audit('instance.benchmark_job_started', request_id=request_id, run_id=run_id)
+    return jsonify({'request_id': request_id, 'status': 'running', 'run_id': run_id}), 202

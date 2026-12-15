@@ -793,6 +793,10 @@ def cleanup_stale_optimizations():
                     ''', ('interrupted', datetime.now().isoformat(), json.dumps(sys_notes), run_id))
                     print(f"   Marked {run_name} as interrupted")
 
+            cursor.execute("""UPDATE benchmark_jobs SET status='interrupted',
+                           error='Server restarted while benchmark was running', updated_at=?
+                           WHERE status='running'""", (datetime.now().isoformat(),))
+
             cursor.execute('''
                 UPDATE ui_session_state
                 SET optimization_running = 0, updated_at = ?

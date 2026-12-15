@@ -1789,6 +1789,18 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                         except Exception:
                             pass
 
+                    if getattr(config, "exact_router_content", None) is not None:
+                        import hashlib
+                        expected = config.exact_router_content.encode()
+                        live = self.deployment_manager.kubectl.run_json(
+                            ["get", "configmap", "gaie-aggregated-epp", "-n", self.namespace]
+                        )
+                        actual = (live.get("data") or {}).get("aggregated-config.yaml")
+                        if not isinstance(actual, str) or actual.encode() != expected:
+                            raise ValueError("Deployed router config does not match the handoff bytes")
+                        if log_callback:
+                            log_callback("Verified deployed router SHA-256: " + hashlib.sha256(expected).hexdigest())
+
                     if log_callback:
                         log_callback("")
                         log_callback("ℹ️  Note: Gateway typically takes 1-2 minutes to become fully healthy")
@@ -1954,6 +1966,23 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                 if model_load_time < 0:
                     result.error_message = "vLLM model did not finish loading in time"
                     return result
+
+                if getattr(config, "exact_backend_version", None):
+                    pods = self.deployment_manager.kubectl.run_json([
+                        "get", "pods", "-n", self.namespace, "-l",
+                        f"llm-d.ai/test-id={config.deploy_selector_id}",
+                    ]).get("items", [])
+                    if len(pods) != config.replicas:
+                        raise ValueError("Serving pod count does not match the handoff")
+                    for pod in pods:
+                        version = self.deployment_manager.kubectl.run([
+                            "exec", pod["metadata"]["name"], "-n", self.namespace, "-c", "vllm", "--",
+                            "python3", "-c", "import importlib.metadata;print(importlib.metadata.version('vllm'))",
+                        ], check=False)
+                        if version.returncode or version.stdout.strip() != config.exact_backend_version:
+                            raise ValueError("Serving vLLM version does not match the handoff")
+                    if log_callback:
+                        log_callback(f"Verified serving vLLM version: {config.exact_backend_version}")
 
                 # Total time from deploy start to model loaded (includes pod scheduling + model load)
                 result.model_load_time_s = int(time.time() - deploy_start_time)

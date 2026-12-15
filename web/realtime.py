@@ -438,6 +438,11 @@ def handle_start_optimization(data):
 
     _gl = state.get('_optimization_greenlet')
     if state['optimization_running'] or (_gl and not _gl.dead):
+        with get_db() as conn:
+            active_handoff = conn.execute("SELECT 1 FROM benchmark_jobs WHERE status='running' LIMIT 1").fetchone()
+        if active_handoff:
+            emit('error', {'message': 'A benchmark handoff is already running'})
+            return
         _kill_existing_run()
 
     # Sync the wizard state to the config this run actually uses. REST/API
@@ -716,6 +721,14 @@ def handle_resume_optimization(data):
 def handle_stop_optimization():
     """Stop the running optimization. Idempotent — always resets state and notifies UI."""
     import subprocess
+
+    with get_db() as conn:
+        handoff = conn.execute("SELECT 1 FROM benchmark_jobs WHERE status='running' LIMIT 1").fetchone()
+    if handoff:
+        with state_lock:
+            state['optimization_running'] = False
+        socketio.emit('status_update', {'running': True, 'message': 'Benchmark handoff stopping'})
+        return
 
     # 1. Set stop flag and update DB (quick, release lock fast)
     with state_lock:
