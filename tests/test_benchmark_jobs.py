@@ -203,6 +203,8 @@ def test_exact_split_preserves_role_specific_limits(document, monkeypatch):
     assert '--gpu-memory-utilization 0.8' in manifests['decode']
     assert '--enable-expert-parallel' not in manifests['prefill']
     assert '--enable-expert-parallel' in manifests['decode']
+    assert 'export UCX_TLS=tcp,self' in manifests['prefill']
+    assert 'FATAL: RDMA env vars' not in manifests['decode']
     assert doc['runtime']['sidecar_image'] in manifests['decode']
     for arch in ('pd','ep'):
         cm = TemplateManager().render_template(f'prereq/gaie-configmap-{arch}.yaml.j2',

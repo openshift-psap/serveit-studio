@@ -198,10 +198,15 @@ spec:
                 echo "NCCL_SOCKET_IFNAME: ${NCCL_SOCKET_IFNAME:-not set}"
                 echo "========================================="
 
+{% if network_type != 'eth0' %}
                 if [ -z "${UCX_NET_DEVICES:-}" ] || [ -z "${NCCL_IB_HCA:-}" ]; then
                   echo "FATAL: RDMA env vars not set (UCX_NET_DEVICES=${UCX_NET_DEVICES:-}, NCCL_IB_HCA=${NCCL_IB_HCA:-}). Sleeping to prevent node crash."
                   sleep infinity
                 fi
+{% else %}
+                export UCX_TLS=tcp,self
+                export NCCL_IB_DISABLE=1
+{% endif %}
 
                 # Patch vllm#43396: FP8 MoE CUTLASS OOB at batch 8192
                 _MOE_FILE=$(python3 -c "import vllm; print(vllm.__path__[0])" 2>/dev/null)/model_executor/layers/fused_moe/moe_permute_unpermute.py
