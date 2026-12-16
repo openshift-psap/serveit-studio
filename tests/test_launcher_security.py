@@ -45,6 +45,23 @@ def test_cluster_proxy_rejects_embedded_credentials_and_allows_private_api():
     assert instance_manager._validate_remote_origin('https://10.1.2.3:6443') == 'https://10.1.2.3:6443'
 
 
+@pytest.mark.parametrize('target', ['https://localhost-alias.example:6443', 'https://0x7f000001:6443'])
+def test_cluster_url_rejects_hostnames_resolving_to_loopback(monkeypatch, target):
+    import socket
+    monkeypatch.setattr(socket, 'getaddrinfo', lambda *args, **kwargs:
+                        [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', 6443))])
+    with pytest.raises(ValueError, match='Invalid cluster URL'):
+        instance_manager._validate_remote_origin(target)
+
+
+def test_dns_fallback_rejects_link_local_resolution(monkeypatch):
+    import socket
+    monkeypatch.setattr(socket, 'gethostbyname', lambda host: '169.254.169.254')
+    config = yaml.safe_dump({'clusters': [{'cluster': {'server': 'https://api.example:6443'}}]})
+    with pytest.raises(ValueError, match='Invalid resolved cluster API IP'):
+        instance_manager._rewrite_kubeconfig_dns(config)
+
+
 def test_kubeconfig_rejects_exec_plugin():
     kubeconfig = yaml.safe_dump({'users': [{'name': 'bad', 'user': {'exec': {'command': '/tmp/evil'}}}]})
     with pytest.raises(ValueError, match='external credential'):

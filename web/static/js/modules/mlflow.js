@@ -70,10 +70,10 @@ function loadAllRuns() {
                 header.innerHTML =
                     '<input type="checkbox" class="mlflow-run-cb" data-run-id="' + run.id + '" ' + (run.status === 'completed' ? 'checked' : '') + ' style="width:16px;height:16px;" onclick="event.stopPropagation();" onchange="toggleRunTests(' + run.id + ',this.checked)">' +
                     '<div style="flex:1;min-width:0;">' +
-                        '<div style="font-weight:700;color:#0c4a6e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + title + '</div>' +
-                        '<div style="font-size:0.78em;color:#64748b;margin-top:2px;">' + subtitle + '</div>' +
+                        '<div style="font-weight:700;color:#0c4a6e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(title) + '</div>' +
+                        '<div style="font-size:0.78em;color:#64748b;margin-top:2px;">' + escapeHtml(subtitle) + '</div>' +
                     '</div>' +
-                    '<span style="font-size:0.75em;padding:2px 8px;border-radius:10px;background:' + statusBg + ';white-space:nowrap;">' + run.status + '</span>' +
+                    '<span style="font-size:0.75em;padding:2px 8px;border-radius:10px;background:' + statusBg + ';white-space:nowrap;">' + escapeHtml(run.status) + '</span>' +
                     '<span class="mlflow-expand" style="font-size:0.8em;color:#94a3b8;">&#9660;</span>';
                 header.onclick = function() { toggleRunExpand(run.id); };
                 runDiv.appendChild(header);
@@ -108,13 +108,13 @@ function toggleRunExpand(runId) {
                     var row = document.createElement('div');
                     row.style.cssText = 'display:flex;align-items:center;gap:6px;padding:4px 8px;font-size:0.8em;border-bottom:1px solid #f1f5f9;' + (completed ? '' : 'opacity:0.4;');
                     row.innerHTML =
-                        '<input type="checkbox" class="mlflow-test-cb" data-run-id="' + runId + '" value="' + t.config_name + '" ' + (completed ? 'checked' : 'disabled') + ' style="width:14px;height:14px;">' +
-                        '<span style="font-weight:600;min-width:170px;color:#1e293b;">' + t.config_name + '</span>' +
-                        '<span style="color:#64748b;min-width:55px;">' + (t.architecture || '') + '</span>' +
+                        '<input type="checkbox" class="mlflow-test-cb" data-run-id="' + runId + '" value="' + escapeHtml(t.config_name) + '" ' + (completed ? 'checked' : 'disabled') + ' style="width:14px;height:14px;">' +
+                        '<span style="font-weight:600;min-width:170px;color:#1e293b;">' + escapeHtml(t.config_name) + '</span>' +
+                        '<span style="color:#64748b;min-width:55px;">' + escapeHtml(t.architecture || '') + '</span>' +
                         '<span style="color:#0ea5e9;min-width:40px;">TP' + t.tensor_parallelism + '</span>' +
                         (t.ttft_p90 ? '<span style="color:#8b5cf6;min-width:85px;">TTFT ' + Math.round(t.ttft_p90) + 'ms</span>' : '<span style="min-width:85px;"></span>') +
                         (t.throughput_p90 ? '<span style="color:#f59e0b;min-width:70px;">' + t.throughput_p90.toFixed(1) + ' req/s</span>' : '<span style="min-width:70px;"></span>') +
-                        '<span style="margin-left:auto;color:' + (completed ? '#16a34a' : '#ef4444') + ';">' + t.status + '</span>';
+                        '<span style="margin-left:auto;color:' + (completed ? '#16a34a' : '#ef4444') + ';">' + escapeHtml(t.status) + '</span>';
                     div.appendChild(row);
                 });
             });

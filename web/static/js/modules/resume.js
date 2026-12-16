@@ -59,7 +59,7 @@ function loadResumeRuns() {
                     goalLabel = run.goal;
                 }
 
-                const statusClass = run.status || 'running';
+                const statusClass = escapeHtml(run.status || 'running');
                 const completed = run.completed_tests || 0;
                 const lastStep = run.last_step || 0;
                 const completedSteps = run.completed_steps || [];
@@ -109,24 +109,24 @@ function loadResumeRuns() {
                     : '<input type="checkbox" disabled title="Running runs cannot be deleted" style="opacity:0.35;">'}</td>`;
                 html += `<td style="font-weight: 700; color: #7c3aed;">#${run.id}</td>`;
                 html += `<td style="white-space: nowrap;">${date}</td>`;
-                const notesEsc = (run.notes || '').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+                const notesEsc = escapeHtml(run.notes || '');
                 html += `<td style="font-size:0.85em;color:#475569;min-width:180px;">`;
-                html += `<span class="run-notes-text" data-run-id="${run.id}" style="vertical-align:middle;" title="${notesEsc}">${run.notes || '<span style="color:#cbd5e1;">—</span>'}</span>`;
+                html += `<span class="run-notes-text" data-run-id="${run.id}" style="vertical-align:middle;" title="${notesEsc}">${notesEsc || '<span style="color:#cbd5e1;">—</span>'}</span>`;
                 html += ` <span class="run-notes-edit" data-run-id="${run.id}" style="cursor:pointer;color:#94a3b8;font-size:1.1em;vertical-align:middle;" title="Edit description">&#9998;</span>`;
                 html += `</td>`;
-                html += `<td><span class="resume-goal-badge ${goalClass}">${goalLabel}</span></td>`;
-                html += `<td style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${run.model || ''}">${modelShort}</td>`;
-                html += `<td style="white-space: nowrap; font-size: 0.85em; color: #475569;">${workload}</td>`;
-                html += `<td style="text-align: center; font-weight: 600;">${gpus}</td>`;
-                html += `<td><span class="resume-status ${statusClass}">${run.status || 'unknown'}</span></td>`;
-                html += `<td style="white-space: nowrap;" title="${completedSteps.map(s => stepNames[s] || s).join(', ')}">${progressLabel}</td>`;
+                html += `<td><span class="resume-goal-badge ${goalClass}">${escapeHtml(goalLabel)}</span></td>`;
+                html += `<td style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(run.model || '')}">${escapeHtml(modelShort)}</td>`;
+                html += `<td style="white-space: nowrap; font-size: 0.85em; color: #475569;">${escapeHtml(workload)}</td>`;
+                html += `<td style="text-align: center; font-weight: 600;">${escapeHtml(gpus)}</td>`;
+                html += `<td><span class="resume-status ${statusClass}">${escapeHtml(run.status || 'unknown')}</span></td>`;
+                html += `<td style="white-space: nowrap;" title="${escapeHtml(completedSteps.map(s => stepNames[s] || s).join(', '))}">${escapeHtml(progressLabel)}</td>`;
                 html += `<td style="white-space: nowrap;">`;
                 if (canResume) {
-                    html += `<button class="resume-btn" data-run-id="${run.id}" data-run-name="${run.run_name || ''}" title="Resume from last completed test">▶ Resume</button> `;
+                    html += `<button class="resume-btn" data-run-id="${run.id}" data-run-name="${escapeHtml(run.run_name || '')}" title="Resume from last completed test">▶ Resume</button> `;
                 } else if (run.status === 'completed') {
                     html += `<span style="color: #059669; font-weight: 600; font-size: 0.85em;">✓ Done</span> `;
                 }
-                html += `<button class="restart-run-btn" data-run-id="${run.id}" data-run-name="${run.run_name || ''}" title="Restart run #${run.id} from beginning" style="font-size:0.85em;padding:2px 8px;background:none;border:1px solid #d1d5db;border-radius:4px;cursor:pointer;">🔄 Rerun</button> `;
+                html += `<button class="restart-run-btn" data-run-id="${run.id}" data-run-name="${escapeHtml(run.run_name || '')}" title="Restart run #${run.id} from beginning" style="font-size:0.85em;padding:2px 8px;background:none;border:1px solid #d1d5db;border-radius:4px;cursor:pointer;">🔄 Rerun</button> `;
                 html += `<button class="apply-settings-btn" data-run-id="${run.id}" title="Apply settings from run #${run.id} to the UI without starting" style="font-size:0.85em;padding:2px 8px;background:#f0fdf4;color:#16a34a;border:1px solid #bbf7d0;border-radius:4px;cursor:pointer;">⚙️ Apply Settings</button> `;
                 html += `<button class="recreate-storage-btn" data-run-id="${run.id}" title="Recreate PVCs and download model" style="font-size:0.8em;padding:2px 8px;background:#f0f9ff;color:#0284c7;border:1px solid #bae6fd;border-radius:4px;cursor:pointer;">💾 Storage</button> `;
                 html += `<button class="delete-run-btn" data-run-id="${run.id}" title="Delete run #${run.id}" style="font-size:0.85em;padding:2px 6px;background:none;border:1px solid #fecaca;border-radius:4px;cursor:pointer;color:#dc2626;">🗑</button>`;
@@ -394,7 +394,7 @@ function loadResumeRuns() {
                             newSpan.dataset.runId = runId;
                             newSpan.style.cssText = 'vertical-align:middle;';
                             newSpan.title = val;
-                            newSpan.innerHTML = val || '<span style="color:#cbd5e1;">—</span>';
+                            newSpan.textContent = val || '—';
                             input.replaceWith(newSpan);
                             icon.style.display = '';
                         });
@@ -480,4 +480,3 @@ function applyRunSettings(runId, btn) {
         .catch(function(err) { logToConsole('Failed to apply settings: ' + err.message, 'error'); })
         .finally(function() { if (btn) { btn.textContent = origText; btn.disabled = false; } });
 }
-

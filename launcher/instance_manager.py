@@ -121,8 +121,13 @@ def _instance_resource_name(username: str, name: str, cluster_name: str, namespa
 
 
 def _validate_remote_origin(value: str, kind: str = 'cluster') -> str:
-    """Reject local/metadata targets and URL credentials before network access."""
+    """Reject local/metadata targets and URL credentials before network access.
+
+    Private cluster addresses are allowed. Egress policy is still required to
+    constrain DNS rebinding and the set of reachable internal services.
+    """
     import ipaddress
+    import socket
     from urllib.parse import urlsplit
     try:
         parsed = urlsplit(value or '')
@@ -142,6 +147,18 @@ def _validate_remote_origin(value: str, kind: str = 'cluster') -> str:
         address = None
     if address and (address.is_loopback or address.is_link_local or address.is_unspecified or address.is_multicast):
         raise ValueError(f'Invalid {kind} URL')
+    if address is None:
+        try:
+            addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            addresses = []  # preserve the existing DNS fallback for remote clusters
+        for item in addresses:
+            try:
+                resolved = ipaddress.ip_address(item[4][0].split('%', 1)[0])
+            except ValueError as exc:
+                raise ValueError(f'Invalid {kind} URL') from exc
+            if resolved.is_loopback or resolved.is_link_local or resolved.is_unspecified or resolved.is_multicast:
+                raise ValueError(f'Invalid {kind} URL')
     return value.rstrip('/')
 
 
@@ -414,6 +431,7 @@ def _rewrite_kubeconfig_dns(kubeconfig_data: str) -> str:
     alternative methods (system resolver, dig with external DNS),
     and rewrites the kubeconfig while preserving hostname verification.
     """
+    import ipaddress
     import yaml, socket
     from urllib.parse import urlparse
 
@@ -455,13 +473,18 @@ def _rewrite_kubeconfig_dns(kubeconfig_data: str) -> str:
                     continue
 
         if ip and ip != hostname:
-            port = parsed.port or 6443
-            cl['cluster']['server'] = f"https://{ip}:{port}"
+            try:
+                address = ipaddress.ip_address(ip)
+                if address.is_loopback or address.is_link_local or address.is_unspecified or address.is_multicast:
+                    raise ValueError
+            except ValueError as exc:
+                raise ValueError('Invalid resolved cluster API IP') from exc
+            cl['cluster']['server'] = f"https://{address}:{parsed.port or 6443}"
             cl['cluster']['tls-server-name'] = hostname
             changed = True
 
     if changed:
-        return yaml.dump(kc, default_flow_style=False)
+        return yaml.safe_dump(kc, default_flow_style=False)
     return None
 
 

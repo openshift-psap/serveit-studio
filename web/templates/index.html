@@ -211,6 +211,7 @@
 
     {% include 'partials/overlays.html' %}
 
+    <script src="{{ url_for('static', filename='js/modules/html-escape.js') }}?v={{ range(10000,99999) | random }}"></script>
     <script src="{{ url_for('static', filename='js/modules/socket.js') }}?v={{ range(10000,99999) | random }}"></script>
     <script src="{{ url_for('static', filename='js/modules/console.js') }}?v={{ range(10000,99999) | random }}"></script>
     <script src="{{ url_for('static', filename='js/modules/config.js') }}?v={{ range(10000,99999) | random }}"></script>
