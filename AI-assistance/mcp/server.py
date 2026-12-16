@@ -2,6 +2,7 @@
 
 import os
 import sys
+import importlib.util
 import threading
 import hmac
 from contextvars import ContextVar
@@ -9,6 +10,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_credential_spec = importlib.util.spec_from_file_location(
+    'serveit_mcp_credentials', os.path.join(sys.path[0], 'core', 'mcp_credentials.py'))
+_credential_module = importlib.util.module_from_spec(_credential_spec)
+_credential_spec.loader.exec_module(_credential_module)
 
 import requests
 from mcp.server.fastmcp import FastMCP
@@ -343,8 +348,7 @@ def hosted_app():
         supplied = headers.get(b'authorization', b'')
         expected = os.environ.get('SERVEIT_MCP_TOKEN') or os.environ.get('AUTO_LOGIN_TOKEN', '')
         token = supplied[7:].decode('utf-8', 'replace') if supplied.lower().startswith(b'bearer ') else ''
-        from core.mcp_credentials import verify_mcp_credential, mcp_tool_allowed
-        credential_scope = verify_mcp_credential(expected, token)
+        credential_scope = _credential_module.verify_mcp_credential(expected, token)
         if not credential_scope and os.environ.get('SERVEIT_ALLOW_LEGACY_MCP_TOKEN', '').lower() == 'true':
             if expected and hmac.compare_digest(token.encode(), expected.encode()):
                 credential_scope = 'operate'
@@ -369,7 +373,7 @@ def hosted_app():
                     raise ValueError
                 if payload.get('method') == 'tools/call':
                     tool = (payload.get('params') or {}).get('name')
-                    if not isinstance(tool, str) or not mcp_tool_allowed(credential_scope, tool):
+                    if not isinstance(tool, str) or not _credential_module.mcp_tool_allowed(credential_scope, tool):
                         return await JSONResponse({'error': 'insufficient_scope'}, status_code=403)(scope, receive, send)
             except (ValueError, TypeError, AttributeError):
                 return await JSONResponse({'error': 'invalid_request'}, status_code=400)(scope, receive, send)
