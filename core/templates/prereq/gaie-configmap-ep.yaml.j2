@@ -8,6 +8,9 @@ metadata:
     component: serveit-prereq
     architecture: ep
 data:
+{% if exact_router_json is defined %}
+  {{ config_file | default('ep-config.yaml') }}: {{ exact_router_json }}
+{% else %}
   {{ config_file | default('ep-config.yaml') }}: |
     apiVersion: llm-d.ai/v1alpha1
     kind: EndpointPickerConfig
@@ -87,4 +90,5 @@ data:
             weight: {{ lora_affinity_weight | default(3.0) }}
 {% endif %}
 
+{% endif %}
 {% endif %}

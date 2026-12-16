@@ -359,7 +359,9 @@ class PrereqManager:
             epp_use_defaults = not epp.get("preset") or epp.get("preset") == "default"
 
             # Template parameters
-            data_parallel_size = getattr(optimizer_config, "data_parallelism", 1) if optimizer_config else 1
+            data_parallel_size = ((getattr(optimizer_config, "data_parallel_size", None)
+                                  or getattr(optimizer_config, "data_parallelism", 1) or 1)
+                                  if optimizer_config else 1)
 
             # Affinity-filter calibration for the 3.6 default template:
             # stored measurement (or computed estimate) + workload-derived
@@ -545,8 +547,6 @@ class PrereqManager:
             # encode it as a JSON string instead so Kubernetes stores exact bytes.
             exact_router = getattr(optimizer_config, "exact_router_content", None)
             if exact_router is not None:
-                if architecture != "aggregated":
-                    raise ValueError("Exact router passthrough currently requires aggregated architecture")
                 import json as _json
                 context["exact_router_json"] = _json.dumps(exact_router, ensure_ascii=True)
 

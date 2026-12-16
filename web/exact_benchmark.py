@@ -19,18 +19,25 @@ logger = logging.getLogger(__name__)
 def build_test_config(job):
     """Map only assessed fields; no saved wizard state or optimizer is consulted."""
     engine, workload, runtime = job['engine'], job['workload'], job['runtime']
-    role = engine['agg']
+    split = engine['mode'] == 'disagg'
+    role = engine['prefill'] if split else engine['agg']
     value = lambda key: role[key]['value']
     replicas, tp = value('replicas'), value('tensor_parallel_size')
+    decode = engine.get('decode') if split else None
+    decode_value = (lambda key: decode[key]['value']) if decode else None
+    split_ep = bool(split and ((value('moe_expert_parallel_size') or 1) > 1 or
+                               (decode_value('moe_expert_parallel_size') or 1) > 1))
+    dp = value('data_parallel_size')
+    required_gpus = replicas * tp * dp + (decode_value('replicas') * decode_value('tensor_parallel_size') * decode_value('data_parallel_size') if decode else 0)
     limit = os.environ.get('PRESET_MAX_GPUS')
-    if limit and replicas * tp > int(limit):
+    if limit and required_gpus > int(limit):
         raise ValueError('Requested GPU count exceeds this instance allocation')
     if not os.environ.get('PRESET_NODES'):
         raise ValueError('Exact execution requires an instance with an explicitly assigned GPU node')
     stop_mode = 'duration' if workload.get('duration_seconds') else 'max_requests'
     config = TestConfig(
         test_id='handoff-' + hashlib.sha256(job['request_id'].encode()).hexdigest()[:16],
-        architecture='aggregated', model_name=engine['model'], namespace=TARGET_NAMESPACE,
+        architecture=('ep' if split_ep else 'pd') if split else 'aggregated', model_name=engine['model'], namespace=TARGET_NAMESPACE,
         isl=workload['input_tokens'], osl=workload['output_tokens'],
         num_users=workload['concurrency'], tensor_parallelism=tp, replicas=replicas,
         max_model_len=value('max_model_len'), max_num_seqs=value('max_num_seqs'),
@@ -39,6 +46,7 @@ def build_test_config(job):
         enable_prefix_caching=value('enable_prefix_caching'),
         enable_chunked_prefill=value('enable_chunked_prefill'), kv_cache_dtype=value('kv_cache_dtype'),
         image=runtime['model_image'], scheduler_image=runtime['scheduler_image'],
+        data_parallel_size=dp, data_parallel_size_local=dp, gpus_per_pod=tp * dp,
         network_type='eth0', pvc_name='serveit-cache',
         selected_nodes=[n for n in os.environ.get('PRESET_NODES', '').split(',') if n],
         request_type='concurrent', request_rate=workload['concurrency'],
@@ -46,6 +54,23 @@ def build_test_config(job):
         max_requests=workload.get('max_requests'), epp_config={'preset': 'custom'},
         exact_router_content=job['router_config']['content'],
         exact_backend_version=engine['backend_version'], enable_epp_profile=False,
+        enable_expert_parallel=(value('moe_expert_parallel_size') or 1) > 1 or
+                               bool(decode and (decode_value('moe_expert_parallel_size') or 1) > 1),
+        **({'prefill_replicas': replicas, 'decode_replicas': decode_value('replicas'),
+            'prefill_tp': tp, 'decode_tp': decode_value('tensor_parallel_size'),
+            'prefill_max_num_seqs': value('max_num_seqs'), 'decode_max_num_seqs': decode_value('max_num_seqs'),
+            'prefill_max_num_batched_tokens': value('max_num_batched_tokens'),
+            'decode_max_num_batched_tokens': decode_value('max_num_batched_tokens'),
+            'prefill_gpu_memory_utilization': value('gpu_memory_utilization'),
+            'decode_gpu_memory_utilization': decode_value('gpu_memory_utilization'),
+            'prefill_enable_prefix_caching': value('enable_prefix_caching'),
+            'decode_enable_prefix_caching': decode_value('enable_prefix_caching'),
+            'prefill_enable_chunked_prefill': value('enable_chunked_prefill'),
+            'decode_enable_chunked_prefill': decode_value('enable_chunked_prefill'),
+            'prefill_kv_cache_dtype': value('kv_cache_dtype'), 'decode_kv_cache_dtype': decode_value('kv_cache_dtype'),
+            'prefill_expert_parallel': (value('moe_expert_parallel_size') or 1) > 1,
+            'decode_expert_parallel': (decode_value('moe_expert_parallel_size') or 1) > 1,
+            'kv_connector': runtime['kv_connector'], 'routing_proxy_image': runtime['sidecar_image']} if split else {}),
     )
     return config
 

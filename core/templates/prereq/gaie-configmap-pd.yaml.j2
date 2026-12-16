@@ -8,6 +8,9 @@ metadata:
     component: serveit-prereq
     architecture: pd
 data:
+{% if exact_router_json is defined %}
+  pd-config.yaml: {{ exact_router_json }}
+{% else %}
   pd-config.yaml: |
     apiVersion: llm-d.ai/v1alpha1
     kind: EndpointPickerConfig
@@ -163,5 +166,6 @@ data:
 {% if lora_affinity_enabled | default(false) %}
           - pluginRef: lora-affinity-scorer
             weight: {{ lora_affinity_weight | default(3.0) }}
+{% endif %}
 {% endif %}
 {% endif %}

@@ -1792,14 +1792,16 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                     if getattr(config, "exact_router_content", None) is not None:
                         import hashlib
                         expected = config.exact_router_content.encode()
+                        arch = config.architecture
+                        epp_name = f"gaie-{arch}-epp"
                         live = self.deployment_manager.kubectl.run_json(
-                            ["get", "configmap", "gaie-aggregated-epp", "-n", self.namespace]
+                            ["get", "configmap", epp_name, "-n", self.namespace]
                         )
-                        actual = (live.get("data") or {}).get("aggregated-config.yaml")
+                        actual = (live.get("data") or {}).get(f"{arch}-config.yaml")
                         if not isinstance(actual, str) or actual.encode() != expected:
                             raise ValueError("Deployed router config does not match the handoff bytes")
                         epp_deployment = self.deployment_manager.kubectl.run_json(
-                            ["get", "deployment", "gaie-aggregated-epp", "-n", self.namespace]
+                            ["get", "deployment", epp_name, "-n", self.namespace]
                         )
                         config._epp_deployment_json = json.dumps(epp_deployment)
                         if log_callback:
@@ -1976,9 +1978,22 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                         "get", "pods", "-n", self.namespace, "-l",
                         f"llm-d.ai/test-id={config.deploy_selector_id}",
                     ]).get("items", [])
-                    if len(pods) != config.replicas:
+                    expected_roles = ({'prefill': config.prefill_replicas, 'decode': config.decode_replicas}
+                                      if config.architecture in ('pd', 'ep') else {'aggregated': config.replicas})
+                    actual_roles = {}
+                    for pod in pods:
+                        role = (pod.get('metadata', {}).get('labels') or {}).get('llm-d.ai/role')
+                        actual_roles[role] = actual_roles.get(role, 0) + 1
+                    if actual_roles != expected_roles:
                         raise ValueError("Serving pod count does not match the handoff")
                     for pod in pods:
+                        if config.architecture in ('pd', 'ep'):
+                            role = pod['metadata']['labels']['llm-d.ai/role']
+                            if role == 'decode':
+                                sidecars = pod.get('spec', {}).get('initContainers', []) + pod.get('spec', {}).get('containers', [])
+                                image = next((item.get('image') for item in sidecars if item.get('name') == 'routing-proxy'), None)
+                                if image != config.routing_proxy_image:
+                                    raise ValueError('Deployed disaggregation sidecar image does not match the handoff')
                         version = self.deployment_manager.kubectl.run([
                             "exec", pod["metadata"]["name"], "-n", self.namespace, "-c", "vllm", "--",
                             "python3", "-c", "import importlib.metadata;print(importlib.metadata.version('vllm'))",
@@ -2027,7 +2042,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             # Step 4b: Wait for gateway to register all pods in EPP (skip if reusing deployment)
             if skip_deploy:
                 expected_pods = 0
-            elif config.architecture == "pd":
+            elif config.architecture in ("pd", "ep"):
                 expected_pods = (config.prefill_replicas or 0) + (config.decode_replicas or 0)
             else:
                 expected_pods = config.replicas

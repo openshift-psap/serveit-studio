@@ -95,7 +95,7 @@ def test_preserves_disaggregated_roles_and_reports_fidelity_blockers(document):
     doc['workload']['prefix_tokens'] = 64
     assert validate_job(doc) == doc
     result = assess_job(doc)
-    assert any(item['field'] == 'engine.mode' for item in result['blockers'])
+    assert any(item['field'] == 'runtime.sidecar_image' for item in result['blockers'])
     assert any(item['field'] == 'workload.prefix_tokens' for item in result['blockers'])
 
 
@@ -175,6 +175,100 @@ def test_exact_adapter_preserves_router_and_engine(document, monkeypatch):
         namespace='test', gaie_name='gaie-aggregated-epp', exact_router_json=json.dumps(content))
     assert yaml.safe_load(cm)['data']['aggregated-config.yaml'] == content
     assert PrereqManager is not None
+
+
+def test_exact_split_preserves_role_specific_limits(document, monkeypatch):
+    import yaml
+    from core.template_manager import TemplateManager
+    from web.exact_benchmark import build_test_config
+    doc = executable_document(document)
+    doc['engine']['mode'] = 'disagg'
+    doc['engine']['prefill'] = doc['engine'].pop('agg')
+    doc['engine']['decode'] = copy.deepcopy(doc['engine']['prefill'])
+    doc['engine']['decode']['tensor_parallel_size']['value'] = 2
+    doc['engine']['decode']['moe_expert_parallel_size']['value'] = 2
+    doc['engine']['decode']['max_num_seqs']['value'] = 6
+    doc['engine']['decode']['max_num_batched_tokens']['value'] = 4096
+    doc['engine']['decode']['gpu_memory_utilization']['value'] = 0.8
+    doc['runtime']['kv_connector'] = 'NixlConnector'
+    doc['runtime']['sidecar_image'] = 'registry.example/sidecar@sha256:' + 'c' * 64
+    assert assess_job(doc)['ready_to_execute']
+    monkeypatch.setenv('PRESET_NODES', 'node-a')
+    monkeypatch.setenv('PRESET_MAX_GPUS', '3')
+    cfg = build_test_config(doc)
+    assert cfg.architecture == 'ep' and cfg.prefill_tp == 1 and cfg.decode_tp == 2
+    manifests = TemplateManager().render_config(cfg)
+    assert '--max-num-seqs 2' in manifests['prefill']
+    assert '--max-num-seqs 6' in manifests['decode']
+    assert '--gpu-memory-utilization 0.8' in manifests['decode']
+    assert '--enable-expert-parallel' not in manifests['prefill']
+    assert '--enable-expert-parallel' in manifests['decode']
+    assert doc['runtime']['sidecar_image'] in manifests['decode']
+    for arch in ('pd','ep'):
+        cm = TemplateManager().render_template(f'prereq/gaie-configmap-{arch}.yaml.j2',
+            namespace='test', exact_router_json=json.dumps(doc['router_config']['content']))
+        assert yaml.safe_load(cm)['data'][f'{arch}-config.yaml'] == doc['router_config']['content']
+    monkeypatch.setenv('PRESET_MAX_GPUS', '2')
+    with pytest.raises(ValueError, match='exceeds'):
+        build_test_config(doc)
+
+
+def test_aggregate_expert_parallel_preserves_topology(document, monkeypatch):
+    from core.template_manager import TemplateManager
+    from web.exact_benchmark import build_test_config
+    doc = executable_document(document)
+    doc['engine']['agg']['tensor_parallel_size']['value'] = 2
+    doc['engine']['agg']['moe_expert_parallel_size']['value'] = 2
+    assert assess_job(doc)['ready_to_execute']
+    monkeypatch.setenv('PRESET_NODES', 'node-a')
+    cfg = build_test_config(doc)
+    assert cfg.architecture == 'aggregated' and cfg.enable_expert_parallel
+    assert '--enable-expert-parallel' in TemplateManager().render_config(cfg)['lws']
+
+
+def test_split_data_expert_parallel_allocates_all_ranks(document, monkeypatch):
+    from core.template_manager import TemplateManager
+    from web.exact_benchmark import build_test_config
+    doc = executable_document(document)
+    doc['engine']['mode'] = 'disagg'
+    doc['engine']['prefill'] = doc['engine'].pop('agg')
+    doc['engine']['decode'] = copy.deepcopy(doc['engine']['prefill'])
+    for role in ('prefill', 'decode'):
+        doc['engine'][role]['data_parallel_size']['value'] = 2
+        doc['engine'][role]['moe_expert_parallel_size']['value'] = 2
+    doc['runtime'].update(kv_connector='NixlConnector', sidecar_image='registry.example/sidecar@sha256:' + 'c'*64)
+    assert assess_job(doc)['ready_to_execute']
+    monkeypatch.setenv('PRESET_NODES','node-a')
+    monkeypatch.setenv('PRESET_MAX_GPUS','4')
+    cfg = build_test_config(doc)
+    manifests = TemplateManager().render_config(cfg)
+    assert cfg.architecture == 'ep' and cfg.gpus_per_pod == 2 and cfg.data_parallel_size == 2
+    for role in ('prefill','decode'):
+        assert '--enable-expert-parallel' in manifests[role]
+        assert 'nvidia.com/gpu: "2"' in manifests[role]
+    monkeypatch.setenv('PRESET_MAX_GPUS','3')
+    with pytest.raises(ValueError, match='exceeds'):
+        build_test_config(doc)
+
+
+def test_split_unsupported_settings_are_blocked(document):
+    doc = executable_document(document)
+    doc['engine']['mode'] = 'disagg'
+    doc['engine']['prefill'] = doc['engine'].pop('agg')
+    doc['engine']['decode'] = copy.deepcopy(doc['engine']['prefill'])
+    doc['engine']['decode']['max_model_len']['value'] = 200
+    doc['engine']['prefill']['moe_expert_parallel_size']['value'] = 3
+    assessment = assess_job(doc)
+    fields = {item['field'] for item in assessment['blockers']}
+    assert {'runtime.kv_connector','runtime.sidecar_image','engine.max_model_len',
+            'engine.prefill.moe_expert_parallel_size'} <= fields
+
+
+def test_split_manifest_image_provenance():
+    from core.measurement_exporter import _deployed_engine_image
+    manifest = 'spec:\n  containers:\n  - name: vllm\n    image: example.com/vllm@sha256:' + 'a' * 64
+    assert _deployed_engine_image(json.dumps({'prefill': manifest, 'decode': manifest})) == 'example.com/vllm@sha256:' + 'a' * 64
+    assert _deployed_engine_image(json.dumps({'prefill': manifest, 'decode': manifest.replace('a' * 64, 'b' * 64)})) is None
 
 
 def test_exact_start_idempotency_and_exclusive_reservation(instance_client, document, monkeypatch):

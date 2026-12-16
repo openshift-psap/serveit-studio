@@ -579,7 +579,8 @@ class TemplateManager:
             sched_tag = sched_image.split(':')[-1]
         else:
             sched_tag = 'main'
-        vars_dict.setdefault('routing_proxy_image', f'ghcr.io/llm-d/llm-d-router-disagg-sidecar:{sched_tag}')
+        vars_dict['routing_proxy_image'] = (getattr(config, 'routing_proxy_image', None)
+                                          or f'ghcr.io/llm-d/llm-d-router-disagg-sidecar:{sched_tag}')
         vars_dict.setdefault('sidecar_connector_flag', '--kv-connector')
 
         # Network values from core/networking
@@ -610,6 +611,10 @@ class TemplateManager:
         dp_size = getattr(config, 'data_parallel_size', None) or 1
         prefill_ep = ep and (prefill_tp > 1 or dp_size > 1)
         decode_ep = ep and (decode_tp > 1 or dp_size > 1)
+        if config.prefill_expert_parallel is not None:
+            prefill_ep = config.prefill_expert_parallel
+        if config.decode_expert_parallel is not None:
+            decode_ep = config.decode_expert_parallel
         vars_dict['prefill_enable_expert_parallel'] = prefill_ep
         vars_dict['decode_enable_expert_parallel'] = decode_ep
         # DPEP: add the weight filter so each GPU only loads its assigned
@@ -773,6 +778,13 @@ class TemplateManager:
             # multi-node size (spurious pending workers + --nnodes rendezvous hang).
             'lws_size': vars_dict['prefill_lws_size'],
         }
+        for field in ('enable_prefix_caching', 'enable_chunked_prefill', 'kv_cache_dtype'):
+            role_value = getattr(config, 'prefill_' + field, None)
+            if role_value is not None:
+                prefill_vars[field] = role_value
+            role_value = getattr(config, 'decode_' + field, None)
+            if role_value is not None:
+                vars_dict[field] = role_value
         # Decode pod uses decode_attention_config and its own LWS group size.
         vars_dict['attention_config'] = vars_dict['decode_attention_config']
         vars_dict['lws_size'] = vars_dict['decode_lws_size']

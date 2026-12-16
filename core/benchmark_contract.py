@@ -27,7 +27,7 @@ TOP_KEYS = {'contract', 'version', 'request_id', 'mode', 'engine', 'workload', '
 WORKLOAD_KEYS = {'kind', 'input_tokens', 'output_tokens', 'rate_type', 'concurrency',
                  'requests_per_second', 'duration_seconds', 'max_requests', 'prefix_tokens',
                  'prefix_count', 'turns', 'dataset', 'trace', 'distributions', 'additional'}
-RUNTIME_KEYS = {'model_image', 'scheduler_image', 'network_type', 'kv_connector', 'additional'}
+RUNTIME_KEYS = {'model_image', 'scheduler_image', 'sidecar_image', 'network_type', 'kv_connector', 'additional'}
 SENSITIVE_KEYS = {'password', 'token', 'api_key', 'apikey', 'secret', 'credential', 'kubeconfig', 'authorization'}
 MAX_DEPTH = 30
 MAX_VALUES = 20000
@@ -219,10 +219,10 @@ def validate_job(document):
             _mapping(workload[key], 'workload.' + key)
     runtime = _mapping(document.get('runtime'), 'runtime')
     _unknown(runtime, RUNTIME_KEYS, 'runtime')
-    for key in ('model_image', 'scheduler_image', 'network_type', 'kv_connector'):
+    for key in ('model_image', 'scheduler_image', 'sidecar_image', 'network_type', 'kv_connector'):
         if runtime.get(key) is not None and (not isinstance(runtime[key], str) or not runtime[key]):
             raise ContractError(f'runtime.{key} must be a nonempty string or null')
-    for key in ('model_image', 'scheduler_image'):
+    for key in ('model_image', 'scheduler_image', 'sidecar_image'):
         if runtime.get(key) and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/@:-]{0,255}', runtime[key]):
             raise ContractError(f'runtime.{key} must be a valid image reference')
     if runtime.get('additional') is not None:
@@ -282,13 +282,13 @@ def assess_job(document):
     for role_name in (('agg',) if engine['mode'] == 'agg' else ('prefill', 'decode')):
         role = engine[role_name]
         if role['replicas']['value'] != 1:
-            add(f'engine.{role_name}.replicas', 'blocker', 'Exact execution currently supports one replica')
+            add(f'engine.{role_name}.replicas', 'blocker', 'Exact execution currently supports one replica per role')
         for name in sorted(ROLE_FIELDS):
             field = role[name]
             path = f'engine.{role_name}.{name}'
             if field['value'] is None:
                 add(path, 'warning', f'No value supplied ({field["source"]}); preserve as unknown/default')
-            elif name in ('data_parallel_size', 'context_parallel_size', 'decode_context_parallel_size', 'moe_tensor_parallel_size', 'moe_expert_parallel_size') and field['value'] != 1:
+            elif name in ('context_parallel_size', 'decode_context_parallel_size') and field['value'] != 1:
                 add(path, 'blocker', 'Nontrivial parallelism requires an exact execution adapter')
             else:
                 add(path, 'mapped', f'Preserved {field["source"]} value; deployment fidelity must be verified')
@@ -298,6 +298,19 @@ def assess_job(document):
                 add(path, 'blocker', 'An explicit value is required for exact execution')
         if role['pipeline_parallel_size']['value'] != 1:
             add(f'engine.{role_name}.pipeline_parallel_size', 'blocker', 'Only single-node pipeline size 1 is supported')
+        tp, dp, moe_tp, moe_ep = (role[name]['value'] for name in ('tensor_parallel_size','data_parallel_size','moe_tensor_parallel_size','moe_expert_parallel_size'))
+        if dp is None:
+            add(f'engine.{role_name}.data_parallel_size', 'blocker', 'An explicit data-parallel width is required')
+        if moe_ep is None:
+            add(f'engine.{role_name}.moe_expert_parallel_size', 'blocker', 'An explicit expert-parallel width is required')
+        if moe_tp not in (None, 1, tp):
+            add(f'engine.{role_name}.moe_tensor_parallel_size', 'blocker', 'MoE tensor width must match tensor parallelism or the backend default of 1')
+        if moe_ep not in (None, 1, (tp or 1) * (dp or 1)):
+            add(f'engine.{role_name}.moe_expert_parallel_size', 'blocker', 'Expert width must be 1 or match TP multiplied by DP')
+        if dp and dp > 1 and moe_ep != (tp or 1) * dp:
+            add(f'engine.{role_name}.data_parallel_size', 'blocker', 'Multi-rank data parallelism currently requires expert parallelism')
+        if engine['mode'] == 'agg' and dp and dp > 1:
+            add(f'engine.{role_name}.data_parallel_size', 'blocker', 'Aggregate multi-rank routing requires an explicit per-rank inference pool')
         for name in ('enable_prefix_caching', 'enable_chunked_prefill'):
             if role[name]['value'] is False:
                 add(f'engine.{role_name}.{name}', 'blocker', 'Explicit false is not represented by the current deployment template')
@@ -308,7 +321,19 @@ def assess_job(document):
         if role.get('extra_args') or role.get('env'):
             add('engine.' + role_name, 'blocker', 'Extra arguments and environment require explicit execution mapping')
     if engine['mode'] == 'disagg':
-        add('engine.mode', 'blocker', 'P/D can currently fall back to aggregated; exact topology requires an execution guard')
+        for field in ('max_model_len', 'block_size', 'data_parallel_size'):
+            if engine['prefill'][field]['value'] != engine['decode'][field]['value']:
+                add('engine.' + field, 'blocker', 'P/D roles must use the same value for this shared deployment setting')
+        if (engine['prefill']['data_parallel_size']['value'] or 1) > 1 and (
+                engine['prefill']['tensor_parallel_size']['value'] != engine['decode']['tensor_parallel_size']['value']):
+            add('engine.tensor_parallel_size', 'blocker', 'P/D roles with DP > 1 require equal TP for GPU allocation')
+        for field in ('enable_prefix_caching', 'enable_chunked_prefill'):
+            if any(engine[role][field]['value'] is None for role in ('prefill','decode')):
+                add('engine.' + field, 'blocker', 'Both P/D roles must explicitly state this setting')
+        if runtime.get('kv_connector') != 'NixlConnector':
+            add('runtime.kv_connector', 'blocker', 'P/D requires the explicit NixlConnector')
+        if not re.search(r'@sha256:[0-9a-f]{64}$', runtime.get('sidecar_image') or ''):
+            add('runtime.sidecar_image', 'blocker', 'P/D requires a digest-pinned disaggregation sidecar image')
     if engine.get('router'):
         if not job.get('router_config'):
             add('router_config', 'blocker', 'Router digest alone is insufficient: provide matching configuration content')
@@ -339,15 +364,16 @@ def assess_job(document):
         add('workload.prefix_count', 'blocker', 'Prefix workloads require a validated adapter')
     if runtime.get('network_type') != 'eth0':
         add('runtime.network_type', 'blocker', 'Explicit eth0 is required by the exact execution adapter')
-    if runtime.get('kv_connector'):
+    if runtime.get('kv_connector') and engine['mode'] != 'disagg':
         add('runtime.kv_connector', 'blocker', 'KV connectors require a validated disaggregated adapter')
     if job.get('requirements'):
         add('requirements', 'blocker', 'Hardware requirements are not yet verified by the execution adapter')
     if engine.get('backend_version') and not re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,3}(?:[A-Za-z0-9.+-]*)?', engine['backend_version']):
         add('engine.backend_version', 'blocker', 'Backend version must be a package version')
-    if engine['mode'] == 'agg' and engine['agg']['max_model_len']['value'] is not None:
-        if engine['agg']['max_model_len']['value'] < workload['input_tokens'] + workload['output_tokens']:
-            add('engine.agg.max_model_len', 'blocker', 'Model context must fit the requested input and output tokens')
+    for role_name in (('agg',) if engine['mode'] == 'agg' else ('prefill', 'decode')):
+        limit = engine[role_name]['max_model_len']['value']
+        if limit is not None and limit < workload['input_tokens'] + workload['output_tokens']:
+            add(f'engine.{role_name}.max_model_len', 'blocker', 'Model context must fit the requested input and output tokens')
     return {'contract': CONTRACT, 'version': VERSION, 'request_id': job['request_id'],
             'accepted': True, 'ready_to_execute': not blockers, 'execution_supported': True,
             'mapped': mapped, 'blockers': blockers, 'warnings': warnings}

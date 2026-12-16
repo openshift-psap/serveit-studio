@@ -287,6 +287,16 @@ class TestConfig:
     # Exact handoffs retain the producer's router bytes, including newlines.
     exact_router_content: Optional[str] = None
     exact_backend_version: Optional[str] = None
+    # Exact split handoffs can state a different prefix-caching flag per role.
+    prefill_enable_prefix_caching: Optional[bool] = None
+    decode_enable_prefix_caching: Optional[bool] = None
+    prefill_enable_chunked_prefill: Optional[bool] = None
+    decode_enable_chunked_prefill: Optional[bool] = None
+    prefill_kv_cache_dtype: Optional[str] = None
+    decode_kv_cache_dtype: Optional[str] = None
+    routing_proxy_image: Optional[str] = None
+    prefill_expert_parallel: Optional[bool] = None
+    decode_expert_parallel: Optional[bool] = None
     # Upstream-default era for the EPP ConfigMap ('auto' matches the image,
     # '3.5'/'3.6' pin it). Without this field prereq_manager always fell back
     # to 'auto' on real runs, so a 3.5 selection silently deployed 3.6.

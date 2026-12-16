@@ -64,7 +64,7 @@ def _deployed_engine_image(manifests_raw):
     manifests = _object(manifests_raw)
     candidates = []
     for name, body in manifests.items():
-        if 'lws' not in name.lower():
+        if 'lws' not in name.lower() and name not in ('prefill', 'decode'):
             continue
         try:
             documents = list(yaml.safe_load_all(body)) if isinstance(body, str) else [body]
@@ -160,7 +160,13 @@ def _test_row(run, row, run_config):
         {'duration_exceeded', 'requests_exhausted', 'blis_simulation', 'artifact_missing', 'completed', 'failed'})
     requested = _select(config, ('max_model_len', 'max_num_seqs', 'max_num_batched_tokens',
                                   'gpu_memory_utilization', 'block_size', 'enable_prefix_caching',
-                                  'enable_chunked_prefill', 'lora_enabled', 'lora_num_adapters',
+                                  'enable_chunked_prefill', 'prefill_max_num_seqs', 'decode_max_num_seqs',
+                                  'prefill_max_num_batched_tokens', 'decode_max_num_batched_tokens',
+                                  'prefill_gpu_memory_utilization', 'decode_gpu_memory_utilization',
+                                  'prefill_enable_prefix_caching', 'decode_enable_prefix_caching',
+                                  'prefill_enable_chunked_prefill', 'decode_enable_chunked_prefill',
+                                  'prefill_kv_cache_dtype', 'decode_kv_cache_dtype', 'enable_expert_parallel',
+                                  'prefill_expert_parallel', 'decode_expert_parallel', 'lora_enabled', 'lora_num_adapters',
                                   'lora_max_loras', 'lora_benchmark_mode', 'speculative_method'))
     requested['lora_benchmark_mode'] = _enum(requested['lora_benchmark_mode'], {'round_robin', 'base_only', 'off'})
     requested['speculative_method'] = _enum(requested['speculative_method'], {'mtp', 'draft', 'eagle', 'eagle3', 'ngram', 'dflash'})

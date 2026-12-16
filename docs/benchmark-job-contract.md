@@ -5,7 +5,7 @@ instance. It accepts the ConfigIQ `include=engine` section without flattening
 its role-specific values or their `evaluated`, `requested`, `backend-default`,
 and `not-modeled` sources. The source document is preserved as canonical JSON.
 
-**A limited aggregate execution path is enabled.** It bypasses the optimizer
+**Limited aggregate and split P/D execution paths are enabled.** They bypass the optimizer
 and saved wizard state, verifies the deployed router bytes and running vLLM
 package version, and returns a durable run ID. Unsupported fields and modes
 remain blocked with HTTP 409; assessment is not a hardware-capacity check.
@@ -52,7 +52,7 @@ The top-level object contains:
   use `requests_per_second`. Optional fields include `prefix_tokens`,
   `prefix_count`, `turns`, `dataset`, `trace`, `distributions`, and `additional`.
 - `runtime`: optional `model_image`, `scheduler_image`, `network_type`,
-  `kv_connector`, and `additional`. Exact validation requires digest-pinned
+  `kv_connector`, `sidecar_image`, and `additional`. Exact validation requires digest-pinned
   model and scheduler images and a verified backend version.
 - `router_config`: optional `{ "content": "<EndpointPickerConfig YAML>" }`.
   If present, its UTF-8 SHA-256 must match `engine.router.sha256`. A digest or
@@ -69,14 +69,20 @@ supported capabilities without changing the original job or its digest.
 
 ## Executable subset and prerequisites
 
-- One aggregated vLLM replica, pipeline parallelism 1, other parallelism 1,
-  explicit model length, batch/sequence limits, block size, GPU memory fraction,
+- One aggregated vLLM replica, or one prefill and one decode replica; pipeline
+  and context parallelism 1. Expert parallelism is supported when its width is
+  TP × DP. Split data-parallel roles must use matching TP and DP. Aggregate
+  DP > 1 remains blocked until per-rank pool routing is verified.
+- For each role, explicit model length, batch/sequence limits, block size, GPU memory fraction,
   and enabled prefix caching and chunked prefill. Unsupported arguments,
-  explicit quantization, false boolean flags, and P/D are rejected.
+  explicit quantization, and false boolean flags are rejected.
 - Digest-pinned model and scheduler images, exact vLLM package version, and a
   complete digest-matching EndpointPickerConfig. The image version and live
   ConfigMap bytes are checked before measurement; the router config is not
   rewritten. The model weights must already be present on `serveit-cache`.
+- P/D requires `runtime.kv_connector: NixlConnector` and a digest-pinned
+  `runtime.sidecar_image`. Prefill and decode must use the same model context
+  and block size; per-role batch limits and GPU memory fractions are retained.
 - Synthetic, single-turn, concurrent workload with duration or request count;
   no prefix, distributions, datasets, traces, or unevaluated requirements.
 - The launcher instance must have an explicitly assigned GPU node and enough
