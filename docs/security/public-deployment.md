@@ -1,10 +1,14 @@
 # Public deployment security
 
-ServeIt can expose its login over HTTPS, but its workload users can create
-privileged GPU pods. Use dedicated worker nodes or clusters for trusted users;
-an OpenShift namespace is not a host-security boundary for these workloads.
-The public DNS name, TLS certificate, ingress and identity-provider settings
-must be supplied by the deployment owner.
+Each organization runs its own ServeIt deployment, manages its own users, and
+connects its own clusters. The controls below apply to that organization's
+installation; a customer's deployment does not depend on the project author's
+clusters or identity provider.
+
+ServeIt workload users can create privileged GPU pods. Use dedicated worker
+nodes or clusters for trusted users; an OpenShift namespace is not a
+host-security boundary for these workloads. The deployment owner supplies the
+public DNS name, TLS certificate, ingress and identity-provider settings.
 
 ## Authentication and request controls
 

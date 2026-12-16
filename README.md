@@ -268,6 +268,13 @@ On OpenShift, a Route is created automatically:
 oc get route -n serveit
 ```
 
+Each organization deploys and administers ServeIt in its own environment, with
+its own users and cluster credentials. Before exposing a deployment publicly,
+follow [public deployment security](docs/security/public-deployment.md) and
+[scoped OpenShift permissions](docs/security/least-privilege.md). The current
+GPU and hardware-discovery workloads use privileged host access, so their
+namespace alone does not isolate them from other workloads on the same node.
+
 ### Deployment Modes
 
 | Mode | Command | Description |
