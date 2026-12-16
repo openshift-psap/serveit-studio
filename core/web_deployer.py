@@ -532,10 +532,11 @@ class PrerequisiteGenerator:
                 'template': {
                     'metadata': {'labels': {'app': 'ib-hca-discovery'}},
                     'spec': {
-                        'hostNetwork': True,
+                        'serviceAccountName': 'llm-d-modelserver',
+                        'automountServiceAccountToken': False,
                         'containers': [{
                             'name': 'discovery',
-                            'image': 'registry.access.redhat.com/ubi9/ubi-minimal:latest',
+                            'image': 'registry.access.redhat.com/ubi9/ubi-minimal:9.4',
                             'command': ['/bin/bash', '-c'],
                             'args': [discovery_script],
                             'securityContext': {'privileged': True},

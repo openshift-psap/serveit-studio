@@ -70,10 +70,22 @@ def test_scoped_rbac_has_no_cluster_secret_or_privilege_escalation():
     assert role['metadata']['namespace'] == 'dedicated'
     assert all(set(rule['verbs']) <= {'get', 'list'} for rule in cluster['rules'])
     assert all('secrets' not in rule['resources'] for rule in cluster['rules'])
+    assert any('daemonsets' in rule['resources'] and 'create' in rule['verbs'] for rule in role['rules'])
+    assert all('create' not in rule['verbs'] for rule in cluster['rules'] if 'daemonsets' in rule['resources'])
     assert not any(v in ('bind', 'escalate') for rule in cluster['rules'] + role['rules'] for v in rule['verbs'])
     token_rules = [rule for rule in role['rules'] if 'serviceaccounts/token' in rule['resources']]
     assert token_rules and all(rule.get('resourceNames') for rule in token_rules)
     assert set(token_rules[0]['resourceNames']) == set(cluster_permissions.SCOPED_TOKEN_ACCOUNTS)
+
+
+def test_hardware_discovery_daemon_uses_namespace_scoped_service_account():
+    from core.web_deployer import PrerequisiteGenerator
+    daemon = PrerequisiteGenerator()._generate_hardware_discovery('dedicated')
+    pod = daemon['spec']['template']['spec']
+    assert daemon['metadata']['namespace'] == 'dedicated'
+    assert pod['serviceAccountName'] == 'llm-d-modelserver'
+    assert pod['automountServiceAccountToken'] is False
+    assert not pod.get('hostNetwork')
 
 
 def test_scoped_service_account_can_renew_only_its_named_token():

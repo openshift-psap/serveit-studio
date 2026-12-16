@@ -59,7 +59,7 @@ Inside `serveit-alice`, the Role grants:
 | core | serviceaccounts/token | create for `default` and the three EPP service accounts; managed workload identities may also renew their own token |
 | core | services, persistentvolumeclaims, serviceaccounts, configmaps, secrets | get, list, create, delete, patch |
 | core | endpoints | get, list |
-| apps | deployments, statefulsets | get, list, create, delete, patch, update |
+| apps | deployments, daemonsets, statefulsets | get, list, create, delete, patch, update |
 | batch | jobs | get, list, create, delete, patch, watch |
 | rbac.authorization.k8s.io | roles, rolebindings | get, list, create, delete, patch |
 | leaderworkerset.x-k8s.io | leaderworkersets | get, list, create, delete, patch, update |
@@ -89,6 +89,13 @@ privileges. Namespace scoping is not a host-security boundary in that case.
 Grant it only to trusted users on appropriately isolated worker nodes. The
 separate EPP binding grants TokenReview and SubjectAccessReview creation to
 the three named EPP service accounts.
+
+The optional `ib-hca-discovery` DaemonSet is created only in the dedicated
+workload namespace, uses that namespace's `llm-d-modelserver` service account,
+and does not mount a service-account token or use host networking. Its
+privileged host device mounts still require dedicated trusted workers. The
+scanner credential only reads DaemonSets cluster-wide; DaemonSet writes are
+granted by the namespace Role, never the cluster inventory role.
 
 Standalone CUDA and vLLM were validated on H200 using OpenShift `restricted-v2`
 without privileged/hostPID access, but the equivalent ServeIt LWS did not yet
