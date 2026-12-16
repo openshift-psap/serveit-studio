@@ -108,3 +108,14 @@ def test_instance_middleware_only_accepts_signed_prefix(monkeypatch, tmp_path):
            'HTTP_X_SERVEIT_INSTANCE_AUTHORIZATION':'Bearer scoped'}
     assert _trusted_launcher_proxy(bad) is None
     assert 'HTTP_X_SERVEIT_INSTANCE_AUTHORIZATION' not in bad
+
+
+def test_target_instance_not_running_until_deployment_ready(target_app, monkeypatch):
+    monkeypatch.setattr(instance_manager, '_cluster_config', lambda *args: 'config')
+    def remote(config, args, proxy=None, input_data=None):
+        output = 'Running::0' if 'pod' in args else ''
+        return subprocess.CompletedProcess(args, 0, output, '')
+    monkeypatch.setattr(instance_manager, '_remote_kubectl', remote)
+    with database.get_db() as conn:
+        row = dict(conn.execute('SELECT * FROM instances WHERE id=7').fetchone())
+    assert instance_manager._get_pod_status_for_instance(row, {})['pod_status'] == 'Starting'

@@ -1995,6 +1995,15 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
     else:
         inst['pod_status'] = phase or 'Unknown'
 
+    if inst.get('hosted_on') == 'target' and inst['pod_status'] == 'Running':
+        try:
+            ready = run_status(['get', 'deployment', inst['deployment_name'], '-n', target_ns,
+                                '-o', 'jsonpath={.status.readyReplicas}'])
+            if ready.returncode or not ready.stdout.strip().isdigit() or int(ready.stdout.strip()) < 1:
+                inst['pod_status'] = 'Starting'
+        except (subprocess.TimeoutExpired, RuntimeError):
+            inst['pod_status'] = 'Starting'
+
     if not inst.get('service_url') and inst['pod_status'] == 'Running':
         try:
             r = subprocess.run(
