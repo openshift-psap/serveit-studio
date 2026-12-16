@@ -12,6 +12,13 @@ from pathlib import Path
 
 def ensure_mcp_runtime(python=None, storage_dir=None, requirements=None):
     """Use the image runtime or bootstrap a dedicated venv for older images."""
+    storage = Path(storage_dir or os.environ.get('HOME_STORAGE_DIR', '/mnt/storage'))
+    managed = storage / 'serveit-mcp-venv' / 'bin/python'
+    # Older installations pinned this managed environment explicitly. Treat
+    # it as managed so changed requirements are installed, or prefer the
+    # complete image-bundled runtime when it is available.
+    if python and os.path.abspath(python) == os.path.abspath(str(managed)):
+        python = None
     if python and os.path.isfile(python):
         return python
     if python:
@@ -19,7 +26,6 @@ def ensure_mcp_runtime(python=None, storage_dir=None, requirements=None):
     bundled = '/opt/serveit-mcp/bin/python'
     if os.path.isfile(bundled):
         return bundled
-    storage = Path(storage_dir or os.environ.get('HOME_STORAGE_DIR', '/mnt/storage'))
     requirements = Path(requirements or (Path(__file__).resolve().parent.parent / 'AI-assistance/mcp/requirements.txt'))
     venv = storage / 'serveit-mcp-venv'
     executable = venv / 'bin/python'

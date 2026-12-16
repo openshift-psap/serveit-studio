@@ -40,3 +40,15 @@ def test_explicit_runtime_is_preserved(tmp_path):
     executable = tmp_path / 'python'
     executable.touch()
     assert ensure_mcp_runtime(str(executable)) == str(executable)
+
+
+def test_explicit_managed_runtime_updates_requirements(monkeypatch, tmp_path):
+    req = tmp_path / 'requirements.txt'
+    req.write_text('itsdangerous==2.2.0\n')
+    executable = tmp_path / 'serveit-mcp-venv/bin/python'
+    executable.parent.mkdir(parents=True)
+    executable.touch()
+    calls = []
+    monkeypatch.setattr(subprocess, 'run', lambda args, **kw: calls.append(args) or subprocess.CompletedProcess(args, 0))
+    assert ensure_mcp_runtime(str(executable), storage_dir=str(tmp_path), requirements=str(req)) == str(executable)
+    assert any('-r' in args for args in calls)
