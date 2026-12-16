@@ -130,7 +130,14 @@ for the explicitly assessed aggregate subset.
 | POST | `/api/instances` | Create an instance on a cluster owned by the user |
 | DELETE | `/api/instances/{id}` | Delete an owned instance; optional `backup=0` |
 | POST | `/api/instances/{id}/cleanup` | Clean workloads from an owned instance |
+| POST | `/api/instances/{id}/api-key` | Issue an owner-only scoped MCP credential |
 | POST | `/api/instances/{id}/backup` | Back up an instance (administrator) |
+
+MCP credentials default to `read` scope and expire after one hour. To issue a
+different scope, POST JSON such as `{"scope":"benchmark","ttl_seconds":1800}`.
+Scopes are `read`, `benchmark`, and `operate`; TTL is 60–3600 seconds. Existing
+static instance MCP keys no longer authenticate by default. Refresh an expired
+credential through this endpoint; its value is shown once in the response.
 
 Example creation payload: `{"cluster_id":17,"name":"validation","preset_gpus":8,"preset_nodes":["worker-name"],"storage_size":50}`.
 Creation returns `{"ok":true,"status":"creating",...}` before completion;
