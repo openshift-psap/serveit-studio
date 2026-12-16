@@ -1,11 +1,14 @@
 """MCP tools for an existing ServeIt instance and its launcher."""
 
 import os
+import sys
 import threading
 import hmac
 from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlsplit
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import requests
 from mcp.server.fastmcp import FastMCP
