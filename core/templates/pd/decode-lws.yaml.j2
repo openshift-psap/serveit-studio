@@ -233,9 +233,6 @@ spec:
                   echo "FATAL: RDMA env vars not set (UCX_NET_DEVICES=${UCX_NET_DEVICES:-}, NCCL_IB_HCA=${NCCL_IB_HCA:-}). Sleeping to prevent node crash."
                   sleep infinity
                 fi
-{% else %}
-                export UCX_TLS=tcp,cuda_copy,cuda_ipc,self
-                export NCCL_IB_DISABLE=1
 {% endif %}
 
                 # Patch vllm#43396: FP8 MoE CUTLASS OOB at batch 8192
