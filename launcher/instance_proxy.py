@@ -5,12 +5,21 @@ import os
 import re
 import tempfile
 from urllib.parse import quote
+from urllib.parse import unquote
 
 import requests
 import yaml
 
 from launcher.database import get_db
 from launcher.instance_manager import _cluster_config, _validate_remote_origin, _minify_kubeconfig
+
+
+def _rewrite_service_proxy_html(body, namespace, service, instance_id):
+    service_prefix = '/api/v1/namespaces/' + namespace + '/services/http:' + service + ':5000/proxy'
+    public_prefix = f'/instances/{instance_id}'
+    for prefix in (service_prefix, quote(service_prefix, safe='/'), unquote(service_prefix)):
+        body = body.replace((prefix + public_prefix + '/').encode(), (public_prefix + '/').encode())
+    return body
 
 
 def request_instance(instance, method, path, *, headers=None, data=None, files=None,
@@ -78,5 +87,10 @@ def request_instance(instance, method, path, *, headers=None, data=None, files=N
                                   verify=verify, cert=cert, proxies=proxies, timeout=timeout,
                                   allow_redirects=False, stream=stream)
         # Read before deleting temporary TLS files and closing the session.
-        response.content
+        body = response.content
+        # The Kubernetes Service proxy rewrites root-relative href/src values
+        # in HTML to its own API path. Those paths are not browser-accessible:
+        # expose the authenticated Launcher prefix instead.
+        if 'text/html' in response.headers.get('Content-Type', ''):
+            response._content = _rewrite_service_proxy_html(body, ns, service, instance['id'])
         return response

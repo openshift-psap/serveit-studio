@@ -38,6 +38,12 @@ def test_proxy_identity_is_bound_to_method_and_path():
     assert verify_proxy_identity('other', token, 'GET', '/api/status') is None
 
 
+def test_kubernetes_rewritten_asset_paths_use_launcher_prefix():
+    from launcher.instance_proxy import _rewrite_service_proxy_html
+    source = b'<script src="/api/v1/namespaces/dedicated/services/http:service:5000/proxy/instances/7/static/app.js"></script>'
+    assert _rewrite_service_proxy_html(source, 'dedicated', 'service', 7) == b'<script src="/instances/7/static/app.js"></script>'
+
+
 def test_proxy_authorizes_owner_and_denies_other_tenant(target_app, monkeypatch):
     from launcher import instance_proxy
     seen = []
