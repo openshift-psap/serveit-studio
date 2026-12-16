@@ -204,7 +204,7 @@ spec:
                   sleep infinity
                 fi
 {% else %}
-                export UCX_TLS=tcp,self
+                export UCX_TLS=tcp,cuda_copy,cuda_ipc,self
                 export NCCL_IB_DISABLE=1
 {% endif %}
 
