@@ -30,9 +30,10 @@ must be supplied by the deployment owner.
   per-instance management service accounts, and the rotating-token workflow
   in [least-privilege.md](least-privilege.md). Remove unused credential Secrets
   and revoke credentials at their issuer where possible.
-- Treat instance MCP keys as powerful instance credentials: they currently do
-  not have independent expiry or per-operation scopes. Give them only to
-  trusted automation and rotate them if exposed.
+- Instance MCP credentials expire after at most one hour and have `read`,
+  `benchmark`, or `operate` scope. The internal signing key remains a powerful
+  Secret; rotate it if exposed. Legacy static bearer keys are rejected unless
+  `SERVEIT_ALLOW_LEGACY_MCP_TOKEN=true` is explicitly enabled.
 - Restrict launcher Secret and deployment access to its management namespace.
   Namespace-scoped Secret access still grants the launcher broad visibility
   into that namespace; it must not contain unrelated credentials.

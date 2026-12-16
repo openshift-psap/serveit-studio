@@ -16,14 +16,16 @@ workloads already owned by this instance are included in the in-use count.
 
 The server starts automatically with each ServeIt instance and is reachable at
 `https://<instance-route>/mcp` using MCP streamable HTTP. Authenticate each
-request with `Authorization: Bearer <instance API key>`, the same key shown in
-the launcher. The listener itself binds only to loopback; Flask forwards the
+request with `Authorization: Bearer <instance API key>`. Launcher-issued keys
+expire within one hour and default to `read`; request `benchmark` or `operate`
+scope through `POST /api/instances/{id}/api-key` with JSON `scope` when needed.
+The listener itself binds only to loopback; Flask forwards the
 instance route to it. Set `SERVEIT_MCP_ENABLED=false` to disable the process.
 
 For standalone installations without an `AUTO_LOGIN_TOKEN`, configure a
-dedicated `SERVEIT_MCP_TOKEN` and `SERVEIT_MCP_USERNAME` /
+dedicated `SERVEIT_MCP_TOKEN` signing key and `SERVEIT_MCP_USERNAME` /
 `SERVEIT_MCP_PASSWORD` for an existing instance account. The dedicated token is
-used by MCP clients; the account credentials are used only for the local API.
+used to issue short-lived scoped MCP credentials; the account credentials are used only for the local API.
 The server image installs the MCP dependencies in `/opt/serveit-mcp`. Older
 images without that runtime automatically create an isolated environment on the
 instance PVC from the pinned MCP requirements on first startup. This requires

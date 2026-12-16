@@ -25,6 +25,10 @@ metadata:
     app: {{ name }}
   annotations:
     haproxy.router.openshift.io/timeout: 300s
+    haproxy.router.openshift.io/rate-limit-connections: "true"
+    haproxy.router.openshift.io/rate-limit-connections.concurrent-tcp: "100"
+    haproxy.router.openshift.io/rate-limit-connections.rate-tcp: "100"
+    haproxy.router.openshift.io/rate-limit-connections.rate-http: "300"
 spec:
   port:
     targetPort: 5000

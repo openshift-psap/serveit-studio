@@ -128,6 +128,7 @@ def test_hosted_mcp_requires_bearer_and_serves_protocol(monkeypatch):
     from starlette.testclient import TestClient
 
     monkeypatch.setenv('AUTO_LOGIN_TOKEN', 'test-mcp-token')
+    monkeypatch.setenv('SERVEIT_ALLOW_LEGACY_MCP_TOKEN', 'true')
     app = server.hosted_app()
     with TestClient(app, base_url='http://127.0.0.1:8765') as client:
         headers = {'Accept': 'application/json, text/event-stream', 'Content-Type': 'application/json'}
@@ -139,6 +140,26 @@ def test_hosted_mcp_requires_bearer_and_serves_protocol(monkeypatch):
         response = client.post('/mcp', json=body, headers={**headers, 'Authorization': 'Bearer test-mcp-token'})
         assert response.status_code == 200
         assert response.json()['result']['serverInfo']['name'] == 'serveit-studio'
+
+
+def test_hosted_scoped_token_rejects_unauthorized_tool_and_batch(monkeypatch):
+    from starlette.testclient import TestClient
+    from core.mcp_credentials import issue_mcp_credential
+    monkeypatch.setenv('SERVEIT_MCP_TOKEN', 'signing-key')
+    monkeypatch.delenv('SERVEIT_ALLOW_LEGACY_MCP_TOKEN', raising=False)
+    token = issue_mcp_credential('signing-key', 'read')
+    headers = {'Accept': 'application/json, text/event-stream', 'Content-Type': 'application/json',
+               'Authorization': 'Bearer ' + token}
+    fresh_spec = importlib.util.spec_from_file_location('serveit_mcp_scope_test',
+        Path(__file__).resolve().parent.parent / 'AI-assistance/mcp/server.py')
+    fresh = importlib.util.module_from_spec(fresh_spec)
+    fresh_spec.loader.exec_module(fresh)
+    with TestClient(fresh.hosted_app(), base_url='http://127.0.0.1:8765') as client:
+        body = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                'params': {'name': 'start_optimization', 'arguments': {'settings': {}}}}
+        assert client.post('/mcp', json=body, headers=headers).status_code == 403
+        assert client.post('/mcp', json=[body], headers=headers).status_code == 400
+        assert client.post('/mcp', json=body, headers={**headers, 'Authorization': 'Bearer signing-key'}).status_code == 401
 
 
 def test_hosted_tool_list_excludes_launcher_tools(monkeypatch):

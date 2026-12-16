@@ -44,6 +44,10 @@ def create_app():
 
     register_auth_routes(app)
 
+    @app.get('/healthz')
+    def healthz():
+        return jsonify({'ok': True})
+
     namespace = os.environ.get('TARGET_NAMESPACE', 'serveit')
     image = os.environ.get('INFTUNE_IMAGE', 'quay.io/bbenshab/serveit-studio:server')
 
@@ -343,11 +347,20 @@ def create_app():
         instance = _authorized_instance(instance_id, owner_only=True)
         if not instance:
             return jsonify({'error': 'Instance not found'}), 404
-        token = instance_manager._instance_token(instance, 'mcp') or instance_manager._instance_token(instance)
-        if not token:
+        key = instance_manager._instance_token(instance, 'mcp')
+        if not key:
             return jsonify({'error': 'Instance credential unavailable'}), 503
-        audit('launcher.instance_api_key', actor=get_username(), instance_id=instance_id)
-        return jsonify({'api_key': token})
+        from core.mcp_credentials import issue_mcp_credential, MAX_TTL
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Invalid MCP credential parameters'}), 400
+        scope, ttl = data.get('scope', 'read'), data.get('ttl_seconds', MAX_TTL)
+        try:
+            token = issue_mcp_credential(key, scope, ttl)
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+        audit('launcher.instance_api_key', actor=get_username(), instance_id=instance_id, scope=scope, ttl_seconds=ttl)
+        return jsonify({'api_key': token, 'scope': scope, 'expires_in': ttl})
 
     def _forward_benchmark_job(instance_id, path):
         """Forward to an authorized instance over its management-cluster Service."""
@@ -355,9 +368,11 @@ def create_app():
         instance = _authorized_instance(instance_id)
         if not instance:
             return jsonify({'error': 'Instance not found'}), 404
-        token = instance_manager._instance_token(instance, 'mcp')
-        if not token:
+        key = instance_manager._instance_token(instance, 'mcp')
+        if not key:
             return jsonify({'error': 'Instance credential unavailable'}), 503
+        from core.mcp_credentials import issue_mcp_credential
+        token = issue_mcp_credential(key, 'benchmark')
         if request.content_length is not None and request.content_length > 1024 * 1024:
             return jsonify({'error': 'Job document exceeds 1 MiB'}), 413
         body = request.stream.read(1024 * 1024 + 1) if request.method in ('POST', 'DELETE') else None
@@ -819,7 +834,8 @@ def main():
     rotation.start()
     print("  Managed credential rotation thread started")
 
-    app.run(host='0.0.0.0', port=5000, debug=False, threaded=True)
+    from gevent.pywsgi import WSGIServer
+    WSGIServer(('0.0.0.0', 5000), app).serve_forever()
 
 
 if __name__ == '__main__':

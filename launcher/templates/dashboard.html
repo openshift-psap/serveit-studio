@@ -1022,7 +1022,7 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                 '<button class="btn" style="background:#f59e0b;color:white;font-size:0.75em;padding:5px 8px;width:100%" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="event.stopPropagation();cleanupInstance('+inst.id+',this.dataset.name)">&#128465; Cleanup</button>' +
                 '<button class="btn btn-danger" style="font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="deleteInstance('+inst.id+',this.dataset.name)">&#9888; Delete</button>' +
                 (IS_ADMIN ? '<button class="btn btn-cancel" style="font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="showAssignModal('+inst.id+',this.dataset.name)">&#128101; Users</button>' : '') +
-                (inst.api_key_available ? '<button class="btn" style="background:#0f766e;color:white;font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" onclick="event.stopPropagation();copyInstanceApiKey(this,'+inst.id+')">&#128273; Copy API Key</button>' : '')) +
+                (inst.api_key_available ? '<button class="btn" style="background:#0f766e;color:white;font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" onclick="event.stopPropagation();copyInstanceApiKey(this,'+inst.id+')">&#128273; Copy 1h Read Key</button>' : '')) +
                 '</div>' +
                 connectBar;
             list.appendChild(card);

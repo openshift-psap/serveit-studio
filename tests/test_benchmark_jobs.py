@@ -49,6 +49,7 @@ def document():
 def instance_client(monkeypatch, tmp_path):
     monkeypatch.setenv('DB_PATH', str(tmp_path / 'instance.db'))
     monkeypatch.setenv('SERVEIT_MCP_TOKEN', 'instance-key')
+    monkeypatch.setenv('SERVEIT_ALLOW_LEGACY_MCP_TOKEN', 'true')
     import web.app_context as context
     import web.auth as auth
     import web.benchmark_jobs as jobs
@@ -246,7 +247,8 @@ def test_launcher_forwards_to_authorized_instance_without_exposing_key(monkeypat
     response = client.post('/api/instances/7/benchmark-jobs', json=document, headers={'Origin': 'http://localhost'})
     assert response.status_code == 201
     assert calls[0][1] == 'http://test-ui.management.svc.cluster.local:5000/api/benchmark-jobs'
-    assert calls[0][2]['headers']['Authorization'] == 'Bearer private-key'
+    from core.mcp_credentials import verify_mcp_credential
+    assert verify_mcp_credential('private-key', calls[0][2]['headers']['Authorization'].removeprefix('Bearer ')) == 'benchmark'
     assert 'private-key' not in response.get_data(as_text=True)
     with client.session_transaction() as session:
         session.update(user_id=3, username='other', is_admin=False, session_epoch=0)
@@ -267,6 +269,7 @@ def test_launcher_to_instance_preparation_round_trip(monkeypatch, tmp_path, docu
     monkeypatch.setattr(context, 'DB_PATH', instance_db)
     monkeypatch.setattr(instance_auth, 'DB_PATH', instance_db)
     monkeypatch.setenv('SERVEIT_MCP_TOKEN', 'instance-key')
+    monkeypatch.setenv('SERVEIT_ALLOW_LEGACY_MCP_TOKEN', 'true')
     instance_app = Flask('instance')
     instance_app.secret_key = 'instance'
     instance_app.add_url_rule('/', 'index', lambda: 'ok')

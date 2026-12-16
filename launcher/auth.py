@@ -218,7 +218,7 @@ def register_auth_routes(app):
 
     @app.before_request
     def require_auth():
-        if request.endpoint in ('login', 'setup', 'reset_password_page', 'logout', 'static', 'proxy_mcp', 'api_session', 'validate_instance_session'):
+        if request.endpoint in ('login', 'setup', 'reset_password_page', 'logout', 'static', 'proxy_mcp', 'api_session', 'validate_instance_session', 'healthz'):
             return
         if not has_any_users():
             if request.path.startswith('/api/'):

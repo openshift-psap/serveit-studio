@@ -129,3 +129,17 @@ spec:
             requests:
               memory: "2Gi"
               cpu: "1000m"
+            limits:
+              memory: "8Gi"
+              cpu: "4"
+          startupProbe:
+            httpGet: {path: /healthz, port: 5000}
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz, port: 5000}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: 5000}
+            periodSeconds: 30
+            failureThreshold: 6

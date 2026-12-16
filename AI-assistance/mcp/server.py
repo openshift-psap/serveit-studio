@@ -77,11 +77,11 @@ def _client():
         password = os.environ.get('SERVEIT_MCP_PASSWORD', '')
         if not api_token and not (username and password):
             raise RuntimeError('Hosted MCP requires an instance token or local account credentials')
-        # Each call runs in its own worker thread; do not share mutable requests
+        # Forward the caller's short-lived scoped credential, not the signing key.
         # sessions across agents or concurrent tool calls.
         client = getattr(_client_local, 'client', None)
-        if client is None or client.token != api_token:
-            client = ServeItClient('http://127.0.0.1:5000', token=api_token, username=username, password=password)
+        if client is None or client.token != token:
+            client = ServeItClient('http://127.0.0.1:5000', token=token, username=username, password=password)
             _client_local.client = client
         return client
     if _instance is None:
@@ -340,9 +340,45 @@ def hosted_app():
         supplied = headers.get(b'authorization', b'')
         expected = os.environ.get('SERVEIT_MCP_TOKEN') or os.environ.get('AUTO_LOGIN_TOKEN', '')
         token = supplied[7:].decode('utf-8', 'replace') if supplied.lower().startswith(b'bearer ') else ''
-        if not expected or not hmac.compare_digest(token.encode(), expected.encode()):
+        from core.mcp_credentials import verify_mcp_credential, mcp_tool_allowed
+        credential_scope = verify_mcp_credential(expected, token)
+        if not credential_scope and os.environ.get('SERVEIT_ALLOW_LEGACY_MCP_TOKEN', '').lower() == 'true':
+            if expected and hmac.compare_digest(token.encode(), expected.encode()):
+                credential_scope = 'operate'
+        if not credential_scope:
             return await JSONResponse({'error': 'authentication_required'}, status_code=401,
                                       headers={'WWW-Authenticate': 'Bearer'})(scope, receive, send)
+        if scope.get('method') == 'POST':
+            import json
+            body = bytearray()
+            while True:
+                message = await receive()
+                if message['type'] != 'http.request':
+                    return await JSONResponse({'error': 'invalid_request'}, status_code=400)(scope, receive, send)
+                body.extend(message.get('body', b''))
+                if len(body) > 1024 * 1024:
+                    return await JSONResponse({'error': 'request_too_large'}, status_code=413)(scope, receive, send)
+                if not message.get('more_body'):
+                    break
+            try:
+                payload = json.loads(body)
+                if not isinstance(payload, dict):
+                    raise ValueError
+                if payload.get('method') == 'tools/call':
+                    tool = (payload.get('params') or {}).get('name')
+                    if not isinstance(tool, str) or not mcp_tool_allowed(credential_scope, tool):
+                        return await JSONResponse({'error': 'insufficient_scope'}, status_code=403)(scope, receive, send)
+            except (ValueError, TypeError, AttributeError):
+                return await JSONResponse({'error': 'invalid_request'}, status_code=400)(scope, receive, send)
+            consumed = False
+            original_receive = receive
+            async def replay():
+                nonlocal consumed
+                if not consumed:
+                    consumed = True
+                    return {'type': 'http.request', 'body': bytes(body), 'more_body': False}
+                return await original_receive()
+            receive = replay
         context = _request_token.set(token)
         try:
             await inner(scope, receive, send)

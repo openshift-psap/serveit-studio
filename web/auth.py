@@ -177,11 +177,20 @@ def register_auth_routes():
         if request.path.startswith('/api/'):
             auth = request.authorization
             expected = os.environ.get('SERVEIT_MCP_TOKEN') or os.environ.get('AUTO_LOGIN_TOKEN', '')
-            if expected and auth and auth.type.lower() == 'bearer' and auth.token and hmac.compare_digest(auth.token.encode(), expected.encode()):
-                return
+            if expected and auth and auth.type.lower() == 'bearer' and auth.token:
+                from core.mcp_credentials import api_allowed, verify_mcp_credential
+                scope = verify_mcp_credential(expected, auth.token)
+                if scope and api_allowed(scope, request.method, request.path):
+                    return
+                # Existing standalone integrations can explicitly retain their
+                # configured static key; launcher-managed instances fail closed.
+                if (os.environ.get('SERVEIT_ALLOW_LEGACY_MCP_TOKEN', '').lower() == 'true'
+                        and hmac.compare_digest(auth.token.encode(), expected.encode())):
+                    return
+                return jsonify({'error': 'invalid_or_insufficient_credential'}), 403
         if AUTH_DISABLED:
             return
-        if request.endpoint in ('login', 'setup', 'auto_login', 'static', 'proxy_mcp'):
+        if request.endpoint in ('login', 'setup', 'auto_login', 'static', 'proxy_mcp', 'healthz'):
             return
         if not _has_any_users():
             return redirect(url_for('setup'))

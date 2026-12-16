@@ -18,6 +18,11 @@ from core.config_redaction import redact_config
 logger = logging.getLogger(__name__)
 
 
+@app.get('/healthz')
+def healthz():
+    return jsonify({'ok': True})
+
+
 @app.route('/mcp', methods=['GET', 'POST', 'DELETE'])
 def proxy_mcp():
     """Forward streamable-HTTP MCP traffic to the local authenticated server."""
