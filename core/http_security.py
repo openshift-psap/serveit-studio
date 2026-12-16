@@ -53,6 +53,11 @@ def init_http_security(app):
             if not request.headers.get('Origin') and not (auth and auth.type.lower() == 'bearer' and auth.token):
                 return jsonify({'error': 'origin_required'}), 403
         origin = request.headers.get('Origin')
+        if origin == 'null' and request.headers.get('Sec-Fetch-Site', '').lower() == 'same-origin':
+            # Strict no-referrer policy can cause Chromium form submissions to
+            # send an opaque Origin even for same-origin navigation. Fetch
+            # Metadata is browser-controlled and distinguishes cross-site forms.
+            return
         if not origin:
             # Modern browsers send Fetch Metadata on form submissions even
             # when Origin is omitted. Non-browser API clients remain supported.
