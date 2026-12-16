@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="serveit-base-path" content="{{ request.script_root }}">
     <title>ServeIt Studio - llm-d recipe based optimizer</title>
     <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='img/favicon.png') }}">
     <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='img/apple-touch-icon.png') }}">
@@ -211,6 +212,7 @@
 
     {% include 'partials/overlays.html' %}
 
+    <script src="{{ url_for('static', filename='js/modules/base-path.js') }}?v={{ range(10000,99999) | random }}"></script>
     <script src="{{ url_for('static', filename='js/modules/html-escape.js') }}?v={{ range(10000,99999) | random }}"></script>
     <script src="{{ url_for('static', filename='js/modules/socket.js') }}?v={{ range(10000,99999) | random }}"></script>
     <script src="{{ url_for('static', filename='js/modules/console.js') }}?v={{ range(10000,99999) | random }}"></script>

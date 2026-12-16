@@ -107,6 +107,34 @@ def _sanitize(name: str) -> str:
     return s or 'unnamed'
 
 
+def default_workload_namespace(username: str, name: str) -> str:
+    """Return a DNS label consistent with the Launcher wizard's suggestion."""
+    return f'serveit-{_sanitize(username)}-{_sanitize(name)}'[:63].rstrip('-')
+
+
+def _cluster_config(cluster: dict, management_namespace: str) -> str:
+    secret = cluster.get('kubeconfig_secret')
+    if not secret:
+        raise RuntimeError('Remote cluster credentials are unavailable')
+    result = _kubectl(['get', 'secret', secret, '-n', management_namespace,
+                       '-o', 'jsonpath={.data.kubeconfig}'])
+    try:
+        config = base64.b64decode(result.stdout.strip(), validate=True).decode() if result.returncode == 0 else ''
+    except (ValueError, UnicodeError):
+        config = ''
+    if not config:
+        raise RuntimeError('Cannot read the remote cluster credential Secret')
+    return config
+
+
+def _remote_kubectl(config: str, args: list, proxy: str = None, input_data: str = None):
+    import tempfile
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig') as tmp:
+        tmp.write(config)
+        tmp.flush()
+        return _kubectl(['--kubeconfig', tmp.name] + args, input_data=input_data, proxy=proxy)
+
+
 def _instance_resource_name(username: str, name: str, cluster_name: str, namespace: str) -> str:
     """Fit OpenShift's generated <route>-<namespace> DNS label in 63 bytes."""
     import hashlib
@@ -523,12 +551,14 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
         target_cluster, kubeconfig_data = _validate_kubeconfig(kubeconfig_data, proxy=proxy, api_server_ip=api_server_ip,
                                                                allow_insecure_rewrite=allow_insecure_rewrite,
                                                                target_server=target_server)
-        from launcher.cluster_permissions import require_cluster_permissions, discover_workload_namespaces
+        from launcher.cluster_permissions import require_cluster_permissions, discover_workload_namespaces, check_cluster_permissions
         if not workload_namespace:
-            discovery = discover_workload_namespaces(kubeconfig_data, proxy)
-            if len(discovery['namespaces']) != 1:
-                raise NamespaceSelectionRequired(discovery)
-            workload_namespace = discovery['namespaces'][0]['name']
+            cluster_report = check_cluster_permissions(kubeconfig_data, proxy)
+            if cluster_report['missing']:
+                discovery = discover_workload_namespaces(kubeconfig_data, proxy)
+                if len(discovery['namespaces']) != 1:
+                    raise NamespaceSelectionRequired(discovery)
+                workload_namespace = discovery['namespaces'][0]['name']
         permission_report = require_cluster_permissions(kubeconfig_data, proxy, workload_namespace)
 
         # Check duplicate cluster URL
@@ -870,6 +900,111 @@ def _backup_auth_headers(instance: dict) -> dict:
     return {'Authorization': f'Bearer {token}'} if token else {}
 
 
+def _create_target_instance(owner_id, username, name, cluster_id, management_namespace,
+                            image, prepared, preset_gpus, preset_nodes, storage_size,
+                            storage_class_override):
+    """Reserve an instance and create only its own resources on the remote cluster."""
+    import secrets
+    cluster, config = prepared['cluster'], prepared['kubeconfig']
+    ns, proxy = prepared['workload_namespace'], cluster.get('proxy')
+    safe_name = _instance_resource_name(username, name, cluster['name'], management_namespace)
+    deployment = 'serveit-' + safe_name
+    pvc, service = deployment + '-storage', deployment + '-ui'
+    with get_db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('''SELECT 1 FROM instances i JOIN clusters c ON c.id=i.cluster_id
+                           WHERE c.target_cluster=? AND i.workload_namespace=?''',
+                        (cluster['target_cluster'], ns)).fetchone():
+            raise ValueError('The dedicated workload namespace is already assigned to an instance')
+        conn.execute('''INSERT INTO instances (name,owner_id,cluster_id,display_name,status,namespace,
+            workload_namespace,deployment_name,pvc_name,service_name,kubeconfig_secret,target_cluster,
+            preset_gpus,preset_nodes,storage_class,storage_size,created_at,preprovisioned_namespace,hosted_on)
+            VALUES (?,?,?,?, 'creating',?,?,?,?,?,?,?,?,?,?,?,?,1,'target')''',
+            (safe_name, owner_id, cluster_id, name, management_namespace, ns, deployment, pvc, service,
+             cluster['kubeconfig_secret'], cluster['target_cluster'], preset_gpus,
+             ','.join(preset_nodes) if preset_nodes else None, storage_class_override or cluster.get('storage_class') or '',
+             f'{storage_size or 5}Gi', datetime.now().isoformat()))
+        instance_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+
+    created_namespace = False
+    created = []
+    mirror_created = False
+    def remote(args, data=None):
+        return _remote_kubectl(config, args, proxy, input_data=data)
+    def create_resource(kind, resource_name, payload):
+        result = remote(['create', '-f', '-', '-n', ns], payload)
+        if result.returncode:
+            raise RuntimeError(f'Failed to create target {kind}: {result.stderr[:500]}')
+        created.append((kind, resource_name))
+    try:
+        namespace_result = remote(['get', 'namespace', ns, '-o', 'name', '--ignore-not-found=true'])
+        if namespace_result.returncode:
+            raise RuntimeError('Cannot inspect target namespace')
+        if not namespace_result.stdout.strip():
+            if cluster.get('workload_namespace'):
+                raise RuntimeError('The pre-provisioned workload namespace is unavailable')
+            payload = json.dumps({'apiVersion':'v1','kind':'Namespace','metadata':{'name':ns,
+                                  'labels':{'serveit.io/managed':'true'}}})
+            result = remote(['create', '-f', '-'], payload)
+            if result.returncode:
+                raise RuntimeError('Failed to create target namespace')
+            created_namespace = True
+            with get_db() as conn:
+                conn.execute('UPDATE instances SET preprovisioned_namespace=0 WHERE id=?', (instance_id,))
+
+        auth = {'token':secrets.token_urlsafe(32), 'backup':secrets.token_urlsafe(32), 'mcp':secrets.token_urlsafe(32)}
+        token_secret = {'apiVersion':'v1','kind':'Secret','type':'Opaque',
+                        'metadata':{'name':deployment+'-auth','namespace':ns},'stringData':auth}
+        mirror = dict(token_secret, metadata={'name':deployment+'-auth','namespace':management_namespace})
+        result = _kubectl(['create','-f','-','-n',management_namespace], input_data=json.dumps(mirror))
+        if result.returncode:
+            raise RuntimeError('Failed to create instance authentication Secret')
+        mirror_created = True
+        create_resource('serviceaccount', deployment, json.dumps({'apiVersion':'v1','kind':'ServiceAccount',
+                        'metadata':{'name':deployment,'namespace':ns}}))
+        create_resource('secret', deployment+'-auth', json.dumps(token_secret))
+        create_resource('secret', deployment+'-kubeconfig', json.dumps({'apiVersion':'v1','kind':'Secret',
+                        'metadata':{'name':deployment+'-kubeconfig','namespace':ns},'type':'Opaque',
+                        'stringData':{'kubeconfig':config}}))
+        sc = storage_class_override or cluster.get('storage_class') or ''
+        create_resource('pvc', pvc, _render('pvc.yaml.j2', pvc_name=pvc, namespace=ns,
+                        storage_size=f'{storage_size or 5}Gi', storage_class=sc, access_mode='ReadWriteOnce'))
+        git_commit = os.environ.get('GIT_COMMIT', '')
+        # An instance image must carry the same proxy protocol as the Launcher.
+        # Operators may pin it separately for staged deployments.
+        git_commit = os.environ.get('SERVEIT_INSTANCE_GIT_COMMIT', git_commit)
+        if git_commit and not re.fullmatch(r'[0-9a-f]{40}', git_commit):
+            raise ValueError('Invalid pinned Git commit')
+        image = os.environ.get('SERVEIT_INSTANCE_IMAGE', image)
+        deploy = _render('instance-deployment.yaml.j2', name=deployment, namespace=ns, image=image,
+            pvc_name=pvc, workload_namespace=ns, preprovisioned_namespace=not created_namespace,
+            launcher_session_url='', instance_id=instance_id, dev_mode='false', force_nad='false',
+            auth_disabled='false', kubeconfig_secret=deployment+'-kubeconfig', has_kubeconfig='true',
+            scan_kubeconfig_secret='', service_account=deployment, preset_gpus=preset_gpus or '',
+            preset_nodes=','.join(preset_nodes) if preset_nodes else '', auto_login_token=auth['token'],
+            git_branch=os.environ.get('GIT_BRANCH','main'), git_commit=git_commit,
+            trusted_ca_configmap='', https_proxy=proxy or '')
+        create_resource('deployment', deployment, deploy)
+        create_resource('service', service, _render('service.yaml.j2', name=deployment, namespace=ns,
+                                                       is_openshift=False, target_only=True))
+        with get_db() as conn:
+            conn.execute("UPDATE instances SET status='running',service_url=? WHERE id=?",
+                         (f'/instances/{instance_id}/',instance_id))
+        _invalidate_user_instances_cache(owner_id)
+        return {'id':instance_id,'name':name,'deployment':deployment,'service_url':f'/instances/{instance_id}/',
+                'target_cluster':cluster['target_cluster'],'status':'running'}
+    except Exception as exc:
+        for kind, resource_name in reversed(created):
+            remote(['delete',kind,resource_name,'-n',ns,'--ignore-not-found=true'])
+        # Keep a namespace created by this attempt until explicit deletion; a
+        # failed resource cleanup must never be followed by namespace deletion.
+        if mirror_created:
+            _kubectl(['delete','secret',deployment+'-auth','-n',management_namespace,'--ignore-not-found=true'])
+        with get_db() as conn:
+            conn.execute("UPDATE instances SET status='error',creation_error=? WHERE id=?", (str(exc)[:1000],instance_id))
+        raise
+
+
 def prepare_instance_namespace(owner_id: int, cluster_id: int, namespace: str,
                                requested_namespace: str = None) -> dict:
     """Validate the selected namespace and review the current remote credentials."""
@@ -890,16 +1025,17 @@ def prepare_instance_namespace(owner_id: int, cluster_id: int, namespace: str,
     secret = cluster.get('kubeconfig_secret')
     if not secret:
         raise ValueError('A dedicated workload namespace requires remote cluster credentials')
-    import base64
-    r = _kubectl(['get', 'secret', secret, '-n', namespace, '-o', 'jsonpath={.data.kubeconfig}'])
-    try:
-        kubeconfig_data = base64.b64decode(r.stdout.strip(), validate=True).decode() if r.returncode == 0 else ''
-    except (ValueError, UnicodeError):
-        kubeconfig_data = ''
-    if not kubeconfig_data:
-        raise RuntimeError('Cannot read the remote cluster credential Secret')
+    kubeconfig_data = _cluster_config(cluster, namespace)
     from launcher.cluster_permissions import require_cluster_permissions
-    require_cluster_permissions(kubeconfig_data, cluster.get('proxy'), selected)
+    # An unrestricted registration was verified cluster-wide at registration;
+    # repeat that check before namespace creation. Scoped registrations are
+    # reviewed in their existing dedicated namespace.
+    try:
+        require_cluster_permissions(kubeconfig_data, cluster.get('proxy'), selected)
+    except PermissionCheckError:
+        if cluster.get('workload_namespace'):
+            raise
+        require_cluster_permissions(kubeconfig_data, cluster.get('proxy'), None)
     return {'cluster': cluster, 'workload_namespace': selected, 'kubeconfig': kubeconfig_data}
 
 
@@ -915,7 +1051,11 @@ def create_instance(owner_id: int, username: str, name: str,
                     workload_namespace: str = None, prepared: dict = None) -> Dict:
     """Create an instance. Kubeconfig and storage class come from the cluster."""
 
-    prepared = prepared or prepare_instance_namespace(owner_id, cluster_id, namespace, workload_namespace)
+    prepared = prepared or prepare_instance_namespace(owner_id, cluster_id, namespace,
+                                                       workload_namespace or default_workload_namespace(username, name))
+    if prepared['cluster'].get('target_cluster') not in (None, '', 'local'):
+        return _create_target_instance(owner_id, username, name, cluster_id, namespace, image, prepared,
+                                       preset_gpus, preset_nodes, storage_size, storage_class_override)
     cluster = prepared['cluster']
     kubeconfig_secret = cluster.get('kubeconfig_secret')
     scan_kubeconfig_secret = cluster.get('scan_kubeconfig_secret')
@@ -1235,6 +1375,33 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
 
     row = dict(row)
     headers = _backup_auth_headers(row)
+    if row.get('hosted_on') == 'target':
+        from launcher.instance_proxy import request_instance
+        from core.proxy_identity import issue_proxy_identity
+        failures, results = [], []
+        for enabled, filename, endpoint, field in (
+            (restore_db, 'serveit.db.gz', '/api/upload_database', 'database'),
+            (restore_artifacts, 'serveit-artifacts.tar.gz', '/api/restore/artifacts', 'artifacts')):
+            if not enabled:
+                continue
+            file_path = backup_dir / filename
+            if not file_path.is_file():
+                failures.append(f'{filename}: backup file missing')
+                continue
+            try:
+                signed = dict(headers, **{'X-ServeIt-Proxy-Auth': issue_proxy_identity(_instance_token(row),
+                    'POST', endpoint, f'/instances/{target_instance_id}', 'backup-service')})
+                with file_path.open('rb') as source:
+                    response = request_instance(row, 'POST', endpoint, headers=signed,
+                        files={field:(filename,source,'application/gzip')}, timeout=600)
+                payload = response.json()
+                if response.ok and payload.get('success'):
+                    results.append(f'{filename}: restored')
+                else:
+                    failures.append(f'{filename}: restore failed')
+            except Exception:
+                failures.append(f'{filename}: restore unavailable')
+        return {'ok':not failures, 'results':results+failures}
     deployment_name = row['deployment_name']
     namespace = row['namespace']
     service_url = row.get('service_url')
@@ -1397,6 +1564,26 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
     errors = []
 
     def _download(endpoint, dest_filename, label):
+        if row.get('hosted_on') == 'target':
+            try:
+                from launcher.instance_proxy import request_instance
+                from core.proxy_identity import issue_proxy_identity
+                signed = dict(headers, **{'X-ServeIt-Proxy-Auth': issue_proxy_identity(_instance_token(row),
+                    'GET', endpoint, f'/instances/{instance_id}', 'backup-service')})
+                resp = request_instance(row, 'GET', endpoint, headers=signed, timeout=600)
+                if resp.status_code == 200:
+                    dest = backup_dir / dest_filename
+                    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd, 'wb') as f:
+                        f.write(resp.content)
+                    expected = resp.headers.get('X-MD5')
+                    if not expected or hashlib.md5(resp.content).hexdigest() == expected:
+                        return True
+                    dest.unlink(missing_ok=True)
+            except Exception:
+                pass
+            errors.append(f'{label}: target download failed')
+            return False
         for base in [internal_url, service_url]:
             try:
                 url = f"{base}{endpoint}"
@@ -1511,6 +1698,9 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
                         except Exception:
                             pass
 
+    if inst.get('target_cluster') not in (None, '', 'local') and not kubeconfig_path:
+        return {'ok': False, 'error': 'Remote cluster credentials are unavailable'}
+
     def _run(args):
         cmd = ['kubectl']
         if kubeconfig_path:
@@ -1539,12 +1729,15 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
     try:
         for resource, label in resource_types:
             try:
-                r = _run(['delete', resource, '--all', '-n', wl_ns, '--ignore-not-found=true'])
+                selector = ['-l', 'component!=serveit-instance'] if inst.get('hosted_on') == 'target' and resource in ('deployments', 'services') else ['--all']
+                r = _run(['delete', resource, '-n', wl_ns, '--ignore-not-found=true'] + selector)
                 if r.returncode == 0:
                     output = r.stdout.strip()
                     if output and 'deleted' in output:
                         count = output.count('deleted')
                         deleted.append(f"{count} {label}")
+                else:
+                    errors.append(f'{label}: deletion failed')
             except Exception as e:
                 errors.append(f"{label}: {str(e)[:100]}")
     finally:
@@ -1559,7 +1752,7 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
     if errors:
         msg_parts.append('Errors: ' + '; '.join(errors))
 
-    return {'ok': True, 'message': '. '.join(msg_parts), 'namespace': wl_ns}
+    return {'ok': not errors, 'message': '. '.join(msg_parts), 'namespace': wl_ns}
 
 
 def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> bool:
@@ -1584,6 +1777,37 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
     ns = row['namespace']
 
     try:
+        if row.get('hosted_on') == 'target':
+            with get_db() as conn:
+                cluster_row = conn.execute('SELECT * FROM clusters WHERE id=?', (row['cluster_id'],)).fetchone()
+            if not cluster_row:
+                raise RuntimeError('Target cluster is unavailable')
+            cluster = dict(cluster_row)
+            config = _cluster_config(cluster, ns)
+            if backup and row.get('service_url'):
+                result = backup_instance(instance_id, row['owner_id'])
+                if not result.get('ok'):
+                    raise RuntimeError('Backup failed; instance retained')
+            target_ns = row['workload_namespace']
+            for kind, name in [('deployment',row['deployment_name']),('service',row['service_name']),
+                               ('pvc',row['pvc_name']),('serviceaccount',row['deployment_name']),
+                               ('secret',row['deployment_name']+'-auth'),('secret',row['deployment_name']+'-kubeconfig')]:
+                result = _remote_kubectl(config, ['delete',kind,name,'-n',target_ns,'--ignore-not-found=true'], cluster.get('proxy'))
+                if result.returncode:
+                    raise RuntimeError(f'Failed to delete target {kind}')
+            if not row.get('preprovisioned_namespace'):
+                result = _remote_kubectl(config, ['get','namespace',target_ns,'-o',
+                    r'jsonpath={.metadata.labels.serveit\.io/managed}'], cluster.get('proxy'))
+                if result.returncode or result.stdout.strip() != 'true':
+                    raise RuntimeError('Refusing to delete a namespace without the managed ownership label')
+                _cleanup_remote_cluster(row['kubeconfig_secret'], ns, target_ns, cluster.get('proxy'))
+            result = _kubectl(['delete','secret',row['deployment_name']+'-auth','-n',ns,'--ignore-not-found=true'])
+            if result.returncode:
+                raise RuntimeError('Failed to delete instance authentication Secret')
+            with get_db() as conn:
+                conn.execute('DELETE FROM instances WHERE id=?', (instance_id,))
+            _invalidate_user_instances_cache(row['owner_id'])
+            return
         if backup:
             try:
                 _backup_instance_db(row['deployment_name'], ns, row.get('name', str(instance_id)))
@@ -1650,7 +1874,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             conn.execute('DELETE FROM instances WHERE id = ?', (instance_id,))
 
 
-def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_namespace: str):
+def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_namespace: str, proxy: str = None):
     if not workload_namespace:
         return
     import tempfile, base64
@@ -1666,6 +1890,9 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
         tmp.write(kubeconfig_data)
         tmp_path = tmp.name
     try:
+        env = os.environ.copy()
+        if proxy:
+            env['HTTPS_PROXY'] = env['https_proxy'] = proxy
         safe_name = workload_namespace.removeprefix('serveit-')
         for kind, name in (
             ('clusterrolebinding', f'serveit-prometheus-{safe_name}'),
@@ -1673,12 +1900,12 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
         ):
             result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', kind,
                             name, '--ignore-not-found=true', '--request-timeout=15s'],
-                           capture_output=True, text=True, timeout=20)
+                           capture_output=True, text=True, timeout=20, env=env)
             if result.returncode:
                 raise RuntimeError(f'Failed to delete remote {kind}')
         result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
                          workload_namespace, '--ignore-not-found=true', '--wait=false'],
-                        capture_output=True, text=True, timeout=60)
+                        capture_output=True, text=True, timeout=60, env=env)
         if result.returncode:
             raise RuntimeError('Failed to delete remote workload namespace')
     finally:
@@ -1718,12 +1945,20 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
     elif last_known not in ('Running', 'Pending', 'Error', 'Failed', 'Unknown'):
         last_known = 'Unknown'
 
+    def run_status(args):
+        if inst.get('hosted_on') != 'target':
+            return subprocess.run([cmd] + args, capture_output=True, text=True, timeout=_STATUS_TIMEOUT)
+        with get_db() as conn:
+            cluster_row = conn.execute('SELECT * FROM clusters WHERE id=?', (inst['cluster_id'],)).fetchone()
+        if not cluster_row:
+            raise RuntimeError('Target cluster unavailable')
+        cluster = dict(cluster_row)
+        return _remote_kubectl(_cluster_config(cluster, inst['namespace']), args, cluster.get('proxy'))
+    target_ns = inst['workload_namespace'] if inst.get('hosted_on') == 'target' else inst['namespace']
     try:
-        r = subprocess.run(
-            [cmd, 'get', 'pod', '-l', f"app={inst['deployment_name']}",
-             '-n', inst['namespace'],
-             '-o', 'jsonpath={.items[0].status.phase}:{.items[0].status.containerStatuses[0].state.waiting.reason}:{.items[0].status.containerStatuses[0].restartCount}'],
-            capture_output=True, text=True, timeout=_STATUS_TIMEOUT)
+        r = run_status(['get', 'pod', '-l', f"app={inst['deployment_name']}",
+             '-n', target_ns,
+             '-o', 'jsonpath={.items[0].status.phase}:{.items[0].status.containerStatuses[0].state.waiting.reason}:{.items[0].status.containerStatuses[0].restartCount}'])
     except subprocess.TimeoutExpired:
         logger.warning(f"Pod status TIMEOUT for {inst['deployment_name']}, using last known: {last_known}")
         inst['pod_status'] = last_known
@@ -1747,10 +1982,8 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
         inst['pod_status'] = phase
     elif not raw or not phase:
         try:
-            dep_r = subprocess.run(
-                [cmd, 'get', 'deployment', inst['deployment_name'],
-                 '-n', inst['namespace'], '--ignore-not-found', '-o', 'name'],
-                capture_output=True, text=True, timeout=_STATUS_TIMEOUT)
+            dep_r = run_status(['get', 'deployment', inst['deployment_name'],
+                 '-n', target_ns, '--ignore-not-found', '-o', 'name'])
             if dep_r.returncode == 0 and not dep_r.stdout.strip():
                 inst['pod_status'] = 'Deleted'
             elif dep_r.returncode == 0:

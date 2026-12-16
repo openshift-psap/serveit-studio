@@ -9,10 +9,13 @@
     <title>ServeIt Studio Launcher</title>
     <style>
         *{box-sizing:border-box;margin:0;padding:0}
+        [hidden]{display:none!important}
+        .wizard-progress{font-size:.85em;color:#555;margin:0 0 18px;padding-bottom:10px;border-bottom:1px solid #d2d2d2}
+        #instance-review{line-height:1.8;margin:12px 0} #instance-review dt{font-weight:700} #instance-review dd{margin:0 0 8px;overflow-wrap:anywhere}
         body{font-family:'Red Hat Display','Segoe UI',Roboto,sans-serif;background:#F8F8F8;color:#1A1A1A;min-height:100vh}
 
         /* ── Sidebar ── */
-        body::before{content:'';position:fixed;top:0;left:0;right:0;height:4px;background:linear-gradient(90deg,#164E58,#2A7B88,#164E58);z-index:100}
+        body::before{content:'';position:fixed;top:0;left:0;right:0;height:4px;background:#ee0000;z-index:100}
         .sidebar{position:fixed;top:0;left:0;width:250px;height:100vh;background:#fff;border-right:1px solid #E0E0E0;display:flex;flex-direction:column;z-index:50;padding-top:4px}
         .sidebar-brand{padding:14px 12px;border-bottom:1px solid #E0E0E0;display:flex;align-items:center;justify-content:center;height:80px}
         .sidebar-brand img{max-height:60px;width:auto;max-width:100%;display:block}
@@ -60,8 +63,8 @@
         .btn{padding:10px 20px;border:none;border-radius:8px;font-weight:600;font-size:0.88em;cursor:pointer;transition:background-color 0.12s,transform 0.1s;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
         .btn:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(42,123,136,0.25)}
         .btn:active{transform:scale(0.97)}
-        .btn-primary{background:#2A7B88;color:white}
-        .btn-primary:hover{background:#1B5E6B}
+        .btn-primary{background:#a30000;color:white}
+        .btn-primary:hover{background:#730000}
         .btn-danger{background:#dc2626;color:white;font-size:0.85em;padding:8px 18px}
         .btn-danger:hover{background:#b91c1c}
         .btn-open{background:#3BAA3B;color:white;font-size:0.85em;padding:8px 18px}
@@ -208,7 +211,7 @@
         .viewing-banner button{border:none;background:#3b82f6;color:white;padding:5px 14px;border-radius:6px;font-size:0.82em;font-weight:600;cursor:pointer}
         @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
         @media(prefers-reduced-motion:reduce){*{transition:none !important;animation:none !important}}
-        @media(max-width:768px){.sidebar{display:none}.main{margin-left:0}}
+        @media(max-width:768px){.sidebar{position:relative;width:100%;height:auto;max-height:260px}.main{margin-left:0}.topbar{padding:0 16px}.cluster-viz-panel{margin-left:12px;margin-right:12px;padding:16px}.grid{padding:12px}}
     </style>
 </head>
 <body>
@@ -312,18 +315,26 @@
         <h2 id="modal-title">New Instance</h2>
         <p class="modal-sub">Deploy an ServeIt Studio optimizer instance</p>
         <form id="create-form" onsubmit="return createInstance(event)">
+            <div id="instance-step-indicator" class="wizard-progress" aria-live="polite"></div>
+            <section class="instance-wizard-step">
             <label for="instance-name">Instance Name</label>
             <input type="text" id="instance-name" name="name" placeholder="my-optimization" autocomplete="off" required>
 
             <label for="instance-workload-namespace">Dedicated workload namespace</label>
             <input type="text" id="instance-workload-namespace" placeholder="Administrator-prepared namespace" autocomplete="off" required>
             <div style="font-size:0.8em;color:#666;margin:-10px 0 16px">Workloads run only in this namespace. Use one dedicated namespace per instance.</div>
+            </section>
 
+            <section class="instance-wizard-step" hidden>
             <label for="instance-gpu-select">GPU Limit</label>
             <select id="instance-gpu-select" style="width:100%;padding:10px 12px;border:1.5px solid #E0E0E0;border-radius:8px;font-size:0.95em;margin-bottom:16px;background:#F8F8F8;color:#1A1A1A">
                 <option value="">All GPUs (default)</option>
             </select>
 
+            <label>Node Selection <span style="font-weight:400;color:#999;text-transform:none">(optional — pin to specific nodes)</span></label>
+            <div id="instance-node-list" style="max-height:200px;overflow-y:auto;margin-bottom:16px;display:flex;flex-direction:column;gap:4px"></div>
+            </section>
+            <section class="instance-wizard-step" hidden>
             <label for="instance-storage-size">Storage Size <span style="font-weight:400;color:#999;text-transform:none">(for optimization database)</span></label>
             <select id="instance-storage-size" style="width:100%;padding:10px 12px;border:1.5px solid #E0E0E0;border-radius:8px;font-size:0.95em;margin-bottom:16px;background:#F8F8F8;color:#1A1A1A">
                 <option value="1">1 GB</option>
@@ -342,8 +353,11 @@
                 <option value="">Loading...</option>
             </select>
 
-            <label>Node Selection <span style="font-weight:400;color:#999;text-transform:none">(optional — pin to specific nodes)</span></label>
-            <div id="instance-node-list" style="max-height:200px;overflow-y:auto;margin-bottom:16px;display:flex;flex-direction:column;gap:4px"></div>
+            </section>
+            <section class="instance-wizard-step" hidden>
+                <h3>Review deployment</h3>
+                <dl id="instance-review"></dl>
+            </section>
 
             <div class="create-error" id="create-error" role="alert" aria-live="polite">
                 <div class="error-title">Failed to create instance</div>
@@ -351,7 +365,9 @@
             </div>
             <div class="actions">
                 <button type="button" class="btn btn-cancel" onclick="hideCreateModal()">Cancel</button>
-                <button type="submit" class="btn btn-primary" id="create-btn">Create</button>
+                <button type="button" class="btn btn-cancel" id="instance-back" onclick="instanceWizardBack()">Back</button>
+                <button type="button" class="btn btn-primary" id="instance-next" onclick="instanceWizardNext()">Next</button>
+                <button type="submit" class="btn btn-primary" id="create-btn" hidden>Deploy instance</button>
             </div>
         </form>
     </div>
@@ -362,12 +378,16 @@
     <div class="modal" role="dialog" aria-labelledby="cluster-modal-title" style="width:600px">
         <h2 id="cluster-modal-title">New Cluster</h2>
         <p class="modal-sub">Add a local or remote cluster</p>
+        <div id="cluster-step-indicator" class="wizard-progress" aria-live="polite"></div>
+        <section class="cluster-wizard-step">
         <label for="new-cluster-name">Cluster Name</label>
         <input type="text" id="new-cluster-name" placeholder="My Cluster" autocomplete="off">
         <label for="new-cluster-description">Description <span style="color:#999;font-weight:400;">(optional)</span></label>
         <input type="text" id="new-cluster-description" placeholder="e.g. 8x H100, IBM Cloud VPC" autocomplete="off">
         <label>Icon</label>
         <div class="icon-grid" id="icon-grid"></div>
+        </section>
+        <section class="cluster-wizard-step" hidden>
         <label class="toggle-row" id="remote-toggle-row" onclick="toggleRemote()">
             <input type="checkbox" id="remote-toggle">
             <span class="toggle-icon">🌐</span>
@@ -412,18 +432,28 @@
             <input type="text" id="cluster-api-ip" placeholder="10.0.0.1" autocomplete="off" style="margin-bottom:0;">
             <div style="font-size:0.8em;color:#999;margin-bottom:16px;">Override if the API hostname in the kubeconfig doesn't resolve from this network</div>
         </div>
-        <label for="storage-class-select">Storage Class</label>
+        <div hidden><label for="storage-class-select">Storage Class</label>
         <div style="display:flex;gap:8px;margin-bottom:16px;align-items:stretch;">
             <select id="storage-class-select" name="storage_class" style="flex:1;margin-bottom:0"><option value="">Loading&hellip;</option></select>
             <button type="button" class="btn btn-cancel" onclick="loadStorageClasses()" style="white-space:nowrap;padding:0 14px;font-size:0.85em" aria-label="Refresh">Refresh</button>
-        </div>
+        </div></div>
+        </section>
+        <section class="cluster-wizard-step" hidden>
+            <h3>Cluster ready</h3>
+            <p id="cluster-ready-summary">Connection verified.</p>
+            <div id="cluster-ready-inventory" aria-live="polite"></div>
+        </section>
         <div class="create-error" id="cluster-error" role="alert" aria-live="polite" style="display:none">
             <div class="error-title">Failed to create cluster</div>
             <div class="error-text" id="cluster-error-text"></div>
         </div>
         <div class="actions">
-            <button type="button" class="btn btn-cancel" onclick="hideClusterModal()">Cancel</button>
-            <button type="button" class="btn btn-primary" id="cluster-create-btn" onclick="saveCluster()">Create</button>
+            <button type="button" class="btn btn-cancel" id="cluster-cancel" onclick="hideClusterModal()">Cancel</button>
+            <button type="button" class="btn btn-cancel" id="cluster-back" onclick="clusterWizardBack()">Back</button>
+            <button type="button" class="btn btn-primary" id="cluster-next" onclick="clusterWizardNext()">Next</button>
+            <button type="button" class="btn btn-primary" id="cluster-create-btn" onclick="saveCluster()" hidden>Connect &amp; verify</button>
+            <button type="button" class="btn btn-cancel" id="cluster-done" onclick="hideClusterModal()" hidden>Done</button>
+            <button type="button" class="btn btn-primary" id="cluster-first-instance" onclick="hideClusterModal();showCreateModal()" hidden>Create first instance</button>
         </div>
     </div>
 </div>
@@ -579,6 +609,49 @@ var _clusterIds = [{% for g in clusters %}{{ g.id }}{% if not loop.last %},{% en
 var _saved = localStorage.getItem('selectedClusterId');
 var currentClusterId = (_saved && _clusterIds.indexOf(parseInt(_saved)) !== -1) ? parseInt(_saved) : {{ clusters[0].id if clusters else 'null' }};
 var IS_ADMIN = {{ 'true' if is_admin else 'false' }};
+var LAUNCHER_USERNAME = {{ username | tojson }};
+var clusterWizardStep = 0, instanceWizardStep = 0, namespaceEdited = false;
+function showWizardStep(kind, step) {
+    var steps = document.querySelectorAll('.' + kind + '-wizard-step');
+    steps.forEach(function(section, i){ section.hidden = i !== step; });
+    var titles = kind === 'cluster' ? ['Cluster details','Connection','Ready'] : ['Name and namespace','Compute','Storage','Review'];
+    document.getElementById(kind + '-step-indicator').textContent = 'Step ' + (step + 1) + ' of ' + titles.length + ': ' + titles[step];
+    document.getElementById(kind + '-back').hidden = step === 0 || (kind === 'cluster' && step === 2);
+    document.getElementById(kind + '-next').hidden = step >= titles.length - 1 || (kind === 'cluster' && step === 1);
+    if(kind === 'cluster') {
+        document.getElementById('cluster-create-btn').hidden = step !== 1;
+        document.getElementById('cluster-cancel').hidden = step === 2;
+        document.getElementById('cluster-done').hidden = step !== 2;
+        document.getElementById('cluster-first-instance').hidden = step !== 2;
+    } else document.getElementById('create-btn').hidden = step !== titles.length - 1;
+}
+function clusterWizardBack(){showWizardStep('cluster', --clusterWizardStep);}
+function clusterWizardNext(){
+    var name = document.getElementById('new-cluster-name');
+    if(!name.value.trim()){name.focus();return;}
+    showWizardStep('cluster', ++clusterWizardStep);
+}
+function defaultNamespace(username, name){
+    function clean(value){return value.toLowerCase().replace(/[^a-z0-9-]/g,'-').replace(/-+/g,'-').replace(/^-|-$/g,'').slice(0,40).replace(/-$/,'') || 'unnamed';}
+    return ('serveit-' + clean(username) + '-' + clean(name)).slice(0,63).replace(/-$/,'');
+}
+function instanceWizardBack(){showWizardStep('instance', --instanceWizardStep);}
+function instanceWizardNext(){
+    if(instanceWizardStep === 0){
+        var name = document.getElementById('instance-name').value.trim();
+        var ns = document.getElementById('instance-workload-namespace').value.trim();
+        if(!name || /[^a-zA-Z0-9 ._-]/.test(name)){showCreateError('Enter a valid instance name.');return;}
+        if(ns.length > 63 || !/^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$/.test(ns)){showCreateError('Enter a valid DNS-1123 namespace.');return;}
+    }
+    document.getElementById('create-error').style.display='none';
+    if(instanceWizardStep === 2){
+        var review = document.getElementById('instance-review'); review.replaceChildren();
+        [['Instance',document.getElementById('instance-name').value],['Namespace',document.getElementById('instance-workload-namespace').value],['GPU limit',document.getElementById('instance-gpu-select').value || 'All'],['Nodes',Array.from(document.querySelectorAll('.inst-node-cb:checked')).map(function(x){return x.value;}).join(', ') || 'All'],['Storage class',document.getElementById('instance-storage-class').value || 'Cluster default'],['Storage size',document.getElementById('instance-storage-size').value + ' GiB']].forEach(function(row){var dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=row[0];dd.textContent=row[1];review.append(dt,dd);});
+    }
+    showWizardStep('instance', ++instanceWizardStep);
+}
+document.getElementById('instance-name').addEventListener('input',function(){if(!namespaceEdited) document.getElementById('instance-workload-namespace').value=defaultNamespace(LAUNCHER_USERNAME,this.value);});
+document.getElementById('instance-workload-namespace').addEventListener('input',function(){namespaceEdited=true;});
 var viewingUserId = null;
 var ICONS = ['📦','🔬','🌐','🏢','🔧','☁️','🖥️','🧪','🚀','💻','🔒','⚡','🏗️','📊','🎯','🔥','💡','🛠️','📡','🗄️','🐳','🤖','🧠','💎','🔮','🌊','🏔️','🛡️','⚙️','🔗','📈','🧬','🎛️','💾','🔑','🌍','🏭','📐','🧊','🪐'];
 var selectedIcon = '📦';
@@ -596,11 +669,13 @@ var selectedIcon = '📦';
 })();
 
 function showClusterModal(){
+    clusterWizardStep=0; showWizardStep('cluster',0);
     document.getElementById('cluster-modal').classList.add('active');
     document.getElementById('new-cluster-name').value='';
     document.getElementById('new-cluster-description').value='';
-    document.getElementById('remote-toggle').checked=false;
-    document.getElementById('kubeconfig-section').style.display='none';
+    document.getElementById('remote-toggle').checked=!IS_ADMIN;
+    document.getElementById('remote-toggle-row').style.display=IS_ADMIN?'':'none';
+    document.getElementById('kubeconfig-section').style.display=IS_ADMIN?'none':'block';
     document.getElementById('cluster-auth-method').value='password';
     ['cluster-api-url','cluster-username','cluster-password','cluster-ca','cluster-workload-namespace'].forEach(function(id){document.getElementById(id).value='';});
     document.getElementById('cluster-insecure-tls').checked=false;
@@ -685,7 +760,7 @@ function saveCluster(){
         proxy: document.getElementById('remote-toggle').checked ? (document.getElementById('cluster-proxy').value.trim() || null) : null,
         api_server_ip: document.getElementById('cluster-api-ip').value.trim() || null,
         workload_namespace: isRemote ? (document.getElementById('cluster-workload-namespace').value.trim() || null) : null,
-        storage_class: document.getElementById('storage-class-select').value || null};
+        storage_class: isRemote ? null : (document.getElementById('storage-class-select').value || null)};
     fetch('/api/clusters',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     .then(function(r){return r.json()})
     .then(function(data){
@@ -699,10 +774,14 @@ function saveCluster(){
             document.getElementById('cluster-error').style.display='block';
             return;
         }
-        hideClusterModal();
         loadClusters();
         currentClusterId = data.id;
         setTimeout(function(){ selectCluster(data.id); }, 300);
+        document.getElementById('cluster-password').value='';
+        document.getElementById('cluster-ready-summary').textContent='Cluster ' + name + ' connected.';
+        document.getElementById('cluster-ready-inventory').textContent='Scanning cluster resources…';
+        clusterWizardStep=2; showWizardStep('cluster',2);
+        fetch('/api/clusters/'+data.id+'/scan',{method:'POST'}).then(function(r){return r.json();}).then(function(scan){var s=scan.summary||{};document.getElementById('cluster-ready-inventory').textContent=(s.gpu_node_count||0)+' GPU nodes · '+(s.total_gpus||0)+' GPUs · '+(s.gpu_model||'GPU model unavailable');}).catch(function(){document.getElementById('cluster-ready-inventory').textContent='Inventory scan unavailable; rescan from the dashboard.';});
     })
     .catch(function(err){
         var ov=document.getElementById('cluster-create-overlay');
@@ -971,14 +1050,17 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
             if(inst.status === 'deleting') return;
             var ps = inst.pod_status || inst.status;
             var cls = ps==='Running'?'running':(ps==='Pending'||ps==='Creating'||ps==='Starting'?'creating':(ps==='Error'||ps==='CrashLoopBackOff'||ps==='Failed'||ps==='Deleted'?'error':'unknown'));
+            var targetHosted = inst.hosted_on === 'target';
             var hasHttps = inst.service_url && inst.service_url.indexOf('https://')===0;
             var localPort = 8080 + inst.id;
-            var baseUrl = hasHttps ? inst.service_url : 'http://localhost:'+localPort;
+            var baseUrl = targetHosted ? '/instances/'+inst.id+'/' : (hasHttps ? inst.service_url : 'http://localhost:'+localPort);
             var openUrl = baseUrl;
             var isRunning = ps === 'Running';
-            var openBtn = '<button class="btn btn-open" data-url="'+escapeHtml(openUrl)+'" onclick="openInstance(this.dataset.url,'+inst.id+','+localPort+','+Boolean(hasHttps)+')"'+(isRunning?'':' disabled style="opacity:0.4;cursor:not-allowed"')+'>Open</button>';
+            var openBtn = '<button class="btn btn-open" data-url="'+escapeHtml(openUrl)+'" onclick="'+(targetHosted?'window.open(this.dataset.url,\'_blank\',\'noopener\')':'openInstance(this.dataset.url,'+inst.id+','+localPort+','+Boolean(hasHttps)+')')+'"'+(isRunning?'':' disabled style="opacity:0.4;cursor:not-allowed"')+'>Open</button>';
             var connectBar;
-            if (hasHttps) {
+            if (targetHosted) {
+                connectBar = '<div class="connect-bar" style="justify-content:center"><button class="btn" data-url="'+escapeHtml(window.location.origin+baseUrl)+'" onclick="copyCmd(this,this.dataset.url)">Copy instance URL</button></div>';
+            } else if (hasHttps) {
                 connectBar = '<div class="connect-bar" style="justify-content:center"><button class="btn" style="background:#2A7B88;color:white;font-size:0.78em;padding:8px 16px;" onclick="copyCmd(this,\''+inst.service_url.replace(/'/g,"\\'")+'\')">📋 Copy instance URL</button></div>';
             } else {
                 var pfCmd = 'kubectl port-forward -n '+inst.namespace+' svc/'+inst.service_name+' '+localPort+':5000';
@@ -1042,17 +1124,18 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
 
 function showCreateModal(){
     if(!currentClusterId){showWarn('No Cluster','Create a cluster first before adding instances.');return;}
+    instanceWizardStep=0; namespaceEdited=false; showWizardStep('instance',0);
     document.getElementById('create-modal').classList.add('active');
     document.getElementById('instance-name').value='';
     var nsInput = document.getElementById('instance-workload-namespace');
     nsInput.value = '';
-    nsInput.readOnly = true;
+    nsInput.readOnly = false;
     var namespaceClusterId = currentClusterId;
     fetch('/api/clusters').then(function(r){return r.json()}).then(function(clusters){
         if(namespaceClusterId !== currentClusterId) return;
         var cluster = clusters.find(function(c){return c.id === namespaceClusterId;});
-        nsInput.value = cluster && cluster.workload_namespace || '';
-        nsInput.readOnly = !!nsInput.value;
+        if(!namespaceEdited && cluster && cluster.workload_namespace) { nsInput.value = cluster.workload_namespace; namespaceEdited = true; }
+        else if(!namespaceEdited && document.getElementById('instance-name').value.trim()) nsInput.value=defaultNamespace(LAUNCHER_USERNAME,document.getElementById('instance-name').value);
     });
     document.getElementById('instance-gpu-select').value='';
     document.getElementById('create-error').style.display='none';
@@ -1062,7 +1145,7 @@ function showCreateModal(){
     btn.textContent = 'Create';
 
     var scSel = document.getElementById('instance-storage-class');
-    fetch('/api/storage_classes')
+    fetch('/api/clusters/' + currentClusterId + '/storage_classes')
     .then(function(r){return r.json()})
     .then(function(classes){
         scSel.innerHTML = '<option value="">-- Select a Storage Class --</option>';
@@ -1071,6 +1154,7 @@ function showCreateModal(){
             o.value = sc.name;
             var label = sc.is_default ? ' (default)' : '';
             o.textContent = sc.name + label;
+            if(sc.is_default) o.selected = true;
             scSel.appendChild(o);
         });
     });
@@ -1179,6 +1263,7 @@ var kubeconfigContent=null;
 
 function createInstance(e){
     e.preventDefault();
+    if(instanceWizardStep !== 3){instanceWizardNext();return false;}
     var nameInput=document.getElementById('instance-name');
     var name=nameInput.value.trim();
     if(!name){

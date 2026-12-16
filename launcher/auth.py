@@ -218,6 +218,10 @@ def register_auth_routes(app):
 
     @app.before_request
     def require_auth():
+        # Instance bearer credentials are verified against that instance in the
+        # proxy route. Browser requests still require a valid Launcher session.
+        if request.endpoint == 'proxy_instance' and request.authorization and request.authorization.type.lower() == 'bearer':
+            return
         if request.endpoint in ('login', 'setup', 'reset_password_page', 'logout', 'static', 'proxy_mcp', 'api_session', 'validate_instance_session', 'healthz'):
             return
         if not has_any_users():

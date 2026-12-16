@@ -1316,7 +1316,7 @@ socket.on('compression_complete', function(data) {
     logToConsole('   Compressed: ' + origMb + ' MB -> ' + compMb + ' MB (' + data.ratio + '% reduction)', 'info');
 
     var a = document.createElement('a');
-    a.href = '/api/download_database';
+    a.href = (window.SERVEIT_BASE_PATH || '') + '/api/download_database';
     a.download = '';
     document.body.appendChild(a);
     a.click();
@@ -1371,7 +1371,7 @@ socket.on('raw_compression_complete', function(data) {
     logToConsole('   Compressed: ' + origMb + ' MB -> ' + compMb + ' MB (' + data.ratio + '% reduction)', 'info');
 
     var a = document.createElement('a');
-    a.href = '/api/download_raw_data';
+    a.href = (window.SERVEIT_BASE_PATH || '') + '/api/download_raw_data';
     a.download = '';
     document.body.appendChild(a);
     a.click();

@@ -48,6 +48,7 @@ def init_db():
             namespace TEXT NOT NULL,
             workload_namespace TEXT NOT NULL DEFAULT '',
             preprovisioned_namespace INTEGER NOT NULL DEFAULT 0,
+            hosted_on TEXT NOT NULL DEFAULT 'launcher',
             deployment_name TEXT NOT NULL,
             pvc_name TEXT NOT NULL,
             service_name TEXT NOT NULL,
@@ -129,6 +130,8 @@ def init_db():
         conn.execute("ALTER TABLE instances ADD COLUMN workload_namespace TEXT NOT NULL DEFAULT ''")
     if 'preprovisioned_namespace' not in inst_cols:
         conn.execute("ALTER TABLE instances ADD COLUMN preprovisioned_namespace INTEGER NOT NULL DEFAULT 0")
+    if 'hosted_on' not in inst_cols:
+        conn.execute("ALTER TABLE instances ADD COLUMN hosted_on TEXT NOT NULL DEFAULT 'launcher'")
     if 'group_id' in inst_cols and 'cluster_id' not in inst_cols:
         conn.execute("ALTER TABLE instances ADD COLUMN cluster_id INTEGER REFERENCES clusters(id)")
         conn.execute("UPDATE instances SET cluster_id = group_id")

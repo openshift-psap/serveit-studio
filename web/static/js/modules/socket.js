@@ -1,7 +1,8 @@
 // socket.js — Socket.IO init, session guard, utility helpers
 
 var tabId = Math.random().toString(36).slice(2, 10);
-var socket = io({ query: { tab_id: tabId } });
+var socket = io({ query: { tab_id: tabId }, path: (window.SERVEIT_BASE_PATH || '') + '/socket.io',
+                  transports: window.SERVEIT_BASE_PATH ? ['polling'] : ['polling', 'websocket'] });
 var initialConnectDone = false;
 var _takeoverTimeout = null;
 

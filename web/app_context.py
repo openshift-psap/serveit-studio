@@ -73,6 +73,39 @@ def _get_secret_key():
 
 app = Flask(__name__, template_folder='templates')
 
+
+def _trusted_launcher_proxy(environ):
+    from core.proxy_identity import verify_proxy_identity
+    key = os.environ.get('AUTO_LOGIN_TOKEN', '')
+    identity = verify_proxy_identity(key, environ.get('HTTP_X_SERVEIT_PROXY_AUTH', ''),
+                                     environ.get('REQUEST_METHOD', ''), environ.get('PATH_INFO', ''))
+    if identity:
+        environ['serveit.proxy_identity'] = identity
+        environ['SCRIPT_NAME'] = identity['prefix']
+        auth = environ.get('HTTP_X_SERVEIT_INSTANCE_AUTHORIZATION')
+        if auth:
+            environ['HTTP_AUTHORIZATION'] = auth
+        else:
+            environ.pop('HTTP_AUTHORIZATION', None)
+        # Browser origin was already checked by the Launcher. The upstream
+        # host is the target Service, not the public Launcher host.
+        environ.pop('HTTP_ORIGIN', None)
+        environ.pop('HTTP_COOKIE', None)
+    else:
+        # Never let untrusted callers supply the internal identity or bearer.
+        environ.pop('serveit.proxy_identity', None)
+        environ.pop('HTTP_X_SERVEIT_INSTANCE_AUTHORIZATION', None)
+    return identity
+
+
+class LauncherProxyMiddleware:
+    def __init__(self, application):
+        self.application = application
+
+    def __call__(self, environ, start_response):
+        _trusted_launcher_proxy(environ)
+        return self.application(environ, start_response)
+
 # ── Gzip JSON/HTML responses ─────────────────────────────────────────────
 # The UI fetches multi-megabyte payloads (/api/runs/<id>/charts can be
 # >2MB of JSON). Over a port-forward or slow route that is tens of
@@ -134,6 +167,7 @@ socketio = SocketIO(app,
                     engineio_logger=False,
                     ping_timeout=60,
                     ping_interval=25)
+app.wsgi_app = LauncherProxyMiddleware(app.wsgi_app)
 
 
 # ── Database ────────────────────────────────────────────────────────────────

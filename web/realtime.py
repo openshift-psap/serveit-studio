@@ -61,10 +61,11 @@ def handle_connect():
     import time as _time
     from flask import request as flask_request
     from web.auth import AUTH_DISABLED, instance_session_valid
-    if not AUTH_DISABLED and (not session.get('user') or not instance_session_valid()):
+    proxy_identity = request.environ.get('serveit.proxy_identity')
+    if not AUTH_DISABLED and not proxy_identity and (not session.get('user') or not instance_session_valid()):
         return False
     sid = flask_request.sid
-    username = session.get('user', 'unknown')
+    username = proxy_identity['user'] if proxy_identity else session.get('user', 'unknown')
     tab_id = flask_request.args.get('tab_id', '')
 
     with _session_lock:

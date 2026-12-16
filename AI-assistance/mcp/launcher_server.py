@@ -105,7 +105,7 @@ def reconnect_cluster(cluster_id: int, username: str, password: str,
 def create_instance(cluster_id: int, name: str, preset_gpus: int | None = None,
                     preset_nodes: list[str] | None = None, storage_size: int | None = None,
                     storage_class: str | None = None, workload_namespace: str | None = None) -> dict:
-    """Create an instance in the cluster's dedicated namespace, or select one for a legacy registration."""
+    """Create an instance; omit the namespace for an automatic default or provide an override."""
     return _request('POST', '/api/instances', json={'cluster_id': cluster_id, 'name': name,
         'preset_gpus': preset_gpus, 'preset_nodes': preset_nodes,
         'storage_size': storage_size, 'storage_class': storage_class, 'workload_namespace': workload_namespace})

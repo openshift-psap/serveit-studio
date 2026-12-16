@@ -145,12 +145,14 @@ def create_app():
         kubeconfig_data = data.get('kubeconfig')
         remote = data.get('remote', bool(kubeconfig_data))
         login = data.get('login')
-        storage_class = data.get('storage_class') or os.environ.get('STORAGE_CLASS')
+        storage_class = data.get('storage_class') or (os.environ.get('STORAGE_CLASS') if not remote else None)
         proxy = data.get('proxy') or None
         api_server_ip = data.get('api_server_ip') or None
         description = data.get('description') or None
 
         try:
+            if not remote and not kubeconfig_data and not login and not is_admin():
+                return jsonify({'error': 'Only administrators can register a local cluster'}), 403
             if remote and not kubeconfig_data and not login:
                 return jsonify({'error': 'Remote clusters require a kubeconfig or OpenShift login'}), 400
             if kubeconfig_data and login:
@@ -301,6 +303,54 @@ def create_app():
                 (instance_id, get_user_id(), int(owner_only), get_user_id())).fetchone()
         return dict(row) if row else None
 
+    @app.route('/instances/<int:instance_id>/', defaults={'path': ''}, methods=['GET','POST','PUT','PATCH','DELETE'])
+    @app.route('/instances/<int:instance_id>/<path:path>', methods=['GET','POST','PUT','PATCH','DELETE'])
+    def proxy_instance(instance_id, path):
+        from core.mcp_credentials import verify_mcp_credential, api_allowed
+        from core.proxy_identity import issue_proxy_identity
+        from launcher.instance_proxy import request_instance
+        import requests
+        upstream_path = '/' + path
+        auth = request.authorization
+        bearer = auth.token if auth and auth.type.lower() == 'bearer' else None
+        if bearer:
+            with get_db() as conn:
+                row = conn.execute('SELECT * FROM instances WHERE id=? AND hosted_on=?', (instance_id,'target')).fetchone()
+            instance = dict(row) if row else None
+            key = instance_manager._instance_token(instance, 'mcp') if instance else ''
+            scope = verify_mcp_credential(key, bearer)
+            if not scope or not (upstream_path == '/mcp' or api_allowed(scope, request.method, upstream_path)):
+                return jsonify({'error':'invalid_or_insufficient_credential'}), 403
+            user = 'api'
+        else:
+            instance = _authorized_instance(instance_id)
+            if not instance or instance.get('hosted_on') != 'target':
+                return jsonify({'error':'Instance not found'}), 404
+            user = get_username()
+        if path.startswith('socket.io'):
+            from urllib.parse import parse_qs
+            params = parse_qs(request.query_string.decode('ascii', 'ignore'))
+            if params.get('transport', ['polling']) != ['polling'] or 'j' in params:
+                return jsonify({'error':'unsupported_socket_transport'}), 400
+        token = instance_manager._instance_token(instance)
+        if not token:
+            return jsonify({'error':'Instance credential unavailable'}), 503
+        if request.content_length is not None and request.content_length > 256 * 1024 * 1024:
+            return jsonify({'error':'request_too_large'}), 413
+        headers = {k:v for k,v in request.headers.items() if k.lower() in
+                   ('accept','content-type','mcp-protocol-version','mcp-session-id','authorization')}
+        headers['X-ServeIt-Proxy-Auth'] = issue_proxy_identity(token, request.method, upstream_path,
+                                                               f'/instances/{instance_id}', user)
+        try:
+            response = request_instance(instance, request.method, upstream_path, headers=headers,
+                                        data=request.get_data(), query=request.query_string.decode('ascii'))
+            result_headers = [(k,v) for k,v in response.headers.items() if k.lower() in
+                              ('content-type','content-disposition','mcp-session-id','mcp-protocol-version',
+                               'www-authenticate','cache-control','x-md5')]
+            return Response(response.content, status=response.status_code, headers=result_headers)
+        except (requests.RequestException, RuntimeError, ValueError, KeyError, StopIteration):
+            return jsonify({'error':'Instance unavailable'}), 503
+
     @app.route('/api/instances/<int:instance_id>/handoff', methods=['POST'])
     def api_instance_handoff(instance_id):
         from core.token_handoff import issue_handoff
@@ -384,11 +434,19 @@ def create_app():
             return jsonify({'error': 'Invalid instance service configuration'}), 503
         url = f'http://{service}.{instance_namespace}.svc.cluster.local:5000' + path
         try:
-            with requests.Session() as client:
-                client.trust_env = False
-                response = client.request(request.method, url, data=body,
-                    headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'},
-                    timeout=30, allow_redirects=False)
+            if instance.get('hosted_on') == 'target':
+                from launcher.instance_proxy import request_instance
+                from core.proxy_identity import issue_proxy_identity
+                response = request_instance(instance, request.method, path, data=body,
+                    headers={'Authorization':'Bearer '+token, 'Content-Type':'application/json',
+                             'X-ServeIt-Proxy-Auth':issue_proxy_identity(instance_manager._instance_token(instance),
+                                 request.method,path,f'/instances/{instance_id}',get_username())}, timeout=30)
+            else:
+                with requests.Session() as client:
+                    client.trust_env = False
+                    response = client.request(request.method, url, data=body,
+                        headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'},
+                        timeout=30, allow_redirects=False)
             if 'application/json' not in response.headers.get('Content-Type', ''):
                 return jsonify({'error': 'Instance returned an invalid response'}), 502
             if request.method != 'GET' and response.status_code < 400:
@@ -457,7 +515,7 @@ def create_app():
                                  (cluster_id, get_user_id())).fetchone()
         if not owned:
             return jsonify({'error': 'Cluster not found or not owned by you'}), 404
-        selected_namespace = data.get('workload_namespace') or owned['workload_namespace']
+        selected_namespace = data.get('workload_namespace') or owned['workload_namespace'] or instance_manager.default_workload_namespace(get_username(), name)
         if not isinstance(selected_namespace, str) or not selected_namespace:
             return jsonify({'error': 'Select a dedicated workload namespace before creating an instance'}), 400
         if owned['workload_namespace'] and selected_namespace != owned['workload_namespace']:
@@ -555,6 +613,30 @@ def create_app():
             return jsonify(classes)
         except Exception:
             return jsonify([])
+
+    @app.route('/api/clusters/<int:cluster_id>/storage_classes', methods=['GET'])
+    def api_cluster_storage_classes(cluster_id):
+        with get_db() as conn:
+            row = conn.execute('SELECT * FROM clusters WHERE id = ? AND owner_id = ?',
+                               (cluster_id, get_user_id())).fetchone()
+        if not row:
+            return jsonify({'error': 'Cluster not found'}), 404
+        cluster = dict(row)
+        try:
+            if cluster.get('target_cluster') == 'local':
+                result = instance_manager._kubectl(['get', 'storageclasses', '-o', 'json'])
+            else:
+                config = instance_manager._cluster_config(cluster, namespace)
+                result = instance_manager._remote_kubectl(config, ['get', 'storageclasses', '-o', 'json'], cluster.get('proxy'))
+            if result.returncode:
+                return jsonify({'error': 'Unable to list storage classes'}), 503
+            items = json.loads(result.stdout).get('items', [])
+            classes = [{'name': item['metadata']['name'], 'provisioner': item.get('provisioner', ''),
+                        'is_default': item['metadata'].get('annotations', {}).get('storageclass.kubernetes.io/is-default-class') == 'true'}
+                       for item in items]
+            return jsonify(sorted(classes, key=lambda x: (not x['is_default'], x['name'])))
+        except (RuntimeError, ValueError, KeyError):
+            return jsonify({'error': 'Unable to list storage classes'}), 503
 
     @app.route('/api/instances/<int:instance_id>', methods=['DELETE'])
     def api_delete_instance(instance_id):

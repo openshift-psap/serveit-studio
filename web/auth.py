@@ -172,6 +172,8 @@ def register_auth_routes():
 
     @app.before_request
     def require_auth():
+        if request.environ.get('serveit.proxy_identity') and request.endpoint not in _BACKUP_ENDPOINTS:
+            return
         if request.endpoint in _BACKUP_ENDPOINTS:
             return _require_backup_auth()
         if request.path.startswith('/api/'):

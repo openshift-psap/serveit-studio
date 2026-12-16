@@ -1,5 +1,26 @@
 # ServeIt Studio Deployment
 
+## Hosted Launcher and target clusters
+
+The Launcher supports guided registration of remote clusters and deployment of
+instances into dedicated target-cluster namespaces. The proposed namespace is
+derived from the Launcher username and instance name and can be edited. Scoped
+credentials must use their administrator-prepared namespace. A registration with
+cluster-wide provisioning permissions can create a dedicated namespace instead.
+
+New remote instances use a ClusterIP Service and are accessed at
+`/instances/<id>/` through the Launcher's authenticated Kubernetes Service
+Proxy. Existing Launcher-hosted instances retain their original routes. Remote
+credentials need `get` and `create` on `services/proxy` in the workload
+namespace; see `docs/security/serveit-scoped-rbac-example.yaml`. Namespace
+permissions allow powerful workload creation and do not constitute a host
+security boundary for privileged GPU workloads.
+
+Pin the Launcher `GIT_COMMIT` and `INFTUNE_IMAGE` to the intended release. For
+staged upgrades, `SERVEIT_INSTANCE_GIT_COMMIT` and `SERVEIT_INSTANCE_IMAGE` can
+override the code revision and image used for newly created target instances.
+Both the Launcher and instance must support the same proxy protocol.
+
 Deployment script for ServeIt Studio Optimizer.
 
 ## Quick Start

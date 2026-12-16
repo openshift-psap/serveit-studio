@@ -32,6 +32,7 @@ items:
       - {apiGroups: [""], resources: [pods/exec], verbs: [create]}
       - {apiGroups: [""], resources: [serviceaccounts/token], resourceNames: [default, gaie-aggregated-epp, gaie-ep-epp, gaie-pd-epp], verbs: [create]}
       - {apiGroups: [""], resources: [services, persistentvolumeclaims, serviceaccounts, configmaps, secrets], verbs: [get, list, create, delete, patch]}
+      - {apiGroups: [""], resources: [services/proxy], verbs: [get, create]}
       - {apiGroups: [""], resources: [endpoints], verbs: [get, list]}
       - {apiGroups: [apps], resources: [deployments, daemonsets, statefulsets], verbs: [get, list, create, delete, patch, update]}
       - {apiGroups: [batch], resources: [jobs], verbs: [get, list, create, delete, patch, watch]}
