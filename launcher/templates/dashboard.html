@@ -310,7 +310,7 @@
 </div>
 
 <!-- Create Instance Modal (simplified — cluster provides kubeconfig) -->
-<div class="modal-overlay" id="create-modal" onclick="if(event.target===this)hideCreateModal()">
+<div class="modal-overlay" id="create-modal">
     <div class="modal" role="dialog" aria-labelledby="modal-title" style="width:550px">
         <h2 id="modal-title">New Instance</h2>
         <p class="modal-sub">Deploy an ServeIt Studio optimizer instance</p>
@@ -374,7 +374,7 @@
 </div>
 
 <!-- Create Cluster Modal -->
-<div class="modal-overlay" id="cluster-modal" onclick="if(event.target===this)hideClusterModal()">
+<div class="modal-overlay" id="cluster-modal">
     <div class="modal" role="dialog" aria-labelledby="cluster-modal-title" style="width:600px">
         <h2 id="cluster-modal-title">New Cluster</h2>
         <p class="modal-sub">Add a local or remote cluster</p>
@@ -459,7 +459,7 @@
 </div>
 
 <!-- Warning Modal -->
-<div class="warn-overlay" id="warn-modal" onclick="if(event.target===this)hideWarn()">
+<div class="warn-overlay" id="warn-modal">
     <div class="warn-box">
         <div class="warn-banner">
             <div class="warn-icon">
@@ -476,7 +476,7 @@
 </div>
 
 <!-- Edit Cluster Modal -->
-<div class="modal-overlay" id="edit-cluster-modal" onclick="if(event.target===this)hideEditCluster()">
+<div class="modal-overlay" id="edit-cluster-modal">
     <div class="modal" role="dialog" style="width:580px;max-height:none;overflow:visible">
         <h2>Edit Cluster</h2>
         <input type="hidden" id="edit-cluster-id">
@@ -551,7 +551,7 @@
 
 {% if is_admin %}
 <!-- Add User Modal -->
-<div class="modal-overlay" id="add-user-modal" onclick="if(event.target===this)hideAddUserModal()">
+<div class="modal-overlay" id="add-user-modal">
     <div class="modal" role="dialog" style="width:400px">
         <h2>Add User</h2>
         <p class="modal-sub">Create a new launcher account</p>
@@ -571,7 +571,7 @@
 {% endif %}
 
 <!-- Instance Info Modal -->
-<div class="modal-overlay" id="info-modal" onclick="if(event.target===this)this.classList.remove('active')">
+<div class="modal-overlay" id="info-modal">
     <div class="modal" role="dialog" style="width:480px">
         <h2 id="info-modal-title" style="margin-bottom:4px">Instance Properties</h2>
         <p class="modal-sub" style="margin-bottom:16px">Details and resource configuration</p>
@@ -582,7 +582,7 @@
 
 {% if is_admin %}
 <!-- Instance User Assignment Modal -->
-<div class="modal-overlay" id="assign-modal" onclick="if(event.target===this)hideAssignModal()">
+<div class="modal-overlay" id="assign-modal">
     <div class="modal" role="dialog" style="width:500px;padding:0;overflow:hidden;">
         <div style="background:linear-gradient(135deg,#0f172a,#1e293b);padding:20px 24px;color:white;">
             <h2 id="assign-modal-title" style="color:white;font-size:1.1em;margin:0 0 4px;">Manage Access</h2>
@@ -2106,7 +2106,7 @@ if(currentClusterId) {
 ?</button>
 
 <!-- Help Modal -->
-<div class="modal-overlay" id="help-modal" onclick="if(event.target===this)document.getElementById('help-modal').classList.remove('active')">
+<div class="modal-overlay" id="help-modal">
     <div class="modal" style="width:560px;max-height:80vh;overflow-y:auto;">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
             <h2 style="margin:0;display:flex;align-items:center;gap:8px;"><span style="width:28px;height:28px;background:#2A7B88;color:white;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;font-family:serif;flex-shrink:0;">?</span> Help</h2>
