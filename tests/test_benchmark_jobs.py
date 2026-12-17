@@ -192,7 +192,7 @@ def test_exact_split_preserves_role_specific_limits(document, monkeypatch):
     doc['engine']['decode']['gpu_memory_utilization']['value'] = 0.8
     doc['runtime']['kv_connector'] = 'NixlConnector'
     doc['runtime']['sidecar_image'] = 'registry.example/sidecar@sha256:' + 'c' * 64
-    assert {x['field'] for x in assess_job(doc)['blockers']} == {'engine.mode'}
+    assert assess_job(doc)['ready_to_execute']
     monkeypatch.setenv('PRESET_NODES', 'node-a')
     monkeypatch.setenv('PRESET_MAX_GPUS', '3')
     cfg = build_test_config(doc)
@@ -241,7 +241,7 @@ def test_split_data_expert_parallel_allocates_all_ranks(document, monkeypatch):
         doc['engine'][role]['data_parallel_size']['value'] = 2
         doc['engine'][role]['moe_expert_parallel_size']['value'] = 2
     doc['runtime'].update(kv_connector='NixlConnector', sidecar_image='registry.example/sidecar@sha256:' + 'c'*64)
-    assert {x['field'] for x in assess_job(doc)['blockers']} == {'engine.mode'}
+    assert assess_job(doc)['ready_to_execute']
     monkeypatch.setenv('PRESET_NODES','node-a')
     monkeypatch.setenv('PRESET_MAX_GPUS','4')
     cfg = build_test_config(doc)

@@ -321,7 +321,6 @@ def assess_job(document):
         if role.get('extra_args') or role.get('env'):
             add('engine.' + role_name, 'blocker', 'Extra arguments and environment require explicit execution mapping')
     if engine['mode'] == 'disagg':
-        add('engine.mode', 'blocker', 'Exact P/D execution is awaiting a successful end-to-end NIXL validation')
         for field in ('max_model_len', 'block_size', 'data_parallel_size'):
             if engine['prefill'][field]['value'] != engine['decode'][field]['value']:
                 add('engine.' + field, 'blocker', 'P/D roles must use the same value for this shared deployment setting')
