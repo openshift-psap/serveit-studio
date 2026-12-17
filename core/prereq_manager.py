@@ -698,8 +698,8 @@ class PrereqManager:
                     # older schema: the EPP image rejects plugin types from
                     # previous releases (e.g. disagg-headers-handler), which
                     # crash-loops the deployed EPP.
-                    log(f"   ❌ {resource_type} template {template_path} is empty — skipping")
-                    continue
+                    log(f"   ❌ {resource_type} template {template_path} is empty — aborting")
+                    return False
 
                 # The EPP loads its config ONCE at startup — a configmap
                 # update alone is never picked up by the running pods.
