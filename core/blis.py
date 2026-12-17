@@ -5,8 +5,8 @@ spent: generates a blis-schemas Scenario+Deployment pair from a ServeIt test
 config, runs the discrete-event simulator, and parses the Result into the
 same metric shape the cluster benchmark produces.
 
-BLIS embeds the real llm-d router (EndpointPickerConfig) and vLLM 0.32.0
-cost models. Models must exist in the BLIS catalog (or an overlay); the
+BLIS embeds the real llm-d router (EndpointPickerConfig) and engine cost
+models. Models must exist in the BLIS catalog (or an overlay); the
 cluster hardware must be catalogued (e.g. h200). Simulation is skipped
 with an explanatory message otherwise — it never blocks a cluster run.
 
@@ -92,6 +92,29 @@ dataLayer:
     - pluginRef: core-metrics-extractor
 """
 
+_DEFAULT_PD_ROUTER_CONFIG = """\
+apiVersion: llm-d.ai/v1
+kind: EndpointPickerConfig
+plugins:
+- type: always-disagg-pd-decider
+- type: disagg-profile-handler
+  parameters:
+    deciders:
+      prefill: always-disagg-pd-decider
+- type: prefill-filter
+- type: decode-filter
+- type: max-score-picker
+schedulingProfiles:
+- name: prefill
+  plugins:
+  - pluginRef: prefill-filter
+  - pluginRef: max-score-picker
+- name: decode
+  plugins:
+  - pluginRef: decode-filter
+  - pluginRef: max-score-picker
+"""
+
 
 def _quantization_of(model_name: str) -> str:
     """Map the model repo name to a BLIS engine quantization."""
@@ -104,11 +127,6 @@ def _quantization_of(model_name: str) -> str:
     # the kernel refuses invented values like bf16/fp16
     return ""
 
-
-# Engine release the pinned simulator models. inference-sim v0.18.1 ships
-# blis-vllm v0.33.0-blis.1 and router v1.0.0-blis.5; a scenario naming any
-# other version is refused by the binary ("this build runs vllm X").
-SIM_ENGINE_VERSION = "0.33.0"
 
 # vLLM 0.31 OpenAI-server batch defaults by device memory (arg_utils
 # get_batch_defaults): the deployment passes neither flag, so these are the
@@ -508,8 +526,8 @@ class BlisRunner:
         epp_config is ServeIt's EndpointPickerConfig dict (the same document
         deployed as the gaie configmap, including calibrated affinity
         parameters). When given it is written beside the scenario and the
-        embedded llm-d router runs OUR routing policy; otherwise the
-        router's built-in defaults apply.
+        embedded llm-d router runs OUR routing policy; otherwise an
+        architecture-appropriate fallback applies.
 
         Returns the scenario file path, or None when the model is not in
         the catalog (caller logs and skips simulation).
@@ -531,7 +549,12 @@ class BlisRunner:
         if not os.path.isfile(run_router):
             with open(run_router, "w") as f:
                 f.write(_DEFAULT_ROUTER_CONFIG)
+        arch = (getattr(cfg, "architecture", "aggregated") or "aggregated").lower()
         router_ref = "router/default-colocated.yaml"
+        if arch == "pd":
+            router_ref = "router/default-pd.yaml"
+            with open(os.path.join(out_dir, router_ref), "w") as f:
+                f.write(_DEFAULT_PD_ROUTER_CONFIG)
         if epp_config:
             # OUR EPP config: same llm-d.ai/v1 EndpointPickerConfig the
             # pipeline deploys as the gaie configmap (calibrated scorers,
@@ -547,7 +570,6 @@ class BlisRunner:
                 f.write(epp_text)
             router_ref = "router/serveit-epp.yaml"
 
-        arch = (getattr(cfg, "architecture", "aggregated") or "aggregated").lower()
         self.last_scenario_arch = arch
         es = _engine_settings(cfg, arch, gpu_type)
         self.last_engine_settings = es
@@ -598,7 +620,6 @@ kind: Scenario
 name: {name}
 engine:
   kind: vllm
-  version: "{SIM_ENGINE_VERSION}"
 model: {model}
 coefficients: [{', '.join(_COEFFICIENTS)}]
 cluster:
@@ -665,7 +686,6 @@ kind: Scenario
 name: {name}
 engine:
   kind: vllm
-  version: "{SIM_ENGINE_VERSION}"
 model: {model}
 coefficients: [{', '.join(_COEFFICIENTS)}]
 cluster:
@@ -877,10 +897,10 @@ pools:
             if "router/serveit-epp.yaml" in _scn:
                 self._log(
                     "BLIS: ServeIt's EPP config doesn't parse in the simulator's "
-                    "pinned router — retrying with the router's built-in defaults "
+                    "pinned router — retrying with a fallback router policy "
                     "(routing policy differs from the deployed cluster)", "warn")
-                _scn = _scn.replace("router/serveit-epp.yaml",
-                                    "router/default-colocated.yaml")
+                fallback = "router/default-pd.yaml" if _arch == "pd" else "router/default-colocated.yaml"
+                _scn = _scn.replace("router/serveit-epp.yaml", fallback)
                 with open(scenario_path, "w") as f:
                     f.write(_scn)
                 if self.remote:
@@ -888,7 +908,12 @@ pools:
                         ["cp", scenario_path,
                          f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
                          "-n", self.namespace], check=False, timeout=120)
+                    local_fallback = os.path.join(os.path.dirname(scenario_path), fallback)
+                    self.kubectl.run(
+                        ["cp", local_fallback, f"{self.pod_name}:{pod_scenarios_dir}/{fallback}",
+                         "-n", self.namespace], check=False, timeout=120)
                 try:
+                    self._record_scenario_epp(scenario_path)
                     r = self._exec_result_file(args, out_file, timeout=timeout)
                 except subprocess.TimeoutExpired:
                     self._log(f"BLIS: simulation timed out after {timeout}s", "warn")
