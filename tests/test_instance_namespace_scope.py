@@ -214,7 +214,7 @@ def test_scoped_api_rejects_namespace_override(monkeypatch, tmp_path):
     monkeypatch.setenv('DB_PATH', str(tmp_path / 'instance.db'))
     import web.app_context as context
     import web.routes_api
-    import web.realtime
+    import web.realtime  # noqa: F401 - registers the optimization API route
     monkeypatch.setattr(context, 'DB_PATH', str(tmp_path / 'instance.db'))
     monkeypatch.setenv('SERVEIT_PREPROVISIONED_NAMESPACE', 'true')
     monkeypatch.setattr(context, 'TARGET_NAMESPACE', 'dedicated')

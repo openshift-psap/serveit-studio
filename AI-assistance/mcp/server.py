@@ -228,40 +228,48 @@ def get_measurements(run_id: int, include_simulated: bool = False) -> dict:
 
 @mcp.tool()
 def validate_benchmark_job(document: dict[str, Any]) -> dict:
-    """Validate a versioned benchmark handoff and report exact-execution gaps."""
+    """Assess a complete ConfigIQ handoff without storing it.
+
+    Pass {"document": <job object>}; see docs/benchmark-job-contract.md for
+    examples. Check ready_to_execute and blockers before prepare/start. This
+    assesses one exact benchmark, not an optimizer search.
+    """
     return _client().request('POST', '/api/benchmark-jobs/validate', json=document)
 
 
 @mcp.tool()
 def prepare_benchmark_job(document: dict[str, Any]) -> dict:
-    """Persist a benchmark handoff idempotently; preparation does not start a run."""
+    """Persist the validated document idempotently; does not start a run.
+
+    Pass {"document": <job object>}; use a new request_id if contents change.
+    """
     return _client().request('POST', '/api/benchmark-jobs', json=document)
 
 
 @mcp.tool()
 def get_benchmark_job(request_id: str) -> dict:
-    """Retrieve a prepared handoff and its current compatibility assessment."""
+    """Poll a handoff by request_id; inspect status, error and assessment."""
     from urllib.parse import quote
     return _client().request('GET', '/api/benchmark-jobs/' + quote(request_id, safe=''))
 
 
 @mcp.tool()
 def start_benchmark_job(request_id: str) -> dict:
-    """Start a prepared executable handoff; poll its status and run measurements."""
+    """Start a prepared executable handoff by request_id; returns a run_id."""
     from urllib.parse import quote
     return _client().request('POST', '/api/benchmark-jobs/' + quote(request_id, safe='') + '/start', json={})
 
 
 @mcp.tool()
 def get_benchmark_job_measurements(request_id: str) -> dict:
-    """Fetch the measurement bundle correlated to a handoff."""
+    """Fetch the measurement bundle by request_id after the job completes."""
     from urllib.parse import quote
     return _client().request('GET', '/api/benchmark-jobs/' + quote(request_id, safe='') + '/measurements')
 
 
 @mcp.tool()
 def delete_benchmark_job(request_id: str) -> dict:
-    """Delete a prepared benchmark handoff."""
+    """Delete a non-running benchmark handoff by request_id."""
     from urllib.parse import quote
     return _client().request('DELETE', '/api/benchmark-jobs/' + quote(request_id, safe=''))
 

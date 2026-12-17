@@ -122,7 +122,7 @@ Scan responses contain a `summary` with `total_gpus`, `gpus_in_use` and
 
 For authorized benchmark handoff forwarding to an instance, see the
 [benchmark job contract](benchmark-job-contract.md). Execution is supported
-for the explicitly assessed aggregate subset.
+for explicitly assessed aggregate and P/D subsets.
 
 | Method | Path | Purpose |
 |---|---|---|

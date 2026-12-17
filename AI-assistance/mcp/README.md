@@ -35,9 +35,12 @@ instance endpoint is scoped to its ServeIt instance.
 `validate_benchmark_job`, `prepare_benchmark_job`, `start_benchmark_job`,
 `get_benchmark_job`, `get_benchmark_job_measurements`, and `delete_benchmark_job`
 support the versioned ConfigIQ handoff described in
-`docs/benchmark-job-contract.md`. Validate first, prepare, start once, then
-poll the job and retrieve its correlated measurements. The executor supports a
-restricted aggregate subset; the assessment lists blockers for other cases.
+[`docs/benchmark-job-contract.md`](../../docs/benchmark-job-contract.md#quick-start-mcp),
+including full example payloads and tool arguments. Validate first, prepare,
+start once, then poll the job and retrieve its correlated measurements. The
+executor supports restricted aggregate and P/D subsets; the assessment lists
+blockers for other cases. This handoff runs one exact configuration, whereas
+the optimizer searches multiple candidates.
 
 ## Hosted launcher endpoint
 

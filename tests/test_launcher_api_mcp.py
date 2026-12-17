@@ -1,7 +1,6 @@
 """Launcher REST session and hosted MCP preserve user authorization."""
 
 import importlib.util
-import json
 from pathlib import Path
 
 import pytest
@@ -126,7 +125,6 @@ def test_instance_session_validation_denies_revoked_user(monkeypatch, tmp_path):
 
 
 def test_password_change_revokes_other_launcher_sessions(monkeypatch, tmp_path):
-    import sqlite3
     import launcher.database as database
     import launcher.auth as auth
     from launcher.app import create_app
