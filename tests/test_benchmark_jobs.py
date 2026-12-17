@@ -1,4 +1,4 @@
-"""A full ConfigIQ handoff must survive intake without silently starting work."""
+"""A full benchmark job handoff must survive intake without silently starting work."""
 
 import copy
 import hashlib
@@ -28,7 +28,7 @@ def document():
     })
     router = 'apiVersion: inference.networking.x-k8s.io/v1alpha1\nkind: EndpointPickerConfig\nplugins: []\n'
     return {
-        'contract': 'serveit.benchmark-job', 'version': 1, 'request_id': 'configiq-123',
+        'contract': 'serveit.benchmark-job', 'version': 1, 'request_id': 'benchmark-123',
         'mode': 'exact_validation',
         'engine': {'model': 'Qwen/Qwen2.5-0.5B-Instruct', 'backend': 'vllm',
                    'backend_version': '0.31.0', 'mode': 'agg', 'agg': values, 'prefill': None, 'decode': None,
@@ -73,17 +73,17 @@ def test_full_contract_round_trip_and_idempotency(instance_client, document):
     assert response.json['status'] == 'prepared'
     assert not response.json['assessment']['ready_to_execute']
     assert any(x['field'] == 'requirements' for x in response.json['assessment']['blockers'])
-    retrieved = instance_client.get('/api/benchmark-jobs/configiq-123', headers=headers)
+    retrieved = instance_client.get('/api/benchmark-jobs/benchmark-123', headers=headers)
     assert retrieved.json['document'] == document
     assert instance_client.post('/api/benchmark-jobs', json=document, headers=headers).status_code == 200
     changed = copy.deepcopy(document)
     changed['engine']['agg']['block_size']['value'] = 64
     assert instance_client.post('/api/benchmark-jobs', json=changed, headers=headers).status_code == 409
-    response = instance_client.post('/api/benchmark-jobs/configiq-123/start', json={}, headers=headers)
+    response = instance_client.post('/api/benchmark-jobs/benchmark-123/start', json={}, headers=headers)
     assert response.status_code == 409
     assert response.json['assessment']['execution_supported'] is True
-    assert instance_client.delete('/api/benchmark-jobs/configiq-123', headers=headers).status_code == 200
-    assert instance_client.get('/api/benchmark-jobs/configiq-123', headers=headers).status_code == 404
+    assert instance_client.delete('/api/benchmark-jobs/benchmark-123', headers=headers).status_code == 200
+    assert instance_client.get('/api/benchmark-jobs/benchmark-123', headers=headers).status_code == 404
 
 
 def test_preserves_disaggregated_roles_and_reports_fidelity_blockers(document):
@@ -304,12 +304,12 @@ def test_exact_start_idempotency_and_exclusive_reservation(instance_client, docu
     headers = {'Authorization': 'Bearer instance-key'}
     try:
         assert instance_client.post('/api/benchmark-jobs', json=doc, headers=headers).status_code == 201
-        start = instance_client.post('/api/benchmark-jobs/configiq-123/start', headers=headers)
+        start = instance_client.post('/api/benchmark-jobs/benchmark-123/start', headers=headers)
         assert start.status_code == 202
         assert start.json['run_id']
-        retry = instance_client.post('/api/benchmark-jobs/configiq-123/start', headers=headers)
+        retry = instance_client.post('/api/benchmark-jobs/benchmark-123/start', headers=headers)
         assert retry.status_code == 200 and retry.json['run_id'] == start.json['run_id']
-        assert instance_client.delete('/api/benchmark-jobs/configiq-123', headers=headers).status_code == 409
+        assert instance_client.delete('/api/benchmark-jobs/benchmark-123', headers=headers).status_code == 409
         second = copy.deepcopy(doc)
         second['request_id'] = 'second'
         assert instance_client.post('/api/benchmark-jobs', json=second, headers=headers).status_code == 201
@@ -419,6 +419,6 @@ def test_launcher_to_instance_preparation_round_trip(monkeypatch, tmp_path, docu
         session.update(user_id=1, username='owner', is_admin=False, session_epoch=0)
     assert client.post('/api/instances/7/benchmark-jobs/validate', json=document, headers={'Origin': 'http://localhost'}).json['accepted']
     assert client.post('/api/instances/7/benchmark-jobs', json=document, headers={'Origin': 'http://localhost'}).status_code == 201
-    assert client.get('/api/instances/7/benchmark-jobs/configiq-123').json['document'] == document
-    assert client.post('/api/instances/7/benchmark-jobs/configiq-123/start', json={}, headers={'Origin': 'http://localhost'}).status_code == 409
-    assert client.delete('/api/instances/7/benchmark-jobs/configiq-123', headers={'Origin': 'http://localhost'}).status_code == 200
+    assert client.get('/api/instances/7/benchmark-jobs/benchmark-123').json['document'] == document
+    assert client.post('/api/instances/7/benchmark-jobs/benchmark-123/start', json={}, headers={'Origin': 'http://localhost'}).status_code == 409
+    assert client.delete('/api/instances/7/benchmark-jobs/benchmark-123', headers={'Origin': 'http://localhost'}).status_code == 200

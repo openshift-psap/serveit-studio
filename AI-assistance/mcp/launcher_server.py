@@ -113,7 +113,7 @@ def create_instance(cluster_id: int, name: str, preset_gpus: int | None = None,
 
 @mcp.tool()
 def validate_benchmark_job(instance_id: int, document: dict[str, Any]) -> dict:
-    """Assess a complete ConfigIQ handoff without storing it.
+    """Assess a complete benchmark job handoff without storing it.
 
     Pass {"instance_id": 17, "document": <job object>}, replacing 17 with an
     accessible instance ID. See docs/benchmark-job-contract.md for examples.

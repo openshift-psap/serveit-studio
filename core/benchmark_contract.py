@@ -1,4 +1,4 @@
-"""Versioned, lossless ConfigIQ benchmark handoff and fidelity assessment."""
+"""Versioned, lossless benchmark job handoff and fidelity assessment."""
 
 import hashlib
 import json
@@ -354,7 +354,7 @@ def assess_job(document):
     if runtime.get('additional'):
         add('runtime.additional', 'blocker', 'Additional runtime settings require explicit execution mapping')
     if workload.get('prefix_tokens'):
-        add('workload.prefix_tokens', 'blocker', 'ConfigIQ prefix is included in ISL; ServeIt prefix accounting must be reconciled')
+        add('workload.prefix_tokens', 'blocker', 'Handoff prefix_tokens is included in input_tokens; ServeIt prefix accounting must be reconciled')
     if workload.get('prefix_tokens') == 0:
         add('workload.prefix_tokens', 'mapped', 'Explicitly disabled')
     if workload.get('turns', 1) != 1:

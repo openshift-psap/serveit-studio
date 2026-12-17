@@ -228,7 +228,7 @@ def get_measurements(run_id: int, include_simulated: bool = False) -> dict:
 
 @mcp.tool()
 def validate_benchmark_job(document: dict[str, Any]) -> dict:
-    """Assess a complete ConfigIQ handoff without storing it.
+    """Assess a complete benchmark job handoff without storing it.
 
     Pass {"document": <job object>}; see docs/benchmark-job-contract.md for
     examples. Check ready_to_execute and blockers before prepare/start. This

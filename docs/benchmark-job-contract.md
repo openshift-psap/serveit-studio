@@ -1,9 +1,9 @@
 # Benchmark job handoff (draft v1)
 
-This contract prepares a full ConfigIQ benchmark handoff for a ServeIt
-instance. It accepts the ConfigIQ `include=engine` section without flattening
-its role-specific values or their `evaluated`, `requested`, `backend-default`,
-and `not-modeled` sources. The source document is preserved as canonical JSON.
+This contract lets any client submit a benchmark job to a ServeIt instance.
+It preserves role-specific engine values and their `evaluated`, `requested`,
+`backend-default`, and `not-modeled` sources. The submitted document is
+preserved as canonical JSON.
 
 **Limited aggregate and split P/D execution paths are enabled.** The adapter bypasses the optimizer
 and saved wizard state, verifies the deployed router bytes and running vLLM
@@ -43,9 +43,9 @@ do not include credentials or raw prompts. Normal backup access rules apply.
    `https://<launcher-route>/mcp` using the launcher session cookie as a bearer
    credential. See the [MCP setup guide](../AI-assistance/mcp/README.md) for
    authentication and local stdio setup.
-2. Supply the complete document produced by ConfigIQ, including its `engine`
-   object, workload, runtime and router bytes. The example below shows the
-   required shape. Use a new `request_id` for each distinct document.
+2. Supply a complete job document, including its `engine` object, workload,
+   runtime and router bytes. The example below shows the required shape. Use a
+   new `request_id` for each distinct document.
 3. Call the tools in this order. The examples show **tool names and argument
    objects**, as passed by an MCP client; they are not shell commands.
 
@@ -53,14 +53,14 @@ do not include credentials or raw prompts. Normal backup access rules apply.
    |---|---|---|
    | `validate_benchmark_job` | `{"document": <job object>}` | Read `ready_to_execute`, `blockers` and `warnings`; no job is stored. |
    | `prepare_benchmark_job` | `{"document": <job object>}` | Store the same document; inspect `assessment`. This does not start it. |
-   | `start_benchmark_job` | `{"request_id": "configiq-example-001"}` | Start an executable job and retain the returned `run_id`. |
-   | `get_benchmark_job` | `{"request_id": "configiq-example-001"}` | Poll `status` until `completed`, `failed`, `stopped` or `interrupted`. |
-   | `get_benchmark_job_measurements` | `{"request_id": "configiq-example-001"}` | Retrieve the correlated `bundle` after completion. |
-   | `delete_benchmark_job` | `{"request_id": "configiq-example-001"}` | Optionally remove a non-running handoff. |
+   | `start_benchmark_job` | `{"request_id": "benchmark-example-001"}` | Start an executable job and retain the returned `run_id`. |
+   | `get_benchmark_job` | `{"request_id": "benchmark-example-001"}` | Poll `status` until `completed`, `failed`, `stopped` or `interrupted`. |
+   | `get_benchmark_job_measurements` | `{"request_id": "benchmark-example-001"}` | Retrieve the correlated `bundle` after completion. |
+   | `delete_benchmark_job` | `{"request_id": "benchmark-example-001"}` | Optionally remove a non-running handoff. |
 
    For the launcher MCP, add `"instance_id": 17` to **each** argument object,
    replacing 17 with an accessible instance ID from `list_instances`. For
-   example: `{"instance_id": 17, "request_id": "configiq-example-001"}`.
+   example: `{"instance_id": 17, "request_id": "benchmark-example-001"}`.
    The Launcher MCP uses the launcher session and does not need an instance key.
 
 `ready_to_execute: true` means the document passes the current compatibility
@@ -75,14 +75,14 @@ Save the JSON below as `job.json`. The image digests and router metadata are
 configuration. Replace them with your real digest-pinned images and actual
 EndpointPickerConfig content before execution. The tiny router shown here only
 demonstrates the document shape; it is not a working scheduling policy. The
-illustrative role values must also be replaced with the ConfigIQ values and
-sources you intend to validate.
+illustrative role values must also be replaced with the values and sources
+you intend to validate.
 
 ```json
 {
   "contract": "serveit.benchmark-job",
   "version": 1,
-  "request_id": "configiq-example-001",
+  "request_id": "benchmark-example-001",
   "mode": "exact_validation",
   "engine": {
     "model": "Qwen/Qwen2.5-0.5B-Instruct",
@@ -144,12 +144,12 @@ python3 -c 'import hashlib,json,pathlib; p=pathlib.Path("job.json"); j=json.load
 
 ### Adapting the example for P/D over RDMA
 
-Use the actual ConfigIQ `prefill` and `decode` role objects, preserving their
-independent values and sources. For a shape example, starting from the aggregate
-document above, these commands create `job-pd.json` with two one-GPU roles:
+Supply `prefill` and `decode` role objects with their independent values and
+sources. For a shape example, starting from the aggregate document above, this
+command creates `job-pd.json` with two one-GPU roles:
 
 ```bash
-python3 -c 'import copy,json,pathlib; p=pathlib.Path("job.json"); j=json.loads(p.read_text()); j["request_id"]="configiq-pd-example-001"; e=j["engine"]; e["mode"]="disagg"; e["prefill"]=e.pop("agg"); e["decode"]=copy.deepcopy(e["prefill"]); j["runtime"].update(network_type="dra", dra_device_class="composite-gpu-nic-pair", dra_resource_key="composite.dra.io/gpu-nic-pair", kv_connector="NixlConnector", sidecar_image="registry.example/sidecar@sha256:"+"c"*64); pathlib.Path("job-pd.json").write_text(json.dumps(j, indent=2)+"\n")'
+python3 -c 'import copy,json,pathlib; p=pathlib.Path("job.json"); j=json.loads(p.read_text()); j["request_id"]="benchmark-pd-example-001"; e=j["engine"]; e["mode"]="disagg"; e["prefill"]=e.pop("agg"); e["decode"]=copy.deepcopy(e["prefill"]); j["runtime"].update(network_type="dra", dra_device_class="composite-gpu-nic-pair", dra_resource_key="composite.dra.io/gpu-nic-pair", kv_connector="NixlConnector", sidecar_image="registry.example/sidecar@sha256:"+"c"*64); pathlib.Path("job-pd.json").write_text(json.dumps(j, indent=2)+"\n")'
 ```
 
 Replace the example sidecar with a real digest-pinned image and use the actual
@@ -166,7 +166,7 @@ instance ID, the same aggregate document can be validated and run as follows:
 ```bash
 LAUNCHER='https://<launcher-route>'
 INSTANCE_ID=17
-REQUEST_ID='configiq-example-001'
+REQUEST_ID='benchmark-example-001'
 BASE="$LAUNCHER/api/instances/$INSTANCE_ID/benchmark-jobs"
 
 curl --fail-with-body -b cookies.txt -H "Origin: $LAUNCHER" -H 'Content-Type: application/json' --data-binary @job.json "$BASE/validate"
@@ -191,10 +191,10 @@ The top-level object contains:
 - `contract`: `serveit.benchmark-job`; `version`: `1`.
 - `request_id`: stable client-generated idempotency key.
 - `mode`: `exact_validation`.
-- `engine`: ConfigIQ's complete `engine` object: `model`, `backend`,
+- `engine`: the complete engine object: `model`, `backend`,
   `backend_version`, `mode` (`agg` or `disagg`), role objects (`agg` or
   `prefill` and `decode`), and optional `router` metadata. Each role contains
-  ConfigIQ's engine fields as `{ "value": ..., "source": ... }`; `extra_args`
+  engine fields as `{ "value": ..., "source": ... }`; `extra_args`
   and `env` are preserved and assessed. Unsupported fields are rejected.
 - `workload`: `kind` (`synthetic`, `dataset`, `trace`), `input_tokens`,
   `output_tokens`, `rate_type`, and exactly one of `duration_seconds` or

@@ -1,4 +1,4 @@
-"""ConfigIQ-style recipes keep intent and surface hardware compatibility."""
+"""External recipes keep intent and surface hardware compatibility."""
 
 import io
 
@@ -7,11 +7,11 @@ import pytest
 from core.recipe_manager import import_recipe_file
 
 
-RECIPE = b'''recipe_id: configiq-123
+RECIPE = b'''recipe_id: benchmark-123
 name: Example
 goal: single_test
 provenance:
-  source: configiq
+  source: external-planner
   predicted:
     ttft_p95_ms: 820
 requires:

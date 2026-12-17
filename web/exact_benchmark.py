@@ -87,7 +87,7 @@ def execute_benchmark_job(job, run_id):
     try:
         config = build_test_config(job)
         log = lambda message: log_to_ui(message, run_id=run_id)
-        log(f'Starting ConfigIQ handoff {request_id}')
+        log(f'Starting benchmark job handoff {request_id}')
         orchestrator = TestOrchestrator(namespace=TARGET_NAMESPACE, run_id=run_id)
         orchestrator.enable_epp_profile = False
         result = orchestrator.run_test(config, log_callback=log, cleanup=True,
@@ -104,7 +104,7 @@ def execute_benchmark_job(job, run_id):
             error = result.error_message or 'Benchmark produced no successful requests'
             if not state.get('optimization_running'):
                 status = 'stopped'
-        log(f'ConfigIQ handoff {request_id}: {status}' + (f' ({error})' if error else ''))
+        log(f'Benchmark job handoff {request_id}: {status}' + (f' ({error})' if error else ''))
     except Exception as exc:
         logger.exception('Benchmark handoff %s failed', request_id)
         error = str(exc)[:1000]

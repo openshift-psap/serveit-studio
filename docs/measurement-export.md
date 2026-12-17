@@ -4,7 +4,7 @@ The report's **Export measurements** link downloads the selected run from
 `GET /api/runs/<run_id>/measurements`. The endpoint requires the normal instance
 session. It reads the database and does not alter runs or artifacts. Its
 allowlisted output follows `schemas/serving-measurement-v1.schema.json`; this is
-a draft integration contract pending review with ConfigIQ's owners.
+a draft integration contract for external consumers.
 
 Each entry describes one current `test_configurations` row and is tagged
 `measured` or `simulated`. Simulation rows are excluded by default;

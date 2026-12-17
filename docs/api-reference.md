@@ -15,9 +15,10 @@ ServeIt Studio exposes three API surfaces:
 
 **Authentication:** Session-based login via `/login` (username + password). REST and Socket.IO share the same Flask session cookie.
 
-For the versioned ConfigIQ benchmark handoff, see
-[benchmark job contract](benchmark-job-contract.md). Intake and compatibility
-assessment are available; exact job execution is not yet enabled.
+For the versioned benchmark job handoff, see the
+[benchmark job contract](benchmark-job-contract.md). Intake, compatibility
+assessment, and exact execution for the supported aggregate and P/D subsets are
+available.
 
 ---
 
