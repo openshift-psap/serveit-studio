@@ -204,6 +204,9 @@ def test_exact_split_preserves_role_specific_limits(document, monkeypatch):
     assert '--enable-expert-parallel' not in manifests['prefill']
     assert '--enable-expert-parallel' in manifests['decode']
     assert 'FATAL: RDMA env vars' not in manifests['decode']
+    for role in ('prefill', 'decode'):
+        assert 'export UCX_NET_DEVICES=eth0' in manifests[role]
+        assert 'export UCX_TLS=tcp,cuda_copy,cuda_ipc,self,sm' in manifests[role]
     assert doc['runtime']['sidecar_image'] in manifests['decode']
     for arch in ('pd','ep'):
         cm = TemplateManager().render_template(f'prereq/gaie-configmap-{arch}.yaml.j2',
