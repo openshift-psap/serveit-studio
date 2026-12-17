@@ -255,6 +255,21 @@ def test_split_data_expert_parallel_allocates_all_ranks(document, monkeypatch):
         build_test_config(doc)
 
 
+def test_exact_dra_handoff_requires_and_renders_gpu_nic_allocation(document, monkeypatch):
+    from core.template_manager import TemplateManager
+    from web.exact_benchmark import build_test_config
+    doc = executable_document(document)
+    doc['runtime']['network_type'] = 'dra'
+    assert any(item['field'] == 'runtime.dra_resource_key' for item in assess_job(doc)['blockers'])
+    doc['runtime'].update(dra_device_class='composite-gpu-nic-pair',
+                          dra_resource_key='composite.dra.io/gpu-nic-pair')
+    assert assess_job(doc)['ready_to_execute']
+    monkeypatch.setenv('PRESET_NODES', 'node-a')
+    manifest = TemplateManager().render_config(build_test_config(doc))['lws']
+    assert 'composite.dra.io/gpu-nic-pair: "1"' in manifest
+    assert 'name: RDMA_NETWORK_MODE' in manifest
+
+
 def test_split_unsupported_settings_are_blocked(document):
     doc = executable_document(document)
     doc['engine']['mode'] = 'disagg'

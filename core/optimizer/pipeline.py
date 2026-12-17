@@ -151,6 +151,12 @@ class RecipeOptimizer(
             if self.config.selected_dra_classes:
                 self.log(f"Auto-selected DRA device classes: {', '.join(self.config.selected_dra_classes)}")
 
+        if self.config.network_type == "dra" and not self.config.dra_gpu_resource_key:
+            self.config.dra_gpu_resource_key = self._resolve_dra_gpu_resource_key()
+            if not self.config.dra_gpu_resource_key:
+                raise ValueError("DRA networking selected but no GPU/NIC resource key could be verified")
+            self.log(f"DRA GPU/NIC resource key: {self.config.dra_gpu_resource_key}")
+
         # Memory and CPU per pod are calculated dynamically per deployment
         # based on actual TP and total_pods (see _get_pod_resources).
         # Users can still override via config.memory_per_pod / cpu_per_pod.
@@ -1739,6 +1745,41 @@ class RecipeOptimizer(
         except Exception:
             pass
         return []
+
+    def _resolve_dra_gpu_resource_key(self) -> Optional[str]:
+        """Resolve a selected GPU/NIC class, including webhook-managed classes."""
+        for name in self.config.selected_dra_classes or []:
+            if 'gpu' not in name.lower() or 'nic' not in name.lower():
+                continue
+            result = self.scanner.kubectl.run(['get', 'deviceclass', name, '-o', 'json'], check=False)
+            if result.returncode:
+                continue
+            try:
+                import json
+                spec = json.loads(result.stdout).get('spec', {})
+                key = spec.get('extendedResourceName')
+                if key:
+                    return key
+                selectors = str(spec.get('selectors', []))
+                # The composite webhook maps this well-known class to an
+                # extended-resource request and expands it into DRA claims.
+                if name == 'composite-gpu-nic-pair' and 'composite.dra.io' in selectors:
+                    # A server-side dry run verifies admission without needing
+                    # cluster-wide read access to webhook configurations.
+                    probe = {'apiVersion':'v1','kind':'Pod','metadata':{'generateName':'serveit-dra-probe-',
+                             'namespace':self.config.namespace},'spec':{'containers':[{'name':'probe',
+                             'image':'registry.access.redhat.com/ubi9/ubi-minimal:9.4',
+                             'resources':{'requests':{'composite.dra.io/gpu-nic-pair':'1'},
+                                          'limits':{'composite.dra.io/gpu-nic-pair':'1'}}}]}}
+                    hook = self.scanner.kubectl.run(['create','--dry-run=server','-f','-','-o','json'],
+                        input_data=json.dumps(probe), check=False)
+                    admitted = json.loads(hook.stdout) if hook.returncode == 0 else {}
+                    if (admitted.get('spec', {}).get('resourceClaims') and
+                            (admitted.get('metadata', {}).get('annotations') or {}).get('composite.dra/mutated') == 'true'):
+                        return 'composite.dra.io/gpu-nic-pair'
+            except (ValueError, TypeError):
+                continue
+        return None
 
     def _detect_rdma_device_resources(self) -> List[str]:
         if not self.cluster_resources:

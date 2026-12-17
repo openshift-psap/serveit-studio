@@ -27,7 +27,8 @@ TOP_KEYS = {'contract', 'version', 'request_id', 'mode', 'engine', 'workload', '
 WORKLOAD_KEYS = {'kind', 'input_tokens', 'output_tokens', 'rate_type', 'concurrency',
                  'requests_per_second', 'duration_seconds', 'max_requests', 'prefix_tokens',
                  'prefix_count', 'turns', 'dataset', 'trace', 'distributions', 'additional'}
-RUNTIME_KEYS = {'model_image', 'scheduler_image', 'sidecar_image', 'network_type', 'kv_connector', 'additional'}
+RUNTIME_KEYS = {'model_image', 'scheduler_image', 'sidecar_image', 'network_type', 'kv_connector',
+                'dra_device_class', 'dra_resource_key', 'additional'}
 SENSITIVE_KEYS = {'password', 'token', 'api_key', 'apikey', 'secret', 'credential', 'kubeconfig', 'authorization'}
 MAX_DEPTH = 30
 MAX_VALUES = 20000
@@ -219,7 +220,7 @@ def validate_job(document):
             _mapping(workload[key], 'workload.' + key)
     runtime = _mapping(document.get('runtime'), 'runtime')
     _unknown(runtime, RUNTIME_KEYS, 'runtime')
-    for key in ('model_image', 'scheduler_image', 'sidecar_image', 'network_type', 'kv_connector'):
+    for key in ('model_image', 'scheduler_image', 'sidecar_image', 'network_type', 'kv_connector', 'dra_device_class', 'dra_resource_key'):
         if runtime.get(key) is not None and (not isinstance(runtime[key], str) or not runtime[key]):
             raise ContractError(f'runtime.{key} must be a nonempty string or null')
     for key in ('model_image', 'scheduler_image', 'sidecar_image'):
@@ -362,8 +363,11 @@ def assess_job(document):
         add('workload.rate_type', 'blocker', 'Exact execution currently supports concurrent load only')
     if workload.get('prefix_count'):
         add('workload.prefix_count', 'blocker', 'Prefix workloads require a validated adapter')
-    if runtime.get('network_type') != 'eth0':
-        add('runtime.network_type', 'blocker', 'Explicit eth0 is required by the exact execution adapter')
+    if runtime.get('network_type') not in ('eth0', 'dra'):
+        add('runtime.network_type', 'blocker', 'Explicit eth0 or dra is required by the exact execution adapter')
+    if runtime.get('network_type') == 'dra' and (runtime.get('dra_device_class') != 'composite-gpu-nic-pair'
+            or runtime.get('dra_resource_key') != 'composite.dra.io/gpu-nic-pair'):
+        add('runtime.dra_resource_key', 'blocker', 'DRA requires the verified composite GPU/NIC class and resource key')
     if runtime.get('kv_connector') and engine['mode'] != 'disagg':
         add('runtime.kv_connector', 'blocker', 'KV connectors require a validated disaggregated adapter')
     if job.get('requirements'):

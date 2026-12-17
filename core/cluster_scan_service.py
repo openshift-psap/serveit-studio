@@ -55,10 +55,16 @@ def count_gpus_in_use(kubectl) -> Optional[int]:
         if r.returncode == 0:
             claims = json.loads(r.stdout)
             for item in claims.get("items", []):
+                # Composite DRA creates shadow GPU/NIC claims. Count its
+                # top-level GPU pair, not its GPU shadow as a second GPU.
+                if (item.get('metadata', {}).get('labels') or {}).get('composite-claim-uid'):
+                    continue
                 alloc = item.get("status", {}).get("allocation", {})
                 for dev in alloc.get("devices", {}).get("results", []):
                     driver = dev.get("driver", "")
-                    if "nvidia" in driver.lower() or "gpu" in driver.lower():
+                    if ("nvidia" in driver.lower() or "gpu" in driver.lower()
+                            or (driver == 'composite.dra.io' and
+                                'gpu' in (dev.get('device', '') + ' ' + dev.get('pool', '')).lower())):
                         gpus_in_use += 1
         elif 'server doesn\'t have a resource type' not in (r.stderr or '').lower():
             raise RuntimeError('cannot list DRA resource claims')

@@ -36,3 +36,15 @@ def test_failed_allocation_lookup_is_unknown():
 
 def test_cluster_without_dra_resource_type():
     assert count_gpus_in_use(Kubectl({'items': []}, "the server doesn't have a resource type 'resourceclaim'")) == 0
+
+
+def test_composite_gpu_claim_counts_once_with_shadow_claims():
+    claims = {'items': [
+        {'metadata': {}, 'status': {'allocation': {'devices': {'results': [
+            {'driver': 'composite.dra.io', 'device': 'gpu-0--pci-1', 'pool': 'gpu-nic-pair'}]}}}},
+        {'metadata': {'labels': {'composite-claim-uid': 'parent'}}, 'status': {'allocation': {'devices': {'results': [
+            {'driver': 'gpu.nvidia.com', 'device': 'gpu-0'}]}}}},
+        {'metadata': {'labels': {'composite-claim-uid': 'parent'}}, 'status': {'allocation': {'devices': {'results': [
+            {'driver': 'dra.net', 'device': 'nic-0'}]}}}},
+    ]}
+    assert count_gpus_in_use(Kubectl({'items': []}, claims)) == 1

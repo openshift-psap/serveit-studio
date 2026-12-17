@@ -142,7 +142,7 @@ data:
                 for gid_file in "$hca_path"/ports/1/gids/*; do
                     gid_val=$(cat "$gid_file" 2>/dev/null || true)
                     if echo "$gid_val" | grep -q 'ffff:'; then
-                        gid_type_file="${gid_file%/*}/gid_attrs/types/$(basename "$gid_file")"
+                        gid_type_file="${gid_file%/gids/*}/gid_attrs/types/$(basename "$gid_file")"
                         gid_type=$(cat "$gid_type_file" 2>/dev/null || true)
                         if [[ "$gid_type" == *"RoCE v2"* ]] || [[ -z "$gid_type" ]]; then
                             has_valid_gid=true
@@ -391,8 +391,8 @@ data:
             fi
         done
         if [[ "{{ '${#' }}ucx_devices[@]}" -gt 0 ]]; then
-            env_vars["UCX_NET_DEVICES"]="$(IFS=','; echo "${ucx_devices[*]}")"
-            echo "--- RoCE detected: UCX_NET_DEVICES set to netdev names ---" >&2
+            env_vars["UCX_NET_DEVICES"]="$(IFS=','; echo "${hcas_with_port[*]}")"
+            echo "--- RoCE detected: UCX_NET_DEVICES set to verbs devices ---" >&2
         else
             echo "--- RoCE detected but no interfaces with IPs: skipping UCX_NET_DEVICES ---" >&2
         fi

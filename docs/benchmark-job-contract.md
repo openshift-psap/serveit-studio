@@ -85,6 +85,11 @@ supported capabilities without changing the original job or its digest.
   and block size; per-role batch limits and GPU memory fractions are retained.
   Ethernet-mode P/D was verified with NIXL over UCX TCP and CUDA transports on
   two Janus H200 GPUs using vLLM 0.23.0.
+- For a GPU/NIC DRA allocation, set `runtime.network_type` to `dra`,
+  `runtime.dra_device_class` to `composite-gpu-nic-pair`, and
+  `runtime.dra_resource_key` to `composite.dra.io/gpu-nic-pair`. This requires
+  the cluster's composite DRA admission webhook and paired devices. Verify the
+  allocated interfaces and actual UCX transport for the environment.
 - Synthetic, single-turn, concurrent workload with duration or request count;
   no prefix, distributions, datasets, traces, or unevaluated requirements.
 - The launcher instance must have an explicitly assigned GPU node and enough
