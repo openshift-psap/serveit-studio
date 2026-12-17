@@ -49,6 +49,7 @@ jobs:
             werkzeug \
             transformers \
             mlflow \
+            jsonschema \
             pytest
       - name: Run tests
         run: pytest tests/ -v
