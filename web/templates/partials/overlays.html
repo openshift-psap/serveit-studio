@@ -71,6 +71,30 @@
         </div>
     </div>
 
+    <!-- Benchmark job handoff -->
+    <div class="resume-overlay" id="benchmark-job-overlay">
+        <div class="resume-container">
+            <div class="resume-header">
+                <div><h2>Benchmark job</h2><p>Load a job, review compatibility, and run it on this instance.</p></div>
+                <button class="charts-close" id="benchmark-job-close">✕ Close</button>
+            </div>
+            <div style="padding:20px;display:flex;flex-direction:column;gap:12px;overflow:auto;">
+                <label for="benchmark-job-file">Benchmark job JSON (maximum 1 MiB)</label>
+                <input type="file" id="benchmark-job-file" accept=".json,application/json">
+                <div id="benchmark-job-summary" role="status" aria-live="polite">Choose a job file to validate it.</div>
+                <p style="margin:0;color:#475569;">Compatibility does not reserve GPUs. The model must already be cached, and unknown engine settings use the pinned backend defaults.</p>
+                <ul id="benchmark-job-blockers"></ul>
+                <ul id="benchmark-job-warnings"></ul>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" id="benchmark-job-prepare" disabled>Prepare job</button>
+                    <button type="button" id="benchmark-job-start" disabled>Start benchmark</button>
+                    <button type="button" id="benchmark-job-refresh" disabled>Refresh status</button>
+                    <button type="button" id="benchmark-job-download" disabled>Download measurements</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- MLflow Export Dialog -->
     <div id="mlflow-overlay" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;z-index:9999;background:rgba(0,0,0,0.6);align-items:center;justify-content:center;">
         <div style="width:calc(100vw - 120px);max-height:85vh;background:white;border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,0.3);overflow:hidden;display:flex;flex-direction:column;margin-left:60px;">

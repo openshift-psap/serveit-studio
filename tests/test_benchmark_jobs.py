@@ -217,6 +217,30 @@ def test_exact_split_preserves_role_specific_limits(document, monkeypatch):
         build_test_config(doc)
 
 
+def test_exact_split_leaves_unknown_role_flags_to_backend(document, monkeypatch):
+    from core.template_manager import TemplateManager
+    from web.exact_benchmark import build_test_config
+    doc = executable_document(document)
+    doc['engine']['mode'] = 'disagg'
+    doc['engine']['prefill'] = doc['engine'].pop('agg')
+    doc['engine']['decode'] = copy.deepcopy(doc['engine']['prefill'])
+    doc['engine']['prefill']['enable_prefix_caching'] = {'value': None, 'source': 'not-modeled'}
+    doc['engine']['decode']['enable_chunked_prefill'] = {'value': None, 'source': 'not-modeled'}
+    doc['engine']['decode']['gpu_memory_utilization'] = {'value': None, 'source': 'backend-default'}
+    doc['runtime'].update(kv_connector='NixlConnector', sidecar_image='registry.example/sidecar@sha256:' + 'c' * 64)
+    assessment = assess_job(doc)
+    assert assessment['ready_to_execute']
+    assert any(item['field'] == 'engine.prefill.enable_prefix_caching' for item in assessment['warnings'])
+    monkeypatch.setenv('PRESET_NODES', 'node-a')
+    manifests = TemplateManager().render_config(build_test_config(doc))
+    assert '--enable-prefix-caching' not in manifests['prefill']
+    assert '--enable-prefix-caching' in manifests['decode']
+    assert '--enable-chunked-prefill' in manifests['prefill']
+    assert '--enable-chunked-prefill' not in manifests['decode']
+    assert '--gpu-memory-utilization 0.9' in manifests['prefill']
+    assert '--gpu-memory-utilization' not in manifests['decode']
+
+
 def test_aggregate_expert_parallel_preserves_topology(document, monkeypatch):
     from core.template_manager import TemplateManager
     from web.exact_benchmark import build_test_config

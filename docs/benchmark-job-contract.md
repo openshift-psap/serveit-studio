@@ -34,6 +34,15 @@ The launcher provides the same suffixes under
 The maximum request is 1 MiB. Documents are stored in the instance database;
 do not include credentials or raw prompts. Normal backup access rules apply.
 
+## Use a job file in the instance UI
+
+Open the instance and select **Benchmark job** in the sidebar. Choose a JSON
+job file to validate it, inspect the blockers and warnings, then select
+**Prepare job** and **Start benchmark**. Use **Refresh status** to follow the
+run and **Download measurements** after completion. Preparation and starting
+are separate actions. If validation reports blockers, correct the source job
+and load a new file; a changed document needs a new request ID.
+
 ## Quick start: MCP
 
 1. Connect to the instance MCP endpoint at `https://<instance-route>/mcp` with a
@@ -223,9 +232,11 @@ supported capabilities without changing the original job or its digest.
   and context parallelism 1. Expert parallelism is supported when its width is
   TP × DP. Split data-parallel roles must use matching TP and DP. Aggregate
   DP > 1 remains blocked until per-rank pool routing is verified.
-- For each role, explicit model length, batch/sequence limits, block size, GPU memory fraction,
-  and enabled prefix caching and chunked prefill. Unsupported arguments,
-  explicit quantization, and false boolean flags are rejected.
+- For each role, explicit model length, batch/sequence limits, and block size.
+  GPU memory fraction, prefix caching, and chunked prefill are rendered when
+  specified; unknown values leave the setting to the pinned backend and remain
+  unverified.
+  Unsupported arguments, explicit quantization, and false boolean flags are rejected.
 - Digest-pinned model and scheduler images, exact vLLM package version, and a
   complete digest-matching EndpointPickerConfig. The image version and live
   ConfigMap bytes are checked before measurement; the router config is not
