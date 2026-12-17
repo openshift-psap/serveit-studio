@@ -56,6 +56,7 @@ def test_selected_namespace_provisioning_and_cleanup(launcher_db, monkeypatch):
     deployment = next(text for args, text in calls if text and 'kind: Deployment' in text)
     assert 'value: "dedicated"' in deployment
     assert 'SERVEIT_PREPROVISIONED_NAMESPACE' in deployment
+    assert 'SERVEIT_TARGET_ONLY' in deployment
     with database.get_db() as conn:
         row = dict(conn.execute('SELECT * FROM instances WHERE id = ?', (result['id'],)).fetchone())
     assert row['workload_namespace'] == 'dedicated'

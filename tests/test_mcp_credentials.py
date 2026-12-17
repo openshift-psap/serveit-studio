@@ -17,6 +17,7 @@ def test_read_and_benchmark_scopes_block_other_operations():
     assert not api_allowed('read', 'POST', '/api/start_optimization')
     assert not api_allowed('read', 'POST', '/api/benchmark-jobs')
     assert api_allowed('benchmark', 'POST', '/api/benchmark-jobs/id/start')
+    assert api_allowed('benchmark', 'GET', '/api/benchmark-jobs/id/measurements')
     assert not api_allowed('benchmark', 'POST', '/api/start_optimization')
     assert not api_allowed('benchmark', 'GET', '/api/backup/database')
     assert not mcp_tool_allowed('read', 'start_optimization')

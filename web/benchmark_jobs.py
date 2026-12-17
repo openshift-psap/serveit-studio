@@ -51,7 +51,7 @@ def _read_document():
             return result
         return json.loads(raw, object_pairs_hook=object_without_duplicates,
                           parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite value')))
-    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
+    except (ValueError, UnicodeDecodeError, RecursionError, OverflowError) as exc:
         raise ContractError('Job document must be valid JSON') from exc
 
 

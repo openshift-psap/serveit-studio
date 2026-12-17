@@ -307,7 +307,6 @@ def create_app():
     @app.route('/instances/<int:instance_id>/<path:path>', methods=['GET','POST','PUT','PATCH','DELETE'])
     def proxy_instance(instance_id, path):
         from core.mcp_credentials import verify_mcp_credential, api_allowed
-        from core.proxy_identity import issue_proxy_identity
         from launcher.instance_proxy import request_instance
         import requests
         upstream_path = '/' + path
@@ -335,15 +334,18 @@ def create_app():
         token = instance_manager._instance_token(instance)
         if not token:
             return jsonify({'error':'Instance credential unavailable'}), 503
-        if request.content_length is not None and request.content_length > 256 * 1024 * 1024:
+        max_body = 256 * 1024 * 1024
+        if request.content_length is not None and request.content_length > max_body:
+            return jsonify({'error':'request_too_large'}), 413
+        body = request.stream.read(max_body + 1)
+        if len(body) > max_body:
             return jsonify({'error':'request_too_large'}), 413
         headers = {k:v for k,v in request.headers.items() if k.lower() in
                    ('accept','content-type','mcp-protocol-version','mcp-session-id','authorization')}
-        headers['X-ServeIt-Proxy-Auth'] = issue_proxy_identity(token, request.method, upstream_path,
-                                                               f'/instances/{instance_id}', user)
         try:
             response = request_instance(instance, request.method, upstream_path, headers=headers,
-                                        data=request.get_data(), query=request.query_string.decode('ascii'))
+                                        data=body, query=request.query_string.decode('ascii'),
+                                        proxy_user=user)
             result_headers = [(k,v) for k,v in response.headers.items() if k.lower() in
                               ('content-type','content-disposition','mcp-session-id','mcp-protocol-version',
                                'www-authenticate','cache-control','x-md5')]
@@ -436,11 +438,9 @@ def create_app():
         try:
             if instance.get('hosted_on') == 'target':
                 from launcher.instance_proxy import request_instance
-                from core.proxy_identity import issue_proxy_identity
                 response = request_instance(instance, request.method, path, data=body,
-                    headers={'Authorization':'Bearer '+token, 'Content-Type':'application/json',
-                             'X-ServeIt-Proxy-Auth':issue_proxy_identity(instance_manager._instance_token(instance),
-                                 request.method,path,f'/instances/{instance_id}',get_username())}, timeout=30)
+                    headers={'Authorization':'Bearer '+token, 'Content-Type':'application/json'},
+                    proxy_user=get_username(), timeout=30)
             else:
                 with requests.Session() as client:
                     client.trust_env = False
@@ -453,7 +453,7 @@ def create_app():
                 audit('launcher.benchmark_job_forwarded', actor=get_username(),
                       instance_id=instance_id, method=request.method, operation=path)
             return Response(response.content, status=response.status_code, content_type='application/json')
-        except requests.RequestException:
+        except (requests.RequestException, RuntimeError, ValueError, KeyError, StopIteration):
             return jsonify({'error': 'Instance unavailable'}), 503
 
     @app.route('/api/instances/<int:instance_id>/benchmark-jobs/validate', methods=['POST'])

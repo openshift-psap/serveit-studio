@@ -197,6 +197,7 @@ def discover_workload_namespaces(kubeconfig_data: str, proxy: str = None, max_ca
     if configured:
         candidates.add(configured)
     source = 'context'
+    listing_succeeded = False
     with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig') as tmp:
         tmp.write(kubeconfig_data)
         tmp.flush()
@@ -210,11 +211,14 @@ def discover_workload_namespaces(kubeconfig_data: str, proxy: str = None, max_ca
                     if payload.get('metadata', {}).get('continue'):
                         raise ValueError('Namespace discovery returned a partial list; specify workload_namespace explicitly')
                     source = 'projects' if resource.startswith('projects') else 'namespaces'
+                    listing_succeeded = True
                     break
             except (OSError, json.JSONDecodeError, subprocess.TimeoutExpired):
                 continue
     candidates = sorted(n for n in candidates if isinstance(n, str) and len(n) <= 63
                         and re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', n))
+    if not candidates and not listing_succeeded:
+        raise ValueError('Unable to list projects or namespaces and the kubeconfig has no current namespace. Enter a dedicated namespace manually or ask your administrator for listing access.')
     if len(candidates) > max_candidates:
         raise ValueError(f'Too many visible namespaces ({len(candidates)}); provide workload_namespace explicitly')
     eligible = []

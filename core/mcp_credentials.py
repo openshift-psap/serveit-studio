@@ -37,12 +37,12 @@ def verify_mcp_credential(key, token, now=None):
 def api_allowed(scope, method, path):
     if scope == 'operate':
         return path.startswith('/api/')
-    if scope == 'read' and method == 'GET':
+    if scope in ('read', 'benchmark') and method == 'GET':
         return path in {'/api/version', '/api/status', '/api/config', '/api/runs', '/api/logs', '/api/recipes'} or bool(
             re.fullmatch(r'/api/runs/\d+/(?:measurements|charts)', path)) or bool(
             re.fullmatch(r'/api/benchmark-jobs/[A-Za-z0-9._:-]+(?:/measurements)?', path))
     if scope == 'benchmark':
-        return api_allowed('read', method, path) or bool(re.fullmatch(
+        return bool(re.fullmatch(
             r'/api/benchmark-jobs(?:/validate|/[A-Za-z0-9._:-]+(?:/start)?)?', path)
             and method in ('POST', 'DELETE'))
     return False

@@ -804,6 +804,7 @@ class GuidellmMixin:
                                     "requests_exhausted": (_totals or {}).get("requests_exhausted"),
                                     "duration_exceeded": (_totals or {}).get("duration_exceeded"),
                                     "created_requests": (_totals or {}).get("created_requests"),
+                                    "warmup_probe_errors": (_totals or {}).get("bodiless_errored") or 0,
                                     "metrics": {
                                         "time_to_first_token_ms": {
                                             "successful": _reconstitute_dist(extracted.get("ttft_ms")),
@@ -811,7 +812,7 @@ class GuidellmMixin:
                                                 "mean": (_totals.get("ttft_total") or {}).get("mean"),
                                                 "count": (_totals.get("ttft_total") or {}).get("count"),
                                                 "percentiles": {k: (_totals.get("ttft_total") or {}).get(k)
-                                                                for k in ("p50", "p90", "p95", "p999")},
+                                                                for k in ("p50", "p90", "p95", "p99", "p999")},
                                             }} if (_totals.get("ttft_total") or {}).get("count") else {}),
                                         },
                                         "inter_token_latency_ms": {
@@ -914,7 +915,7 @@ class GuidellmMixin:
                 "print(json.dumps({'tokens': tc.get('total_sum') or 0, "
                 "'ttft_total': {'mean': tt.get('mean'), 'count': tt.get('count'), "
                 "'p50': tp.get('p50'), 'p90': tp.get('p90'), "
-                "'p95': tp.get('p95'), 'p999': tp.get('p999')}, "
+                "'p95': tp.get('p95'), 'p99': tp.get('p99'), 'p999': tp.get('p999')}, "
                 "'bodiless_errored': bodiless, "
                 "'configured_duration_s': maxd.get('max_duration'), "
                 "'requests_exhausted': ('requests_exhausted' in sc), "
@@ -1284,7 +1285,7 @@ class GuidellmMixin:
                         "count": _ttft_total.get("count"),
                         "percentiles": {
                             k: _ttft_total.get(k)
-                            for k in ("p50", "p90", "p95", "p999")
+                            for k in ("p50", "p90", "p95", "p99", "p999")
                         },
                     }
                     if _ttft_total.get("count")

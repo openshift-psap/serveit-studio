@@ -127,6 +127,15 @@ def test_router_digest_provenance_and_credentials_are_validated(document):
         validate_job(bad)
 
 
+def test_rejects_invalid_unicode_without_server_error(instance_client, document):
+    doc = copy.deepcopy(document)
+    doc['provenance']['invalid'] = '\ud800'
+    response = instance_client.post('/api/benchmark-jobs/validate', json=doc,
+                                    headers={'Authorization': 'Bearer instance-key'})
+    assert response.status_code == 400
+    assert 'valid Unicode' in response.json['error']
+
+
 def test_duplicate_json_keys_are_rejected(instance_client, document):
     text = json.dumps(document).replace('"version": 1', '"version": 1, "version": 2', 1)
     response = instance_client.post('/api/benchmark-jobs', data=text,
@@ -347,6 +356,74 @@ def test_exact_start_idempotency_and_exclusive_reservation(instance_client, docu
     bad['engine']['agg']['unknown_knob'] = {'value': 2, 'source': 'evaluated'}
     with pytest.raises(ContractError, match='unsupported fields'):
         validate_job(bad)
+
+
+@pytest.mark.parametrize('successful,errored,expected', [(19, 1, 'completed'), (0, 20, 'failed')])
+def test_exact_job_persists_real_parser_metrics_and_measurement_bundle(
+        instance_client, document, monkeypatch, successful, errored, expected):
+    import gevent
+    import web.app_context as context
+    import web.database as database
+    import web.exact_benchmark as executor
+    import web.optimization as optimization
+    from core.orchestrator.parser import ParserMixin
+    from core.orchestrator.result import TestResult as Result
+
+    path = context.DB_PATH
+    monkeypatch.setattr(database, 'DB_PATH', path)
+    monkeypatch.setattr(executor, 'DB_PATH', path)
+    monkeypatch.setenv('PRESET_NODES', 'node-a')
+    monkeypatch.setattr(optimization, 'log_to_ui', lambda *args, **kwargs: None)
+    database.init_db()
+    class Pending:
+        dead = False
+    monkeypatch.setattr(gevent, 'spawn', lambda *args: Pending())
+
+    class Orchestrator:
+        def __init__(self, **kwargs):
+            pass
+
+        def run_test(self, config, **kwargs):
+            result = Result(test_id=config.test_id, architecture=config.architecture,
+                            deployment_success=True, deployment_ready=True, guidellm_success=True,
+                            metrics_collected=False, deployment_start_time='now')
+            dist = {'successful': {'count': successful, 'mean': 40, 'percentiles': {'p50': 30, 'p90': 50, 'p99': 70, 'p999': 90}}}
+            bench = {'duration': 10, 'metrics': {'time_to_first_token_ms': dist,
+                     'time_per_output_token_ms': dist, 'inter_token_latency_ms': dist,
+                     'requests_per_second': {'successful': {'mean': 1.9}},
+                     'output_tokens_per_second': {'successful': {'mean': 100}},
+                     'request_totals': {'total': 20, 'successful': successful, 'errored': errored, 'incomplete': 0}}}
+            ParserMixin._parse_single_benchmark(bench, result)
+            return result
+
+    monkeypatch.setattr(executor, 'TestOrchestrator', Orchestrator)
+    doc = executable_document(document)
+    headers = {'Authorization': 'Bearer instance-key'}
+    try:
+        assert instance_client.post('/api/benchmark-jobs', json=doc, headers=headers).status_code == 201
+        run_id = instance_client.post('/api/benchmark-jobs/benchmark-123/start', headers=headers).json['run_id']
+        executor.execute_benchmark_job(doc, run_id)
+        status = instance_client.get('/api/benchmark-jobs/benchmark-123', headers=headers).json
+        assert status['status'] == expected
+        response = instance_client.get('/api/benchmark-jobs/benchmark-123/measurements', headers=headers).json
+        assert response['run_id'] == run_id
+        record = response['bundle']['records'][0]
+        assert record['source']['status'] == expected
+        assert record['measurements']['requests'] == {'total': 20, 'successful': successful, 'errored': errored, 'incomplete': 0}
+        assert record['measurements']['request_throughput_rps'] == 1.9
+        assert record['workload']['concurrency_requested'] == doc['workload']['concurrency']
+        assert record['effective_config'] is None
+        if successful:
+            assert record['measurements']['ttft_ms']['p99'] == 70
+            from core.report_analysis import ReportAnalyzer
+            from core.report_data import ReportDataLoader
+            with ReportDataLoader(path) as loader:
+                report = ReportAnalyzer().build_full_report_data(run_id, loader)
+            assert report
+            assert any(item['ttft_p99'] == 70 for item in report['all_results'])
+    finally:
+        context.state['optimization_running'] = False
+        context.state.pop('_optimization_greenlet', None)
 
 
 def test_launcher_forwards_to_authorized_instance_without_exposing_key(monkeypatch, tmp_path, document):

@@ -281,9 +281,9 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
                          allow_insecure_rewrite: bool = False, target_server: str = None) -> tuple:
     """Validate kubeconfig connectivity and return (cluster_url, cleaned_kubeconfig).
 
-    Tests each context in the kubeconfig to find one that connects to a
-    remote cluster (not the launcher's own cluster). Sets it as current-context
-    so the stored Secret always uses the correct context.
+    Uses the kubeconfig's selected context when present, preserving its cluster,
+    credentials and namespace. If none is selected, the first remote context is
+    used. The launcher's own cluster must use the local cluster option.
     """
     import yaml
     try:
@@ -332,14 +332,17 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
         selected = None
         if current:
             selected = next((ctx for ctx in kc.get('contexts', []) if ctx.get('name') == current), None)
-            if selected:
-                cluster_name = selected.get('context', {}).get('cluster')
-                selected_cluster = next((cl for cl in kc.get('clusters', []) if cl.get('name') == cluster_name), None)
-                selected_server = (selected_cluster or {}).get('cluster', {}).get('server', '')
-                if target_server and selected_server.rstrip('/') != target_server.rstrip('/'):
-                    raise ValueError('Authenticated kubeconfig points to a different cluster')
-                if target_server and local_server and selected_server.rstrip('/') == local_server.rstrip('/'):
-                    raise ValueError('Use the local cluster option for the launcher cluster')
+            if not selected:
+                raise ValueError('Kubeconfig current context was not found')
+            cluster_name = selected.get('context', {}).get('cluster')
+            selected_cluster = next((cl for cl in kc.get('clusters', []) if cl.get('name') == cluster_name), None)
+            selected_server = (selected_cluster or {}).get('cluster', {}).get('server', '')
+            if not selected_server:
+                raise ValueError('Kubeconfig current context has no cluster server')
+            if target_server and selected_server.rstrip('/') != target_server.rstrip('/'):
+                raise ValueError('Authenticated kubeconfig points to a different cluster')
+            if local_server and selected_server.rstrip('/') == local_server.rstrip('/'):
+                raise ValueError('Use the local cluster option for the launcher cluster')
         if target_server and selected is None:
             raise ValueError('Authenticated kubeconfig has no current context')
         # Build a map of cluster name → server URL
@@ -347,8 +350,8 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
         for cl in kc.get('clusters', []):
             cluster_servers[cl.get('name', '')] = cl.get('cluster', {}).get('server', '')
 
-        # Find the first context pointing to a non-local cluster
-        contexts = [selected] if target_server and current and selected else kc.get('contexts', [])
+        # Respect an explicit selection; only search when none is configured.
+        contexts = [selected] if selected else kc.get('contexts', [])
         for ctx in contexts:
             ctx_cluster = ctx.get('context', {}).get('cluster', '')
             server = cluster_servers.get(ctx_cluster, '')
@@ -983,7 +986,7 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
             scan_kubeconfig_secret='', service_account=deployment, preset_gpus=preset_gpus or '',
             preset_nodes=','.join(preset_nodes) if preset_nodes else '', auto_login_token=auth['token'],
             git_branch=os.environ.get('GIT_BRANCH','main'), git_commit=git_commit,
-            trusted_ca_configmap='', https_proxy=proxy or '')
+            trusted_ca_configmap='', https_proxy=proxy or '', target_only=True)
         create_resource('deployment', deployment, deploy)
         create_resource('service', service, _render('service.yaml.j2', name=deployment, namespace=ns,
                                                        is_openshift=False, target_only=True))
@@ -1377,7 +1380,6 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
     headers = _backup_auth_headers(row)
     if row.get('hosted_on') == 'target':
         from launcher.instance_proxy import request_instance
-        from core.proxy_identity import issue_proxy_identity
         failures, results = [], []
         for enabled, filename, endpoint, field in (
             (restore_db, 'serveit.db.gz', '/api/upload_database', 'database'),
@@ -1389,11 +1391,9 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
                 failures.append(f'{filename}: backup file missing')
                 continue
             try:
-                signed = dict(headers, **{'X-ServeIt-Proxy-Auth': issue_proxy_identity(_instance_token(row),
-                    'POST', endpoint, f'/instances/{target_instance_id}', 'backup-service')})
                 with file_path.open('rb') as source:
-                    response = request_instance(row, 'POST', endpoint, headers=signed,
-                        files={field:(filename,source,'application/gzip')}, timeout=600)
+                    response = request_instance(row, 'POST', endpoint, headers=headers,
+                        files={field:(filename,source,'application/gzip')}, proxy_user='backup-service', timeout=600)
                 payload = response.json()
                 if response.ok and payload.get('success'):
                     results.append(f'{filename}: restored')
@@ -1567,10 +1567,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
         if row.get('hosted_on') == 'target':
             try:
                 from launcher.instance_proxy import request_instance
-                from core.proxy_identity import issue_proxy_identity
-                signed = dict(headers, **{'X-ServeIt-Proxy-Auth': issue_proxy_identity(_instance_token(row),
-                    'GET', endpoint, f'/instances/{instance_id}', 'backup-service')})
-                resp = request_instance(row, 'GET', endpoint, headers=signed, timeout=600)
+                resp = request_instance(row, 'GET', endpoint, headers=headers, proxy_user='backup-service', timeout=600)
                 if resp.status_code == 200:
                     dest = backup_dir / dest_filename
                     fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

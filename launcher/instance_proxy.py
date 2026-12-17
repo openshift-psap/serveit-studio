@@ -11,7 +11,7 @@ import requests
 import yaml
 
 from launcher.database import get_db
-from launcher.instance_manager import _cluster_config, _validate_remote_origin, _minify_kubeconfig
+from launcher.instance_manager import _cluster_config, _validate_remote_origin, _minify_kubeconfig, _instance_token
 
 
 def _rewrite_service_proxy_html(body, namespace, service, instance_id):
@@ -23,7 +23,7 @@ def _rewrite_service_proxy_html(body, namespace, service, instance_id):
 
 
 def request_instance(instance, method, path, *, headers=None, data=None, files=None,
-                     query='', stream=False, timeout=120):
+                     query='', stream=False, timeout=120, proxy_user=None):
     """Send an HTTP request using only the selected, embedded kubeconfig credentials."""
     with get_db() as conn:
         row = conn.execute('SELECT * FROM clusters WHERE id=?', (instance['cluster_id'],)).fetchone()
@@ -68,13 +68,33 @@ def request_instance(instance, method, path, *, headers=None, data=None, files=N
                     kwargs.update(assert_hostname=tls_name, server_hostname=tls_name)
                     return super().proxy_manager_for(proxy, **kwargs)
             client.mount('https://', TLSNameAdapter())
-        request_headers = dict(headers or {})
+        request_headers = {k: v for k, v in (headers or {}).items()
+                           if k.lower() not in ('x-serveit-proxy-auth', 'x-serveit-instance-authorization')}
+        # The session prepares multipart uploads before signing so the exact
+        # transmitted bytes, including the boundary, are authenticated.
+        # Preserve the exact query bytes the instance will verify. requests may
+        # normalize URL quoting while preparing it, so sign the prepared query.
+        prepared = client.prepare_request(requests.Request(method, url, headers=request_headers, data=data, files=files))
+        from urllib.parse import urlsplit
+        prepared_query = urlsplit(prepared.url).query
+        body = prepared.body or b''
+        if isinstance(body, str):
+            body = body.encode('utf-8')
+        if not isinstance(body, bytes):
+            raise ValueError('Unsupported streaming instance request')
+        if not isinstance(proxy_user, str) or not proxy_user:
+            raise ValueError('Proxy identity is required')
+        from core.proxy_identity import issue_proxy_identity
+        prepared.headers['X-ServeIt-Proxy-Auth'] = issue_proxy_identity(
+            _instance_token(instance), method, path, f"/instances/{instance['id']}", proxy_user,
+            authorization=prepared.headers.get('Authorization', ''), query=prepared_query, body=body,
+            content_type=prepared.headers.get('Content-Type', ''))
         # Kubernetes consumes Authorization for its own authentication; carry
         # the instance's bearer separately and restore it after proxy validation.
-        if 'Authorization' in request_headers:
-            request_headers['X-ServeIt-Instance-Authorization'] = request_headers.pop('Authorization')
+        if 'Authorization' in prepared.headers:
+            prepared.headers['X-ServeIt-Instance-Authorization'] = prepared.headers.pop('Authorization')
         if credential.get('token'):
-            request_headers['Authorization'] = 'Bearer ' + credential['token']
+            prepared.headers['Authorization'] = 'Bearer ' + credential['token']
         cert = None
         if credential.get('client-certificate-data') and credential.get('client-key-data'):
             cert = (os.path.join(tmp, 'client.pem'), os.path.join(tmp, 'key.pem'))
@@ -83,9 +103,8 @@ def request_instance(instance, method, path, *, headers=None, data=None, files=N
                 with os.fdopen(fd, 'wb') as f:
                     f.write(base64.b64decode(credential[field], validate=True))
         proxies = {'https': cluster['proxy']} if cluster.get('proxy') else None
-        response = client.request(method, url, headers=request_headers, data=data, files=files,
-                                  verify=verify, cert=cert, proxies=proxies, timeout=timeout,
-                                  allow_redirects=False, stream=stream)
+        response = client.send(prepared, verify=verify, cert=cert, proxies=proxies,
+                               timeout=timeout, allow_redirects=False, stream=stream)
         # Read before deleting temporary TLS files and closing the session.
         body = response.content
         # The Kubernetes Service proxy rewrites root-relative href/src values

@@ -16,7 +16,7 @@ function node(id) {
     classList: {add(){}, remove(){}}, addEventListener(name, cb){this.listeners[name] = cb},
     replaceChildren(){this.children = []}, appendChild(child){this.children.push(child)}};
 }
-let calls = [], blocked = true;
+let calls = [], blocked = true, status = 'completed';
 const assessment = () => ({ready_to_execute: !blocked,
   blockers: blocked ? [{field:'engine.agg.max_model_len',detail:'<img src=x onerror=alert(1)>'}] : [], warnings: []});
 const document = {getElementById: node, createElement(){return {textContent:'', click(){}}}};
@@ -26,7 +26,7 @@ const fetch = async (path, options={}) => {
   if (path.endsWith('/validate')) data = assessment();
   else if (path === '/api/benchmark-jobs') data = {request_id:'job-1',status:'prepared',assessment:assessment()};
   else if (path.endsWith('/start')) data = {status:'running',run_id:7};
-  else data = {status:'completed',run_id:7,assessment:assessment()};
+  else data = {status,run_id:7,assessment:assessment()};
   return {ok:true,json:async()=>data};
 };
 const context = {document,fetch,console,JSON,encodeURIComponent,Blob,URL};
@@ -48,6 +48,9 @@ vm.runInContext(fs.readFileSync('web/static/js/modules/benchmark-job.js','utf8')
   assert.deepStrictEqual(calls.map(call => call[0]), ['/api/benchmark-jobs/validate',
     '/api/benchmark-jobs/validate', '/api/benchmark-jobs', '/api/benchmark-jobs/job-1/start',
     '/api/benchmark-jobs/job-1']);
+  status = 'failed';
+  await node('benchmark-job-refresh').listeners.click();
+  assert(!node('benchmark-job-download').disabled);
 })().catch(error => { console.error(error); process.exit(1); });
 '''
     result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=20)

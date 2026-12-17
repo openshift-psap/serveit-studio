@@ -34,6 +34,11 @@ def init_http_security(app):
         # launcher. Its unguessable token is the authentication credential.
         if request.endpoint in ('auto_login', 'validate_instance_session'):
             return
+        # The Launcher already checked the public origin before issuing the
+        # signed proxy identity. The internal service request has no browser
+        # Origin, including for authenticated multipart API uploads.
+        if request.environ.get('serveit.proxy_identity'):
+            return
         if request.method not in ('POST', 'PUT', 'PATCH', 'DELETE'):
             return
         if request.endpoint == 'proxy_mcp':

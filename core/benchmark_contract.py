@@ -75,6 +75,8 @@ def _safe_content(value, path='$', depth=0, budget=None):
             _safe_content(item, f'{path}[{index}]', depth + 1, budget)
     elif isinstance(value, float) and not math.isfinite(value):
         raise ContractError(f'{path} must be finite')
+    elif isinstance(value, str) and any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+        raise ContractError(f'{path} must contain valid Unicode')
     elif isinstance(value, str) and (re.search(r'(?i)\b(bearer\s+\S+|hf_[A-Za-z0-9]{12,}|sk-[A-Za-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)', value)
                                    or re.search(r'https?://[^\s/@:]+:[^\s/@]+@', value)
                                    or re.search(r'(?i)(?:[?&]|\b)(?:token|password|secret|api[_-]?key|credential|authorization)\s*[=:]\s*\S+', value)):

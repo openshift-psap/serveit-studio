@@ -39,7 +39,7 @@ do not include credentials or raw prompts. Normal backup access rules apply.
 Open the instance and select **Benchmark job** in the sidebar. Choose a JSON
 job file to validate it, inspect the blockers and warnings, then select
 **Prepare job** and **Start benchmark**. Use **Refresh status** to follow the
-run and **Download measurements** after completion. Preparation and starting
+run and **Download measurements** after it ends. Preparation and starting
 are separate actions. If validation reports blockers, correct the source job
 and load a new file; a changed document needs a new request ID.
 

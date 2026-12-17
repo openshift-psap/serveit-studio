@@ -186,6 +186,31 @@ def test_guidellm_job_runs_detached_and_polls(monkeypatch):
     assert 'rm -f' in ' '.join(launch_calls[0][0])
 
 
+def test_guidellm_job_preserves_warmup_count_and_total_bucket_p99(monkeypatch):
+    from pathlib import Path
+    from core.orchestrator.parser import ParserMixin
+    from core.orchestrator.result import TestResult as Result
+
+    monkeypatch.setattr(guidellm_module.subprocess, 'run', lambda *a, **k: _CP(0, json.dumps({
+        'ttft_ms': {}, 'request_totals': {'total': 4, 'successful': 1, 'errored': 3}})))
+    monkeypatch.setattr(guidellm_module.time, 'sleep', lambda _: None)
+    h = Harness(FakeKubectl(poll_results=['0']))
+    monkeypatch.setattr(h, '_extract_guidellm_totals', lambda *a: {
+        'bodiless_errored': 1, 'ttft_total': {'count': 1, 'p99': 99, 'p999': 999}})
+    ok, out, _ = h._run_guidellm_job('http://gw.example', make_config(test_id='warmup-p99-test'),
+                                      collect_metrics=False)
+    assert ok
+    try:
+        result = Result(test_id='t', architecture='aggregated', deployment_success=True,
+                        deployment_ready=True, guidellm_success=True, metrics_collected=False,
+                        deployment_start_time='now')
+        ParserMixin._parse_guidellm_results(out, result)
+        assert result.ttft_p99 == 99
+        assert result.request_errored == 2
+    finally:
+        Path(out).unlink(missing_ok=True)
+
+
 def test_dataset_mode_without_source_uses_synthetic_workload(monkeypatch):
     monkeypatch.setattr(guidellm_module.time, 'sleep', lambda _: None)
     monkeypatch.setattr(guidellm_module.subprocess, 'run',

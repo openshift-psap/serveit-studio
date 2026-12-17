@@ -49,3 +49,22 @@ def test_negative_warmup_duration_is_unknown():
     result = _result()
     ParserMixin._parse_single_benchmark({'duration': 21, 'warmup_duration': -1, 'metrics': {}}, result)
     assert result.warmup_duration_s is None
+
+
+def test_p99_metrics_use_p99_not_p999():
+    result = _result()
+    distribution = {'successful': {'count': 10, 'percentiles': {'p99': 99, 'p999': 999}}}
+    metrics = {name: distribution for name in ('time_to_first_token_ms', 'inter_token_latency_ms',
+               'time_per_output_token_ms', 'request_latency', 'output_tokens_per_second')}
+    metrics['request_totals'] = {'total': 10, 'successful': 10}
+    ParserMixin._parse_single_benchmark({'duration': 5, 'metrics': metrics}, result)
+    assert [result.ttft_p99, result.itl_p99, result.tpot_p99,
+            result.e2e_latency_p99, result.output_tps_p99] == [99] * 5
+
+
+def test_missing_p99_is_not_replaced_by_p999():
+    result = _result()
+    metrics = {'time_to_first_token_ms': {'successful': {'count': 1, 'percentiles': {'p999': 999}}},
+               'request_totals': {'total': 1, 'successful': 1}}
+    ParserMixin._parse_single_benchmark({'duration': 1, 'metrics': metrics}, result)
+    assert result.ttft_p99 is None

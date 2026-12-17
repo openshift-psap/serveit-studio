@@ -406,7 +406,7 @@
             <div id="cluster-kubeconfig-fields">
                 <label>Kubeconfig File</label>
                 <div class="file-upload" id="file-drop" tabindex="0" role="button" aria-label="Upload kubeconfig file">Drop kubeconfig file here or click to browse</div>
-                <input type="file" id="kubeconfig-input" accept=".yaml,.yml,.conf,.config,.kubeconfig,*" style="display:none" aria-hidden="true">
+                <input type="file" id="kubeconfig-input" style="display:none" aria-hidden="true">
             </div>
             <div id="cluster-password-fields" style="display:none;">
                 <label for="cluster-api-url">OpenShift API URL</label>
@@ -422,8 +422,9 @@
             </div>
             <label for="cluster-workload-namespace">Dedicated workload namespace <span style="color:#999;font-weight:400;">(pre-provisioned)</span></label>
             <input type="text" id="cluster-workload-namespace" placeholder="e.g. serveit-my-team" autocomplete="off">
-            <button type="button" class="btn btn-cancel" onclick="discoverClusterNamespaces()" style="margin-bottom:8px">Find eligible namespaces</button>
+            <button type="button" class="btn btn-cancel" id="cluster-discover-namespaces" onclick="discoverClusterNamespaces()" style="margin-bottom:8px">Find eligible namespaces</button>
             <select id="cluster-namespace-results" style="display:none" onchange="document.getElementById('cluster-workload-namespace').value=this.value"></select>
+            <div id="cluster-namespace-status" role="status" aria-live="polite" style="font-size:0.85em;color:#555;margin-bottom:8px"></div>
             <div style="font-size:0.8em;color:#666;margin-bottom:12px;">Use an administrator-prepared namespace for least-privilege access. One instance is supported per namespace.</div>
             <label for="cluster-proxy" style="margin-top:10px;">HTTPS Proxy <span style="color:#999;font-weight:400;">(optional)</span></label>
             <input type="text" id="cluster-proxy" placeholder="http://proxy.example.com:3128" autocomplete="off" style="margin-bottom:0;">
@@ -669,6 +670,7 @@ var selectedIcon = '📦';
 })();
 
 function showClusterModal(){
+    namespaceDiscoveryGeneration++;
     clusterWizardStep=0; showWizardStep('cluster',0);
     document.getElementById('cluster-modal').classList.add('active');
     document.getElementById('new-cluster-name').value='';
@@ -681,6 +683,9 @@ function showClusterModal(){
     document.getElementById('cluster-insecure-tls').checked=false;
     document.getElementById('cluster-namespace-results').style.display='none';
     document.getElementById('cluster-namespace-results').replaceChildren();
+    document.getElementById('cluster-namespace-status').textContent='';
+    document.getElementById('cluster-discover-namespaces').disabled=false;
+    document.getElementById('kubeconfig-input').value='';
     toggleClusterAuth();
     kubeconfigContent=null;
     var drop=document.getElementById('file-drop');
@@ -691,12 +696,19 @@ function showClusterModal(){
     loadStorageClasses();
 }
 function hideClusterModal(){
+    namespaceDiscoveryGeneration++;
     document.getElementById('cluster-password').value='';
     document.getElementById('cluster-modal').classList.remove('active');
 }
 
 function discoverClusterNamespaces(){
     var passwordAuth = document.getElementById('cluster-auth-method').value === 'password';
+    var status = document.getElementById('cluster-namespace-status');
+    var button = document.getElementById('cluster-discover-namespaces');
+    if(!passwordAuth && !kubeconfigContent){status.textContent='Choose a kubeconfig file first.';return;}
+    if(passwordAuth && (!document.getElementById('cluster-api-url').value.trim() || !document.getElementById('cluster-username').value.trim() || !document.getElementById('cluster-password').value)){
+        status.textContent='Enter the API URL, username, and password first.';return;
+    }
     var body = {kubeconfig:passwordAuth ? null : kubeconfigContent,
         login:passwordAuth ? {server:document.getElementById('cluster-api-url').value.trim(),
             username:document.getElementById('cluster-username').value.trim(),
@@ -706,21 +718,27 @@ function discoverClusterNamespaces(){
         proxy:document.getElementById('cluster-proxy').value.trim() || null,
         api_server_ip:document.getElementById('cluster-api-ip').value.trim() || null};
     var result = document.getElementById('cluster-namespace-results');
-    result.style.display='block'; result.innerHTML='<option>Checking permissions…</option>';
+    var generation=++namespaceDiscoveryGeneration;
+    button.disabled=true; status.textContent='Checking cluster access and namespace permissions…';
+    result.style.display='none'; result.replaceChildren();
     fetch('/api/clusters/discover-namespaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     .then(function(r){return r.json().then(function(d){if(!r.ok) throw new Error(d.error || 'Discovery failed');return d;});})
     .then(function(data){
+        if(generation !== namespaceDiscoveryGeneration)return;
         showNamespaceChoices(data);
-    }).catch(function(e){result.replaceChildren(new Option(e.message,''));});
+    }).catch(function(e){if(generation === namespaceDiscoveryGeneration)status.textContent='Namespace discovery failed: ' + e.message;})
+    .finally(function(){if(generation === namespaceDiscoveryGeneration)button.disabled=false;});
 }
 
 function showNamespaceChoices(data){
     var result = document.getElementById('cluster-namespace-results');
+    var status = document.getElementById('cluster-namespace-status');
     result.style.display='block';
     result.replaceChildren();
-    if(!data.namespaces.length){result.add(new Option('No eligible namespaces found',''));return;}
+    if(!data.namespaces.length){result.add(new Option('No eligible namespaces found',''));status.textContent='Checked ' + (data.candidates_checked || 0) + ' namespace(s). None passed all required permission checks. Enter a namespace manually to see missing permissions when connecting.';return;}
     if(data.namespaces.length > 1) result.add(new Option('Select a namespace',''));
     data.namespaces.forEach(function(n){result.add(new Option(n.name,n.name));});
+    status.textContent='Found ' + data.namespaces.length + ' eligible namespace(s) out of ' + data.candidates_checked + ' checked.';
     document.getElementById('cluster-workload-namespace').value=result.value;
 }
 
@@ -1244,12 +1262,18 @@ function toggleRemote(){
 }
 
 function toggleClusterAuth(){
+    namespaceDiscoveryGeneration++;
+    document.getElementById('cluster-discover-namespaces').disabled=false;
+    document.getElementById('cluster-namespace-results').style.display='none';
+    document.getElementById('cluster-namespace-status').textContent='';
+    document.getElementById('cluster-workload-namespace').value='';
     var password = document.getElementById('cluster-auth-method').value === 'password';
     document.getElementById('cluster-password-fields').style.display = password ? 'block' : 'none';
     document.getElementById('cluster-kubeconfig-fields').style.display = password ? 'none' : 'block';
 }
 
 var kubeconfigContent=null;
+var namespaceDiscoveryGeneration=0;
 (function(){
     var drop=document.getElementById('file-drop'),input=document.getElementById('kubeconfig-input');
     drop.addEventListener('click',function(e){e.preventDefault();input.click();});
@@ -1258,7 +1282,18 @@ var kubeconfigContent=null;
     drop.addEventListener('dragover',function(e){e.preventDefault();drop.style.borderColor='#2A7B88';});
     drop.addEventListener('dragleave',function(){drop.style.borderColor='';});
     drop.addEventListener('drop',function(e){e.preventDefault();drop.style.borderColor='';if(e.dataTransfer.files[0])readF(e.dataTransfer.files[0]);});
-    function readF(f){var r=new FileReader();r.onload=function(ev){kubeconfigContent=ev.target.result;drop.textContent=f.name;drop.classList.add('has-file');};r.readAsText(f);}
+    function readF(f){
+        var generation=++namespaceDiscoveryGeneration;
+        kubeconfigContent=null;drop.classList.remove('has-file');
+        document.getElementById('cluster-discover-namespaces').disabled=true;
+        document.getElementById('cluster-namespace-results').style.display='none';
+        document.getElementById('cluster-workload-namespace').value='';
+        document.getElementById('cluster-namespace-status').textContent='Reading kubeconfig…';
+        var r=new FileReader();
+        r.onload=function(ev){if(generation !== namespaceDiscoveryGeneration)return;kubeconfigContent=ev.target.result;drop.textContent=f.name;drop.classList.add('has-file');document.getElementById('cluster-namespace-status').textContent='Kubeconfig loaded. Find eligible namespaces or enter one manually.';document.getElementById('cluster-discover-namespaces').disabled=false;};
+        r.onerror=function(){if(generation !== namespaceDiscoveryGeneration)return;drop.textContent='Unable to read kubeconfig; choose another file';document.getElementById('cluster-namespace-status').textContent='Unable to read the kubeconfig file.';document.getElementById('cluster-discover-namespaces').disabled=false;};
+        r.readAsText(f);
+    }
 })();
 
 function createInstance(e){

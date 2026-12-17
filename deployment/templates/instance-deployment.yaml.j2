@@ -97,6 +97,10 @@ spec:
               value: "{{ force_nad }}"
             - name: DEV_MODE
               value: "{{ dev_mode }}"
+{% if target_only | default(false) %}
+            - name: SERVEIT_TARGET_ONLY
+              value: "true"
+{% endif %}
 {% if auto_login_token %}
             - name: AUTO_LOGIN_TOKEN
               valueFrom:

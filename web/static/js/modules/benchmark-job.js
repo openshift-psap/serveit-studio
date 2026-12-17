@@ -101,7 +101,7 @@
         if (current !== generation) return;
         summary.textContent = 'Job ' + requestId + ': ' + result.status + (result.run_id ? ' (run ' + result.run_id + ')' : '') + (result.error ? ' — ' + result.error : '');
         start.disabled = result.status !== 'prepared' || !result.assessment.ready_to_execute;
-        download.disabled = result.status !== 'completed';
+        download.disabled = !result.run_id || !['completed', 'failed', 'stopped', 'interrupted'].includes(result.status);
     }
     start.addEventListener('click', async function () {
         if (!preparedId) return;
