@@ -98,22 +98,18 @@ data:
             # For DRA-NET mode, check if this HCA has netdev association
             # Only HCAs with netdev will have valid RoCE GIDs
             if [[ "$NETWORK_MODE" == "dra-net" ]]; then
-                # Check rdma link to see if this HCA has netdev
-                rdma_link=$(rdma link show "$hca"/1 2>/dev/null | grep "netdev" || true)
-                if [[ -n "$rdma_link" ]]; then
-                    # Extract netdev name from rdma link output
-                    rdma_netdev=$(echo "$rdma_link" | grep -oP 'netdev \K\S+' || true)
-                    if [[ -n "$rdma_netdev" ]]; then
-                        ifname="$rdma_netdev"
-                        echo "✓ HCA=$hca has netdev association: $ifname" >&2
-                    else
-                        echo "✗ Skipping $hca (no netdev in rdma link)" >&2
-                        continue
-                    fi
-                else
+                # Minimal vLLM images may not ship the `rdma` utility. The
+                # device's sysfs netdev directory still identifies its DRA
+                # interface inside this pod's network namespace.
+                if [[ -z "$ifname" ]] && command -v rdma >/dev/null 2>&1; then
+                    rdma_link=$(rdma link show "$hca"/1 2>/dev/null | grep "netdev" || true)
+                    ifname=$(echo "$rdma_link" | grep -oP 'netdev \K\S+' || true)
+                fi
+                if [[ -z "$ifname" || ! -d "/sys/class/net/$ifname" ]]; then
                     echo "✗ Skipping $hca (no netdev association - GIDs will be empty)" >&2
                     continue
                 fi
+                echo "✓ HCA=$hca has netdev association: $ifname" >&2
             fi
 
             # Filter by requested HCAs if -i flag was used
@@ -381,14 +377,9 @@ data:
         declare -a ucx_devices;
         for hca in "${sorted_hcas[@]}"; do
             netdev="${hca_to_ifname[$hca]:-}"
-            if [[ -n "$netdev" ]]; then
-                has_ip=$(ip -4 addr show "$netdev" 2>/dev/null | grep -oP '(?<=inet\s)\d+(\.\d+){3}' | head -1 || true)
-                if [[ -n "$has_ip" ]]; then
-                    ucx_devices+=("$netdev")
-                else
-                    echo "--- Skipping $netdev for UCX (no IP, RoCE needs IPs) ---" >&2
-                fi
-            fi
+            # Valid IPv4 GIDs were checked for each RoCE HCA above; do not
+            # depend on the optional `ip` command in model images.
+            if [[ -n "$netdev" ]]; then ucx_devices+=("$netdev"); fi
         done
         if [[ "{{ '${#' }}ucx_devices[@]}" -gt 0 ]]; then
             env_vars["UCX_NET_DEVICES"]="$(IFS=','; echo "${hcas_with_port[*]}")"
