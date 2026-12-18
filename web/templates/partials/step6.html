@@ -116,6 +116,11 @@
                                         </select>
                                         <div id="gpu-usage-info" style="margin-top: 12px; padding: 12px; background: #fef3c7; border-left: 4px solid #f59e0b; border-radius: 6px; display: none; font-size: 14px; color: #92400e;"></div>
                                     </div>
+                                    <div style="margin-bottom:16px;">
+                                        <label for="gpu-wait-interval" style="font-weight:600;color:#1e293b;">GPU availability recheck interval</label>
+                                        <div style="color:#64748b;font-size:0.85em;margin:4px 0 8px;">If the selected nodes are busy, wait and check again before creating inference pods.</div>
+                                        <input id="gpu-wait-interval" type="number" min="1" step="1" value="5" style="width:80px;padding:6px 10px;"> minutes
+                                    </div>
 
                                     <!-- Node Selection toggle -->
                                     <div id="node-select-group" style="margin-bottom: 0; display: none; border-top: 1px solid #e2e8f0; margin-top: 12px; padding-top:12px;">

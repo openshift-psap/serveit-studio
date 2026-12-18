@@ -39,6 +39,7 @@ class RecipeOptimizerConfig:
 
     # Resources
     total_gpus: int = 16
+    gpu_wait_interval_seconds: int = 300  # configurable rescan interval while capacity is busy
     max_model_len: int = 8192
     gpu_memory_utilization: float = 0.95  # Dynamic, calculated based on max_model_len
     test_duration: int = 300

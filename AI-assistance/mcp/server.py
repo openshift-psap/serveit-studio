@@ -172,7 +172,7 @@ def prepare_storage(settings: dict[str, Any]) -> dict:
 
 @mcp.tool()
 def generate_test_plan(settings: dict[str, Any]) -> dict:
-    """Rescan the cluster, then start asynchronous test-plan generation."""
+    """Rescan and generate a plan; pass an optional hf_token for gated models."""
     return _after_fresh_scan('/api/generate_test_plan', settings)
 
 
@@ -181,6 +181,8 @@ def start_optimization(settings: dict[str, Any]) -> dict:
     """Rescan the cluster and start an optimization asynchronously; poll status and logs.
 
     When provided, the wizard's users field takes precedence over num_users.
+    Pass an optional hf_token in settings for gated model metadata. It is not
+    saved in the run configuration; supply it again when needed.
     """
     payload = dict(settings)
     if 'users' in payload:

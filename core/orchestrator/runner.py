@@ -1922,6 +1922,12 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                         )
 
             if not skip_deploy:
+                from core.gpu_availability import wait_for_gpu_capacity
+                interval = getattr(self, 'gpu_wait_interval_seconds', None) or int(os.environ.get('SERVEIT_GPU_WAIT_INTERVAL_SECONDS', '300'))
+                if not wait_for_gpu_capacity(self.deployment_manager.kubectl, config, interval,
+                                             stop_check=stop_check, log_callback=log_callback):
+                    result.error_message = 'Stopped while waiting for GPU availability'
+                    return result
                 deploy_start_time = time.time()
                 deployment_success = self.deployment_manager.deploy_config(config, log_callback=log_callback)
 

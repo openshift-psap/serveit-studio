@@ -98,6 +98,7 @@ class RecipeOptimizer(
         # Run-level profiling opt-in applies to every test config
         self.orchestrator.enable_pprof = bool(getattr(config, 'enable_pprof', False))
         self.orchestrator.enable_epp_profile = bool(getattr(config, 'enable_epp_profile', True))
+        self.orchestrator.gpu_wait_interval_seconds = int(getattr(config, 'gpu_wait_interval_seconds', 300) or 300)
 
         # Scan cluster
         self.cluster_resources = self.scanner.scan_cluster()
@@ -173,16 +174,18 @@ class RecipeOptimizer(
             self._gpu_vram_gb = self.cluster_resources.gpu_memory_per_gpu_mb / 1024
             self.log(f"GPU VRAM per GPU: {self._gpu_vram_gb:.0f} GB (from cluster scan)")
 
-        # Load model config from HuggingFace for accurate memory calculations
+        # Load verified metadata before any previous deployment is cleaned up.
         self._model_config = None
         self._model_size_b = 8.0
         self._model_dtype = "fp16"
+        from core.model_config import load_for_optimizer
+
+        local_loader = getattr(self.config, '_model_config_loader', None)
+        self.log(f"Loading model config: {self.config.model_name}")
+        self._model_config, config_source = load_for_optimizer(
+            self.config.model_name, token=self.config.hf_token, local_loader=local_loader)
+        self.log(f"Verified model config source: {config_source}")
         try:
-            from core.model_config import load_model_config
-
-            self.log(f"Loading model config: {self.config.model_name}")
-            self._model_config = load_model_config(self.config.model_name, token=self.config.hf_token)
-
             # Multimodal models nest LLM params under text_config
             if "text_config" in self._model_config and isinstance(self._model_config["text_config"], dict):
                 tcfg = self._model_config["text_config"]
@@ -258,7 +261,7 @@ class RecipeOptimizer(
             if estimated_b:
                 self._model_size_b = estimated_b
         except Exception as e:
-            self.log(f"Could not load model config: {e}. Using defaults.", "warning")
+            raise RuntimeError(f"Could not interpret model configuration for {self.config.model_name}; no deployment was started") from e
 
         # Auto-detect MoE and speculative decoding (MTP) capability
         self._is_moe = False

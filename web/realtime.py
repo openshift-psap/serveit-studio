@@ -1439,7 +1439,7 @@ def handle_generate_test_plan(data):
         num_users = _cfg('num_users', _cfg('users', 100))
         use_existing_pvc = data.get('use_existing_pvc', False)
         existing_pvc_name = data.get('existing_pvc_name')
-        hf_token = data.get('hf_token')
+        hf_token = data.get('hf_token') or os.environ.get('HF_TOKEN')
 
         if not model:
             log_to_ui('❌ Cannot generate test plan: no model specified. Please run a cluster scan first.', 'error')

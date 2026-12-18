@@ -611,7 +611,7 @@ def run_optimization_background(data):
                         break
                 except Exception:
                     continue
-        hf_token = _get("hf_token")
+        hf_token = _get("hf_token") or os.environ.get("HF_TOKEN")
         max_gpus = _get("max_gpus", 16)
         use_achievable_qps = _get("use_achievable_qps", False)
         latency_constraint_enabled = _get("latency_constraint_enabled", False)
@@ -1043,6 +1043,7 @@ data:
                 turn_delay_max=float(turn_delay_max) if turn_delay_max else None,
                 qps=float(num_users),
                 total_gpus=max_gpus,
+                gpu_wait_interval_seconds=max(1, int(_get("gpu_wait_interval_seconds", 300) or 300)),
                 max_model_len=8192,
                 test_duration=test_duration,
                 stop_mode=stop_mode,
@@ -1187,6 +1188,9 @@ data:
                 with state_lock:
                     return state.get("_stop_requested", False)
 
+            from web.realtime import read_config_from_pvc
+            recipe_config._model_config_loader = lambda: read_config_from_pvc(
+                recipe_config.pvc_name, recipe_config.model_name, namespace=recipe_config.namespace, quiet=True)
             optimizer = RecipeOptimizer(
                 config=recipe_config, log_callback=log_to_ui, run_id=run_id, db_path=DB_PATH, stop_check=check_stopped
             )

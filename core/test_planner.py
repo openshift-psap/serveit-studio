@@ -729,6 +729,13 @@ class TestPlanner:
         else:
             # Try to fetch from HuggingFace (with token if provided)
             model_config = self.fetch_model_config(model_name, hf_token)
+        from core.model_config import validate_model_config
+        try:
+            validate_model_config(model_config)
+        except ValueError as exc:
+            reason = getattr(self, '_config_fetch_error', None) or 'missing or invalid metadata'
+            raise ValueError(f'Cannot load verified model configuration for {model_name} ({reason}); '
+                             'provide an authorized Hugging Face token or stage the model on the selected PVC') from exc
 
         # If name parsing failed, derive model size from config.json
         if model_size_b is None and model_config:
