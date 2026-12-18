@@ -460,31 +460,9 @@ class BlisRunner:
                 candidates.append(base[: -len(suffix)])
                 break
         seen = set()
-        # Local catalog overlay first: models added on this install
-        # (resolve has no --catalog-overlay flag, so check the directory)
-        overlay_models = os.path.join(self.OVERLAY_DIR, "models") if self.OVERLAY_DIR else None
-        if overlay_models and os.path.isdir(overlay_models):
-            for cand in candidates:
-                for variant in (cand, cand.lower()):
-                    d = os.path.join(overlay_models, variant)
-                    if os.path.isdir(d) and os.path.isfile(os.path.join(d, "graph.yaml")):
-                        return variant
-            # source-repo match against overlay model.yaml files
-            try:
-                import glob as _glob
-                import yaml as _yaml
-                for my in _glob.glob(os.path.join(overlay_models, "*", "model.yaml")):
-                    try:
-                        repo = ((_yaml.safe_load(open(my) or {}).get("source") or {}).get("repo") or "").lower()
-                    except Exception:
-                        continue
-                    if repo and repo in (model_name.lower(),):
-                        return os.path.basename(os.path.dirname(my))
-            except ImportError:
-                pass
+        # Prefer the binary's own catalog: an unrelated stale overlay can
+        # invalidate the entire catalog even when the requested model exists.
         for cand in candidates:
-            # entry names match case-sensitively; source repos do not —
-            # try each candidate as-given and lowercased
             for variant in (cand, cand.lower()):
                 if variant in seen:
                     continue
@@ -497,7 +475,32 @@ class BlisRunner:
                 except json.JSONDecodeError:
                     continue
                 if out.get("identity"):
+                    self._selected_overlay = None
                     return out["identity"]
+        # Fall back to local catalog overlays for models absent from the binary
+        # (resolve has no --catalog-overlay flag, so check the directory)
+        overlay_models = os.path.join(self.OVERLAY_DIR, "models") if self.OVERLAY_DIR else None
+        if overlay_models and os.path.isdir(overlay_models):
+            for cand in candidates:
+                for variant in (cand, cand.lower()):
+                    d = os.path.join(overlay_models, variant)
+                    if os.path.isdir(d) and os.path.isfile(os.path.join(d, "graph.yaml")):
+                        self._selected_overlay = self.OVERLAY_DIR
+                        return variant
+            # source-repo match against overlay model.yaml files
+            try:
+                import glob as _glob
+                import yaml as _yaml
+                for my in _glob.glob(os.path.join(overlay_models, "*", "model.yaml")):
+                    try:
+                        repo = ((_yaml.safe_load(open(my) or {}).get("source") or {}).get("repo") or "").lower()
+                    except Exception:
+                        continue
+                    if repo and repo in (model_name.lower(),):
+                        self._selected_overlay = self.OVERLAY_DIR
+                        return os.path.basename(os.path.dirname(my))
+            except ImportError:
+                pass
         return None
 
     def hardware_supported(self, gpu_type: str) -> bool:
@@ -816,15 +819,16 @@ pools:
                 else:
                     workload_spec_flag = spec_path
         overlay_flag = None
-        if self.OVERLAY_DIR and os.path.isdir(self.OVERLAY_DIR):
+        overlay = getattr(self, '_selected_overlay', None)
+        if overlay and os.path.isdir(overlay):
             if self.remote:
                 _pod_overlay = f"{pod_scenarios_dir}/catalog-overlay"
                 self.kubectl.run(
-                    ["cp", self.OVERLAY_DIR, f"{self.pod_name}:{_pod_overlay}",
+                    ["cp", overlay, f"{self.pod_name}:{_pod_overlay}",
                      "-n", self.namespace], check=False, timeout=300)
                 overlay_flag = _pod_overlay
             else:
-                overlay_flag = self.OVERLAY_DIR
+                overlay_flag = overlay
         args = [
             "run",
             "--scenarios", scenarios_dir,
@@ -1302,15 +1306,16 @@ pools:
 
         scenarios_dir = pod_scenarios_dir or os.path.dirname(scenario_path)
         overlay_flag = None
-        if self.OVERLAY_DIR and os.path.isdir(self.OVERLAY_DIR):
+        overlay = getattr(self, '_selected_overlay', None)
+        if overlay and os.path.isdir(overlay):
             if self.remote:
                 _pod_overlay = f"{pod_scenarios_dir}/catalog-overlay"
                 self.kubectl.run(
-                    ["cp", self.OVERLAY_DIR, f"{self.pod_name}:{_pod_overlay}",
+                    ["cp", overlay, f"{self.pod_name}:{_pod_overlay}",
                      "-n", self.namespace], check=False, timeout=300)
                 overlay_flag = _pod_overlay
             else:
-                overlay_flag = self.OVERLAY_DIR
+                overlay_flag = overlay
 
         args = [
             "replay",

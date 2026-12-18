@@ -51,3 +51,10 @@ def test_pd_router_fallback_is_staged_and_recorded(tmp_path):
     assert result['requests']['completed'] == 1
     assert runner.last_epp_config_name == 'router/default-pd.yaml'
     assert 'max-score-picker' in runner.last_epp_config
+
+
+def test_embedded_model_does_not_load_unrelated_overlay(tmp_path):
+    runner = BlisRunner(blis_home=str(tmp_path))
+    runner._exec = lambda args: SimpleNamespace(returncode=0, stdout=json.dumps({'identity': 'qwen3-30b-a3b'}))
+    assert runner.resolve_model('Qwen/Qwen3-30B-A3B') == 'qwen3-30b-a3b'
+    assert runner._selected_overlay is None
