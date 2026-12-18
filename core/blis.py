@@ -36,6 +36,7 @@ _COEFFICIENTS = [
     "cost-model-attention",
     "cost-model-recurrent",
     "cost-model-memory",
+    "cost-model-fabric",
 ]
 
 # Metric name -> (ServeIt report label, better-is-lower)
@@ -525,7 +526,7 @@ class BlisRunner:
     def generate_scenario(self, cfg, name: str, out_dir: str,
                           gpu_type: str = "h200", gpus_per_node: int = 8,
                           epp_config=None, cluster_nodes: int = None,
-                          fabric: str = None):
+                          fabric: str = None, host_memory_gib: int = None):
         """Write a Scenario+Deployment YAML for an aggregated deployment.
 
         cfg is any object with the ServeIt test-config fields (model_name,
@@ -585,6 +586,7 @@ class BlisRunner:
         self.last_not_modelled = _not_modelled(cfg)
         sh = es["shared"]
         quant = _quantization_of(getattr(cfg, "model_name", ""))
+        host_memory = f"\n  host_memory_gib: {int(host_memory_gib)}" if host_memory_gib else ""
 
         def engine_block(d, indent=6):
             pad = " " * indent
@@ -618,6 +620,9 @@ class BlisRunner:
                 arch = "aggregated"
                 self.last_scenario_arch = arch
             else:
+                if not fabric:
+                    self._log("BLIS: P/D needs a known inter-node fabric and link speed", "warn")
+                    return None
                 nodes_p = max(1, math.ceil(tp_p * pods_p / max(gpus_per_node, 1)))
                 nodes_d = max(1, math.ceil(tp_d * pods_d / max(gpus_per_node, 1)))
                 total_nodes = nodes_p + nodes_d
@@ -634,8 +639,8 @@ coefficients: [{', '.join(_COEFFICIENTS)}]
 cluster:
   hardware: {gpu_type.lower()}
   nodes: {total_nodes}
-  gpus_per_node: {gpus_per_node}
-  fabric: {fabric or 'ib-400g'}
+  gpus_per_node: {gpus_per_node}{host_memory}
+  fabric: {fabric}
 ---
 kind: Deployment
 name: {name}
@@ -680,7 +685,11 @@ pd_transfer:
         nodes = cluster_nodes
         self.last_instance_counts = (0, 0)
 
-        _fabric = f"\n  fabric: {fabric or 'ib-400g'}" if cluster_nodes > 1 else ""
+        if cluster_nodes > 1 and not fabric:
+            self._log("BLIS: multi-node simulation needs a known fabric and link speed", "warn")
+            return None
+        # A single-node deployment never crosses the inter-node fabric.
+        _fabric = f"\n  fabric: {fabric}" if fabric and cluster_nodes > 1 else ""
         ep = es.get("ep") or {}
         dp = int(ep.get("dp") or 1)
         if "enable_eplb" in ep:
@@ -700,7 +709,7 @@ coefficients: [{', '.join(_COEFFICIENTS)}]
 cluster:
   hardware: {gpu_type.lower()}
   nodes: {cluster_nodes}
-  gpus_per_node: {gpus_per_node}{_fabric}
+  gpus_per_node: {gpus_per_node}{host_memory}{_fabric}
 ---
 kind: Deployment
 name: {name}
@@ -887,7 +896,8 @@ pools:
             # per-role counts must add up to --num-instances
             args += ["--prefill-instances", str(int(_pre)),
                      "--decode-instances", str(int(_dec)),
-                     "--num-instances", str(int(_pre) + int(_dec))]
+                     "--num-instances", str(int(_pre) + int(_dec)),
+                     "--pd-transfer-contention"]
         else:
             _rep = instances or getattr(cfg, "prefill_pods", None) \
                 or getattr(cfg, "replicas", None) \
@@ -1336,6 +1346,8 @@ pools:
             "--trace-header", _th,
             "--trace-data", _td,
         ]
+        if getattr(self, "last_scenario_arch", None) == "pd":
+            args += ["--pd-transfer-contention"]
         if overlay_flag:
             args += ["--catalog-overlay", overlay_flag]
         # instance count: multiple replicas pack onto the scenario's nodes

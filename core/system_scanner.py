@@ -6,6 +6,7 @@ Scans Kubernetes cluster for available resources (GPUs, RDMA NICs, nodes).
 
 import json
 import logging
+import re
 from typing import Dict, List, Optional
 from dataclasses import dataclass, asdict
 from core.k8s_utils import KubectlRunner
@@ -453,12 +454,8 @@ class SystemScanner:
                 # Detect actual physical NIC count
                 physical_count = self._count_physical_nics(node_data, interface_name, interface_type)
 
-                # Estimate speed for InfiniBand based on GPU family
+                # Unknown until a negotiated rate can be read.
                 speed = 0.0
-                if interface_type == 'InfiniBand' and model == 'ConnectX-7':
-                    gpu_family = labels.get('nvidia.com/gpu.family', '')
-                    if gpu_family in ('hopper', 'blackwell'):
-                        speed = 400.0  # NDR 400Gbps per port
 
                 interfaces.append(NetworkInterface(
                     name=interface_name,
@@ -471,6 +468,35 @@ class SystemScanner:
                 ))
 
         return interfaces
+
+    def _rdma_port_rates(self):
+        """Read negotiated IB port rates from existing per-node GPU agents.
+
+        No probe pods or GPU allocations are created. Missing permissions or
+        inaccessible sysfs leave rates unknown rather than guessing a speed.
+        """
+        rates = {}
+        try:
+            pods = self.kubectl.run_json(['get', 'pods', '-A', '-l',
+                                          'app=nvidia-device-plugin-daemonset'])
+            for pod in pods.get('items', []):
+                node = pod.get('spec', {}).get('nodeName')
+                if not node or pod.get('status', {}).get('phase') != 'Running':
+                    continue
+                meta = pod['metadata']
+                result = self.kubectl.run([
+                    'exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
+                    'for f in /sys/class/infiniband/*/ports/*/rate; do '
+                    '[ -r "$f" ] && cat "$f"; done'], check=False, timeout=15)
+                if result.returncode:
+                    continue
+                values = [float(m.group(1)) for line in result.stdout.splitlines()
+                          if (m := re.match(r'\s*(\d+(?:\.\d+)?)\s+Gb/sec\b', line))]
+                if values:
+                    rates[node] = values
+        except Exception as exc:
+            logger.debug('RDMA port-rate discovery unavailable: %s', exc)
+        return rates
 
     def _count_physical_nics(self, node_data: Dict, resource_name: str, interface_type: str) -> int:
         """
@@ -740,6 +766,36 @@ class SystemScanner:
 
         nodes_data = self.kubectl.run_json(['get', 'nodes'])
         nodes = []
+        # DRA exposes node-local NIC identities even when allocatable RDMA
+        # resources are zero. Speed is used only when advertised explicitly.
+        dra_nics = {}
+        port_rates = self._rdma_port_rates()
+        try:
+            slices = self.kubectl.run_json(['get', 'resourceslices'])
+            for item in slices.get('items', []):
+                spec = item.get('spec', {})
+                if spec.get('driver') != 'dra.net' or not spec.get('nodeName'):
+                    continue
+                for device in spec.get('devices', []):
+                    attrs = device.get('attributes', {})
+                    if not attrs.get('dra.net/rdma', {}).get('bool'):
+                        continue
+                    def value(key, default=''):
+                        field = attrs.get('dra.net/' + key, {})
+                        return field.get('string', field.get('int', default))
+                    speed = value('speedGbps', 0) or 0
+                    try:
+                        speed = float(speed)
+                    except (ValueError, TypeError):
+                        speed = 0
+                    dra_nics.setdefault(spec['nodeName'], []).append({
+                        'type': 'RoCE' if value('encapsulation').lower() == 'ether' else 'RDMA',
+                        'vendor': value('pciVendor', 'unknown'),
+                        'model': value('pciDevice', 'unknown'),
+                        'numa': value('numaNode', None), 'speed': speed,
+                    })
+        except Exception as exc:
+            logger.debug('DRA ResourceSlice discovery unavailable: %s', exc)
 
         for node_data in nodes_data.get('items', []):
             node_name = node_data['metadata']['name']
@@ -753,6 +809,26 @@ class SystemScanner:
             gpu_memory_mb = self._estimate_gpu_memory(gpu_type, gpu_count, labels)
             has_rdma, rdma_devices = self._check_rdma_support(node_data)
             network_interfaces = self._detect_network_interfaces(node_data)
+            numa_nodes = 1
+            if dra_nics.get(node_name):
+                discovered = dra_nics[node_name]
+                groups = {}
+                measured = port_rates.get(node_name, [])
+                if (len(measured) == len(discovered) and len(set(measured)) == 1
+                        and all(not nic['speed'] for nic in discovered)):
+                    for nic in discovered:
+                        nic['speed'] = measured[0]
+                for nic in discovered:
+                    key = (nic['type'], nic['vendor'], nic['model'], nic['speed'])
+                    groups[key] = groups.get(key, 0) + 1
+                network_interfaces = [nic for nic in network_interfaces
+                                      if nic.type not in ('RDMA', 'RoCE', 'InfiniBand')]
+                network_interfaces += [NetworkInterface(name='dra.net', type=k[0], vendor=k[1],
+                                                        model=k[2], count=count, speed_gbps=k[3])
+                                       for k, count in groups.items()]
+                has_rdma = True
+                numa = {nic['numa'] for nic in discovered if nic['numa'] is not None}
+                numa_nodes = len(numa) or 1
 
             # Extract node status from conditions
             node_status = 'Unknown'
@@ -771,7 +847,7 @@ class SystemScanner:
                 cpu_cores=cpu_cores,
                 cpu_model=cpu_model,
                 memory_gb=memory_gb,
-                numa_nodes=1,
+                numa_nodes=numa_nodes,
                 has_rdma=has_rdma,
                 rdma_devices=rdma_devices,
                 network_interfaces=network_interfaces,

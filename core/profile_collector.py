@@ -358,20 +358,22 @@ class ProfileCollector:
         selector = config.deploy_selector_id
         window = min(MAX_CPU_WINDOW_S, max(30, getattr(config, "test_duration", 300) or 300))
         enable_vllm = bool(getattr(config, "enable_pprof", False))
-        self._resolve_workload_pod()
         handle = {
             "test_id": test_id,
             "window_s": window,
             "enable_vllm": enable_vllm,
+            "enable_epp": bool(getattr(config, 'enable_epp_profile', True)),
             "started": time.time(),
             "epp_spawn": None,
             "epp": None,
             "vllm_spawns": [],
             "torch_procs": None,
         }
+        if handle['enable_epp'] or enable_vllm:
+            self._resolve_workload_pod()
 
         # EPP (toggle: enable_epp_profile, default on)
-        enable_epp = getattr(config, 'enable_epp_profile', True)
+        enable_epp = handle['enable_epp']
         epp = self.discover_epp_pod(config.architecture) if enable_epp else None
         handle["epp"] = epp
         if epp and self.workload_pod:
@@ -384,9 +386,8 @@ class ProfileCollector:
                 port=epp["port"], ptype="cpu")
             if log_callback:
                 log_callback(f"   \U0001f52c EPP CPU profile capture started ({window}s window, pod {epp['name']})")
-        else:
-            if log_callback:
-                log_callback("   \u26a0\ufe0f  EPP pod/workload pod not found — skipping EPP profile capture")
+        elif enable_epp and log_callback:
+            log_callback("   \u26a0\ufe0f  EPP pod/workload pod not found — skipping EPP profile capture")
 
         # vLLM pods (opt-in)
         if enable_vllm:
@@ -887,7 +888,8 @@ class ProfileCollector:
     def finish_captures(self, handle: Dict, config, log_callback: Optional[Callable[[str], None]] = None) -> Optional[Dict]:
         if not handle:
             return None
-        self._resolve_workload_pod()
+        if handle.get('enable_epp', True) or handle.get('enable_vllm'):
+            self._resolve_workload_pod()
         test_id = handle.get("test_id") or config.test_id
         _prefix = f"run-{self.run_id}" if self.run_id else "unscoped"
         artifact_dir = Path(f"/mnt/storage/test-artifacts/{_prefix}/{test_id}/profiles")
@@ -926,10 +928,6 @@ class ProfileCollector:
                                      "node": spawn.get("node"),
                                      "port": spawn["port"], "ptype": "cpu", "data": data})
 
-        if not cpu_captures and not handle.get("enable_vllm"):
-            if log_callback:
-                log_callback("   \u26a0\ufe0f  No CPU profiles captured")
-
         # 3. Collect torch profiler traces — collect_torch_profiles copies
         #    files to artifact_dir/torch/<pod>/ internally and appends entries
         #    to torch_written (kept separate so the capture zip below stays aligned)
@@ -941,7 +939,7 @@ class ProfileCollector:
         # embed_budget is shared: snapshot blobs first, then CPU-capture blobs.
         snapshots = []
         embed_budget = MAX_EMBED_BYTES
-        epp = self.discover_epp_pod(config.architecture)
+        epp = self.discover_epp_pod(config.architecture) if handle.get('enable_epp', True) else None
         if epp:
             for ptype in ("heap", "goroutine"):
                 url = f"http://{epp['ip']}:{epp['port']}/debug/pprof/{ptype}"

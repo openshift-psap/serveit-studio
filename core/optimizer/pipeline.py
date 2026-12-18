@@ -1807,14 +1807,9 @@ class RecipeOptimizer(
 
     def _gpu_catalog_name(self) -> str:
         """Map the cluster's GPU model to a BLIS catalog chip name."""
-        cr = getattr(self.config, "cluster_resources", None) or {}
-        model = (cr.get("gpu_model") or cr.get("gpu_type") or "").lower()
-        if not model:
-            return "h200"
-        for chip in ("h100", "h200", "b200", "b300", "a100", "l40s", "l4", "h800", "mi300x"):
-            if chip in model:
-                return chip
-        return "h200"
+        from core.blis_cluster import resolve_cluster_profile
+        resources = getattr(self, 'cluster_resources', None) or getattr(self.config, 'cluster_resources', None)
+        return resolve_cluster_profile(resources, getattr(self.config, 'selected_nodes', None))['hardware']
 
     def _run_blis_test(self, test_config) -> "TestResult":
         """Execute a test in BLIS simulation instead of on GPU pods.
@@ -1976,8 +1971,20 @@ class RecipeOptimizer(
                      "traffic concentrates on a few endpoints and latency is "
                      "over-predicted)", "warning")
 
-        cr = getattr(self.config, "cluster_resources", None) or {}
-        gpus_per_node = int(cr.get("gpus_per_node") or cr.get("gpu_count_per_node") or 8)
+        from core.blis_cluster import resolve_cluster_profile
+        resources = getattr(self, 'cluster_resources', None) or getattr(self.config, 'cluster_resources', None)
+        try:
+            profile = resolve_cluster_profile(resources, getattr(self.config, 'selected_nodes', None))
+        except ValueError as exc:
+            self.log(f"BLIS: cannot resolve cluster hardware: {exc}", 'error')
+            return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                              deployment_success=False, deployment_ready=False,
+                              guidellm_success=False, metrics_collected=False,
+                              deployment_start_time=datetime.datetime.now().isoformat(), error_message=str(exc))
+        for warning in profile['warnings']:
+            self.log(f"BLIS: {warning}", 'warning')
+        self.log(f"BLIS cluster: hardware={profile['hardware']} gpus_per_node={profile['gpus_per_node']} "
+                 f"host_memory_gib={profile['host_memory_gib']} fabric={profile['fabric']}", 'info')
 
         run_dir = f"/mnt/storage/blis/runs/{self.run_id or 'adhoc'}"
         name = (test_config.test_id or "blis-test").replace("/", "-")
@@ -1989,8 +1996,10 @@ class RecipeOptimizer(
         )
         scenario = runner_scenario.generate_scenario(
             test_config, name, run_dir,
-            gpu_type=self._gpu_catalog_name(),
-            gpus_per_node=gpus_per_node,
+            gpu_type=profile['hardware'],
+            gpus_per_node=profile['gpus_per_node'],
+            fabric=profile['fabric'],
+            host_memory_gib=profile['host_memory_gib'],
             epp_config=epp_doc,
             cluster_nodes=int(getattr(self.config, "blis_cluster_nodes", 0) or 0) or None,
         )
@@ -2019,10 +2028,8 @@ class RecipeOptimizer(
             for _nm in _nm_all:
                 self.log(f"   BLIS: not modelled by the simulator: {_nm}", 'warning')
         if not scenario:
-            self.log(
-                f"❌ BLIS: model '{self.config.model_name}' is not in the BLIS catalog "
-                f"(and has no overlay). Disable BLIS simulation or pick a catalogued "
-                f"model (e.g. glm-5.3, deepseek-v4-pro, kimi-k3).", 'error')
+            self.log("❌ BLIS: scenario generation failed; see the preceding hardware, "
+                     "fabric, or model diagnostic", 'error')
             return TestResult(
                 test_id=test_config.test_id,
                 architecture=test_config.architecture,
@@ -2031,7 +2038,7 @@ class RecipeOptimizer(
                 guidellm_success=False,
                 metrics_collected=False,
                 deployment_start_time=datetime.datetime.now().isoformat(),
-                error_message=f"model not in BLIS catalog: {self.config.model_name}",
+                error_message="BLIS scenario generation failed; see preceding diagnostic",
             )
 
         # Workload: WekaTrace sessions replay through blis replay (real

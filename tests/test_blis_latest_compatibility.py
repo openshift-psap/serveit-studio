@@ -26,7 +26,7 @@ def _config(architecture):
 def test_generated_scenarios_use_embedded_engine_and_pd_router(tmp_path):
     runner = _runner(tmp_path)
     for architecture in ('aggregated', 'pd'):
-        path = runner.generate_scenario(_config(architecture), architecture, str(tmp_path))
+        path = runner.generate_scenario(_config(architecture), architecture, str(tmp_path), fabric='roce-400g')
         scenario, deployment = list(yaml.safe_load_all(open(path)))
         assert scenario['engine'] == {'kind': 'vllm'}
         if architecture == 'pd':
@@ -39,7 +39,7 @@ def test_generated_scenarios_use_embedded_engine_and_pd_router(tmp_path):
 def test_pd_router_fallback_is_staged_and_recorded(tmp_path):
     runner = _runner(tmp_path)
     config = _config('pd')
-    path = runner.generate_scenario(config, 'fallback', str(tmp_path), epp_config={'kind': 'EndpointPickerConfig'})
+    path = runner.generate_scenario(config, 'fallback', str(tmp_path), fabric='roce-400g', epp_config={'kind': 'EndpointPickerConfig'})
     runner.available = lambda: True
     runner._exec_result_file = lambda args, out_file, timeout: (
         SimpleNamespace(returncode=1, stderr='failed to parse', stdout='')

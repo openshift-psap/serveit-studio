@@ -32,6 +32,7 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
                                        epp_config={}, blis_cluster_nodes=0)
     optimizer.log_callback = lambda *args: None
     optimizer.run_id = 1
+    optimizer.cluster_resources = {'gpu_model': 'H200', 'max_gpus_per_node': 8}
     optimizer._blis_epp_doc = {'kind': 'EndpointPickerConfig'}
     optimizer._gpu_catalog_name = lambda: 'h200'
     optimizer.orchestrator = SimpleNamespace(ensure_guidellm_pod=lambda *args, **kwargs: True,

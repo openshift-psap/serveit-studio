@@ -1763,14 +1763,15 @@ class LongRunStrategy(OptimizationStrategy):
                 self.opt.log(f"  ↻ Cycle {cycle} did not complete — retrying once", 'info')
 
             # Leak signal: pod RSS/CPU right after this cycle
-            try:
-                result.resource_snapshot = self._resource_snapshot(base.deploy_key)
-                if result.resource_snapshot:
-                    rss = sum(v["rss_mb"] for v in result.resource_snapshot.values())
-                    self.opt.log(f"   📊 Pod resources: {len(result.resource_snapshot)} pods, "
-                                 f"{rss} MiB total RSS", 'info')
-            except Exception:
-                pass
+            if not getattr(cfg, 'use_blis', False):
+                try:
+                    result.resource_snapshot = self._resource_snapshot(base.deploy_key)
+                    if result.resource_snapshot:
+                        rss = sum(v["rss_mb"] for v in result.resource_snapshot.values())
+                        self.opt.log(f"   📊 Pod resources: {len(result.resource_snapshot)} pods, "
+                                     f"{rss} MiB total RSS", 'info')
+                except Exception:
+                    pass
 
             try:
                 self.opt._save_test_to_database(cycle_cfg, result)
