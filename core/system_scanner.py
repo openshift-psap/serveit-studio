@@ -470,20 +470,24 @@ class SystemScanner:
         return interfaces
 
     def _rdma_port_rates(self):
-        """Read negotiated IB port rates from existing per-node GPU agents.
+        """Read negotiated IB port rates visible to existing workload pods.
 
         No probe pods or GPU allocations are created. Missing permissions or
         inaccessible sysfs leave rates unknown rather than guessing a speed.
         """
         rates = {}
         try:
-            pods = self.kubectl.run_json(['get', 'pods', '-A', '-l',
-                                          'app=nvidia-device-plugin-daemonset'])
+            # Prefer ServeIt's own workload pod: target-cluster credentials
+            # may not have exec access to the GPU operator namespace.
+            pods = self.kubectl.run_json(['get', 'pods', '-A'])
             for pod in pods.get('items', []):
                 node = pod.get('spec', {}).get('nodeName')
                 if not node or pod.get('status', {}).get('phase') != 'Running':
                     continue
                 meta = pod['metadata']
+                if (meta.get('namespace') != self.namespace
+                        or meta.get('labels', {}).get('app') != 'serveit-workload'):
+                    continue
                 result = self.kubectl.run([
                     'exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
                     'for f in /sys/class/infiniband/*/ports/*/rate; do '

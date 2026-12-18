@@ -43,8 +43,10 @@ def test_scenario_requires_known_fabric_for_cross_node(tmp_path):
 
 def test_scan_port_rates_from_running_agents():
     scanner = object.__new__(SystemScanner)
+    scanner.namespace = 'gpu'
     scanner.kubectl = SimpleNamespace(
-        run_json=lambda args: {'items': [{'metadata': {'name': 'plugin', 'namespace': 'gpu'},
+        run_json=lambda args: {'items': [{'metadata': {'name': 'workload', 'namespace': 'gpu',
+                                                       'labels': {'app': 'serveit-workload'}},
                                           'spec': {'nodeName': 'node-a'},
                                           'status': {'phase': 'Running'}}]},
         run=lambda *args, **kwargs: SimpleNamespace(returncode=0,
