@@ -666,8 +666,7 @@ pools:
 pd_transfer:
   connector: NixlConnector
 """
-                if pods_p + pods_d > 1:
-                    scenario += f"\nrouter:\n  endpoint_picker_config: {router_ref}\n"
+                scenario += f"\nrouter:\n  endpoint_picker_config: {router_ref}\n"
                 path = os.path.join(out_dir, f"{name}.yaml")
                 with open(path, "w") as f:
                     f.write(scenario)
@@ -722,10 +721,8 @@ pools:
     engine:
 {engine_block(engine, 6)}
 """
-        # Multi-instance deployments route through the embedded llm-d
-        # router; single-instance skips it entirely.
-        if replicas > 1:
-            scenario += f"\nrouter:\n  endpoint_picker_config: {router_ref}\n"
+        # Real requests pass through the configured EPP even with one replica.
+        scenario += f"\nrouter:\n  endpoint_picker_config: {router_ref}\n"
 
         path = os.path.join(out_dir, f"{name}.yaml")
         with open(path, "w") as f:
@@ -801,16 +798,25 @@ pools:
             if _m:
                 _ref = _m.group(1).strip("\"'")
                 _local_router = os.path.join(os.path.dirname(scenario_path), _ref)
+                if not os.path.isfile(_local_router):
+                    self._log(f"BLIS: EPP configuration not found: {_local_router}", "warn")
+                    return None
                 if os.path.isfile(_local_router):
-                    self.kubectl.run(
+                    staged = self.kubectl.run(
                         ["exec", self.pod_name, "-n", self.namespace, "--",
                          "mkdir", "-p",
                          f"{pod_scenarios_dir}/{os.path.dirname(_ref) or '.'}"],
                         check=False)
-                    self.kubectl.run(
+                    if staged.returncode != 0:
+                        self._log("BLIS: EPP directory staging failed", "warn")
+                        return None
+                    staged = self.kubectl.run(
                         ["cp", _local_router,
                          f"{self.pod_name}:{pod_scenarios_dir}/{_ref}",
                          "-n", self.namespace], check=False, timeout=120)
+                    if staged.returncode != 0:
+                        self._log("BLIS: EPP configuration transfer failed", "warn")
+                        return None
 
         scenarios_dir = pod_scenarios_dir or os.path.dirname(scenario_path)
         # parallel-workload shapes run via a BLIS workload spec (one
@@ -912,38 +918,6 @@ pools:
         except subprocess.TimeoutExpired:
             self._log(f"BLIS: simulation timed out after {timeout}s", "warn")
             return None
-
-        # Our rendered EndpointPickerConfig can lag the simulator's pinned
-        # router (llm-d v1.0.0) — plugin renames, format changes. On a
-        # config parse failure, fall back to the router's built-in defaults
-        # so the simulation still runs, with a clear note.
-        if r.returncode != 0 and "failed to parse" in (r.stderr or ""):
-            with open(scenario_path) as f:
-                _scn = f.read()
-            if "router/serveit-epp.yaml" in _scn:
-                self._log(
-                    "BLIS: ServeIt's EPP config doesn't parse in the simulator's "
-                    "pinned router — retrying with a fallback router policy "
-                    "(routing policy differs from the deployed cluster)", "warn")
-                fallback = "router/default-pd.yaml" if _arch == "pd" else "router/default-colocated.yaml"
-                _scn = _scn.replace("router/serveit-epp.yaml", fallback)
-                with open(scenario_path, "w") as f:
-                    f.write(_scn)
-                if self.remote:
-                    self.kubectl.run(
-                        ["cp", scenario_path,
-                         f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
-                         "-n", self.namespace], check=False, timeout=120)
-                    local_fallback = os.path.join(os.path.dirname(scenario_path), fallback)
-                    self.kubectl.run(
-                        ["cp", local_fallback, f"{self.pod_name}:{pod_scenarios_dir}/{fallback}",
-                         "-n", self.namespace], check=False, timeout=120)
-                try:
-                    self._record_scenario_epp(scenario_path)
-                    r = self._exec_result_file(args, out_file, timeout=timeout)
-                except subprocess.TimeoutExpired:
-                    self._log(f"BLIS: simulation timed out after {timeout}s", "warn")
-                    return None
 
         if r.returncode != 0:
             _err = r.stderr or r.stdout or ""
@@ -1292,13 +1266,19 @@ pools:
         pod_scenarios_dir = None
         if self.remote:
             pod_scenarios_dir = "/tmp/blis-runs"
-            self.kubectl.run(
+            staged = self.kubectl.run(
                 ["exec", self.pod_name, "-n", self.namespace, "--",
                  "mkdir", "-p", pod_scenarios_dir + "/router"], check=False)
-            self.kubectl.run(
+            if staged.returncode != 0:
+                self._log("BLIS: replay staging directory failed", "warn")
+                return None
+            staged = self.kubectl.run(
                 ["cp", scenario_path,
                  f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
                  "-n", self.namespace], check=False, timeout=120)
+            if staged.returncode != 0:
+                self._log("BLIS: replay scenario transfer failed", "warn")
+                return None
             import re as _re
             with open(scenario_path) as f:
                 _scn = f.read()
@@ -1306,21 +1286,33 @@ pools:
             if _m:
                 _ref = _m.group(1).strip("\"'")
                 _local_router = os.path.join(os.path.dirname(scenario_path), _ref)
+                if not os.path.isfile(_local_router):
+                    self._log(f"BLIS: EPP configuration not found: {_local_router}", "warn")
+                    return None
                 if os.path.isfile(_local_router):
-                    self.kubectl.run(
+                    staged = self.kubectl.run(
                         ["exec", self.pod_name, "-n", self.namespace, "--",
                          "mkdir", "-p",
                          f"{pod_scenarios_dir}/{os.path.dirname(_ref) or '.'}"],
                         check=False)
-                    self.kubectl.run(
+                    if staged.returncode != 0:
+                        self._log("BLIS: replay EPP directory staging failed", "warn")
+                        return None
+                    staged = self.kubectl.run(
                         ["cp", _local_router,
                          f"{self.pod_name}:{pod_scenarios_dir}/{_ref}",
                          "-n", self.namespace], check=False, timeout=120)
+                    if staged.returncode != 0:
+                        self._log("BLIS: replay EPP configuration transfer failed", "warn")
+                        return None
             for local in (trace_header, trace_data):
-                self.kubectl.run(
+                staged = self.kubectl.run(
                     ["cp", local,
                      f"{self.pod_name}:{pod_scenarios_dir}/{os.path.basename(local)}",
                      "-n", self.namespace], check=False, timeout=600)
+                if staged.returncode != 0:
+                    self._log("BLIS: replay trace transfer failed", "warn")
+                    return None
             _th = f"{pod_scenarios_dir}/{os.path.basename(trace_header)}"
             _td = f"{pod_scenarios_dir}/{os.path.basename(trace_data)}"
         else:

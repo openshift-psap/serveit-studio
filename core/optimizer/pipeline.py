@@ -1889,35 +1889,6 @@ class RecipeOptimizer(
                         except Exception:
                             continue
                         if isinstance(doc, dict) and doc.get("kind"):
-                            # normalize apiVersion to the simulator's
-                            # pinned router (llm-d v1.0.0)
-                            if str(doc.get("apiVersion", "")).endswith("v1alpha1"):
-                                doc["apiVersion"] = "llm-d.ai/v1"
-                            # The simulator's router build cannot load Alpha
-                            # plugins (it has no --allow-experimental-plugins
-                            # flag, and the scenario has no key for router
-                            # flags). Drop them and record it as not-modelled
-                            # so the comparison is honest.
-                            _alpha = {"session-affinity-scorer", "lora-affinity-scorer"}
-                            _dropped = []
-                            if isinstance(doc.get("plugins"), list):
-                                _keep = []
-                                for _p in doc["plugins"]:
-                                    if isinstance(_p, dict) and _p.get("type") in _alpha:
-                                        _dropped.append(_p["type"])
-                                    else:
-                                        _keep.append(_p)
-                                doc["plugins"] = _keep
-                            for _prof in (doc.get("schedulingProfiles") or []):
-                                _pl = _prof.get("plugins") or []
-                                _prof["plugins"] = [
-                                    _r for _r in _pl
-                                    if not (isinstance(_r, dict) and _r.get("pluginRef") in _alpha)]
-                            self._blis_dropped_plugins = _dropped
-                            if _dropped:
-                                self.log(
-                                    f"   BLIS: dropping Alpha EPP plugins the simulator "
-                                    f"cannot load: {', '.join(sorted(set(_dropped)))}", "warning")
                             epp_doc = doc
                             self.log(f"   BLIS: EPP config taken from ConfigMap key '{key}'", "info")
                             break
@@ -1969,10 +1940,12 @@ class RecipeOptimizer(
             self.log("   BLIS: using ServeIt's rendered EndpointPickerConfig "
                      "(calibrated scorers/affinity)", "info")
         else:
-            self.log("   ⚠️  BLIS: no ServeIt EPP config available — the simulator "
-                     "will use the router's built-in defaults (prefix hashing; "
-                     "traffic concentrates on a few endpoints and latency is "
-                     "over-predicted)", "warning")
+            msg = "BLIS: no valid ServeIt EPP configuration available; cannot simulate the requested router"
+            self.log(msg, "error")
+            return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                              deployment_success=False, deployment_ready=False,
+                              guidellm_success=False, metrics_collected=False,
+                              deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
 
         from core.blis_cluster import resolve_cluster_profile
         resources = getattr(self, 'cluster_resources', None) or getattr(self.config, 'cluster_resources', None)

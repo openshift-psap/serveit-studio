@@ -36,21 +36,42 @@ def test_generated_scenarios_use_embedded_engine_and_pd_router(tmp_path):
             assert 'random-picker' not in types
 
 
-def test_pd_router_fallback_is_staged_and_recorded(tmp_path):
+def test_incompatible_router_fails_without_policy_substitution(tmp_path):
     runner = _runner(tmp_path)
     config = _config('pd')
     path = runner.generate_scenario(config, 'fallback', str(tmp_path), fabric='roce-400g', epp_config={'kind': 'EndpointPickerConfig'})
     runner.available = lambda: True
-    runner._exec_result_file = lambda args, out_file, timeout: (
-        SimpleNamespace(returncode=1, stderr='failed to parse', stdout='')
-        if 'serveit-epp.yaml' in open(path).read() else
-        SimpleNamespace(returncode=0, stderr='', stdout=json.dumps({'requests': {'completed': 1}})))
+    runner._exec_result_file = lambda args, out_file, timeout: SimpleNamespace(
+        returncode=1, stderr='failed to parse', stdout='')
     runner.kubectl = SimpleNamespace(run=lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=''))
     runner.pod_name, runner.namespace = 'pod', 'test'
-    result = runner.run(path, 'fallback', config)
-    assert result['requests']['completed'] == 1
-    assert runner.last_epp_config_name == 'router/default-pd.yaml'
-    assert 'max-score-picker' in runner.last_epp_config
+    assert runner.run(path, 'fallback', config) is None
+    assert runner.last_epp_config_name == 'router/serveit-epp.yaml'
+    assert 'router/serveit-epp.yaml' in open(path).read()
+
+
+def test_single_replica_preserves_supplied_epp(tmp_path):
+    runner = _runner(tmp_path)
+    doc = {'apiVersion': 'llm-d.ai/v1alpha1', 'kind': 'EndpointPickerConfig',
+           'plugins': [{'type': 'max-score-picker'}],
+           'schedulingProfiles': [{'name': 'default', 'plugins': [{'pluginRef': 'max-score-picker'}]}]}
+    path = runner.generate_scenario(_config('aggregated'), 'single', str(tmp_path), epp_config=doc)
+    _, deployment = list(yaml.safe_load_all(open(path)))
+    ref = deployment['router']['endpoint_picker_config']
+    assert ref == 'router/serveit-epp.yaml'
+    assert yaml.safe_load((tmp_path / ref).read_text()) == doc
+
+
+def test_failed_router_transfer_stops_run(tmp_path):
+    runner = _runner(tmp_path)
+    config = _config('aggregated')
+    path = runner.generate_scenario(config, 'single', str(tmp_path),
+                                    epp_config={'kind': 'EndpointPickerConfig'})
+    runner.kubectl = SimpleNamespace(run=lambda args, **kwargs: SimpleNamespace(
+        returncode=1 if args[0] == 'cp' and 'serveit-epp.yaml' in args[1] else 0))
+    runner.pod_name, runner.namespace = 'pod', 'test'
+    runner._exec_result_file = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('must not execute'))
+    assert runner.run(path, 'single', config) is None
 
 
 def test_embedded_model_does_not_load_unrelated_overlay(tmp_path):
