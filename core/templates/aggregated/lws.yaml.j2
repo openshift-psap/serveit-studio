@@ -199,8 +199,7 @@ spec:
                 # ordinals (<name>-<ordinal>): on a single node, pod ordinal K
                 # deterministically owns GPUs [K*tp, (K+1)*tp). Race-free under
                 # concurrent starts, stable across RecreateGroupOnPodRestart.
-                # Any process on our GPUs at startup is a leftover from a dead
-                # container — wait for it to drain, then kill it (hostPID).
+                # Wait for GPU memory to drain; never kill another workload.
                 # Never run unpinned: fail loudly instead.
                 _tp_size={{ tensor_parallelism | default(1) }}
                 _nnodes={{ lws_size | default(1) }}
@@ -223,13 +222,6 @@ spec:
                     while [ "$_w" -lt 180 ]; do
                       _fr=$(_gpu_free_min "$1")
                       [ -n "$_fr" ] && [ "$_fr" -ge "$_min_free" ] && return 0
-                      if [ $((_w % 60)) -eq 0 ]; then
-                        for _hp in $(_gpu_pids "$1"); do
-                          if [ -n "$_hp" ] && [ "$_hp" != "$" ] && [ "$_hp" != "$PPID" ] && kill -0 "$_hp" 2>/dev/null; then
-                            kill -9 "$_hp" 2>/dev/null && echo "--- Killed leftover GPU holder pid $_hp on GPU(s) $1 ---"
-                          fi
-                        done
-                      fi
                       echo "--- Waiting for GPU(s) $1 to drain (${_fr:-?} MiB free, need $_min_free, ${_w}s) ---"
                       sleep 5
                       _w=$((_w+5))
@@ -321,7 +313,7 @@ spec:
                   fi
                   export CUDA_VISIBLE_DEVICES="$_picked"
                   echo "--- CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES (flock-verified)"
-                  _drain_gpus "$CUDA_VISIBLE_DEVICES" || true
+                  _drain_gpus "$CUDA_VISIBLE_DEVICES" || exit 1
 {% endif %}
                 fi
 
@@ -773,8 +765,7 @@ spec:
                 # ordinals (<name>-<ordinal>): on a single node, pod ordinal K
                 # deterministically owns GPUs [K*tp, (K+1)*tp). Race-free under
                 # concurrent starts, stable across RecreateGroupOnPodRestart.
-                # Any process on our GPUs at startup is a leftover from a dead
-                # container — wait for it to drain, then kill it (hostPID).
+                # Wait for GPU memory to drain; never kill another workload.
                 # Never run unpinned: fail loudly instead.
                 _tp_size={{ tensor_parallelism | default(1) }}
                 _nnodes={{ lws_size | default(1) }}
@@ -797,13 +788,6 @@ spec:
                     while [ "$_w" -lt 180 ]; do
                       _fr=$(_gpu_free_min "$1")
                       [ -n "$_fr" ] && [ "$_fr" -ge "$_min_free" ] && return 0
-                      if [ $((_w % 60)) -eq 0 ]; then
-                        for _hp in $(_gpu_pids "$1"); do
-                          if [ -n "$_hp" ] && [ "$_hp" != "$" ] && [ "$_hp" != "$PPID" ] && kill -0 "$_hp" 2>/dev/null; then
-                            kill -9 "$_hp" 2>/dev/null && echo "--- Killed leftover GPU holder pid $_hp on GPU(s) $1 ---"
-                          fi
-                        done
-                      fi
                       echo "--- Waiting for GPU(s) $1 to drain (${_fr:-?} MiB free, need $_min_free, ${_w}s) ---"
                       sleep 5
                       _w=$((_w+5))
@@ -895,7 +879,7 @@ spec:
                   fi
                   export CUDA_VISIBLE_DEVICES="$_picked"
                   echo "--- CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES (flock-verified)"
-                  _drain_gpus "$CUDA_VISIBLE_DEVICES" || true
+                  _drain_gpus "$CUDA_VISIBLE_DEVICES" || exit 1
 {% endif %}
                 fi
 
