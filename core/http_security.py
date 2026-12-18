@@ -4,7 +4,6 @@ import ipaddress
 from urllib.parse import urlsplit
 
 from flask import jsonify, request
-from flask.sessions import SecureCookieSessionInterface
 
 
 def _loopback(host):
@@ -22,7 +21,7 @@ def _request_host():
 
 
 def init_http_security(app):
-    class RouteAwareSessionInterface(SecureCookieSessionInterface):
+    class RouteAwareSessionInterface(type(app.session_interface)):
         def get_cookie_secure(self, app):
             return not _loopback(_request_host())
 

@@ -72,6 +72,8 @@ def _get_secret_key():
 
 
 app = Flask(__name__, template_folder='templates')
+from core.session_lifetime import UserSessionInterface
+app.session_interface = UserSessionInterface()
 
 
 def _trusted_launcher_proxy(environ):

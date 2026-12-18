@@ -160,6 +160,8 @@ def register_auth_routes():
             audit('instance.handoff', actor=row[0])
             session.clear()
             session.permanent = True
+            if 'session_expires_at' in payload:
+                session['_serveit_expires_at'] = payload['session_expires_at']
             session['user'] = row[0]
             if payload.get('session_token') and payload.get('user_id'):
                 session['launcher_session_token'] = payload['session_token']

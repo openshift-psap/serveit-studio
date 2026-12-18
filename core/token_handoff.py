@@ -10,7 +10,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 _SALT = 'serveit-browser-handoff-v1'
 
 
-def issue_handoff(key, user_id=None, session_token=None):
+def issue_handoff(key, user_id=None, session_token=None, session_expires_at=None):
     if not key:
         raise ValueError('Instance handoff credential is unavailable')
     payload = {'nonce': secrets.token_urlsafe(32)}
@@ -18,6 +18,7 @@ def issue_handoff(key, user_id=None, session_token=None):
         payload['user_id'] = user_id
     if session_token:
         payload['session_token'] = session_token
+        payload['session_expires_at'] = session_expires_at
     return URLSafeTimedSerializer(key, salt=_SALT).dumps(payload)
 
 

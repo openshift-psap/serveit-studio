@@ -250,12 +250,14 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             Users
         </button>
+    </div>
+    {% endif %}
+    <div style="padding:8px 8px 0;border-top:1px solid #E0E0E0;">
         <button class="nav-item" id="nav-settings" onclick="showSettings()">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             Settings
         </button>
     </div>
-    {% endif %}
     <div class="sidebar-footer">
         <div class="user-pill">
             <div class="user-avatar">{{ username[0]|upper }}</div>
@@ -1122,7 +1124,7 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                 '<button class="btn" style="background:#f59e0b;color:white;font-size:0.75em;padding:5px 8px;width:100%" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="event.stopPropagation();cleanupInstance('+inst.id+',this.dataset.name)">&#128465; Cleanup</button>' +
                 '<button class="btn btn-danger" style="font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="deleteInstance('+inst.id+',this.dataset.name)">&#9888; Delete</button>' +
                 (IS_ADMIN ? '<button class="btn btn-cancel" style="font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="showAssignModal('+inst.id+',this.dataset.name)">&#128101; Users</button>' : '') +
-                (inst.api_key_available ? '<button class="btn" style="background:#0f766e;color:white;font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" onclick="event.stopPropagation();copyInstanceApiKey(this,'+inst.id+')">&#128273; Copy 1h Read Key</button>' : '')) +
+                (inst.api_key_available ? '<button class="btn" style="background:#0f766e;color:white;font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" onclick="event.stopPropagation();copyInstanceApiKey(this,'+inst.id+')">&#128273; Copy Read Key</button>' : '')) +
                 '</div>' +
                 connectBar;
             list.appendChild(card);
@@ -1823,11 +1825,21 @@ function showSettings(){
     list.style.display = 'block';
     list.innerHTML = '<div style="text-align:center;padding:40px;color:#999">Loading settings&hellip;</div>';
 
-    fetch('/api/settings').then(function(r){return r.json()}).then(function(settings){
+    Promise.all([fetch('/api/user/settings').then(function(r){if(!r.ok)throw new Error('User settings unavailable');return r.json()}),
+        {% if is_admin %}fetch('/api/settings').then(function(r){if(!r.ok)throw new Error('Settings unavailable');return r.json()}){% else %}Promise.resolve(null){% endif %}
+    ]).then(function(values){
+        var userSettings = values[0], settings = values[1];
+        var lifetime = userSettings.credential_lifetime;
+        var html = '<div style="padding:0;max-width:500px;"><h3 style="color:#1e293b;font-size:1em;margin:0 0 20px">Settings</h3>';
+        html += '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:20px;margin-bottom:16px;">';
+        html += '<label for="credential-lifetime" style="font-weight:600;color:#1e293b;">My login and API key lifetime</label>';
+        html += '<div style="font-size:0.8em;color:#64748b;margin:6px 0 12px;">Applies to new keys and sessions. Choose at least one day.</div>';
+        html += '<select id="credential-lifetime" onchange="toggleLifetimeDays()" style="padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;"><option value="days" '+(lifetime !== 'unlimited'?'selected':'')+'>Days</option><option value="unlimited" '+(lifetime === 'unlimited'?'selected':'')+'>No limit</option></select> ';
+        html += '<input type="number" id="credential-lifetime-days" aria-label="Credential lifetime in days" min="1" step="1" value="'+(lifetime === 'unlimited'?1:Math.max(1,Math.ceil(lifetime/86400)))+'" '+(lifetime === 'unlimited'?'disabled':'')+' style="width:80px;padding:6px 10px;"> ';
+        html += '<button class="btn" onclick="saveUserSettings()">Save</button></div>';
+        if(!settings){list.innerHTML = html + '</div>';return;}
         var autoRescan = (settings.auto_rescan || 'true') === 'true';
         var interval = parseInt(settings.rescan_interval_min || '10');
-        var html = '<div style="padding:0;max-width:500px;">';
-        html += '<h3 style="color:#1e293b;font-size:1em;margin:0 0 20px">Settings</h3>';
 
         html += '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:20px;margin-bottom:16px;">';
         html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">';
@@ -1864,7 +1876,21 @@ function showSettings(){
 
         html += '</div>';
         list.innerHTML = html;
-    });
+    }).catch(function(e){list.textContent = e.message;});
+}
+
+function toggleLifetimeDays(){
+    document.getElementById('credential-lifetime-days').disabled = document.getElementById('credential-lifetime').value === 'unlimited';
+}
+
+function saveUserSettings(){
+    var unlimited = document.getElementById('credential-lifetime').value === 'unlimited';
+    var days = Number(document.getElementById('credential-lifetime-days').value);
+    if(!unlimited && (!Number.isSafeInteger(days) || days < 1)){showWarn('Invalid lifetime','Choose at least one whole day.');return;}
+    fetch('/api/user/settings', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({credential_lifetime:unlimited?'unlimited':days*86400})})
+        .then(function(r){return r.json().then(function(data){if(!r.ok)throw new Error(data.error || 'Unable to save');return data;});})
+        .then(function(){showSettings();}).catch(function(e){showWarn('Error',escapeHtml(e.message));});
 }
 
 function saveSettings(){

@@ -4,12 +4,13 @@ import os
 import json
 from datetime import timedelta
 from functools import wraps
-from flask import Flask, render_template, jsonify, request, Response
+from flask import Flask, render_template, jsonify, request, Response, session
 
 from launcher.database import init_db, get_db
-from launcher.auth import register_auth_routes, get_user_id, get_username, is_admin, create_user, reset_password
+from launcher.auth import register_auth_routes, get_user_id, get_username, is_admin, create_user, reset_password, credential_lifetime
 from launcher import instance_manager
 from core.security_audit import audit
+from core.session_lifetime import UserSessionInterface, parse_lifetime, set_session_lifetime, UNLIMITED
 
 
 def admin_required(f):
@@ -23,6 +24,7 @@ def admin_required(f):
 
 def create_app():
     app = Flask(__name__, template_folder='templates', static_folder='static')
+    app.session_interface = UserSessionInterface()
 
     key_file = os.path.join(os.environ.get('HOME_STORAGE_DIR', '/mnt/storage'), '.launcher_secret')
     if os.path.exists(key_file):
@@ -364,15 +366,19 @@ def create_app():
             return jsonify({'error': 'Instance credential unavailable'}), 503
         import secrets
         import hashlib
+        import time
         session_token = secrets.token_urlsafe(32)
+        lifetime = credential_lifetime(get_user_id())
+        expires_at = int(time.time()) + lifetime if lifetime is not None else None
+        stored_expiry = min(expires_at, 9223372036854775807) if expires_at is not None else 9223372036854775807
         with get_db() as conn:
             conn.execute('DELETE FROM instance_sessions WHERE expires_at < strftime("%s", "now")')
-            conn.execute('INSERT INTO instance_sessions (token_hash, user_id, instance_id, expires_at) VALUES (?, ?, ?, strftime("%s", "now") + 86400)',
-                         (hashlib.sha256(session_token.encode()).hexdigest(), get_user_id(), instance_id))
+            conn.execute('INSERT INTO instance_sessions (token_hash, user_id, instance_id, expires_at) VALUES (?, ?, ?, ?)',
+                         (hashlib.sha256(session_token.encode()).hexdigest(), get_user_id(), instance_id, stored_expiry))
         audit('launcher.instance_handoff', actor=get_username(), instance_id=instance_id)
         enabled = bool(os.environ.get('SERVEIT_LAUNCHER_SESSION_URL'))
         return jsonify({'handoff': issue_handoff(token, get_user_id() if enabled else None,
-                                                  session_token if enabled else None), 'expires_in': 60})
+                                                  session_token if enabled else None, expires_at), 'expires_in': 60})
 
     @app.route('/internal/instance-session/validate', methods=['POST'])
     def validate_instance_session():
@@ -402,12 +408,13 @@ def create_app():
         key = instance_manager._instance_token(instance, 'mcp')
         if not key:
             return jsonify({'error': 'Instance credential unavailable'}), 503
-        from core.mcp_credentials import issue_mcp_credential, MAX_TTL
+        from core.mcp_credentials import issue_mcp_credential
         data = request.get_json(silent=True) or {}
         if not isinstance(data, dict):
             return jsonify({'error': 'Invalid MCP credential parameters'}), 400
-        scope, ttl = data.get('scope', 'read'), data.get('ttl_seconds', MAX_TTL)
+        scope = data.get('scope', 'read')
         try:
+            ttl = parse_lifetime(data['ttl_seconds']) if 'ttl_seconds' in data else credential_lifetime(get_user_id())
             token = issue_mcp_credential(key, scope, ttl)
         except ValueError as exc:
             return jsonify({'error': str(exc)}), 400
@@ -801,6 +808,24 @@ def create_app():
         return jsonify(instances)
 
     # ── Settings API ──
+
+    @app.route('/api/user/settings', methods=['GET', 'POST'])
+    def api_user_settings():
+        if request.method == 'POST':
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict) or set(data) != {'credential_lifetime'}:
+                return jsonify({'error': 'Expected credential_lifetime'}), 400
+            try:
+                lifetime = parse_lifetime(data['credential_lifetime'])
+            except ValueError as exc:
+                return jsonify({'error': str(exc)}), 400
+            value = UNLIMITED if lifetime is None else str(lifetime)
+            with get_db() as conn:
+                conn.execute('UPDATE users SET credential_lifetime = ? WHERE id = ?', (value, get_user_id()))
+            set_session_lifetime(session, lifetime)
+            audit('launcher.user_settings', actor=get_username(), credential_lifetime=value)
+        lifetime = credential_lifetime(get_user_id())
+        return jsonify({'credential_lifetime': UNLIMITED if lifetime is None else lifetime})
 
     @app.route('/api/settings', methods=['GET'])
     @admin_required

@@ -1,4 +1,4 @@
-"""Short-lived, scoped credentials for externally hosted instance MCP."""
+"""Scoped credentials for externally hosted instance MCP."""
 
 import re
 import secrets
@@ -7,16 +7,18 @@ import time
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 SALT = 'serveit-instance-mcp-v1'
-MAX_TTL = 3600
+MIN_TTL = 86400
+DEFAULT_TTL = MIN_TTL
 SCOPES = {'read', 'benchmark', 'operate'}
 
 
-def issue_mcp_credential(key, scope='read', ttl=MAX_TTL, now=None):
-    if not key or not isinstance(scope, str) or scope not in SCOPES or type(ttl) is not int or not 60 <= ttl <= MAX_TTL:
+def issue_mcp_credential(key, scope='read', ttl=DEFAULT_TTL, now=None):
+    if (not key or not isinstance(scope, str) or scope not in SCOPES
+            or (ttl is not None and (type(ttl) is not int or ttl < MIN_TTL))):
         raise ValueError('Invalid MCP credential parameters')
     now = int(time.time() if now is None else now)
     return URLSafeTimedSerializer(key, salt=SALT).dumps({
-        'scope': scope, 'expires_at': now + ttl, 'id': secrets.token_urlsafe(16),
+        'scope': scope, 'expires_at': None if ttl is None else now + ttl, 'id': secrets.token_urlsafe(16),
     })
 
 
@@ -24,10 +26,13 @@ def verify_mcp_credential(key, token, now=None):
     if not key or not isinstance(token, str) or len(token) > 2048:
         return None
     try:
-        payload = URLSafeTimedSerializer(key, salt=SALT).loads(token, max_age=MAX_TTL)
+        payload = URLSafeTimedSerializer(key, salt=SALT).loads(token)
+        if not isinstance(payload, dict):
+            return None
         expires = payload.get('expires_at')
-        if (payload.get('scope') not in SCOPES or type(expires) is not int
-                or expires <= int(time.time() if now is None else now)):
+        if ('expires_at' not in payload or payload.get('scope') not in SCOPES
+                or (expires is not None and (type(expires) is not int
+                    or expires <= int(time.time() if now is None else now)))):
             return None
         return payload['scope']
     except (BadSignature, SignatureExpired, ValueError, TypeError, AttributeError):

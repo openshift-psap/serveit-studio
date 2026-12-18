@@ -5,11 +5,23 @@ from core.mcp_credentials import api_allowed, issue_mcp_credential, mcp_tool_all
 
 def test_scoped_tokens_expire_and_cannot_be_forged():
     now = int(time.time())
-    token = issue_mcp_credential('private-signing-key', 'benchmark', 60, now=now)
-    assert verify_mcp_credential('private-signing-key', token, now=now + 59) == 'benchmark'
-    assert verify_mcp_credential('private-signing-key', token, now=now + 60) is None
+    token = issue_mcp_credential('private-signing-key', 'benchmark', 86400, now=now)
+    assert verify_mcp_credential('private-signing-key', token, now=now + 86399) == 'benchmark'
+    assert verify_mcp_credential('private-signing-key', token, now=now + 86400) is None
     assert verify_mcp_credential('wrong-key', token) is None
     assert verify_mcp_credential('private-signing-key', 'private-signing-key') is None
+
+
+def test_unlimited_and_long_lived_credentials():
+    import pytest
+    now = int(time.time())
+    unlimited = issue_mcp_credential('key', 'read', None, now=now)
+    assert verify_mcp_credential('key', unlimited, now=now + 10 * 365 * 86400) == 'read'
+    long_lived = issue_mcp_credential('key', 'operate', 30 * 86400, now=now)
+    assert verify_mcp_credential('key', long_lived, now=now + 29 * 86400) == 'operate'
+    assert verify_mcp_credential('key', long_lived, now=now + 30 * 86400) is None
+    with pytest.raises(ValueError):
+        issue_mcp_credential('key', 'read', 86399)
 
 
 def test_read_and_benchmark_scopes_block_other_operations():

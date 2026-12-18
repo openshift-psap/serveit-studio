@@ -8,6 +8,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from launcher.database import DB_PATH
 from core.security_audit import audit
 from core.login_throttle import LoginThrottle, request_client_address
+from core.session_lifetime import DEFAULT_LIFETIME, UNLIMITED, parse_lifetime, set_session_lifetime
 
 def _allowed_attempt(username):
     return LoginThrottle(DB_PATH, current_app.secret_key).reserve(request_client_address(request), username)
@@ -86,6 +87,26 @@ def _session_epoch(user_id):
         conn.close()
 
 
+def credential_lifetime(user_id):
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute('SELECT credential_lifetime FROM users WHERE id = ?', (user_id,)).fetchone()
+        value = row[0] if row else str(DEFAULT_LIFETIME)
+        return parse_lifetime(UNLIMITED if value == UNLIMITED else int(value))
+    finally:
+        conn.close()
+
+
+def start_session(user_id, username, admin, must_reset=False):
+    session.clear()
+    set_session_lifetime(session, credential_lifetime(user_id))
+    session['user_id'] = user_id
+    session['username'] = username
+    session['is_admin'] = admin
+    session['session_epoch'] = _session_epoch(user_id)
+    session['must_reset'] = must_reset
+
+
 def get_username():
     return session.get('username')
 
@@ -115,11 +136,7 @@ def register_auth_routes(app):
                 if not create_initial_admin(username, password):
                     return redirect(url_for('login'))
                 user_id, admin, _ = check_auth(username, password)
-                session.permanent = True
-                session['user_id'] = user_id
-                session['username'] = username
-                session['is_admin'] = admin
-                session['session_epoch'] = _session_epoch(user_id)
+                start_session(user_id, username, admin)
                 return redirect(url_for('dashboard'))
         return render_template('login.html', setup=True, error=error)
 
@@ -138,13 +155,7 @@ def register_auth_routes(app):
             user_id, admin, must_reset = check_auth(username, password)
             if user_id:
                 audit('launcher.login', actor=username)
-                session.clear()
-                session.permanent = True
-                session['user_id'] = user_id
-                session['username'] = username
-                session['is_admin'] = admin
-                session['session_epoch'] = _session_epoch(user_id)
-                session['must_reset'] = must_reset
+                start_session(user_id, username, admin, must_reset)
                 if must_reset:
                     return redirect(url_for('reset_password_page'))
                 return redirect(url_for('dashboard'))
@@ -170,14 +181,8 @@ def register_auth_routes(app):
             return jsonify({'error': 'invalid_credentials'}), 401
         if must_reset:
             return jsonify({'error': 'password_reset_required'}), 403
-        session.clear()
         audit('launcher.api_login', actor=username)
-        session.permanent = True
-        session['user_id'] = user_id
-        session['username'] = username
-        session['is_admin'] = admin
-        session['session_epoch'] = _session_epoch(user_id)
-        session['must_reset'] = False
+        start_session(user_id, username, admin)
         return jsonify({'ok': True, 'username': username})
 
     @app.route('/reset-password', methods=['GET', 'POST'])

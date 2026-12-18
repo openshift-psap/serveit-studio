@@ -133,11 +133,16 @@ for explicitly assessed aggregate and P/D subsets.
 | POST | `/api/instances/{id}/api-key` | Issue an owner-only scoped MCP credential |
 | POST | `/api/instances/{id}/backup` | Back up an instance (administrator) |
 
-MCP credentials default to `read` scope and expire after one hour. To issue a
-different scope, POST JSON such as `{"scope":"benchmark","ttl_seconds":1800}`.
-Scopes are `read`, `benchmark`, and `operate`; TTL is 60–3600 seconds. Existing
-static instance MCP keys no longer authenticate by default. Refresh an expired
-credential through this endpoint; its value is shown once in the response.
+MCP credentials default to `read` scope and use the issuing user's configured
+lifetime (one day by default). Each user can update it in Settings or via
+`GET`/`POST /api/user/settings` with `{"credential_lifetime":"unlimited"}` or
+an integer number of seconds of at least 86400. The setting also applies to new
+launcher and instance sessions; saving it updates the current launcher session.
+Issue a different scope or lifetime with, for example,
+`{"scope":"benchmark","ttl_seconds":604800}`; `"ttl_seconds":"unlimited"`
+creates a key with no expiry. Scopes are `read`, `benchmark`, and `operate`.
+Existing static instance MCP keys remain disabled by default. Keys are signed
+with the instance credential: rotating that signing key revokes all issued keys.
 
 Example creation payload: `{"cluster_id":17,"name":"validation","preset_gpus":8,"preset_nodes":["worker-name"],"storage_size":50}`.
 Creation returns `{"ok":true,"status":"creating",...}` before completion;

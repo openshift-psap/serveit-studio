@@ -93,6 +93,8 @@ def init_db():
         conn.execute("ALTER TABLE users ADD COLUMN must_reset INTEGER NOT NULL DEFAULT 0")
     if 'session_epoch' not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0")
+    if 'credential_lifetime' not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN credential_lifetime TEXT NOT NULL DEFAULT '86400'")
 
     # Migrate groups_ → clusters
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
