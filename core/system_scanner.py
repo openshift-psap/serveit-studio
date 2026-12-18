@@ -469,17 +469,18 @@ class SystemScanner:
 
         return interfaces
 
-    def _rdma_port_rates(self):
+    def _rdma_port_rates(self, kubectl=None):
         """Read negotiated IB port rates visible to existing workload pods.
 
         No probe pods or GPU allocations are created. Missing permissions or
         inaccessible sysfs leave rates unknown rather than guessing a speed.
         """
         rates = {}
+        runner = kubectl or self.kubectl
         try:
             # Prefer ServeIt's own workload pod: target-cluster credentials
             # may not have exec access to the GPU operator namespace.
-            pods = self.kubectl.run_json(['get', 'pods', '-A'])
+            pods = runner.run_json(['get', 'pods', '-A'])
             for pod in pods.get('items', []):
                 node = pod.get('spec', {}).get('nodeName')
                 if not node or pod.get('status', {}).get('phase') != 'Running':
@@ -488,7 +489,7 @@ class SystemScanner:
                 if (meta.get('namespace') != self.namespace
                         or meta.get('labels', {}).get('app') != 'serveit-workload'):
                     continue
-                result = self.kubectl.run([
+                result = runner.run([
                     'exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
                     'for f in /sys/class/infiniband/*/ports/*/rate; do '
                     '[ -r "$f" ] && cat "$f"; done'], check=False, timeout=15)
@@ -501,6 +502,18 @@ class SystemScanner:
         except Exception as exc:
             logger.debug('RDMA port-rate discovery unavailable: %s', exc)
         return rates
+
+    def enrich_rdma_port_rates(self, nodes, kubectl=None):
+        """Enrich scanned DRA NICs using the workload executor's credential."""
+        rates = self._rdma_port_rates(kubectl)
+        for node in nodes:
+            measured = rates.get(node.name, [])
+            nics = [nic for nic in node.network_interfaces if nic.name == 'dra.net']
+            if (len(measured) == sum(nic.count for nic in nics)
+                    and measured and len(set(measured)) == 1
+                    and all(not nic.speed_gbps for nic in nics)):
+                for nic in nics:
+                    nic.speed_gbps = measured[0]
 
     def _count_physical_nics(self, node_data: Dict, resource_name: str, interface_type: str) -> int:
         """
