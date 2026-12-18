@@ -22,6 +22,7 @@ import copy
 import gzip
 import os
 import subprocess
+import uuid
 from typing import Optional
 
 BLIS_HOME = os.environ.get("BLIS_HOME", "/mnt/storage/blis")
@@ -313,8 +314,9 @@ class BlisRunner:
         # out_file is a *server-side* path; /mnt/storage is not mounted in
         # the workload pod, so the pod writes under /tmp and we copy back
         _base = os.path.basename(out_file)
-        remote_out = f"/tmp/{_base}.pod.json"
-        remote_err = f"/tmp/{_base}.pod.stderr"
+        attempt = uuid.uuid4().hex
+        remote_out = f"/tmp/{_base}.{attempt}.pod.json"
+        remote_err = f"/tmp/{_base}.{attempt}.pod.stderr"
         cmd_str = (
             'B=$(command -v blis || echo ' + shlex.quote(self.REMOTE_BINARY_FALLBACK) + '); '
             '"$B" ' + " ".join(shlex.quote(a) for a in args) +
@@ -326,7 +328,7 @@ class BlisRunner:
             check=False, timeout=timeout,
         )
         rc = 1
-        for line in (r.stdout or "").splitlines():
+        for line in (r.stdout or "").splitlines() if r.returncode == 0 else ():
             if line.startswith("EXIT:"):
                 try:
                     rc = int(line.split(":", 1)[1].strip())
@@ -349,7 +351,7 @@ class BlisRunner:
             # (run 327). Compress in the pod first, verify the copy's exit
             # code, and fall back to the raw transfer before giving up.
             _gz_remote = remote_out + ".gz"
-            _gz_local = out_file + ".gz"
+            _gz_local = out_file + f".{attempt}.gz"
             _copied = False
             try:
                 # gzip INSIDE the pod, then kubectl cp the archive file —
@@ -369,11 +371,12 @@ class BlisRunner:
                 _copied = False
             if not _copied:
                 try:
+                    raw_local = out_file + f".{attempt}.raw"
                     cr = self.kubectl.run(
-                        ["cp", f"{self.pod_name}:{remote_out}", out_file,
-                         "-n", self.namespace], check=False, timeout=timeout)
+                        ["cp", f"{self.pod_name}:{remote_out}", raw_local,
+                          "-n", self.namespace], check=False, timeout=timeout)
                     if getattr(cr, "returncode", 1) == 0:
-                        with open(out_file) as f:
+                        with open(raw_local) as f:
                             stdout_text = f.read()
                 except OSError:
                     stdout_text = ""
@@ -389,13 +392,16 @@ class BlisRunner:
                 except json.JSONDecodeError as e:
                     # Truncated transfer: try the raw copy once more.
                     try:
+                        raw_local = out_file + f".{attempt}.retry"
                         cr = self.kubectl.run(
-                            ["cp", f"{self.pod_name}:{remote_out}", out_file,
-                             "-n", self.namespace], check=False,
+                            ["cp", f"{self.pod_name}:{remote_out}", raw_local,
+                              "-n", self.namespace], check=False,
                             timeout=timeout)
                         if getattr(cr, "returncode", 1) == 0:
-                            with open(out_file) as f:
+                            with open(raw_local) as f:
                                 stdout_text = f.read()
+                        else:
+                            stdout_text = ""
                     except OSError:
                         stdout_text = ""
                     if stdout_text:
@@ -769,13 +775,16 @@ pools:
         pod_scenarios_dir = None
         if self.remote:
             pod_scenarios_dir = "/tmp/blis-runs"
-            self.kubectl.run(
+            staged = self.kubectl.run(
                 ["exec", self.pod_name, "-n", self.namespace, "--",
                  "mkdir", "-p", pod_scenarios_dir + "/router"], check=False)
-            self.kubectl.run(
+            staged = self.kubectl.run(
                 ["cp", scenario_path,
-                 f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
-                 "-n", self.namespace], check=False, timeout=120)
+                  f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
+                  "-n", self.namespace], check=False, timeout=120)
+            if staged.returncode != 0:
+                self._log("BLIS: scenario transfer failed", "warn")
+                return None
             import re as _re
             with open(scenario_path) as f:
                 _scn = f.read()
@@ -811,10 +820,13 @@ pools:
                 except OSError:
                     self.last_workload_spec = None
                 if self.remote:
-                    self.kubectl.run(
+                    staged = self.kubectl.run(
                         ["cp", spec_path,
                          f"{self.pod_name}:{pod_scenarios_dir}/serveit-workload-spec.yaml",
-                         "-n", self.namespace], check=False, timeout=120)
+                          "-n", self.namespace], check=False, timeout=120)
+                    if staged.returncode != 0:
+                        self._log("BLIS: workload specification transfer failed", "warn")
+                        return None
                     workload_spec_flag = f"{pod_scenarios_dir}/serveit-workload-spec.yaml"
                 else:
                     workload_spec_flag = spec_path
