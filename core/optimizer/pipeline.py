@@ -1863,6 +1863,19 @@ class RecipeOptimizer(
         # parameters). Cached per run — soak cycles repeat the same
         # config and the render+deploy pass dominates cycle time.
         epp_override = getattr(test_config, "epp_config", None)
+        if epp_override and epp_override.get('raw_yaml'):
+            import yaml as _yaml
+            supplied = _yaml.safe_load(epp_override['raw_yaml']) or {}
+            has_disagg = any(p.get('type') == 'disagg-profile-handler'
+                             for p in supplied.get('plugins', []) if isinstance(p, dict))
+            if test_config.architecture in ('pd', 'ep') and not has_disagg:
+                msg = ('BLIS: the supplied raw EPP configuration has no disaggregated profile handler; '
+                       'provide a P/D-compatible EPP configuration')
+                self.log(msg, 'error')
+                return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                                  deployment_success=False, deployment_ready=False,
+                                  guidellm_success=False, metrics_collected=False,
+                                  deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
         # Cache only identical architecture/configuration combinations.
         cache_key = json.dumps([test_config.architecture, epp_override], sort_keys=True, default=str)
         epp_cache = getattr(self, "_blis_epp_docs", {})
@@ -2749,6 +2762,8 @@ class RecipeOptimizer(
         inflated CPU staging 14x and left pods Pending (run 51). Adapters
         live on shared storage visible from the workload pod.
         """
+        if getattr(self.config, 'use_blis', False):
+            return None
         if getattr(self, "_probed_lora_adapter_mb", None):
             return self._probed_lora_adapter_mb
         try:

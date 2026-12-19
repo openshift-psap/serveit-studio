@@ -19,6 +19,7 @@ Layout on shared storage (BLIS_HOME):
 import json
 import math
 import copy
+import hashlib
 import gzip
 import os
 import subprocess
@@ -578,10 +579,11 @@ class BlisRunner:
                 epp_text = _yaml.safe_dump(epp_config, sort_keys=False)
             except ImportError:
                 epp_text = json.dumps(epp_config, indent=2)
-            our_router = os.path.join(run_router_dir, "serveit-epp.yaml")
+            router_name = f"serveit-epp-{hashlib.sha256(epp_text.encode()).hexdigest()[:16]}.yaml"
+            our_router = os.path.join(run_router_dir, router_name)
             with open(our_router, "w") as f:
                 f.write(epp_text)
-            router_ref = "router/serveit-epp.yaml"
+            router_ref = f"router/{router_name}"
 
         self.last_scenario_arch = arch
         es = _engine_settings(cfg, arch, gpu_type)

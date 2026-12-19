@@ -46,8 +46,8 @@ def test_incompatible_router_fails_without_policy_substitution(tmp_path):
     runner.kubectl = SimpleNamespace(run=lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=''))
     runner.pod_name, runner.namespace = 'pod', 'test'
     assert runner.run(path, 'fallback', config) is None
-    assert runner.last_epp_config_name == 'router/serveit-epp.yaml'
-    assert 'router/serveit-epp.yaml' in open(path).read()
+    assert runner.last_epp_config_name.startswith('router/serveit-epp-')
+    assert runner.last_epp_config_name in open(path).read()
 
 
 def test_single_replica_preserves_supplied_epp(tmp_path):
@@ -58,7 +58,7 @@ def test_single_replica_preserves_supplied_epp(tmp_path):
     path = runner.generate_scenario(_config('aggregated'), 'single', str(tmp_path), epp_config=doc)
     _, deployment = list(yaml.safe_load_all(open(path)))
     ref = deployment['router']['endpoint_picker_config']
-    assert ref == 'router/serveit-epp.yaml'
+    assert ref.startswith('router/serveit-epp-')
     assert yaml.safe_load((tmp_path / ref).read_text()) == doc
     assert '--endpoint-selector=llm-d.ai/inference-serving=true' in deployment['router']['epp_flags']
     assert '--endpoint-target-ports=8000' in deployment['router']['epp_flags']
@@ -105,10 +105,21 @@ def test_failed_router_transfer_stops_run(tmp_path):
     path = runner.generate_scenario(config, 'single', str(tmp_path),
                                     epp_config={'kind': 'EndpointPickerConfig'})
     runner.kubectl = SimpleNamespace(run=lambda args, **kwargs: SimpleNamespace(
-        returncode=1 if args[0] == 'cp' and 'serveit-epp.yaml' in args[1] else 0))
+        returncode=1 if args[0] == 'cp' and 'serveit-epp-' in args[1] else 0))
     runner.pod_name, runner.namespace = 'pod', 'test'
     runner._exec_result_file = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('must not execute'))
     assert runner.run(path, 'single', config) is None
+
+
+def test_distinct_router_configs_do_not_overwrite_each_other(tmp_path):
+    runner = _runner(tmp_path)
+    config = _config('aggregated')
+    paths = [runner.generate_scenario(config, name, str(tmp_path), epp_config=doc)
+             for name, doc in [('one', {'kind': 'EndpointPickerConfig', 'plugins': [{'type': 'queue-scorer'}]}),
+                               ('two', {'kind': 'EndpointPickerConfig', 'plugins': [{'type': 'max-score-picker'}]})]]
+    refs = [list(yaml.safe_load_all(open(path)))[1]['router']['endpoint_picker_config'] for path in paths]
+    assert refs[0] != refs[1]
+    assert yaml.safe_load((tmp_path / refs[0]).read_text())['plugins'][0]['type'] == 'queue-scorer'
 
 
 def test_embedded_model_does_not_load_unrelated_overlay(tmp_path):
