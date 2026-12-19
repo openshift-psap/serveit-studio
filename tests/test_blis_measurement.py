@@ -35,7 +35,7 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
     optimizer.cluster_resources = {'gpu_model': 'H200', 'max_gpus_per_node': 8}
     optimizer._blis_epp_doc = {'kind': 'EndpointPickerConfig'}
     optimizer._gpu_catalog_name = lambda: 'h200'
-    optimizer.orchestrator = SimpleNamespace(ensure_guidellm_pod=lambda *args, **kwargs: True,
+    optimizer.orchestrator = SimpleNamespace(_resolve_guidellm_pod_name=lambda: 'workload',
         deployment_manager=SimpleNamespace(kubectl=object()), _guidellm_pod_name='workload')
     config = Config(test_id='t', architecture='aggregated', model_name='model/test', namespace='test',
                     isl=128, osl=32, num_users=2, tensor_parallelism=1, replicas=1)
@@ -43,3 +43,28 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
     assert result.measurement_end_reason == 'blis_simulation'
     assert result.benchmark_duration_s == 2.5
     assert (result.request_total, result.request_successful) == (3, 2)
+
+
+def test_blis_dispatch_never_calls_real_orchestrator():
+    optimizer = object.__new__(RecipeOptimizer)
+    optimizer.config = SimpleNamespace(use_blis=True)
+    optimizer.orchestrator = SimpleNamespace(run_test=lambda *a, **k: (_ for _ in ()).throw(AssertionError('real deploy')))
+    optimizer._run_blis_test = lambda cfg: ('simulated', cfg)
+    config = object()
+    assert optimizer._execute_test(config, cleanup=True) == ('simulated', config)
+
+
+def test_epp_variants_render_distinct_router_documents():
+    import yaml
+    from core.optimizer.epp_search import EPPSpec
+    optimizer = object.__new__(RecipeOptimizer)
+    optimizer.config = SimpleNamespace(namespace='test', scheduler_image='', gateway_class='istio')
+    optimizer.log_callback = lambda *args: None
+    one = EPPSpec(name='one', arch='aggregated', scorers={'queue': 1}).to_epp_config()
+    two = EPPSpec(name='two', arch='aggregated', scorers={'prefix_cache': 3, 'queue': 2}).to_epp_config()
+    docs = []
+    for config in (one, two):
+        cm = optimizer._render_epp_configmap_readonly('aggregated', config)
+        docs.append(yaml.safe_load(next(iter(cm['data'].values()))))
+    assert docs[0] != docs[1]
+    assert any(p['type'] == 'prefix-cache-scorer' for p in docs[1]['plugins'])

@@ -1089,6 +1089,7 @@ data:
                 wekatrace_copies=int(_get("wekatrace_copies", 1) or 1),
                 use_blis=bool(_get("use_blis", False)),
                 blis_cluster_nodes=int(_get("blis_cluster_nodes", 0) or 0),
+                blis_fabric=_get("blis_fabric", None),
                 epp_max_evals=epp_max_evals,
                 epp_config=epp_config,
                 thanos_url=thanos_url,

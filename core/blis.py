@@ -197,7 +197,7 @@ def _engine_settings(cfg, arch: str, gpu_type: str):
         }
 
     settings = {"shared": shared}
-    if arch == "pd":
+    if arch in ("pd", "ep"):
         settings["prefill"] = _role("prefill_")
         settings["decode"] = _role("decode_", 0.85)
     else:
@@ -548,6 +548,9 @@ class BlisRunner:
         if not self.hardware_supported(gpu_type):
             self._log(f"BLIS: hardware '{gpu_type}' not in catalog — skipping simulation", "warn")
             return None
+        if int(getattr(cfg, 'pipeline_parallel_size', 1) or 1) != 1:
+            self._log('BLIS: pipeline parallelism is not mapped by this integration', 'warn')
+            return None
 
         os.makedirs(out_dir, exist_ok=True)
         self.ensure_default_router()
@@ -561,7 +564,7 @@ class BlisRunner:
                 f.write(_DEFAULT_ROUTER_CONFIG)
         arch = (getattr(cfg, "architecture", "aggregated") or "aggregated").lower()
         router_ref = "router/default-colocated.yaml"
-        if arch == "pd":
+        if arch in ("pd", "ep"):
             router_ref = "router/default-pd.yaml"
             with open(os.path.join(out_dir, router_ref), "w") as f:
                 f.write(_DEFAULT_PD_ROUTER_CONFIG)
@@ -609,7 +612,7 @@ class BlisRunner:
             return "\n".join(lines)
 
         # ── P/D disaggregated: one pool per role, never sharing nodes ──
-        if arch == "pd":
+        if arch in ("pd", "ep"):
             tp_p = int(getattr(cfg, "prefill_tp", 0) or getattr(cfg, "tensor_parallelism", 1) or 1)
             tp_d = int(getattr(cfg, "decode_tp", 0) or getattr(cfg, "tensor_parallelism", 1) or 1)
             pods_p = int(getattr(cfg, "prefill_replicas", 0) or 0)
@@ -617,9 +620,12 @@ class BlisRunner:
             if pods_p < 1 or pods_d < 1:
                 self._log("BLIS: PD scenario needs prefill/decode replica counts — "
                           "falling back to a colocated scenario", "warn")
-                arch = "aggregated"
-                self.last_scenario_arch = arch
+                return None
             else:
+                connector = getattr(cfg, 'kv_connector', None) or 'NixlConnector'
+                if connector not in ('NixlConnector', 'NixlPullConnector'):
+                    self._log(f"BLIS: unsupported KV connector '{connector}'", 'warn')
+                    return None
                 if not fabric:
                     self._log("BLIS: P/D needs a known inter-node fabric and link speed", "warn")
                     return None
@@ -628,6 +634,15 @@ class BlisRunner:
                 total_nodes = nodes_p + nodes_d
                 eng_p = {**sh, **es["prefill"]}
                 eng_d = {**sh, **es["decode"]}
+                dp = int(getattr(cfg, 'data_parallel_size', 0) or 1)
+                if arch == 'ep' and dp > 1:
+                    self._log('BLIS: DP+EP disaggregation requires verified per-role layout; skipping', 'warn')
+                    return None
+                ep_enabled = bool(getattr(cfg, 'enable_expert_parallel', False)) and arch == 'ep'
+                p_ep = getattr(cfg, 'prefill_expert_parallel', None)
+                d_ep = getattr(cfg, 'decode_expert_parallel', None)
+                p_ep = bool(p_ep) if p_ep is not None else ep_enabled and tp_p > 1
+                d_ep = bool(d_ep) if d_ep is not None else ep_enabled and tp_d > 1
                 self.last_instance_counts = (pods_p, pods_d)
                 scenario = f"""\
 kind: Scenario
@@ -651,7 +666,7 @@ pools:
       tp: {tp_p}
       pp: 1
       dp: 1
-      enable_expert_parallel: false
+      enable_expert_parallel: {json.dumps(p_ep)}
     engine:
 {engine_block(eng_p, 6)}
   - role: decode
@@ -660,13 +675,14 @@ pools:
       tp: {tp_d}
       pp: 1
       dp: 1
-      enable_expert_parallel: false
+      enable_expert_parallel: {json.dumps(d_ep)}
     engine:
 {engine_block(eng_d, 6)}
 pd_transfer:
-  connector: NixlConnector
+  connector: {connector}
 """
-                scenario += f"\nrouter:\n  endpoint_picker_config: {router_ref}\n"
+                scenario += (f"\nrouter:\n  endpoint_picker_config: {router_ref}\n"
+                             '  epp_flags: ["--endpoint-selector=llm-d.ai/inference-serving=true", "--endpoint-target-ports=8000", "--allow-experimental-plugins"]\n')
                 path = os.path.join(out_dir, f"{name}.yaml")
                 with open(path, "w") as f:
                     f.write(scenario)
@@ -722,7 +738,8 @@ pools:
 {engine_block(engine, 6)}
 """
         # Real requests pass through the configured EPP even with one replica.
-        scenario += f"\nrouter:\n  endpoint_picker_config: {router_ref}\n"
+        scenario += (f"\nrouter:\n  endpoint_picker_config: {router_ref}\n"
+                     '  epp_flags: ["--endpoint-selector=llm-d.ai/inference-serving=true", "--endpoint-target-ports=8000", "--allow-experimental-plugins"]\n')
 
         path = os.path.join(out_dir, f"{name}.yaml")
         with open(path, "w") as f:
@@ -733,6 +750,8 @@ pools:
 
     def _record_scenario_epp(self, scenario_path):
         """Store the EndpointPickerConfig the scenario points at (post-fallback)."""
+        self.last_epp_config = None
+        self.last_epp_config_name = None
         try:
             with open(scenario_path) as f:
                 _scn = f.read()
@@ -763,11 +782,13 @@ pools:
         osl = int(getattr(cfg, "osl", 512) or 512)
         isl_stdev = int(getattr(cfg, "isl_stdev", 0) or 0)
         osl_stdev = int(getattr(cfg, "osl_stdev", 0) or 0)
-        qps = float(getattr(cfg, "qps", 10) or 10)
-        rate_type = getattr(cfg, "rate_type", "concurrent") or "concurrent"
+        qps = float(getattr(cfg, "request_rate", None) or getattr(cfg, "qps", 10) or 10)
+        rate_type = getattr(cfg, "request_type", None) or getattr(cfg, "rate_type", "concurrent") or "concurrent"
         duration = int(getattr(cfg, "test_duration", 300) or 300)
         max_requests = int(getattr(cfg, "max_requests", 0) or 0)
-        num_requests = max_requests or min(int(qps * duration), 5000)
+        # Duration-based closed-loop runs may complete many requests per
+        # user; a low cap would stop before the requested horizon.
+        num_requests = max_requests or max(1000, int(qps * duration * 5))
         prefix_tokens = int(getattr(cfg, "prefix_tokens", 0) or 0)
 
         out_file = os.path.splitext(scenario_path)[0] + ".result.json"
@@ -868,15 +889,17 @@ pools:
         else:
             args += [
                 "--prompt-tokens", str(isl),
-                "--prompt-tokens-min", str(max(2, isl - 2 * isl_stdev)),
-                "--prompt-tokens-max", str(isl + 2 * isl_stdev),
+                "--prompt-tokens-min", str(int(getattr(cfg, 'isl_min', None) or max(1, isl - 2 * isl_stdev))),
+                "--prompt-tokens-max", str(int(getattr(cfg, 'isl_max', None) or (isl + 2 * isl_stdev))),
                 "--prompt-tokens-stdev", str(isl_stdev),
                 "--output-tokens", str(osl),
-                "--output-tokens-min", str(max(2, osl - 2 * osl_stdev)),
-                "--output-tokens-max", str(osl + 2 * osl_stdev),
+                "--output-tokens-min", str(int(getattr(cfg, 'osl_min', None) or max(1, osl - 2 * osl_stdev))),
+                "--output-tokens-max", str(int(getattr(cfg, 'osl_max', None) or (osl + 2 * osl_stdev))),
                 "--output-tokens-stdev", str(osl_stdev),
                 "--num-requests", str(num_requests),
             ]
+            if getattr(cfg, "stop_mode", "duration") != "max_requests":
+                args += ["--horizon", str(duration * 1_000_000)]
         if overlay_flag:
             args += ["--catalog-overlay", overlay_flag]
         if not self.remote:
@@ -897,7 +920,7 @@ pools:
         _arch = (getattr(self, "last_scenario_arch", None)
                  or getattr(cfg, "architecture", "aggregated") or "aggregated").lower()
         _pre, _dec = getattr(self, "last_instance_counts", (0, 0))
-        if _arch == "pd" and int(_pre) > 0 and int(_dec) > 0:
+        if _arch in ("pd", "ep") and int(_pre) > 0 and int(_dec) > 0:
             # Dissaggregated: every instance is prefill or decode and the
             # per-role counts must add up to --num-instances
             args += ["--prefill-instances", str(int(_pre)),
@@ -1338,12 +1361,16 @@ pools:
             "--trace-header", _th,
             "--trace-data", _td,
         ]
-        if getattr(self, "last_scenario_arch", None) == "pd":
+        if getattr(self, "last_scenario_arch", None) in ("pd", "ep"):
+            pre, dec = getattr(self, 'last_instance_counts', (0, 0))
+            if pre and dec:
+                args += ['--prefill-instances', str(pre), '--decode-instances', str(dec),
+                         '--num-instances', str(pre + dec)]
             args += ["--pd-transfer-contention"]
         if overlay_flag:
             args += ["--catalog-overlay", overlay_flag]
         # instance count: multiple replicas pack onto the scenario's nodes
-        if instances and int(instances) > 1:
+        if instances and int(instances) > 1 and getattr(self, 'last_scenario_arch', None) not in ('pd', 'ep'):
             args += ["--num-instances", str(int(instances))]
         # SLO target from the wizard's latency constraint: enables
         # slo_attainment + goodput_rps in the Result

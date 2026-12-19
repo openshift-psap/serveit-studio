@@ -87,6 +87,8 @@ class TPCalibrationMixin:
         config.stop_mode = 'duration'
         config.test_duration = duration
         config.max_requests = None
+        config.parallel_workloads = None
+        config.request_type = 'concurrent'
 
     def _optimize_tp_combined(self):
         """
@@ -149,10 +151,12 @@ class TPCalibrationMixin:
         max_prefill_reqs = max(max_prefill_reqs, max_prefill_kvcap * 3)
 
         # Pre-generate calibration datasets so guidellm doesn't regenerate per test
-        decode_dataset = self._generate_calibration_dataset(
-            isl=1, osl=self.config.osl, label='decode', pool_size=max_decode_reqs)
-        prefill_dataset = self._generate_calibration_dataset(
-            isl=self.config.isl, osl=1, label='prefill', pool_size=max_prefill_reqs)
+        decode_dataset = prefill_dataset = None
+        if not getattr(self.config, 'use_blis', False):
+            decode_dataset = self._generate_calibration_dataset(
+                isl=1, osl=self.config.osl, label='decode', pool_size=max_decode_reqs)
+            prefill_dataset = self._generate_calibration_dataset(
+                isl=self.config.isl, osl=1, label='prefill', pool_size=max_prefill_reqs)
 
         for i, tp in enumerate(all_tps):
             if self._should_stop():
@@ -252,7 +256,7 @@ class TPCalibrationMixin:
 
                         # Keep deployment alive for prefill test
                         needs_prefill_after = run_prefill and not prefill_cached
-                        decode_result = self.orchestrator.run_test(
+                        decode_result = self._execute_test(
                             decode_config,
                             cleanup=not needs_prefill_after,
                             log_callback=lambda msg: self.log(msg, 'info'),
@@ -270,7 +274,7 @@ class TPCalibrationMixin:
                             # Retry once after restarting infra (gateway/EPP cert rotation)
                             err = getattr(decode_result, 'error_message', '') or ''
                             self.log(f"    ⚠️  Decode TP={tp} failed ({err[:80]}) — restarting infra and retrying", 'warning')
-                            decode_result = self.orchestrator.run_test(
+                            decode_result = self._execute_test(
                                 decode_config,
                                 cleanup=not needs_prefill_after,
                                 log_callback=lambda msg: self.log(msg, 'info'),
@@ -295,7 +299,7 @@ class TPCalibrationMixin:
             # ── Prefill test ────────────────────────────────────────────
             if run_prefill:
                 if self._should_stop():
-                    if deployed and decode_config:
+                    if deployed and decode_config and not getattr(self.config, 'use_blis', False):
                         self.orchestrator.cleanup_deployment(decode_config,
                             log_callback=lambda msg: self.log(msg, 'info'))
                     break
@@ -374,7 +378,7 @@ class TPCalibrationMixin:
                             prefill_config.dataset_column = 'prompt'
                             prefill_config.dataset_max_output = 1
 
-                        prefill_result = self.orchestrator.run_test(
+                        prefill_result = self._execute_test(
                             prefill_config,
                             cleanup=False,
                             skip_deploy=deployed,
@@ -394,7 +398,7 @@ class TPCalibrationMixin:
                                 self.log(f"    ⚠️  Prefill TP={tp} failed ({err[:80]}) — restarting infra and retrying", 'warning')
                                 self._restart_infra_pods()
                                 import time as _time; _time.sleep(15)
-                                prefill_result = self.orchestrator.run_test(
+                                prefill_result = self._execute_test(
                                     prefill_config,
                                     cleanup=False,
                                     skip_deploy=deployed,
@@ -405,7 +409,7 @@ class TPCalibrationMixin:
                                 self.all_test_results.append((prefill_config, prefill_result))
                                 self._save_test_to_database(prefill_config, prefill_result)
                                 if not prefill_result or not prefill_result.guidellm_success:
-                                    if deployed and decode_config:
+                                    if deployed and decode_config and not getattr(self.config, 'use_blis', False):
                                         self.orchestrator.cleanup_deployment(decode_config,
                                             log_callback=lambda msg: self.log(msg, 'info'))
                                     raise RuntimeError(f"Test {prefill_test_id} failed after retry - stopping optimization")
@@ -421,7 +425,7 @@ class TPCalibrationMixin:
                         prefill_candidates.append((tp, tpsg, ttft, prefill_result.throughput_p90))
 
             # ── Cleanup deployment ──────────────────────────────────────
-            if deployed and decode_config:
+            if deployed and decode_config and not getattr(self.config, 'use_blis', False):
                 self.orchestrator.cleanup_deployment(decode_config,
                     log_callback=lambda msg: self.log(msg, 'info'))
 

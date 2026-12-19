@@ -94,6 +94,7 @@ class RecipeOptimizer(
             deployment_timeout=3600,  # Updated after model config is loaded
             test_duration=config.test_duration,
             run_id=run_id,
+            simulation=bool(getattr(config, 'use_blis', False)),
         )
         # Run-level profiling opt-in applies to every test config
         self.orchestrator.enable_pprof = bool(getattr(config, 'enable_pprof', False))
@@ -810,7 +811,8 @@ class RecipeOptimizer(
             try:
                 manifests_yaml = getattr(test_config, "_epp_manifests", None)
                 self.db_manager.insert_test_result(
-                    run_id=self.run_id, test_config=test_config, test_result=test_result, manifests_yaml=manifests_yaml
+                    run_id=self.run_id, test_config=test_config, test_result=test_result, manifests_yaml=manifests_yaml,
+                    metrics=dict(getattr(test_result, 'blis_metrics', None) or {})
                 )
                 self.log(f"  💾 Saved to database (test_id={test_config.test_id})", "info")
             except Exception as e:
@@ -886,6 +888,8 @@ class RecipeOptimizer(
 
     def _check_pod_errors(self, test_config: TestConfig, test_result: TestResult):
         """Check for pod errors after a test. Flag NIXL-degraded results, raise on critical errors."""
+        if getattr(self.config, 'use_blis', False):
+            return
         if test_result.nixl_errors > 0:
             total = test_result.request_total or 0
             error_pct = (test_result.nixl_errors / total * 100) if total > 0 else 0
@@ -1814,6 +1818,12 @@ class RecipeOptimizer(
         resources = getattr(self, 'cluster_resources', None) or getattr(self.config, 'cluster_resources', None)
         return resolve_cluster_profile(resources, getattr(self.config, 'selected_nodes', None))['hardware']
 
+    def _execute_test(self, test_config, **orchestrator_kwargs):
+        """Dispatch every benchmark through the selected execution backend."""
+        if getattr(self.config, 'use_blis', False):
+            return self._run_blis_test(test_config)
+        return self.orchestrator.run_test(test_config, **orchestrator_kwargs)
+
     def _run_blis_test(self, test_config) -> "TestResult":
         """Execute a test in BLIS simulation instead of on GPU pods.
 
@@ -1831,17 +1841,34 @@ class RecipeOptimizer(
         self.log("-" * 80, 'info')
 
         # The simulator runs on the workload pod (target cluster)
-        self.orchestrator.ensure_guidellm_pod(
-            self.config, log_callback=lambda msg: self.log(msg, 'info'))
+        self.orchestrator._resolve_guidellm_pod_name()
         kubectl = self.orchestrator.deployment_manager.kubectl
         pod_name = self.orchestrator._guidellm_pod_name
+        unsupported = []
+        if getattr(test_config, 'lora_enabled', False):
+            unsupported.append('LoRA adapter serving')
+        if getattr(test_config, 'cpu_offload_gb', None) or getattr(test_config, 'disk_offload_kv_path', None):
+            unsupported.append('KV offload')
+        if unsupported:
+            msg = 'BLIS integration cannot faithfully simulate ' + ', '.join(unsupported)
+            self.log(msg, 'warning')
+            return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                              deployment_success=False, deployment_ready=False,
+                              guidellm_success=False, metrics_collected=False,
+                              deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
 
         # Render OUR EndpointPickerConfig exactly as a real run deploys
         # it: the prereq manager renders the gaie configmap from the
         # wizard's EPP settings (preset, plugins, calibrated affinity
         # parameters). Cached per run — soak cycles repeat the same
         # config and the render+deploy pass dominates cycle time.
-        epp_doc = getattr(self, "_blis_epp_doc", None)
+        epp_override = getattr(test_config, "epp_config", None)
+        # Cache only identical architecture/configuration combinations.
+        cache_key = json.dumps([test_config.architecture, epp_override], sort_keys=True, default=str)
+        epp_cache = getattr(self, "_blis_epp_docs", {})
+        epp_doc = epp_cache.get(cache_key)
+        if epp_doc is None and not epp_override and not epp_cache:
+            epp_doc = getattr(self, "_blis_epp_doc", None)
         if epp_doc is None:
             self._blis_dropped_plugins = []
             try:
@@ -1853,24 +1880,12 @@ class RecipeOptimizer(
                 # simulated run ignore its own preset/calibration settings.
                 import yaml as _yaml
                 _arch_name = (test_config.architecture or "aggregated").lower()
-                cm = self._render_epp_configmap_readonly(_arch_name)
+                cm = self._render_epp_configmap_readonly(_arch_name, epp_override)
                 if cm is not None:
                     self.log("   BLIS: EPP config rendered from this run's settings "
                              "(read-only — nothing applied)", "info")
                 else:
-                    # Fallback: the ConfigMap already deployed for this arch
-                    _cm_name = {"pd": "gaie-pd-epp",
-                                "ep": "gaie-ep-epp"}.get(_arch_name, "gaie-aggregated-epp")
-                    _r = kubectl.run(
-                        ["get", "configmap", _cm_name, "-n", self.config.namespace, "-o", "yaml"],
-                        check=False)
-                    if _r.returncode == 0 and _r.stdout:
-                        cm = _yaml.safe_load(_r.stdout) or {}
-                    else:
-                        self.log(
-                            f"   BLIS: EPP ConfigMap '{_cm_name}' not found and the "
-                            f"render failed — the simulator will use the router's "
-                            f"built-in defaults", "warning")
+                    self.log("   BLIS: requested EPP configuration could not be rendered", "warning")
                 if cm:
                     data = cm.get("data") or {}
                     # The rendered ConfigMap's key varies by EPP version
@@ -1893,8 +1908,10 @@ class RecipeOptimizer(
                             self.log(f"   BLIS: EPP config taken from ConfigMap key '{key}'", "info")
                             break
             except Exception as e:
-                self.log(f"   BLIS: EPP config render failed ({e}) — simulator "
-                         f"falls back to router defaults", "warn")
+                self.log(f"   BLIS: EPP config render failed ({e})", "warning")
+            if epp_doc:
+                epp_cache[cache_key] = epp_doc
+                self._blis_epp_docs = epp_cache
             self._blis_epp_doc = epp_doc
         if epp_doc:
             # Persist the document as the run's EPP ConfigMap so the bundle
@@ -1914,7 +1931,7 @@ class RecipeOptimizer(
         # measure alpha=0 — refuse to waste the run.
         try:
             _want_explore = float(
-                (getattr(self.config, "epp_config", None) or {})
+                (epp_override or getattr(self.config, "epp_config", None) or {})
                 .get("explorationProbability") or 0)
         except (TypeError, ValueError):
             _want_explore = 0.0
@@ -1957,6 +1974,17 @@ class RecipeOptimizer(
                               deployment_success=False, deployment_ready=False,
                               guidellm_success=False, metrics_collected=False,
                               deployment_start_time=datetime.datetime.now().isoformat(), error_message=str(exc))
+        requested_fabric = getattr(self.config, 'blis_fabric', None)
+        if requested_fabric:
+            known_fabrics = {'roce-200g', 'roce-400g', 'roce-800g', 'ib-400g', 'ib-800g', 'ethernet-100gbe'}
+            if requested_fabric not in known_fabrics:
+                msg = f'BLIS: unknown fabric override {requested_fabric!r}'
+                return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                                  deployment_success=False, deployment_ready=False,
+                                  guidellm_success=False, metrics_collected=False,
+                                  deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
+            profile['fabric'] = requested_fabric
+            self.log(f'BLIS fabric override: {requested_fabric}', 'info')
         for warning in profile['warnings']:
             self.log(f"BLIS: {warning}", 'warning')
         self.log(f"BLIS cluster: hardware={profile['hardware']} gpus_per_node={profile['gpus_per_node']} "
@@ -2021,16 +2049,19 @@ class RecipeOptimizer(
         # request sequence, prefix structure and burstiness); synthetic
         # shapes go through blis run. Same definition guidellm would run.
         sim = None
-        if getattr(self.config, "dataset_source_mode", "") == "wekatrace":
+        duration = int(getattr(test_config, 'test_duration', 300) or 300)
+        is_calibration = str(getattr(test_config, 'test_id', '')).startswith(('step2-', 'step3-'))
+        use_trace = getattr(self.config, 'dataset_source_mode', '') == 'wekatrace' and not is_calibration
+        if use_trace:
             traces = runner_scenario.fetch_traces(getattr(
                 self.config, "wekatrace_source",
                 "/app/traces/cc-traces-weka.jsonl"))
             max_traces = int(getattr(self.config, "wekatrace_max_traces", 0) or 0)
-            duration = int(getattr(self.config, "test_duration", 300) or 300)
+            duration = int(getattr(test_config, "test_duration", 300) or 300)
             # requests over the model's context budget are unservable in
             # the simulator exactly as they would 400 on a real deployment
-            mml = int(getattr(self.config, "max_model_len", 0) or 0)
-            osl_budget = int(getattr(self.config, "osl", 512) or 512)
+            mml = int(getattr(test_config, "max_model_len", 0) or 0)
+            osl_budget = int(getattr(test_config, "osl", 512) or 512)
             max_input = (mml - osl_budget - 512) if mml > (osl_budget + 512) else None
             # cache the conversion — cycles share the same trace files
             trace_tag = f"wekatrace-{max_traces or 'all'}-{duration}-{max_input or 0}"
@@ -2061,13 +2092,15 @@ class RecipeOptimizer(
             else:
                 self.log("   BLIS: WekaTrace conversion failed — falling back "
                          "to the synthetic workload shape", "warn")
-        if sim is None and not getattr(self.config, "dataset_source_mode", "") == "wekatrace":
+        if sim is None and not use_trace:
             _instances = int(getattr(test_config, "replicas", None)
                              or getattr(test_config, "num_pods", 1) or 1)
-            sim = runner_scenario.run(scenario, name, self.config, seed=42,
+            sim = runner_scenario.run(scenario, name, test_config, seed=42,
                                       instances=_instances)
         summary = BlisRunner.summarize(sim)
-        if not summary:
+        completed = ((sim or {}).get('requests') or {}).get('completed')
+        if not summary or completed == 0:
+            fate = (sim or {}).get('requests') or {}
             return TestResult(
                 test_id=test_config.test_id,
                 architecture=test_config.architecture,
@@ -2076,7 +2109,7 @@ class RecipeOptimizer(
                 guidellm_success=False,
                 metrics_collected=False,
                 deployment_start_time=datetime.datetime.now().isoformat(),
-                error_message="BLIS simulation failed (see logs)",
+                error_message=f"BLIS simulation failed or completed no requests: {fate}",
             )
 
         # Simulator telemetry for the report: routing distribution,
@@ -2257,7 +2290,12 @@ class RecipeOptimizer(
                 if _ec.get("in_flight_requests_mean") is not None:
                     _pm["vllm_requests_running"] = {"avg": round(_ec["in_flight_requests_mean"], 1)}
                 if _ec.get("cache_hit_rate") is not None:
-                    _pm["vllm_prefix_cache_hits_rate"] = {"avg": round(_ec["cache_hit_rate"], 4)}
+                    # Only a ratio is available, not query counts/rates.
+                    blis_metrics['blis_cache_hit_ratio'] = _ec['cache_hit_rate']
+                for source, target in (('prefill_busy_share', 'vllm_prefill_time_rate'),
+                                       ('decode_busy_share', 'vllm_decode_time_rate')):
+                    if _ec.get(source) is not None:
+                        _pm[target] = {'avg': _ec[source]}
             if _pm:
                 blis_metrics["prometheus_metrics"] = _pm
             # conversion stats explain thin routing cells (requests over
@@ -2387,7 +2425,7 @@ class RecipeOptimizer(
                  f"ITL mean {summary.get('itl_mean_ms', 0):,.1f}ms, "
                  f"throughput {summary.get('request_throughput', 0):,.2f} req/s", 'success')
         return result
-    def _render_epp_configmap_readonly(self, architecture: str):
+    def _render_epp_configmap_readonly(self, architecture: str, epp_override=None):
         """Render the EPP ConfigMap for this run WITHOUT touching the cluster.
 
         The prereq manager is pointed at a recording kubectl: `apply -f`
@@ -2396,6 +2434,17 @@ class RecipeOptimizer(
         """
         try:
             from core import PrereqManager
+
+            if epp_override and epp_override.get('spec'):
+                context = PrereqManager.build_epp_template_context(
+                    architecture, epp_override,
+                    scheduler_image=getattr(self.config, 'scheduler_image', None),
+                    namespace=self.config.namespace)
+                if context:
+                    import yaml as _yaml
+                    rendered = TemplateManager().render_template(
+                        f'prereq/gaie-configmap-{architecture}.yaml.j2', **context)
+                    return _yaml.safe_load(rendered)
 
             class _Rec:
                 def __init__(self, rc=0, stdout="", stderr=""):
@@ -2426,7 +2475,7 @@ class RecipeOptimizer(
             pm.deploy_prereqs(
                 architecture=architecture,
                 log_callback=lambda msg: None,
-                epp_config=self._build_epp_config(),
+                epp_config=epp_override if epp_override is not None else self._build_epp_config(),
                 optimizer_config=self.config,
             )
             import yaml as _yaml
@@ -3173,6 +3222,8 @@ class RecipeOptimizer(
             except Exception as e:
                 self.log(f"⚠️  Failed to clear previous results: {e}", "warning")
 
+        if getattr(self.config, 'use_blis', False):
+            return
         # Clean up orphaned serving pods on the cluster
         try:
             self.orchestrator.deployment_manager.cleanup_all_tests(log_callback=lambda msg: self.log(msg, "info"))
@@ -3210,6 +3261,8 @@ spec:
 
     def _restart_infra_pods(self):
         """Restart EPP and gateway pods, kill orphaned guidellm processes."""
+        if getattr(self.config, 'use_blis', False):
+            return
         # Kill orphaned guidellm processes on the workload pod
         try:
             import subprocess
@@ -3322,7 +3375,8 @@ spec:
                 )
 
         # Ensure workload PVC exists (serveit-cache — used for datasets, results, tmp)
-        self._ensure_workload_pvc()
+        if not getattr(self.config, 'use_blis', False):
+            self._ensure_workload_pvc()
 
         # Restart EPP and gateways for fresh Istio certs and clean datastore
         self._restart_infra_pods()
@@ -3336,7 +3390,9 @@ spec:
             # generation is wasted time and can switch the global mode.
             _has_shaped_workloads = bool(getattr(self.config, "parallel_workloads", None))
             _ds_mode = self._dataset_mode()
-            if _ds_mode == "wekatrace":
+            if getattr(self.config, 'use_blis', False) and _ds_mode != 'wekatrace':
+                self.log('   BLIS: using simulated workload generation', 'info')
+            elif _ds_mode == "wekatrace":
                 # WekaTrace: traces carry their own natural prefix structure.
                 # Synthetic parallel shapes and prefix-cache simulation don't
                 # apply — force a single trace-derived dataset workload.

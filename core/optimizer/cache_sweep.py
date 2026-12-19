@@ -288,6 +288,9 @@ class CacheSweepMixin:
         hit ratios. Optionally runs at both user-defined and calibrated
         concurrency levels.
         """
+        if getattr(self.config, 'use_blis', False):
+            self.log('BLIS: cache-hit percentage sweep is not modeled; skipping instead of changing live routing', 'warning')
+            return
         if not hasattr(self, 'cache_sweep_results'):
             self.cache_sweep_results = {}
 

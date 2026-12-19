@@ -568,6 +568,8 @@ function updateUIFromConfig() {
         var blisCb = document.getElementById('blis-enabled');
         var blisToggle = document.getElementById('blis-toggle');
         if (blisCb) blisCb.checked = !!config.use_blis;
+        var blisFabric = document.getElementById('blis-fabric');
+        if (blisFabric) blisFabric.value = config.blis_fabric || '';
         if (blisToggle) { if (config.use_blis) blisToggle.classList.add('active'); else blisToggle.classList.remove('active'); }
         var calToggle = document.getElementById('epp-calibrate-toggle');
         if (calToggle) { if (config.epp_calibrate_affinity) calToggle.classList.add('active'); else calToggle.classList.remove('active'); }

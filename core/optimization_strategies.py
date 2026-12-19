@@ -41,8 +41,6 @@ class OptimizationStrategy(ABC):
 
     def _run_epp_tuning_if_enabled(self):
         """Step 9: EPP Tuning — runs before Step 10 so latency search uses optimal EPP weights."""
-        if not getattr(self.opt.config, 'epp_custom_enabled', True):
-            return
         if self.opt.config.epp_benchmark and not self.opt._should_stop():
             self.opt._benchmark_epp_strategies()
             self.opt._apply_best_epp_config()
@@ -57,6 +55,9 @@ class OptimizationStrategy(ABC):
         if (getattr(self.opt.config, 'lora_enabled', False)
                 and getattr(self.opt.config, 'lora_sweep_enabled', False)
                 and not self.opt._should_stop()):
+            if getattr(self.opt.config, 'use_blis', False):
+                self.opt.log('BLIS: LoRA adapter sweep is not modeled; skipping', 'warning')
+                return
             try:
                 self.opt._run_lora_adapter_sweep()
             except Exception as e:
@@ -224,6 +225,10 @@ class ThroughputStrategy(OptimizationStrategy):
         """
         from .optimizer.config import FeasibleSplit
 
+        if not getattr(self.opt, '_is_moe', False):
+            self.opt.ep_configs = []
+            self.opt.log('EP requires a MoE model; skipping EP configurations', 'info')
+            return
         total_gpus = self.opt.config.total_gpus
         valid_tp = self.opt._get_valid_tp_options()
         # Add multi-node TP options for EP (e.g., TP16 across 2 nodes).
@@ -364,7 +369,7 @@ class ThroughputStrategy(OptimizationStrategy):
             else:
                 test_config = self.opt._create_ep_config(split)
 
-                result = self.opt.orchestrator.run_test(
+                result = self.opt._execute_test(
                     test_config,
                     cleanup=True,
                     log_callback=lambda msg: self.opt.log(msg, 'info'),
@@ -495,7 +500,7 @@ class ThroughputStrategy(OptimizationStrategy):
             ep_config.num_users = int(calibrated_concurrency)
             ep_config.request_rate = int(calibrated_concurrency)
 
-            ep_result = self.opt.orchestrator.run_test(
+            ep_result = self.opt._execute_test(
                 ep_config,
                 cleanup=True,
                 log_callback=lambda msg: self.opt.log(msg, 'info')
@@ -547,7 +552,7 @@ class ThroughputStrategy(OptimizationStrategy):
             agg_config.num_users = int(calibrated_concurrency)
             agg_config.request_rate = int(calibrated_concurrency)
 
-            agg_result = self.opt.orchestrator.run_test(
+            agg_result = self.opt._execute_test(
                 agg_config,
                 cleanup=True,
                 log_callback=lambda msg: self.opt.log(msg, 'info')
@@ -933,7 +938,8 @@ class SingleTestStrategy(OptimizationStrategy):
             if cfg.calibrated_load_enabled and result:
                 # Clean up the single test deployment before sweep deploys new pods
                 self.opt.log("🧹 Cleaning up single test deployment before sweep...", 'info')
-                self.opt.orchestrator.cleanup_deployment(test_config, log_callback=lambda msg: self.opt.log(msg, 'info'))
+                if not getattr(cfg, 'use_blis', False):
+                    self.opt.orchestrator.cleanup_deployment(test_config, log_callback=lambda msg: self.opt.log(msg, 'info'))
                 self.opt.log("", 'info')
                 self.opt.log("STEP 11: Calibrated Load / Concurrency Sweep", 'decision')
                 self.opt.log("-" * 80, 'info')
@@ -957,8 +963,11 @@ class SingleTestStrategy(OptimizationStrategy):
             if (getattr(cfg, 'lora_enabled', False)
                     and getattr(cfg, 'lora_sweep_enabled', False)
                     and not self.opt._should_stop()):
-                self.opt.log("", 'info')
-                self.opt._run_lora_adapter_sweep()
+                if getattr(cfg, 'use_blis', False):
+                    self.opt.log('BLIS: LoRA adapter sweep is not modeled; skipping', 'warning')
+                else:
+                    self.opt.log("", 'info')
+                    self.opt._run_lora_adapter_sweep()
         else:
             self.opt.log("❌ Test failed", 'error')
 

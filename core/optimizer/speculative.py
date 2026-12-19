@@ -75,7 +75,7 @@ class SpeculativeMixin:
             baseline_tput = baseline_result.throughput_p90 or 0
             self.log(f"  Baseline: TTFT p90={baseline_ttft:.1f}ms, Throughput p90={baseline_tput:.2f} req/s", 'info')
 
-            result = self.orchestrator.run_test(
+            result = self._execute_test(
                 cfg,
                 cleanup=True,
                 log_callback=lambda msg: self.log(msg, 'info'),

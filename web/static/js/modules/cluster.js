@@ -239,6 +239,7 @@ document.getElementById('start-optimization').addEventListener('click', () => {
         concurrency_sweep_mode: config.concurrency_sweep_mode || 'architecture_aware',
         concurrency_sweep_use_epp_tuned: !!config.concurrency_sweep_use_epp_tuned,
         use_blis: !!config.use_blis,
+        blis_fabric: config.blis_fabric || null,
         blis_cluster_nodes: config.blis_cluster_nodes || null
     });
 });
@@ -344,4 +345,3 @@ function rescanCluster() {
     logToConsole('🔍 Re-scanning cluster resources...', 'info');
     socket.emit('scan_cluster', {});
 }
-

@@ -553,7 +553,7 @@ class PDSearchMixin:
                     use_concurrency=True
                 )
 
-                result = self.orchestrator.run_test(
+                result = self._execute_test(
                     test_config,
                     cleanup=True,
                     log_callback=lambda msg: self.log(msg, 'info'),
@@ -568,7 +568,7 @@ class PDSearchMixin:
 
                 if not result or not result.guidellm_success:
                     self.log("    ⚠️  Test failed — retrying", 'warning')
-                    result = self.orchestrator.run_test(
+                    result = self._execute_test(
                         test_config, cleanup=True,
                         log_callback=lambda msg: self.log(msg, 'info'),
                         stop_check=self._should_stop
@@ -628,7 +628,7 @@ class PDSearchMixin:
                                 pipeline_parallel_size=pp
                             )
 
-                            result = self.orchestrator.run_test(
+                            result = self._execute_test(
                                 test_config,
                                 cleanup=True,
                                 log_callback=lambda msg: self.log(msg, 'info'),
@@ -643,7 +643,7 @@ class PDSearchMixin:
 
                             if not result or not result.guidellm_success:
                                 self.log("    ⚠️  Test failed — retrying", 'warning')
-                                result = self.orchestrator.run_test(
+                                result = self._execute_test(
                                     test_config, cleanup=True,
                                     log_callback=lambda msg: self.log(msg, 'info'),
                                     stop_check=self._should_stop
@@ -693,7 +693,7 @@ class PDSearchMixin:
                     test_config.replicas = dp_size  # one pod per DP rank
                     test_config.enable_expert_parallel = True
 
-                    result = self.orchestrator.run_test(
+                    result = self._execute_test(
                         test_config, cleanup=True,
                         log_callback=lambda msg: self.log(msg, 'info'),
                         stop_check=self._should_stop
@@ -911,7 +911,7 @@ class PDSearchMixin:
         else:
             test_config = self._create_pd_config(split)
 
-            result = self.orchestrator.run_test(
+            result = self._execute_test(
                 test_config,
                 cleanup=True,
                 log_callback=lambda msg: self.log(msg, 'info'),
@@ -930,7 +930,7 @@ class PDSearchMixin:
                 self.log("    ⚠️  Test failed — restarting infra and retrying", 'warning')
                 self._restart_infra_pods()
                 import time as _time; _time.sleep(15)
-                result = self.orchestrator.run_test(
+                result = self._execute_test(
                     test_config, cleanup=True,
                     log_callback=lambda msg: self.log(msg, 'info'),
                     stop_check=self._should_stop
@@ -1159,4 +1159,3 @@ class PDSearchMixin:
         else:
             self.log("", 'info')
             self.log("✅ PD CONFIRMED — PD has equal or better TTFT than Aggregated", 'decision')
-

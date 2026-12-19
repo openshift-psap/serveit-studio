@@ -35,6 +35,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         deployment_timeout: int = 3600,
         test_duration: int = 300,
         run_id: Optional[int] = None,
+        simulation: bool = False,
     ):
         """
         Initialize TestOrchestrator.
@@ -62,6 +63,10 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             workload_pod=getattr(self, "_guidellm_pod_name", "serveit-workload"),
             run_id=run_id,
         )
+
+        if simulation:
+            self.metrics_collector = None
+            return
 
         # Enable namespace monitoring for metrics collection (OpenShift only)
         self._enable_namespace_monitoring(namespace)

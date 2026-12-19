@@ -55,7 +55,7 @@ class LatencySearchMixin:
             return estimated
 
         def run_test_fn(cfg):
-            result = self.orchestrator.run_test(
+            result = self._execute_test(
                 cfg,
                 cleanup=True,
                 log_callback=lambda msg: self.log(msg, 'info'),
@@ -449,13 +449,13 @@ class LatencySearchMixin:
 
             test_id = f"step11-sweep-{arch_label.lower()}-c{concurrency}"
             config = create_config_fn()
-            config.test_id = deploy_test_id
+            config.test_id = test_id if getattr(self.config, 'use_blis', False) else deploy_test_id
             config.num_users = concurrency
             config.request_rate = concurrency
 
             is_first = (i == 0)
 
-            result = self.orchestrator.run_test(
+            result = self._execute_test(
                 config,
                 cleanup=False,
                 skip_deploy=not is_first,
@@ -502,7 +502,8 @@ class LatencySearchMixin:
             self.log(f"  🧹 Cleaning up {arch_label} sweep deployment...", 'info')
             cleanup_config = create_config_fn()
             cleanup_config.test_id = deploy_test_id
-            self.orchestrator.cleanup_deployment(cleanup_config, log_callback=lambda msg: self.log(msg, 'info'))
+            if not getattr(self.config, 'use_blis', False):
+                self.orchestrator.cleanup_deployment(cleanup_config, log_callback=lambda msg: self.log(msg, 'info'))
 
         return results
 
@@ -866,7 +867,7 @@ class LatencySearchMixin:
                     else:
                         continue
 
-                    epp_result = self.orchestrator.run_test(
+                    epp_result = self._execute_test(
                         epp_config,
                         cleanup=True,
                         log_callback=lambda msg: self.log(msg, 'info'),
@@ -885,4 +886,3 @@ class LatencySearchMixin:
 
                     if self._should_stop():
                         break
-

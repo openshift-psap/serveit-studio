@@ -60,6 +60,43 @@ def test_single_replica_preserves_supplied_epp(tmp_path):
     ref = deployment['router']['endpoint_picker_config']
     assert ref == 'router/serveit-epp.yaml'
     assert yaml.safe_load((tmp_path / ref).read_text()) == doc
+    assert '--endpoint-selector=llm-d.ai/inference-serving=true' in deployment['router']['epp_flags']
+    assert '--endpoint-target-ports=8000' in deployment['router']['epp_flags']
+
+
+def test_ep_scenario_has_disaggregated_role_pools(tmp_path):
+    runner = _runner(tmp_path)
+    config = _config('ep')
+    config.prefill_tp, config.decode_tp = 2, 1
+    config.enable_expert_parallel = True
+    path = runner.generate_scenario(config, 'ep', str(tmp_path), fabric='roce-200g')
+    _, deployment = list(yaml.safe_load_all(open(path)))
+    prefill, decode = deployment['pools']
+    assert (prefill['role'], decode['role']) == ('prefill', 'decode')
+    assert prefill['parallel']['enable_expert_parallel'] is True
+    assert decode['parallel']['enable_expert_parallel'] is False
+    assert deployment['pd_transfer']['connector'] == 'NixlConnector'
+
+
+def test_per_test_load_and_duration_reach_blis(tmp_path):
+    runner = _runner(tmp_path)
+    config = _config('aggregated')
+    config.isl, config.osl = 1, 32
+    config.request_type, config.request_rate = 'concurrent', 7
+    config.test_duration, config.parallel_workloads = 90, None
+    path = runner.generate_scenario(config, 'calibration', str(tmp_path))
+    runner.available = lambda: True
+    captured = []
+    def execute(args, out_file, timeout):
+        captured.extend(args)
+        with open(out_file, 'w') as f:
+            json.dump({'metrics': {}}, f)
+        return SimpleNamespace(returncode=0, stderr='', stdout='')
+    runner._exec_result_file = execute
+    runner.run(path, 'calibration', config)
+    assert captured[captured.index('--concurrency') + 1] == '7'
+    assert captured[captured.index('--horizon') + 1] == '90000000'
+    assert captured[captured.index('--prompt-tokens-min') + 1] == '1'
 
 
 def test_failed_router_transfer_stops_run(tmp_path):

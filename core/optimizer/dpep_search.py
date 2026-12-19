@@ -163,7 +163,7 @@ class DPEPSearchMixin:
                     self.log("    ⚠️  Config creation failed, skipping", 'warning')
                     continue
 
-                result = self.orchestrator.run_test(
+                result = self._execute_test(
                     test_config, cleanup=True,
                     log_callback=lambda msg, _tid=test_id: self.log(
                         f"    {msg}" if not msg.startswith(('  ', '\n', '=')) else msg, 'info'),

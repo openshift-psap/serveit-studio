@@ -118,6 +118,9 @@ class _StubOptimizer(TPCalibrationMixin):
     def _save_test_to_database(self, config, result):
         pass
 
+    def _execute_test(self, config, **kwargs):
+        return self.orchestrator.run_test(config, **kwargs)
+
     def _check_pod_errors(self, config, result):
         pass
 

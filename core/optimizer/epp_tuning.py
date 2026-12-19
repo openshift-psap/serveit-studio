@@ -65,6 +65,10 @@ class EPPTuningMixin:
 
     def _extract_cache_hit_rate(self, arch: str) -> Optional[float]:
         """Extract actual prefix cache hit rate from Prometheus metrics."""
+        if getattr(self.config, 'use_blis', False):
+            for cfg, result in reversed(self.all_test_results):
+                if getattr(cfg, 'architecture', None) == arch and getattr(result, 'cache_hit_pct', None) is not None:
+                    return result.cache_hit_pct
         prom = self._get_best_result_prom(arch)
         if not prom:
             return None
@@ -594,7 +598,8 @@ class EPPTuningMixin:
 
         epp_cfg = spec.to_epp_config()
 
-        success = prereq_mgr.update_epp_config(
+        simulated = bool(getattr(self.config, 'use_blis', False))
+        success = simulated or prereq_mgr.update_epp_config(
             architecture=arch, epp_config=epp_cfg, log_callback=lambda msg: self.log(msg, "info")
         )
         if not success:
@@ -671,34 +676,39 @@ class EPPTuningMixin:
             exclusive_pf=getattr(base_cfg, "exclusive_pf", False) or getattr(self.config, "exclusive_pf", False),
             scheduler_image=getattr(base_cfg, "scheduler_image", None) or getattr(self.config, "scheduler_image", None),
         )
+        if simulated:
+            # Preserve the exact deployment and workload shape being compared.
+            # The hand-built real-run config above intentionally predates many
+            # engine options and would silently discard them in simulation.
+            import copy
+            epp_test_config = copy.deepcopy(base_cfg)
+            epp_test_config.test_id = test_id
+            epp_test_config.epp_config = epp_cfg
+            epp_test_config.num_users = concurrency
+            epp_test_config.request_rate = concurrency
+            epp_test_config.test_duration = duration
+            epp_test_config.stop_mode = 'duration'
+            epp_test_config.max_requests = None
 
         # Only skip deployment if model pods are actually running — after a
         # resume (previous EPP tuning cleaned up), the pods are gone and the
         # variant gets 503 on the smoke test.
         _pods_running = False
-        try:
-            _lbl = f"llm-d.ai/test-id={base_cfg.test_id}"
-            _r = self.orchestrator.deployment_manager.kubectl.run(
-                [
-                    "get",
-                    "pods",
-                    "-n",
-                    self.orchestrator.namespace,
-                    "-l",
-                    _lbl,
-                    "-o",
-                    'jsonpath={.items[?(@.status.phase=="Running")].metadata.name}',
-                ],
-                check=False,
-                timeout=10,
-            )
-            _pods_running = bool(_r.returncode == 0 and _r.stdout.strip())
-        except Exception:
-            pass
-        if not _pods_running:
+        if not simulated:
+            try:
+                _lbl = f"llm-d.ai/test-id={base_cfg.test_id}"
+                _r = self.orchestrator.deployment_manager.kubectl.run(
+                    ["get", "pods", "-n", self.orchestrator.namespace, "-l", _lbl, "-o",
+                     'jsonpath={.items[?(@.status.phase=="Running")].metadata.name}'],
+                    check=False, timeout=10,
+                )
+                _pods_running = bool(_r.returncode == 0 and _r.stdout.strip())
+            except Exception:
+                pass
+        if not _pods_running and not simulated:
             self.log(f"  📦 No running pods for {base_cfg.test_id} — deploying for EPP variant", "info")
 
-        result = self.orchestrator.run_test(
+        result = self._execute_test(
             epp_test_config,
             cleanup=False,
             skip_deploy=_pods_running,
@@ -751,7 +761,7 @@ class EPPTuningMixin:
             )
             if ctx:
                 cm_yaml = tmgr.render_template(f"prereq/gaie-configmap-{arch}.yaml.j2", **ctx)
-                manifests = {"epp-configmap": cm_yaml}
+                manifests = {"epp-configmap": getattr(epp_test_config, '_epp_configmap_yaml', None) or cm_yaml}
                 lws_manifests = tmgr.render_config(base_cfg)
                 for mk, mv in lws_manifests.items():
                     if "service" not in mk:
@@ -1113,6 +1123,8 @@ class EPPTuningMixin:
                 _run(spec)
 
         winner_entry = _best_so_far() or winner_entry
+        # Final runs supersede screening only at final selection, never while
+        # choosing the best candidate to validate.
         winner_spec = es.EPPSpec.from_dict(winner_entry[1]["spec"])
 
         # -- Phase 3: weight / parameter moves -----------------------------
@@ -1335,8 +1347,7 @@ class EPPTuningMixin:
         for arch, cfg, conc in configs_to_test:
             total_pods = 1
             if arch == "aggregated" and agg_row:
-                agg_tp = agg_row[1]
-                total_pods = self.config.total_gpus // agg_tp if agg_tp else 1
+                total_pods = int(getattr(cfg, 'replicas', 1) or 1)
             elif arch == "pd" and pd_row:
                 total_pods = pd_row[3] + pd_row[4]
             elif arch == "ep" and ep_row:
@@ -1420,7 +1431,7 @@ class EPPTuningMixin:
                 arch_pods = ep_row[3] + ep_row[4]
 
             prom_data = self._get_best_result_prom(arch)
-            if not prom_data:
+            if not prom_data and not getattr(self.config, 'use_blis', False):
                 self.log(
                     f"  ⚠️  Skipping {arch.upper()} EPP tuning — no Prometheus metrics available from Step 6/7",
                     "warning",
@@ -1430,7 +1441,7 @@ class EPPTuningMixin:
                 continue
 
             # For ≤3 pods, smart weight derivation adds noise — use preset as-is
-            if arch_pods <= 3:
+            if arch_pods <= 3 and not getattr(self.config, 'use_blis', False):
                 self.log(
                     f"  ✅ {arch.upper()}: {arch_pods} pods — using preset weights (too few pods for smart derivation)",
                     "success",
@@ -1441,6 +1452,8 @@ class EPPTuningMixin:
             self.epp_benchmark_results[arch] = self._run_epp_search(prereq_mgr, arch, base_cfg, concurrency, arch_pods)
 
             # Clean up the reused deployment after all variants for this arch
+            if getattr(self.config, 'use_blis', False):
+                continue
             self.log("  🧹 Cleaning up deployment after EPP tuning variants", "info")
             try:
                 self.orchestrator.deployment_manager.delete_deployment(
@@ -1590,11 +1603,14 @@ class EPPTuningMixin:
                     "info",
                 )
 
-            from core import PrereqManager
-
-            mgr = PrereqManager(
-                namespace=self.config.namespace,
-                kubectl_runner=self.orchestrator.deployment_manager.kubectl,
-                scheduler_image=getattr(self.config, "scheduler_image", None),
-            )
-            mgr.update_epp_config(arch, epp_config, log_callback=self.log)
+            if getattr(self.config, 'use_blis', False):
+                self._blis_epp_docs = {}
+                self._blis_epp_doc = None
+            else:
+                from core import PrereqManager
+                mgr = PrereqManager(
+                    namespace=self.config.namespace,
+                    kubectl_runner=self.orchestrator.deployment_manager.kubectl,
+                    scheduler_image=getattr(self.config, "scheduler_image", None),
+                )
+                mgr.update_epp_config(arch, epp_config, log_callback=self.log)

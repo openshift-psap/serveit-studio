@@ -506,6 +506,27 @@ class SystemScanner:
     def enrich_rdma_port_rates(self, nodes, kubectl=None):
         """Enrich scanned DRA NICs using the workload executor's credential."""
         rates = self._rdma_port_rates(kubectl)
+        # Some clusters expose node sysfs through the operator's device
+        # plugin. Use that read-only probe when the executor is authorized;
+        # otherwise leave the node unknown rather than copying another rate.
+        runner = kubectl or self.kubectl
+        try:
+            pods = runner.run_json(['get', 'pods', '-A', '-l', 'app=nvidia-device-plugin-daemonset'])
+            for pod in pods.get('items', []):
+                node = pod.get('spec', {}).get('nodeName')
+                if not node or node in rates or pod.get('status', {}).get('phase') != 'Running':
+                    continue
+                meta = pod['metadata']
+                result = runner.run(['exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
+                    'for f in /sys/class/infiniband/*/ports/*/rate; do [ -r "$f" ] && cat "$f"; done'],
+                    check=False, timeout=15)
+                if result.returncode == 0:
+                    values = [float(m.group(1)) for line in result.stdout.splitlines()
+                              if (m := re.match(r'\s*(\d+(?:\.\d+)?)\s+Gb/sec\b', line))]
+                    if values:
+                        rates[node] = values
+        except Exception as exc:
+            logger.debug('Optional operator port-rate discovery unavailable: %s', exc)
         for node in nodes:
             measured = rates.get(node.name, [])
             nics = [nic for nic in node.network_interfaces if nic.name == 'dra.net']
