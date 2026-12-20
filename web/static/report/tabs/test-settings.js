@@ -23,7 +23,7 @@ const advToggle = (key, fallback) => { const s = adv[key]; return s ? (s.mode ==
 // BLIS runs: dedicated section with the simulator command line AND the
 // workload spec it executed (parallel shapes run through that spec)
 try {
-    var _blis = { cmd: null, spec: null, epp: null, eppName: null, settings: null, notModelled: null, arch: null, scenario: null };
+    var _blis = null;
     var _hardware = [];
     (data.all_results || []).forEach(function (r) {
         var mj = r.metrics_json;
@@ -32,16 +32,15 @@ try {
         if (am.blis_command && am.blis_cluster && typeof am.blis_cluster === 'object') {
             _hardware.push({test: r.test_id || r.config_name || 'BLIS test', cluster: am.blis_cluster});
         }
-        if (!_blis.cmd && am.blis_command) _blis.cmd = am.blis_command;
-        if (!_blis.spec && am.blis_workload_spec) _blis.spec = am.blis_workload_spec;
-        if (!_blis.epp && am.blis_epp_config) { _blis.epp = am.blis_epp_config; _blis.eppName = am.blis_epp_config_name || 'router config'; }
-        if (!_blis.settings && am.blis_engine_settings) _blis.settings = am.blis_engine_settings;
-        if (!_blis.notModelled && am.blis_not_modelled) _blis.notModelled = am.blis_not_modelled;
-        if (!_blis.arch && am.blis_scenario_arch) _blis.arch = am.blis_scenario_arch;
-        if (!_blis.scenario && am.blis_scenario) _blis.scenario = am.blis_scenario;
+        if (!_blis && am.blis_command) {
+            _blis = { test: r.test_id || r.config_name || 'BLIS test', cmd: am.blis_command,
+                spec: am.blis_workload_spec, epp: am.blis_epp_config,
+                eppName: am.blis_epp_config_name || 'router config', settings: am.blis_engine_settings,
+                notModelled: am.blis_not_modelled, arch: am.blis_scenario_arch, scenario: am.blis_scenario };
+        }
 
     });
-    if (_blis.cmd) {
+    if (_blis) {
         var _esc = function (t) { return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
         var _pre = 'background:#0f172a;color:#e2e8f0;border-radius:6px;padding:12px 14px;' +
                    'font-size:0.78em;line-height:1.5;overflow-x:auto;white-space:pre-wrap;word-break:break-all;margin:8px 0 0;';
@@ -49,7 +48,7 @@ try {
             '<div class="chart-card-header" style="background:linear-gradient(135deg,#0891b2,#22d3ee);">BLIS Simulation</div>' +
             '<div style="padding:12px 20px 0; color:#1e293b; font-size:0.93em; line-height:1.6;">' +
             'This run simulated the workload in the Blackbox Inference Simulator instead of deploying GPU pods. ' +
-            'The example command, workload, EPP and scenario below are from the first recorded simulated test.' +
+            'The example command, workload, EPP and scenario below are from test <strong>' + _esc(_blis.test) + '</strong>.' +
             '</div>';
         html += '<div style="padding:6px 20px 20px;">';
         html += '<div style="font-weight:800;color:#0e7490;font-size:0.95em;margin-top:12px;">Simulated hardware</div>';

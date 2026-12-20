@@ -29,6 +29,15 @@ assert(html.includes('Scenario and deployment YAML'));
 assert(html.includes('Not stated'));
 const legacy = tab.build({run_config:config, all_results:[row('old',null,null)]}, {});
 assert(legacy.includes('Hardware was not recorded in this report'));
+const first = row('calibration', hardware, 'CALIBRATION-SCENARIO');
+const second = row('full-shape', hardware, 'FULL-SCENARIO');
+second.metrics_json = JSON.stringify({additional_metrics:{blis_command:'FULL-COMMAND',
+  blis_workload_spec:'LATER-WORKLOAD', blis_epp_config:'LATER-EPP'}});
+const mixed = tab.build({run_config:config, all_results:[first,second]}, {});
+assert(mixed.includes('<strong>calibration</strong>'));
+assert(mixed.includes('CALIBRATION-SCENARIO'));
+assert(!mixed.includes('LATER-WORKLOAD'));
+assert(!mixed.includes('LATER-EPP'));
 '''
     result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr

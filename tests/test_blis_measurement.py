@@ -56,6 +56,18 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
     result = optimizer._run_blis_test(config)
     assert 'configured cache-hit percentage' in result.error_message
 
+    optimizer.config.prefix_cache_hit_pct = 0
+    config.architecture, config.enable_dbo = 'ep', True
+    result = optimizer._run_blis_test(config)
+    assert not result.guidellm_success
+    assert 'dbo thresholds' in result.error_message
+
+    config.enable_dbo = False
+    optimizer.config.dataset_source_mode = 'wekatrace'
+    result = optimizer._run_blis_test(config)
+    assert not result.guidellm_success
+    assert 'WekaTrace replay pacing' in result.error_message
+
 
 def test_blis_dispatch_never_calls_real_orchestrator():
     optimizer = object.__new__(RecipeOptimizer)

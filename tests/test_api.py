@@ -75,6 +75,31 @@ def test_config_credentials_are_not_persisted(client):
         assert value not in state_file.read()
 
 
+def test_blis_start_regenerates_plan_without_storage_or_pvc_probe(app, monkeypatch):
+    from types import SimpleNamespace
+    from web import realtime
+    from web.app_context import state
+
+    monkeypatch.setitem(state, 'optimization_running', False)
+    monkeypatch.setitem(state, '_optimization_greenlet', None)
+    monkeypatch.setitem(state, 'current_config', {})
+    monkeypatch.setitem(state, 'current_test_plan', None)
+    monkeypatch.setattr(realtime, 'log_to_ui', lambda *args: None)
+    monkeypatch.setattr(realtime, 'save_state', lambda: None)
+    monkeypatch.setattr(realtime, 'spawn', lambda *args: SimpleNamespace(dead=False))
+    monkeypatch.setattr(realtime.socketio, 'emit', lambda *args, **kwargs: None)
+    calls = []
+    def plan(data):
+        calls.append(data)
+        state['current_test_plan'] = SimpleNamespace(can_proceed=True)
+    monkeypatch.setattr(realtime, 'handle_generate_test_plan', plan)
+    with app.test_request_context('/'):
+        realtime.handle_start_optimization({'model': 'test/model', 'use_blis': True,
+                                            'storage_class': None, 'existing_pvc_name': None})
+    assert calls and calls[0]['use_blis']
+    assert state['optimization_running'] is True
+
+
 def test_config_persists_image(client):
     """Image set via /api/config should persist in DB."""
     client.post('/api/config',

@@ -514,7 +514,7 @@ def handle_start_optimization(data):
                 pass
             merged = {**saved_cfg, **data}
             has_model = merged.get('model')
-            has_infra = merged.get('storage_class') or merged.get('existing_pvc_name')
+            has_infra = merged.get('use_blis') or merged.get('storage_class') or merged.get('existing_pvc_name')
 
             if has_model and has_infra:
                 log_to_ui('🔄 No test plan found — auto-generating (cluster scan + test plan)...', 'info')
@@ -1439,6 +1439,7 @@ def handle_generate_test_plan(data):
         num_users = _cfg('num_users', _cfg('users', 100))
         use_existing_pvc = data.get('use_existing_pvc', False)
         existing_pvc_name = data.get('existing_pvc_name')
+        use_blis = bool(data.get('use_blis', saved_cfg.get('use_blis', False)))
         hf_token = data.get('hf_token') or os.environ.get('HF_TOKEN')
 
         if not model:
@@ -1463,7 +1464,7 @@ def handle_generate_test_plan(data):
         model_config = None
 
         # Priority 1: Use explicitly specified PVC
-        if use_existing_pvc and existing_pvc_name:
+        if not use_blis and use_existing_pvc and existing_pvc_name:
             log_to_ui(f'📦 Checking existing PVC: {existing_pvc_name}', 'info')
             model_config = read_config_from_pvc(existing_pvc_name, model, quiet=True)
             if model_config:
@@ -1472,7 +1473,7 @@ def handle_generate_test_plan(data):
                 log_to_ui(f'ℹ️  Model not cached in {existing_pvc_name} — checking other caches', 'info')
 
         # Priority 2: Auto-detect PVC from session state
-        if not model_config:
+        if not use_blis and not model_config:
             try:
                 with get_db() as conn:
                     row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
@@ -1493,7 +1494,7 @@ def handle_generate_test_plan(data):
                 pass
 
         # Priority 3: List all PVCs and try to find one with the model
-        if not model_config:
+        if not use_blis and not model_config:
             try:
                 log_to_ui('📦 Searching for PVCs with model cache...', 'info')
                 scanner_ns = TARGET_NAMESPACE

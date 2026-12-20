@@ -1081,6 +1081,14 @@ class RecipeOptimizer(
 
                 for row in rows:
                     row_dict = dict(row)
+                    if getattr(self.config, 'use_blis', False) and row_dict.get('test_config_json'):
+                        try:
+                            cfg = json.loads(row_dict['test_config_json'])
+                            if cfg.get('enable_dbo'):
+                                self.log(f"   ⚠️ Skipping resumed {row['config_name']}: BLIS does not model DBO", 'warning')
+                                continue
+                        except (ValueError, TypeError):
+                            pass
                     self.completed_tests[row["config_name"]] = row_dict
 
                     # Restore profiled vLLM data from metrics_json into all_test_results
@@ -1234,6 +1242,9 @@ class RecipeOptimizer(
                             elif suffix.startswith("pd-"):
                                 arch = "pd"
                                 combo_name = suffix[len("pd-") :]
+                            elif suffix.startswith("ep-"):
+                                arch = "ep"
+                                combo_name = suffix[len("ep-") :]
                             else:
                                 continue
                             result = self._make_test_result_from_db(row_data)
@@ -1845,11 +1856,14 @@ class RecipeOptimizer(
         self.orchestrator._resolve_guidellm_pod_name()
         kubectl = self.orchestrator.deployment_manager.kubectl
         pod_name = self.orchestrator._guidellm_pod_name
-        unsupported = []
-        if getattr(test_config, 'lora_enabled', False):
-            unsupported.append('LoRA adapter serving')
-        if getattr(test_config, 'cpu_offload_gb', None) or getattr(test_config, 'disk_offload_kv_path', None):
-            unsupported.append('KV offload')
+        from core.blis import _not_modelled
+        unsupported = _not_modelled(test_config)
+        if any(getattr(test_config, field, False) for field in
+               ('prefill_enable_scale_out', 'decode_enable_scale_out')):
+            unsupported.append('KV scale-out')
+        if (getattr(self.config, 'dataset_source_mode', '') == 'wekatrace'
+                and not getattr(test_config, 'test_id', '').startswith(('step2-', 'step3-'))):
+            unsupported.append('WekaTrace replay pacing and session scheduling')
         if getattr(test_config, 'weight_cpu_offload_gb', None):
             unsupported.append('CPU weight offload')
         if not getattr(test_config, 'test_id', '').startswith(('step2-', 'step3-')):
@@ -2009,10 +2023,15 @@ class RecipeOptimizer(
                               guidellm_success=False, metrics_collected=False,
                               deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
 
-        from core.blis_cluster import resolve_cluster_profile
+        from core.blis_cluster import resolve_cluster_profile, resolve_simulation_nodes
         resources = getattr(self, 'cluster_resources', None) or getattr(self.config, 'cluster_resources', None)
+        selected_nodes = (getattr(test_config, 'selected_nodes', None)
+                          or getattr(self.config, 'selected_nodes', None))
         try:
-            profile = resolve_cluster_profile(resources, getattr(self.config, 'selected_nodes', None))
+            profile = resolve_cluster_profile(resources, selected_nodes)
+            cluster_nodes = resolve_simulation_nodes(
+                resources, selected_nodes,
+                getattr(self.config, 'blis_cluster_nodes', None))
         except ValueError as exc:
             self.log(f"BLIS: cannot resolve cluster hardware: {exc}", 'error')
             return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
@@ -2050,7 +2069,7 @@ class RecipeOptimizer(
             fabric=profile['fabric'],
             host_memory_gib=profile['host_memory_gib'],
             epp_config=epp_doc,
-            cluster_nodes=int(getattr(self.config, "blis_cluster_nodes", 0) or 0) or None,
+            cluster_nodes=cluster_nodes,
         )
         if scenario:
             _es = getattr(runner_scenario, "last_engine_settings", None) or {}
@@ -2140,8 +2159,15 @@ class RecipeOptimizer(
         if sim is None and not use_trace:
             _instances = int(getattr(test_config, "replicas", None)
                              or getattr(test_config, "num_pods", 1) or 1)
-            sim = runner_scenario.run(scenario, name, test_config, seed=42,
-                                      instances=_instances)
+            try:
+                sim = runner_scenario.run(scenario, name, test_config, seed=42,
+                                          instances=_instances)
+            except ValueError as exc:
+                self.log(f'BLIS: unsupported workload: {exc}', 'warning')
+                return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                                  deployment_success=False, deployment_ready=False,
+                                  guidellm_success=False, metrics_collected=False,
+                                  deployment_start_time=datetime.datetime.now().isoformat(), error_message=str(exc))
         summary = BlisRunner.summarize(sim)
         completed = ((sim or {}).get('requests') or {}).get('completed')
         if not summary or completed == 0:

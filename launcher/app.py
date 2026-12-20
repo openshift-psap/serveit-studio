@@ -307,9 +307,7 @@ def create_app():
         uid = request.args.get('user_id', type=int)
         nocache = request.args.get('nocache')
         owner = uid if (uid and is_admin()) else get_user_id()
-        if nocache:
-            instance_manager.invalidate_instances_cache(owner, cluster_id)
-        return jsonify(instance_manager.list_instances(owner, cluster_id=cluster_id))
+        return jsonify(instance_manager.list_instances(owner, cluster_id=cluster_id, force_refresh=bool(nocache)))
 
     def _authorized_instance(instance_id, owner_only=False):
         with get_db() as conn:

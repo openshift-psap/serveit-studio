@@ -21,6 +21,23 @@ def _chip(model):
     return None
 
 
+def resolve_simulation_nodes(resources, selected_nodes=None, override=None):
+    """Keep explicit node selections binding; allow fleet sizing without a selection."""
+    requested = int(override or 0)
+    if requested < 0:
+        raise ValueError('BLIS node count must be positive')
+    selected = set(selected_nodes or [])
+    if not selected:
+        return requested or None
+    nodes = [n for n in (_get(resources, 'nodes', []) or [])
+             if _get(n, 'gpus', 0) and _get(n, 'name') in selected]
+    if len(nodes) != len(selected):
+        raise ValueError('selected GPU nodes are missing from the cluster scan')
+    if requested > len(nodes):
+        raise ValueError('BLIS node count exceeds the selected GPU nodes')
+    return requested or len(nodes)
+
+
 def resolve_cluster_profile(resources, selected_nodes=None):
     """Return catalog identities and warnings; never invent a NIC link rate.
 

@@ -1257,10 +1257,12 @@ class EPPTuningMixin:
                         FROM test_configurations
                         WHERE run_id = ? AND architecture = ? AND status = 'completed'
                           AND config_name LIKE ? AND ttft_p90 IS NOT NULL AND ttft_p90 > 0
+                          AND (? = 0 OR (json_valid(test_config_json) AND
+                               COALESCE(json_extract(test_config_json, '$.enable_dbo'), 0) = 0))
                         ORDER BY ttft_p90 ASC
                         LIMIT 1
                     """,
-                        (self.run_id, arch, f"{step_prefix}%"),
+                        (self.run_id, arch, f"{step_prefix}%", int(bool(getattr(self.config, 'use_blis', False)))),
                     ).fetchall()
                 return rows[0] if rows else None
             except Exception:

@@ -2048,27 +2048,43 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
     return inst
 
 
+def _request_instances_refresh_locked(key):
+    """Discard cached data and invalidate an older in-flight snapshot."""
+    _instances_cache.pop(key, None)
+    active = _instances_inflight.get(key)
+    # Coalesce concurrent forced refreshes: once an older load has been
+    # invalidated, every waiter shares the same subsequent refresh.
+    if active is not None and not active.get('refresh'):
+        active['invalidated'] = True
+
+
 def invalidate_instances_cache(owner_id: int, cluster_id: int = None):
     with _instances_cache_lock:
-        _instances_cache.pop((owner_id, cluster_id), None)
+        _request_instances_refresh_locked((owner_id, cluster_id))
 
 
-def list_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
+def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = False) -> List[Dict]:
     cache_key = (owner_id, cluster_id)
+    refresh = force_refresh
+    refresh_requested = False
     while True:
         with _instances_cache_lock:
+            if force_refresh and not refresh_requested:
+                _request_instances_refresh_locked(cache_key)
+                refresh_requested = True
             cached = _instances_cache.get(cache_key)
             if cached and time.time() - cached['ts'] < _INSTANCES_CACHE_TTL:
                 return cached['data']
             active = _instances_inflight.get(cache_key)
             if active is None:
-                active = {'event': threading.Event(), 'invalidated': False}
+                active = {'event': threading.Event(), 'invalidated': False, 'refresh': refresh}
                 _instances_inflight[cache_key] = active
                 leader = True
             else:
                 leader = False
         if not leader:
             active['event'].wait()
+            refresh = refresh or active['invalidated']
             continue
         try:
             instances = _load_instances(owner_id, cluster_id)
@@ -2076,6 +2092,7 @@ def list_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
                 if not active['invalidated']:
                     _instances_cache[cache_key] = {'ts': time.time(), 'data': instances}
                     return instances
+                refresh = True
         finally:
             with _instances_cache_lock:
                 _instances_inflight.pop(cache_key, None)

@@ -727,6 +727,9 @@ pd_transfer:
                        or getattr(cfg, "replicas", 1)
                        or getattr(cfg, "single_test_replicas", 1) or 1)
         total_gpus = tp * replicas
+        if cluster_nodes and total_gpus > int(cluster_nodes) * gpus_per_node:
+            self._log('BLIS: selected cluster cannot fit the aggregated GPU groups', 'warn')
+            return None
         if not cluster_nodes or int(cluster_nodes) < 1:
             cluster_nodes = max(1, math.ceil(total_gpus / max(gpus_per_node, 1)))
         cluster_nodes = int(cluster_nodes)
@@ -1067,29 +1070,32 @@ pools:
             # tokens and the cache hit collapses (3.5% vs the real 29.5%).
             prefix_len = int(sh.get("prefix_tokens") or 0)
             non_prefix = max(2, isl - prefix_len)
-            if isl_min is not None and isl_max is not None:
+            stdev = sh.get('isl_stdev')
+            if stdev is not None:
+                stdev = int(stdev)
+                if stdev < 0:
+                    raise ValueError('BLIS input standard deviation must be non-negative')
+                lo = int(isl_min) - prefix_len if isl_min is not None else max(2, non_prefix - 2 * stdev)
+                hi = int(isl_max) - prefix_len if isl_max is not None else non_prefix + 2 * stdev
+            elif isl_min is not None and isl_max is not None:
                 lo, hi = int(isl_min) - prefix_len, int(isl_max) - prefix_len
-                lo = max(2, lo)
-                params = {"mean": (lo + hi) // 2, "std_dev": max(1, (hi - lo) // 4),
-                          "min": lo, "max": hi}
+                stdev = max(1, (hi - lo) // 4)
+            elif isl_min is not None or isl_max is not None:
+                raise ValueError('BLIS parallel input ranges need both bounds or an explicit standard deviation')
             else:
-                params = {"mean": non_prefix, "std_dev": 0,
-                          "min": non_prefix, "max": non_prefix}
-            # BLIS prepends the prefix, so the *total* prompt must fit the
-            # model window: clamp the non-prefix part. Real guidellm serves
-            # nothing longer than the deployment's limit, and a capped
-            # request makes the simulator emit an invalid Result (PD runs
-            # even abort on it).
+                lo = hi = non_prefix
+                stdev = 0
+            lo = max(2, lo)
+            if hi < lo or not lo <= non_prefix <= hi:
+                raise ValueError('BLIS parallel input mean must lie within its bounds')
+            params = {"mean": non_prefix, "std_dev": stdev, "min": lo, "max": hi}
+            # BLIS prepends the prefix, so the total prompt plus output must
+            # fit the model window. Reject rather than alter the distribution.
             if max_model_len:
                 headroom = max(64, int(osl))
                 allowed = max(2, int(max_model_len) - headroom - prefix_len)
                 if params["max"] > allowed:
-                    params["max"] = allowed
-                    params["min"] = min(params["min"], allowed)
-                    params["mean"] = min(params["mean"], allowed)
-                    if params.get("std_dev"):
-                        params["std_dev"] = max(1, min(params["std_dev"],
-                                                       (allowed - params["min"]) // 2 or 1))
+                    raise ValueError('BLIS parallel input distribution exceeds max_model_len')
             # Distinct per-user prefixes: split the shape's concurrency
             # across `prefix_count` prefix groups so the router sees
             # independent caches instead of one shared warm group. A single

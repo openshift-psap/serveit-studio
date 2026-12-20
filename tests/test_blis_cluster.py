@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from core.blis_cluster import resolve_cluster_profile
+from core.blis_cluster import resolve_cluster_profile, resolve_simulation_nodes
 from core.system_scanner import SystemScanner
 from tests.test_blis_latest_compatibility import _config, _runner
 
@@ -46,6 +46,23 @@ def test_scenario_requires_known_fabric_for_cross_node(tmp_path):
     assert scenario['cluster']['fabric'] == 'roce-200g'
     assert scenario['cluster']['host_memory_gib'] == 1762
     assert 'cost-model-fabric' in scenario['coefficients']
+
+
+def test_selected_nodes_limit_both_pd_and_aggregated_capacity(tmp_path):
+    resources = {'nodes': [{'name': 'node-a', 'gpus': 8}, {'name': 'node-b', 'gpus': 8}]}
+    assert resolve_simulation_nodes(resources, ['node-a']) == 1
+    assert resolve_simulation_nodes(resources, None, 4) == 4  # explicit planning fleet
+    with pytest.raises(ValueError, match='exceeds'):
+        resolve_simulation_nodes(resources, ['node-a'], 2)
+    with pytest.raises(ValueError, match='missing'):
+        resolve_simulation_nodes(resources, ['absent'])
+    runner = _runner(tmp_path)
+    agg = _config('aggregated')
+    agg.replicas = 9
+    assert runner.generate_scenario(agg, 'too-many', str(tmp_path), cluster_nodes=1) is None
+    pd = _config('pd')
+    pd.prefill_replicas, pd.decode_replicas = 4, 5
+    assert runner.generate_scenario(pd, 'too-many-pd', str(tmp_path), cluster_nodes=1) is None
 
 
 def test_scan_port_rates_from_running_agents():

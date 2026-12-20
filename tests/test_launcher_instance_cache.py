@@ -64,6 +64,53 @@ def test_access_invalidation_discards_inflight_results(monkeypatch):
     instance_manager.invalidate_instances_cache(*key)
 
 
+def test_forced_refresh_waits_for_new_snapshot_without_starvation(monkeypatch):
+    key = (98763, 54323)
+    instance_manager.invalidate_instances_cache(*key)
+    started, release, refreshing, finish = (threading.Event() for _ in range(4))
+    calls = []
+
+    def load(owner, cluster):
+        calls.append((owner, cluster))
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(5)
+            return [{'version': 'old'}]
+        refreshing.set()
+        assert finish.wait(5)
+        return [{'version': 'new'}]
+
+    monkeypatch.setattr(instance_manager, '_load_instances', load)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        first = pool.submit(instance_manager.list_instances, *key)
+        assert started.wait(5)
+        forced = pool.submit(instance_manager.list_instances, *key, force_refresh=True)
+        for _ in range(100):
+            with instance_manager._instances_cache_lock:
+                if instance_manager._instances_inflight[key]['invalidated']:
+                    break
+            threading.Event().wait(.01)
+        else:
+            raise AssertionError('force refresh did not invalidate the first load')
+        release.set()
+        assert refreshing.wait(5)
+        with instance_manager._instances_cache_lock:
+            event = instance_manager._instances_inflight[key]['event']
+            waiting = threading.Event()
+            class ObservableEvent:
+                def wait(self, timeout=None):
+                    waiting.set()
+                    return event.wait(timeout)
+                def set(self): event.set()
+            instance_manager._instances_inflight[key]['event'] = ObservableEvent()
+        second_forced = pool.submit(instance_manager.list_instances, *key, force_refresh=True)
+        assert waiting.wait(5)
+        finish.set()
+        assert first.result(timeout=5) == forced.result(timeout=5) == second_forced.result(timeout=5) == [{'version': 'new'}]
+    assert len(calls) == 2
+    instance_manager.invalidate_instances_cache(*key)
+
+
 def test_instance_status_uses_one_remote_credential_lookup(monkeypatch):
     calls = []
     class Connection:

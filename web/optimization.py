@@ -801,7 +801,7 @@ def run_optimization_background(data):
             )
 
         # Create/update HuggingFace token secret if provided
-        if hf_token and hf_token.strip():
+        if hf_token and hf_token.strip() and not _get('use_blis', False):
             try:
                 log_to_ui("🔑 Creating HuggingFace token secret...", "info")
                 import base64
@@ -1189,9 +1189,10 @@ data:
                 with state_lock:
                     return state.get("_stop_requested", False)
 
-            from web.realtime import read_config_from_pvc
-            recipe_config._model_config_loader = lambda: read_config_from_pvc(
-                recipe_config.pvc_name, recipe_config.model_name, namespace=recipe_config.namespace, quiet=True)
+            if not recipe_config.use_blis:
+                from web.realtime import read_config_from_pvc
+                recipe_config._model_config_loader = lambda: read_config_from_pvc(
+                    recipe_config.pvc_name, recipe_config.model_name, namespace=recipe_config.namespace, quiet=True)
             optimizer = RecipeOptimizer(
                 config=recipe_config, log_callback=log_to_ui, run_id=run_id, db_path=DB_PATH, stop_check=check_stopped
             )

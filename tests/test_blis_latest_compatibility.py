@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 
 import yaml
+import pytest
 
 from core.blis import BlisRunner
 from core.config_generator import TestConfig as Config
@@ -169,3 +170,18 @@ def test_failed_scenario_copy_stops_before_running(tmp_path):
     runner.pod_name, runner.namespace = 'pod', 'test'
     runner._exec_result_file = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('must not execute'))
     assert runner.run(path, 'case', config) is None
+
+
+def test_parallel_input_distribution_preserves_mean_stdev_and_bounds(tmp_path):
+    shapes = [{'name': 'asymmetric', 'isl': 1200, 'isl_stdev': 100,
+               'isl_min': 900, 'isl_max': 1500, 'osl': 32,
+               'prefix_tokens': 200, 'concurrency': 2}]
+    path = BlisRunner.build_workload_spec(shapes, out_dir=str(tmp_path), max_model_len=2000)
+    params = yaml.safe_load(open(path))['clients'][0]['input_distribution']['params']
+    assert params == {'mean': 1000, 'std_dev': 100, 'min': 700, 'max': 1300}
+    shapes[0].update(isl_min=None, isl_max=None)
+    path = BlisRunner.build_workload_spec(shapes, out_dir=str(tmp_path))
+    params = yaml.safe_load(open(path))['clients'][0]['input_distribution']['params']
+    assert params == {'mean': 1000, 'std_dev': 100, 'min': 800, 'max': 1200}
+    with pytest.raises(ValueError, match='exceeds max_model_len'):
+        BlisRunner.build_workload_spec(shapes, out_dir=str(tmp_path), max_model_len=1000)
