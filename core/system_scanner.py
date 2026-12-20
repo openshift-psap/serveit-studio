@@ -469,6 +469,23 @@ class SystemScanner:
 
         return interfaces
 
+    @staticmethod
+    def _read_rdma_port_rates(runner, pod):
+        meta = pod['metadata']
+        result = runner.run(['exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
+            'for f in /sys/class/infiniband/*/ports/*/rate; do [ -r "$f" ] && cat "$f"; done'],
+            check=False, timeout=15)
+        if result.returncode:
+            return []
+        return [float(m.group(1)) for line in result.stdout.splitlines()
+                if (m := re.match(r'\s*(\d+(?:\.\d+)?)\s+Gb/sec\b', line))]
+
+    @staticmethod
+    def _uniform_port_rate(measured, expected):
+        if measured and len(measured) == expected and len(set(measured)) == 1:
+            return measured[0]
+        return None
+
     def _rdma_port_rates(self, kubectl=None):
         """Read negotiated IB port rates visible to existing workload pods.
 
@@ -489,14 +506,7 @@ class SystemScanner:
                 if (meta.get('namespace') != self.namespace
                         or meta.get('labels', {}).get('app') != 'serveit-workload'):
                     continue
-                result = runner.run([
-                    'exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
-                    'for f in /sys/class/infiniband/*/ports/*/rate; do '
-                    '[ -r "$f" ] && cat "$f"; done'], check=False, timeout=15)
-                if result.returncode:
-                    continue
-                values = [float(m.group(1)) for line in result.stdout.splitlines()
-                          if (m := re.match(r'\s*(\d+(?:\.\d+)?)\s+Gb/sec\b', line))]
+                values = self._read_rdma_port_rates(runner, pod)
                 if values:
                     rates[node] = values
         except Exception as exc:
@@ -516,25 +526,18 @@ class SystemScanner:
                 node = pod.get('spec', {}).get('nodeName')
                 if not node or node in rates or pod.get('status', {}).get('phase') != 'Running':
                     continue
-                meta = pod['metadata']
-                result = runner.run(['exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
-                    'for f in /sys/class/infiniband/*/ports/*/rate; do [ -r "$f" ] && cat "$f"; done'],
-                    check=False, timeout=15)
-                if result.returncode == 0:
-                    values = [float(m.group(1)) for line in result.stdout.splitlines()
-                              if (m := re.match(r'\s*(\d+(?:\.\d+)?)\s+Gb/sec\b', line))]
-                    if values:
-                        rates[node] = values
+                values = self._read_rdma_port_rates(runner, pod)
+                if values:
+                    rates[node] = values
         except Exception as exc:
             logger.debug('Optional operator port-rate discovery unavailable: %s', exc)
         for node in nodes:
             measured = rates.get(node.name, [])
-            nics = [nic for nic in node.network_interfaces if nic.name == 'dra.net']
-            if (len(measured) == sum(nic.count for nic in nics)
-                    and measured and len(set(measured)) == 1
-                    and all(not nic.speed_gbps for nic in nics)):
+            nics = [nic for nic in node.network_interfaces if nic.type.lower() in ('roce', 'infiniband', 'rdma')]
+            rate = self._uniform_port_rate(measured, sum(nic.count for nic in nics))
+            if rate is not None and all(not nic.speed_gbps for nic in nics):
                 for nic in nics:
-                    nic.speed_gbps = measured[0]
+                    nic.speed_gbps = rate
 
     def _count_physical_nics(self, node_data: Dict, resource_name: str, interface_type: str) -> int:
         """
@@ -852,10 +855,10 @@ class SystemScanner:
                 discovered = dra_nics[node_name]
                 groups = {}
                 measured = port_rates.get(node_name, [])
-                if (len(measured) == len(discovered) and len(set(measured)) == 1
-                        and all(not nic['speed'] for nic in discovered)):
+                rate = self._uniform_port_rate(measured, len(discovered))
+                if rate is not None and all(not nic['speed'] for nic in discovered):
                     for nic in discovered:
-                        nic['speed'] = measured[0]
+                        nic['speed'] = rate
                 for nic in discovered:
                     key = (nic['type'], nic['vendor'], nic['model'], nic['speed'])
                     groups[key] = groups.get(key, 0) + 1

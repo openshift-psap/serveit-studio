@@ -1,6 +1,7 @@
 """RecipeOptimizer — main pipeline orchestrator."""
 
 import os
+import copy
 import time
 import json
 import math
@@ -1849,6 +1850,26 @@ class RecipeOptimizer(
             unsupported.append('LoRA adapter serving')
         if getattr(test_config, 'cpu_offload_gb', None) or getattr(test_config, 'disk_offload_kv_path', None):
             unsupported.append('KV offload')
+        if getattr(test_config, 'weight_cpu_offload_gb', None):
+            unsupported.append('CPU weight offload')
+        if not getattr(test_config, 'test_id', '').startswith(('step2-', 'step3-')):
+            if getattr(self.config, 'workload_mode', 'synthetic') == 'dataset':
+                unsupported.append('dataset workload')
+            if getattr(self.config, 'prefix_cache_hit_pct', 0):
+                unsupported.append('configured cache-hit percentage')
+        if int(getattr(test_config, 'turns', 1) or 1) > 1:
+            unsupported.append('multi-turn workload')
+        if any(getattr(test_config, key, None) for key in ('turn_delay', 'turn_delay_stdev', 'turn_delay_min', 'turn_delay_max')):
+            unsupported.append('inter-turn delay')
+        if not getattr(test_config, 'parallel_workloads', None) and int(getattr(test_config, 'prefix_count', 1) or 1) > 1:
+            unsupported.append('multiple single-shape prefix groups')
+        for shape in getattr(test_config, 'parallel_workloads', None) or []:
+            if shape.get('rate_type') not in (None, '', 'concurrent'):
+                unsupported.append('non-concurrent parallel workload')
+            if any(shape.get(k) is not None for k in ('osl_stdev', 'osl_min', 'osl_max')):
+                unsupported.append('distributed parallel output lengths')
+        if getattr(test_config, 'request_type', 'concurrent') not in ('concurrent', None):
+            unsupported.append('non-concurrent arrival profile')
         if unsupported:
             msg = 'BLIS integration cannot faithfully simulate ' + ', '.join(unsupported)
             self.log(msg, 'warning')
@@ -1943,15 +1964,25 @@ class RecipeOptimizer(
         # alpha but the document lacks the key, the run would silently
         # measure alpha=0 — refuse to waste the run.
         try:
+            if epp_override is not None:
+                requested_epp = epp_override
+            else:
+                requested_epp = getattr(self.config, "epp_config", None) or {}
             _want_explore = float(
-                (epp_override or getattr(self.config, "epp_config", None) or {})
-                .get("explorationProbability") or 0)
+                requested_epp.get("explorationProbability") or 0)
         except (TypeError, ValueError):
             _want_explore = 0.0
-        if _want_explore > 0 and "explorationProbability" not in json.dumps(epp_doc or {}):
+        filters = [p for p in (epp_doc or {}).get('plugins', [])
+                   if isinstance(p, dict) and p.get('type') == 'prefix-cache-affinity-filter']
+        actual_values = [(p.get('parameters') or {}).get('explorationProbability') for p in filters]
+        try:
+            exploration_matches = bool(actual_values) and all(float(v) == _want_explore for v in actual_values)
+        except (TypeError, ValueError):
+            exploration_matches = False
+        if _want_explore > 0 and not exploration_matches:
             msg = (f"explorationProbability={_want_explore} was requested but is "
-                   f"absent from the rendered EPP config — the run would measure "
-                   f"alpha=0. Fix the EPP affinity settings and resubmit.")
+                   f"not present with that value on the rendered affinity filter. "
+                   f"Fix the EPP affinity settings and resubmit.")
             self.log(f"   ❌ BLIS: {msg}", "error")
             return TestResult(
                 test_id=test_config.test_id,
@@ -2504,8 +2535,11 @@ class RecipeOptimizer(
             self.log(f"   BLIS: read-only EPP render failed ({e})", "warning")
         return None
 
-    def _build_epp_config(self) -> Optional[Dict]:
+    def _build_epp_config(self, architecture=None) -> Optional[Dict]:
         """Build EPP config dict for prereq_manager from optimizer config."""
+        tuned = getattr(self, '_tuned_epp_by_arch', {})
+        if architecture and architecture in tuned:
+            return copy.deepcopy(tuned[architecture])
         # Raw-YAML passthrough: the user's exact EndpointPickerConfig —
         # no plugin munging, no derived parameters, render verbatim.
         # Checked FIRST: an explicit raw_yaml with preset=custom is an
@@ -2602,6 +2636,8 @@ class RecipeOptimizer(
         lru_capacity = self._compute_lru_capacity(block_size)
         plugins = None
         user_epp = self.config.epp_config or {}
+        if user_epp.get('spec'):
+            return copy.deepcopy(user_epp)
         if self.config.epp_preset == "custom" and user_epp:
             plugins = user_epp.get("plugins", user_epp)
         result = {

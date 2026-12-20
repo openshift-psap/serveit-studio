@@ -252,7 +252,8 @@ class ConfigBuilderMixin:
             dataset_source=None if is_calibration else self.config.dataset_source,
             dataset_column=None if is_calibration else self.config.dataset_column,
             dataset_max_output=self.config.dataset_max_output or 256,
-            epp_config=self._build_epp_config(),            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
+            epp_config=self._build_epp_config("aggregated"),
+            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
             wekatrace_max_traces=int(getattr(self.config, "wekatrace_max_traces", 0) or 0),
             wekatrace_native=(getattr(self.config, "dataset_source_mode", "synthetic") == "wekatrace"
                               and bool(getattr(self.config, "wekatrace_native", False))),
@@ -1240,6 +1241,8 @@ class ConfigBuilderMixin:
             nccl_ib_hca=self.config.nccl_ib_hca,
             optimization_goal="ttft",
             test_duration=self.config.test_duration,
+            stop_mode=self.config.stop_mode,
+            max_requests=self.config.max_requests,
             network_type=self.config.network_type,
             rdma_device_resources=self.config.rdma_device_resources or [],
             rdma_nics_per_node=self.config.rdma_nics_per_node or 0,
@@ -1263,7 +1266,8 @@ class ConfigBuilderMixin:
             dataset_source=self.config.dataset_source,
             dataset_column=self.config.dataset_column,
             dataset_max_output=self.config.dataset_max_output or 256,
-            epp_config=self._build_epp_config(),            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
+            epp_config=self._build_epp_config("pd"),
+            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
             wekatrace_max_traces=int(getattr(self.config, "wekatrace_max_traces", 0) or 0),
             wekatrace_native=(getattr(self.config, "dataset_source_mode", "synthetic") == "wekatrace"
                               and bool(getattr(self.config, "wekatrace_native", False))),
@@ -1554,7 +1558,8 @@ class ConfigBuilderMixin:
             dataset_source=self.config.dataset_source,
             dataset_column=self.config.dataset_column,
             dataset_max_output=self.config.dataset_max_output or 256,
-            epp_config=self._build_epp_config(),            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
+            epp_config=self._build_epp_config("ep"),
+            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
             wekatrace_max_traces=int(getattr(self.config, "wekatrace_max_traces", 0) or 0),
             wekatrace_native=(getattr(self.config, "dataset_source_mode", "synthetic") == "wekatrace"
                               and bool(getattr(self.config, "wekatrace_native", False))),

@@ -1222,6 +1222,10 @@ class EPPTuningMixin:
         """
         if not self.config.epp_benchmark:
             return
+        if (getattr(self.config, 'use_blis', False)
+                and getattr(self.config, 'dataset_source_mode', '') == 'wekatrace'):
+            self.log('BLIS: EPP search on WekaTrace is unavailable because screening changes trace pacing', 'warning')
+            return
 
         self.log("\n" + "=" * 80, "info")
         self.log("STEP 9: EPP Tuning (Routing Architecture Search)", "decision")
@@ -1334,6 +1338,8 @@ class EPPTuningMixin:
                 total_gpus=self.config.total_gpus,
                 prefill_pct=0,
             )
+            if getattr(self, 'best_ep_config', None):
+                ep_split = self.best_ep_config
             ep_cfg = self._create_ep_config(ep_split)
             configs_to_test.append(("ep", ep_cfg, default_concurrency))
             self.log(
@@ -1351,7 +1357,7 @@ class EPPTuningMixin:
             elif arch == "pd" and pd_row:
                 total_pods = pd_row[3] + pd_row[4]
             elif arch == "ep" and ep_row:
-                total_pods = ep_row[3] + ep_row[4]
+                total_pods = int(cfg.prefill_replicas or 0) + int(cfg.decode_replicas or 0)
             if total_pods <= 1:
                 self.log(f"  ⏩ Skipping {arch.upper()} EPP tuning — single pod, nothing to route", "info")
                 if not self.epp_benchmark_results:
@@ -1428,7 +1434,7 @@ class EPPTuningMixin:
                 if agg_cfg is not None:
                     arch_pods = max(1, (agg_cfg.replicas or arch_pods))
             elif arch == "ep" and ep_row:
-                arch_pods = ep_row[3] + ep_row[4]
+                arch_pods = int(base_cfg.prefill_replicas or 0) + int(base_cfg.decode_replicas or 0)
 
             prom_data = self._get_best_result_prom(arch)
             if not prom_data and not getattr(self.config, 'use_blis', False):
@@ -1569,9 +1575,9 @@ class EPPTuningMixin:
             # re-derives auto weights from scratch and overwrites the
             # EPP tuning result. User can disable via epp_apply_tuned.
             if getattr(self.config, "epp_apply_tuned", getattr(self.config, "concurrency_sweep_use_epp_tuned", True)):
-                self.config.epp_preset = "custom"
-                self.config.epp_custom_enabled = True
-                self.config.epp_config = epp_config
+                if not hasattr(self, '_tuned_epp_by_arch'):
+                    self._tuned_epp_by_arch = {}
+                self._tuned_epp_by_arch[arch] = epp_config
                 auto_w = dict(getattr(self.config, "epp_auto_weights", None) or {})
                 auto_w.update(
                     {

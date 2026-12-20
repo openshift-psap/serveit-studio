@@ -78,6 +78,26 @@ def test_ep_scenario_has_disaggregated_role_pools(tmp_path):
     assert deployment['pd_transfer']['connector'] == 'NixlConnector'
 
 
+def test_pd_pools_share_one_node_without_overlapping_gpus(tmp_path):
+    runner = _runner(tmp_path)
+    config = _config('pd')
+    config.prefill_replicas, config.decode_replicas = 3, 5
+    path = runner.generate_scenario(config, 'pd-shared', str(tmp_path), cluster_nodes=1)
+    scenario, deployment = list(yaml.safe_load_all(open(path)))
+    assert scenario['cluster']['nodes'] == 1
+    allocations = [tuple(p.values()) for pool in deployment['pools'] for p in pool['gpu_placements']]
+    assert len(allocations) == len(set(allocations)) == 8
+    assert all(node == 0 for node, _ in allocations)
+
+
+def test_aggregated_dp_ep_is_rejected_instead_of_misrepresented(tmp_path):
+    runner = _runner(tmp_path)
+    config = _config('aggregated')
+    config.data_parallel_size = 4
+    config.enable_expert_parallel = True
+    assert runner.generate_scenario(config, 'unsupported', str(tmp_path)) is None
+
+
 def test_per_test_load_and_duration_reach_blis(tmp_path):
     runner = _runner(tmp_path)
     config = _config('aggregated')

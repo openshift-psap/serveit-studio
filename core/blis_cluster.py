@@ -54,7 +54,11 @@ def resolve_cluster_profile(resources, selected_nodes=None):
     warnings = []
     if len(memories) > 1:
         warnings.append('host memory differs across selected nodes; using the smallest allocatable value')
-    interfaces = [i for n in nodes for i in (_get(n, 'network_interfaces', []) or [])]
+    def transfer_interfaces(node):
+        interfaces = _get(node, 'network_interfaces', []) or []
+        rdma = [i for i in interfaces if str(_get(i, 'type', '')).lower() in ('roce', 'infiniband', 'rdma')]
+        return rdma or interfaces
+    interfaces = [i for n in nodes for i in transfer_interfaces(n)]
     types = set()
     speeds = set()
     for interface in interfaces:
@@ -66,7 +70,7 @@ def resolve_cluster_profile(resources, selected_nodes=None):
             speeds.add(speed)
     fabric = None
     unknown_speed = any(not _get(i, 'speed_gbps', 0) for i in interfaces)
-    missing_node_nics = any(not _get(n, 'network_interfaces', []) for n in nodes)
+    missing_node_nics = any(not transfer_interfaces(n) for n in nodes)
     if len(types) == 1 and len(speeds) == 1 and not unknown_speed and not missing_node_nics:
         kind, speed = next(iter(types)), next(iter(speeds))
         candidates = {('roce', 200): 'roce-200g', ('roce', 400): 'roce-400g',

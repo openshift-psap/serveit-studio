@@ -38,7 +38,7 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
     optimizer.orchestrator = SimpleNamespace(_resolve_guidellm_pod_name=lambda: 'workload',
         deployment_manager=SimpleNamespace(kubectl=object()), _guidellm_pod_name='workload')
     config = Config(test_id='t', architecture='aggregated', model_name='model/test', namespace='test',
-                    isl=128, osl=32, num_users=2, tensor_parallelism=1, replicas=1)
+                    isl=128, osl=32, num_users=2, tensor_parallelism=1, replicas=1, request_type='concurrent')
     result = optimizer._run_blis_test(config)
     assert result.measurement_end_reason == 'blis_simulation'
     assert result.benchmark_duration_s == 2.5
@@ -77,3 +77,15 @@ def test_epp_variants_render_distinct_router_documents():
         docs.append(yaml.safe_load(next(iter(cm['data'].values()))))
     assert docs[0] != docs[1]
     assert any(p['type'] == 'prefix-cache-scorer' for p in docs[1]['plugins'])
+
+
+def test_tuned_epp_specs_remain_separate_by_architecture():
+    from core.optimizer.epp_search import EPPSpec
+    optimizer = object.__new__(RecipeOptimizer)
+    optimizer.config = SimpleNamespace(epp_config={}, epp_preset='balanced', epp_custom_enabled=True, isl=1024)
+    agg = EPPSpec(name='agg', arch='aggregated', picker='weighted-random-picker', scorers={'queue': 2}).to_epp_config()
+    pd = EPPSpec(name='pd', arch='pd', scorers={'token_load': 1}).to_epp_config()
+    optimizer._tuned_epp_by_arch = {'aggregated': agg, 'pd': pd}
+    assert optimizer._build_epp_config('aggregated') == agg
+    assert optimizer._build_epp_config('pd') == pd
+    assert optimizer._build_epp_config('aggregated')['picker'] == 'weighted-random-picker'

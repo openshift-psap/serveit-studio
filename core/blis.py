@@ -628,12 +628,37 @@ class BlisRunner:
                 if connector not in ('NixlConnector', 'NixlPullConnector'):
                     self._log(f"BLIS: unsupported KV connector '{connector}'", 'warn')
                     return None
-                if not fabric:
-                    self._log("BLIS: P/D needs a known inter-node fabric and link speed", "warn")
+                # Place TP groups deterministically on the available nodes;
+                # unlike separate node pools, P/D may share a physical host.
+                if tp_p > gpus_per_node or tp_d > gpus_per_node:
+                    self._log('BLIS: multi-node P/D TP placement is not mapped', 'warn')
                     return None
-                nodes_p = max(1, math.ceil(tp_p * pods_p / max(gpus_per_node, 1)))
-                nodes_d = max(1, math.ceil(tp_d * pods_d / max(gpus_per_node, 1)))
-                total_nodes = nodes_p + nodes_d
+                minimum_nodes = math.ceil((tp_p * pods_p + tp_d * pods_d) / gpus_per_node)
+                total_nodes = int(cluster_nodes or minimum_nodes)
+                if total_nodes < minimum_nodes:
+                    self._log('BLIS: selected cluster cannot fit the P/D GPU groups', 'warn')
+                    return None
+                free = [gpus_per_node] * total_nodes
+                placements = {'prefill': [], 'decode': []}
+                groups = sorted([('prefill', tp_p)] * pods_p + [('decode', tp_d)] * pods_d,
+                                key=lambda item: -item[1])
+                for role, width in groups:
+                    node = next((i for i, available in enumerate(free) if available >= width), None)
+                    if node is None:
+                        self._log('BLIS: selected cluster cannot place the P/D GPU groups', 'warn')
+                        return None
+                    start = gpus_per_node - free[node]
+                    placements[role].extend((node, gpu) for gpu in range(start, start + width))
+                    free[node] -= width
+                nodes_p = len({node for node, _ in placements['prefill']})
+                nodes_d = len({node for node, _ in placements['decode']})
+                if total_nodes > 1 and not fabric:
+                    self._log("BLIS: multi-node P/D needs a known inter-node fabric", "warn")
+                    return None
+                fabric_line = f'\n  fabric: {fabric}' if fabric else ''
+                def placement_block(role):
+                    return '\n'.join(f'      - {{node: {node}, gpu: {gpu}}}'
+                                     for node, gpu in placements[role])
                 eng_p = {**sh, **es["prefill"]}
                 eng_d = {**sh, **es["decode"]}
                 dp = int(getattr(cfg, 'data_parallel_size', 0) or 1)
@@ -656,14 +681,15 @@ coefficients: [{', '.join(_COEFFICIENTS)}]
 cluster:
   hardware: {gpu_type.lower()}
   nodes: {total_nodes}
-  gpus_per_node: {gpus_per_node}{host_memory}
-  fabric: {fabric}
+  gpus_per_node: {gpus_per_node}{host_memory}{fabric_line}
 ---
 kind: Deployment
 name: {name}
 pools:
   - role: prefill
     nodes: {nodes_p}
+    gpu_placements:
+{placement_block('prefill')}
     parallel:
       tp: {tp_p}
       pp: 1
@@ -673,6 +699,8 @@ pools:
 {engine_block(eng_p, 6)}
   - role: decode
     nodes: {nodes_d}
+    gpu_placements:
+{placement_block('decode')}
     parallel:
       tp: {tp_d}
       pp: 1
@@ -692,6 +720,9 @@ pd_transfer:
 
         # ── colocated (aggregated / EP) ──
         tp = int(getattr(cfg, "tensor_parallelism", 1) or 1)
+        if int(getattr(cfg, 'data_parallel_size', 1) or 1) > 1 or getattr(cfg, 'enable_expert_parallel', False):
+            self._log('BLIS: aggregated DP/expert-parallel placement is not mapped', 'warn')
+            return None
         replicas = int(getattr(cfg, "prefill_pods", None)
                        or getattr(cfg, "replicas", 1)
                        or getattr(cfg, "single_test_replicas", 1) or 1)
@@ -788,6 +819,9 @@ pools:
         rate_type = getattr(cfg, "request_type", None) or getattr(cfg, "rate_type", "concurrent") or "concurrent"
         duration = int(getattr(cfg, "test_duration", 300) or 300)
         max_requests = int(getattr(cfg, "max_requests", 0) or 0)
+        if getattr(cfg, 'parallel_workloads', None) and getattr(cfg, 'stop_mode', 'duration') == 'max_requests':
+            self._log('BLIS: max-request stopping for parallel workloads is not mapped', 'warn')
+            return None
         # Duration-based closed-loop runs may complete many requests per
         # user; a low cap would stop before the requested horizon.
         num_requests = max_requests or max(1000, int(qps * duration * 5))
@@ -1016,6 +1050,10 @@ pools:
         clients = []
         total_conc = 0
         for sh in shapes:
+            if sh.get('rate_type') not in (None, '', 'concurrent'):
+                raise ValueError('BLIS parallel workloads require concurrent arrival profiles')
+            if any(sh.get(k) is not None for k in ('osl_stdev', 'osl_min', 'osl_max')):
+                raise ValueError('BLIS parallel output distributions are not mapped')
             isl = int(sh.get("isl") or 4500)
             isl_min = sh.get("isl_min")
             isl_max = sh.get("isl_max")

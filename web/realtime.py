@@ -2521,6 +2521,11 @@ def handle_setup_storage(data):
         emit('error', {'message': 'A benchmark handoff is already running'})
         return
 
+    if data.get('use_blis'):
+        log_to_ui('🔬 BLIS: skipping model storage and download setup', 'info')
+        handle_start_optimization(data)
+        return
+
     try:
         from core import TemplateManager
 

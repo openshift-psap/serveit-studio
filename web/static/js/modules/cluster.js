@@ -14,7 +14,9 @@ document.getElementById('next-step5').addEventListener('click', () => {
     const useExistingPvc = document.getElementById('use-existing-pvc').checked;
     const maxGpus = config.max_gpus || config.cluster_resources?.total_gpus;
 
-    if (useExistingPvc) {
+    if (config.use_blis) {
+        logToConsole('\n🔬 Starting BLIS simulation without model storage setup...', 'info');
+    } else if (useExistingPvc) {
         // Validate existing PVC is selected
         const existingPvcName = document.getElementById('existing-pvc-select').value;
         if (!existingPvcName) {

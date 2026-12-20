@@ -30,10 +30,17 @@ def test_unknown_speed_is_not_guessed():
         resolve_cluster_profile(resources, ['missing'])
 
 
+def test_rdma_fabric_ignores_unrelated_management_network():
+    resources = {'nodes': [{'name': 'gpu', 'gpus': 8, 'gpu_model': 'H200', 'memory_gb': 500,
+                            'network_interfaces': [{'type': 'RoCE', 'speed_gbps': 200},
+                                                   {'type': 'Ethernet', 'speed_gbps': 0}]}]}
+    assert resolve_cluster_profile(resources)['fabric'] == 'roce-200g'
+
+
 def test_scenario_requires_known_fabric_for_cross_node(tmp_path):
     runner = _runner(tmp_path)
     config = _config('pd')
-    assert runner.generate_scenario(config, 'missing', str(tmp_path)) is None
+    assert runner.generate_scenario(config, 'missing', str(tmp_path), cluster_nodes=2) is None
     path = runner.generate_scenario(config, 'known', str(tmp_path), fabric='roce-200g', host_memory_gib=1762)
     scenario, _ = list(yaml.safe_load_all(open(path)))
     assert scenario['cluster']['fabric'] == 'roce-200g'
