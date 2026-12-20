@@ -23,17 +23,22 @@ const advToggle = (key, fallback) => { const s = adv[key]; return s ? (s.mode ==
 // BLIS runs: dedicated section with the simulator command line AND the
 // workload spec it executed (parallel shapes run through that spec)
 try {
-    var _blis = { cmd: null, spec: null, epp: null, eppName: null, settings: null, notModelled: null, arch: null };
+    var _blis = { cmd: null, spec: null, epp: null, eppName: null, settings: null, notModelled: null, arch: null, scenario: null };
+    var _hardware = [];
     (data.all_results || []).forEach(function (r) {
         var mj = r.metrics_json;
         try { mj = typeof mj === 'string' ? JSON.parse(mj) : mj; } catch (e) { return; }
         var am = (mj && mj.additional_metrics) || {};
+        if (am.blis_command && am.blis_cluster && typeof am.blis_cluster === 'object') {
+            _hardware.push({test: r.test_id || r.config_name || 'BLIS test', cluster: am.blis_cluster});
+        }
         if (!_blis.cmd && am.blis_command) _blis.cmd = am.blis_command;
         if (!_blis.spec && am.blis_workload_spec) _blis.spec = am.blis_workload_spec;
         if (!_blis.epp && am.blis_epp_config) { _blis.epp = am.blis_epp_config; _blis.eppName = am.blis_epp_config_name || 'router config'; }
         if (!_blis.settings && am.blis_engine_settings) _blis.settings = am.blis_engine_settings;
         if (!_blis.notModelled && am.blis_not_modelled) _blis.notModelled = am.blis_not_modelled;
         if (!_blis.arch && am.blis_scenario_arch) _blis.arch = am.blis_scenario_arch;
+        if (!_blis.scenario && am.blis_scenario) _blis.scenario = am.blis_scenario;
 
     });
     if (_blis.cmd) {
@@ -44,10 +49,41 @@ try {
             '<div class="chart-card-header" style="background:linear-gradient(135deg,#0891b2,#22d3ee);">BLIS Simulation</div>' +
             '<div style="padding:12px 20px 0; color:#1e293b; font-size:0.93em; line-height:1.6;">' +
             'This run simulated the workload in the Blackbox Inference Simulator instead of deploying GPU pods. ' +
-            'The exact invocation and the workload specification it executed are shown below.' +
+            'The example command, workload, EPP and scenario below are from the first recorded simulated test.' +
             '</div>';
-        html += '<div style="padding:6px 20px 20px;">' +
-            '<div style="font-weight:800;color:#0e7490;font-size:0.95em;margin-top:12px;">Command line</div>' +
+        html += '<div style="padding:6px 20px 20px;">';
+        html += '<div style="font-weight:800;color:#0e7490;font-size:0.95em;margin-top:12px;">Simulated hardware</div>';
+        if (_hardware.length) {
+            var _groups = {};
+            _hardware.forEach(function (entry) {
+                var c = entry.cluster;
+                var values = [c.hardware, c.nodes, c.gpus_per_node, c.host_memory_gib, c.fabric];
+                var key = JSON.stringify(values);
+                if (!_groups[key]) _groups[key] = {values: values, tests: []};
+                _groups[key].tests.push(entry.test);
+            });
+            html += '<p style="font-size:0.85em;color:#64748b;">Values come from each recorded BLIS Scenario. ' +
+                'Fabric shown as not stated was omitted from that Scenario; node counts can vary by test.</p>' +
+                '<table class="results-table"><tr><th>Hardware</th><th>Nodes</th><th>GPUs / node</th>' +
+                '<th>Host memory / node</th><th>Fabric</th><th>Tests</th></tr>';
+            Object.keys(_groups).forEach(function (key) {
+                var group = _groups[key];
+                html += '<tr>' + group.values.map(function (v, i) {
+                    return '<td>' + _esc(v == null ? 'Not stated' : String(v) + (i === 3 ? ' GiB' : '')) + '</td>';
+                }).join('') + '<td>' + _esc(group.tests.join(', ')) + '</td></tr>';
+            });
+            html += '</table>';
+            if (_hardware.length < (data.all_results || []).filter(function (r) {
+                try { var m = typeof r.metrics_json === 'string' ? JSON.parse(r.metrics_json) : r.metrics_json;
+                      return !!(m && m.additional_metrics && m.additional_metrics.blis_command); } catch (e) { return false; }
+            }).length) {
+                html += '<p style="color:#92400e;font-size:0.85em;">Hardware was not recorded for every simulated test.</p>';
+            }
+        } else {
+            html += '<p style="color:#64748b;font-size:0.85em;">Hardware was not recorded in this report. ' +
+                'The original scenario artifact may contain it.</p>';
+        }
+        html += '<div style="font-weight:800;color:#0e7490;font-size:0.95em;margin-top:12px;">Command line</div>' +
             '<pre style="' + _pre + '">' + _esc(_blis.cmd) + '</pre>';
         if (_blis.spec) {
             html += '<div style="font-weight:800;color:#0e7490;font-size:0.95em;margin-top:18px;">Workload spec' +
@@ -59,6 +95,11 @@ try {
                 ' <span style="font-weight:400;color:#64748b;font-size:0.85em;">(' + _esc(_blis.eppName) +
                 ' — the EndpointPickerConfig the simulator routed with)</span></div>' +
                 '<pre style="' + _pre + '">' + _esc(_blis.epp) + '</pre>';
+        }
+        if (_blis.scenario) {
+            html += '<div style="font-weight:800;color:#0e7490;font-size:0.95em;margin-top:18px;">Scenario and deployment YAML' +
+                ' <span style="font-weight:400;color:#64748b;font-size:0.85em;">(first recorded test)</span></div>' +
+                '<pre style="' + _pre + '">' + _esc(_blis.scenario) + '</pre>';
         }
         if (_blis.settings) {
             var _sh = _blis.settings.shared || {};

@@ -19,7 +19,11 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
             pass
 
         def generate_scenario(self, *args, **kwargs):
-            return str(tmp_path / 'scenario.yaml')
+            scenario = tmp_path / 'scenario.yaml'
+            scenario.write_text('kind: Scenario\ncluster:\n  hardware: h200\n  nodes: 1\n'
+                                '  gpus_per_node: 8\n  host_memory_gib: 1762\n'
+                                '---\nkind: Deployment\n')
+            return str(scenario)
 
         def run(self, *args, **kwargs):
             return {'window': {'duration_s': 2.5}, 'request_rows': [
@@ -44,6 +48,9 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
     assert result.measurement_end_reason == 'blis_simulation'
     assert result.benchmark_duration_s == 2.5
     assert (result.request_total, result.request_successful) == (3, 2)
+    assert result.blis_metrics['blis_cluster'] == {
+        'hardware': 'h200', 'nodes': 1, 'gpus_per_node': 8, 'host_memory_gib': 1762}
+    assert 'kind: Deployment' in result.blis_metrics['blis_scenario']
 
     config.parallel_workloads = None
     result = optimizer._run_blis_test(config)

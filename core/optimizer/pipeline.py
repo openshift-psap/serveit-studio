@@ -2449,6 +2449,17 @@ class RecipeOptimizer(
             blis_metrics['blis_epp_config'] = runner_scenario.last_epp_config
             blis_metrics['blis_epp_config_name'] = getattr(
                 runner_scenario, "last_epp_config_name", None)
+        # The Scenario document is the exact hardware input BLIS consumed;
+        # scan summaries or requested node counts may differ from its placement.
+        import yaml
+        try:
+            with open(scenario, encoding='utf-8') as scenario_file:
+                blis_metrics['blis_scenario'] = scenario_file.read()
+            scenario_doc = next(yaml.safe_load_all(blis_metrics['blis_scenario']), None)
+            if isinstance(scenario_doc, dict) and isinstance(scenario_doc.get('cluster'), dict):
+                blis_metrics['blis_cluster'] = scenario_doc['cluster']
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            self.log(f'BLIS: could not record scenario hardware: {exc}', 'warning')
         # Mirrored deployment settings (the audit trail for 1:1 comparisons)
         _es = getattr(runner_scenario, "last_engine_settings", None)
         if _es:
