@@ -51,6 +51,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         self.deployment_timeout = deployment_timeout
         self.test_duration = test_duration
         self.run_id = run_id
+        self.simulation = simulation
         self._pf_process = None
 
         self.deployment_manager = DeploymentManager(namespace=namespace, kubeconfig=kubeconfig)
@@ -1695,6 +1696,8 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         Returns:
             TestResult with test outcome
         """
+        if getattr(self, 'simulation', False) or getattr(config, 'use_blis', False):
+            raise RuntimeError('BLIS tests must use the simulator, not the GPU test orchestrator')
         # Run-level vLLM profiling opt-in applies to every test config
         if getattr(self, "enable_pprof", False):
             config.enable_pprof = True

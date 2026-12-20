@@ -54,6 +54,15 @@ def test_blis_dispatch_never_calls_real_orchestrator():
     assert optimizer._execute_test(config, cleanup=True) == ('simulated', config)
 
 
+def test_real_orchestrator_rejects_simulation_before_profile_or_deployment():
+    import pytest
+    from core.orchestrator.runner import TestOrchestrator
+    runner = object.__new__(TestOrchestrator)
+    runner.simulation = True
+    with pytest.raises(RuntimeError, match='must use the simulator'):
+        runner.run_test(SimpleNamespace(use_blis=True))
+
+
 def test_epp_variants_render_distinct_router_documents():
     import yaml
     from core.optimizer.epp_search import EPPSpec
