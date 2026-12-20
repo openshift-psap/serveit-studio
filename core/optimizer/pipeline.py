@@ -1855,7 +1855,8 @@ class RecipeOptimizer(
         if not getattr(test_config, 'test_id', '').startswith(('step2-', 'step3-')):
             if getattr(self.config, 'workload_mode', 'synthetic') == 'dataset':
                 unsupported.append('dataset workload')
-            if getattr(self.config, 'prefix_cache_hit_pct', 0):
+            if (getattr(self.config, 'prefix_cache_hit_pct', 0)
+                    and not getattr(test_config, 'parallel_workloads', None)):
                 unsupported.append('configured cache-hit percentage')
         if int(getattr(test_config, 'turns', 1) or 1) > 1:
             unsupported.append('multi-turn workload')
