@@ -133,8 +133,22 @@ def create_app():
     def api_list_clusters():
         uid = request.args.get('user_id', type=int)
         if uid and is_admin():
-            return jsonify(instance_manager.list_clusters(uid))
-        return jsonify(instance_manager.list_clusters(get_user_id()))
+            clusters = instance_manager.list_clusters(uid)
+        else:
+            clusters = instance_manager.list_clusters(get_user_id())
+        return jsonify([{key: value for key, value in cluster.items()
+                         if key not in ('scan_data', 'kubeconfig_secret', 'scan_kubeconfig_secret')}
+                        for cluster in clusters])
+
+    @app.get('/api/session/status')
+    def api_session_status():
+        return jsonify({'ok': True})
+
+    @app.get('/api/status-refresh-settings')
+    def api_status_refresh_settings():
+        with get_db() as conn:
+            rows = conn.execute("SELECT key, value FROM settings WHERE key IN ('status_refresh_enabled', 'status_refresh_sec')").fetchall()
+        return jsonify({row['key']: row['value'] for row in rows})
 
     @app.route('/api/clusters', methods=['POST'])
     def api_create_cluster():
@@ -292,9 +306,9 @@ def create_app():
         cluster_id = request.args.get('cluster_id', type=int)
         uid = request.args.get('user_id', type=int)
         nocache = request.args.get('nocache')
-        if nocache:
-            instance_manager.invalidate_instances_cache(uid or get_user_id(), cluster_id)
         owner = uid if (uid and is_admin()) else get_user_id()
+        if nocache:
+            instance_manager.invalidate_instances_cache(owner, cluster_id)
         return jsonify(instance_manager.list_instances(owner, cluster_id=cluster_id))
 
     def _authorized_instance(instance_id, owner_only=False):
@@ -586,6 +600,7 @@ def create_app():
                 with get_db() as conn:
                     conn.execute("UPDATE instances SET status = 'error', creation_error = ? WHERE display_name = ? AND owner_id = ? AND cluster_id = ?",
                                  (str(e)[:1000], name, owner_id, cluster_id))
+                instance_manager._invalidate_user_instances_cache(owner_id)
             # Rescan cluster after instance creation to update GPU availability
             _rescan_cluster(int(cluster_id))
 

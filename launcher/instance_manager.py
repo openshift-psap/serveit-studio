@@ -64,13 +64,13 @@ def _validated_backup_path(value: str) -> Path:
     return resolved
 
 
-def _kubectl(args: list, input_data: str = None, proxy: str = None) -> subprocess.CompletedProcess:
+def _kubectl(args: list, input_data: str = None, proxy: str = None, timeout: int = 60) -> subprocess.CompletedProcess:
     env = None
     if proxy:
         env = os.environ.copy()
         env['HTTPS_PROXY'] = proxy
         env['https_proxy'] = proxy
-    return subprocess.run(['kubectl'] + args, input=input_data, capture_output=True, text=True, timeout=60, env=env)
+    return subprocess.run(['kubectl'] + args, input=input_data, capture_output=True, text=True, timeout=timeout, env=env)
 
 
 _is_oc_cached = None
@@ -834,34 +834,35 @@ def list_instance_users(instance_id: int) -> List[Dict]:
 
 
 def assign_instance_user(instance_id: int, user_id: int, granted_by: int) -> bool:
-    with get_db() as conn:
-        inst = conn.execute('SELECT owner_id FROM instances WHERE id = ?', (instance_id,)).fetchone()
-        if not inst:
-            return False
-        if inst['owner_id'] == user_id:
-            return False
-        try:
-            conn.execute(
-                'INSERT INTO instance_access (user_id, instance_id, granted_at, granted_by) VALUES (?, ?, ?, ?)',
-                (user_id, instance_id, datetime.now().isoformat(), granted_by)
-            )
-            _invalidate_user_instances_cache(user_id)
-            return True
-        except Exception:
-            return False
+    with _instances_cache_lock:
+        with get_db() as conn:
+            inst = conn.execute('SELECT owner_id FROM instances WHERE id = ?', (instance_id,)).fetchone()
+            if not inst or inst['owner_id'] == user_id:
+                return False
+            try:
+                conn.execute(
+                    'INSERT INTO instance_access (user_id, instance_id, granted_at, granted_by) VALUES (?, ?, ?, ?)',
+                    (user_id, instance_id, datetime.now().isoformat(), granted_by)
+                )
+            except Exception:
+                return False
+        _invalidate_user_instances_cache_locked(user_id)
+    return True
 
 
 def revoke_instance_user(instance_id: int, user_id: int) -> bool:
-    with get_db() as conn:
-        cursor = conn.execute(
-            'DELETE FROM instance_access WHERE user_id = ? AND instance_id = ?',
-            (user_id, instance_id)
-        )
-        changed = cursor.rowcount > 0
+    with _instances_cache_lock:
+        with get_db() as conn:
+            cursor = conn.execute(
+                'DELETE FROM instance_access WHERE user_id = ? AND instance_id = ?',
+                (user_id, instance_id)
+            )
+            changed = cursor.rowcount > 0
+            if changed:
+                conn.execute('DELETE FROM instance_sessions WHERE user_id = ? AND instance_id = ?', (user_id, instance_id))
         if changed:
-            conn.execute('DELETE FROM instance_sessions WHERE user_id = ? AND instance_id = ?', (user_id, instance_id))
-            _invalidate_user_instances_cache(user_id)
-        return changed
+            _invalidate_user_instances_cache_locked(user_id)
+    return changed
 
 
 def get_user_assigned_instances(user_id: int) -> List[Dict]:
@@ -882,13 +883,13 @@ def get_user_assigned_instances(user_id: int) -> List[Dict]:
 
 # ── Instance CRUD ───────────────────────────────────────────────────────────
 
-def _instance_token(instance: dict, scope: str = 'token') -> str:
+def _instance_token(instance: dict, scope: str = 'token', timeout: int = 60) -> str:
     """Read the instance credential from its Secret; support legacy records."""
     name = instance.get('deployment_name')
     namespace = instance.get('namespace')
     if name and namespace:
-        result = _kubectl(['get', 'secret', f'{name}-auth', '-n', namespace,
-                           '-o', f'jsonpath={{.data.{scope}}}'])
+        args = ['get', 'secret', f'{name}-auth', '-n', namespace, '-o', f'jsonpath={{.data.{scope}}}']
+        result = _kubectl(args) if timeout == 60 else _kubectl(args, timeout=timeout)
         if result.returncode == 0 and result.stdout.strip():
             try:
                 return base64.b64decode(result.stdout.strip(), validate=True).decode()
@@ -1005,6 +1006,7 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
             _kubectl(['delete','secret',deployment+'-auth','-n',management_namespace,'--ignore-not-found=true'])
         with get_db() as conn:
             conn.execute("UPDATE instances SET status='error',creation_error=? WHERE id=?", (str(exc)[:1000],instance_id))
+        _invalidate_user_instances_cache(owner_id)
         raise
 
 
@@ -1764,8 +1766,14 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
         if row['status'] == 'deleting':
             return True
         conn.execute("UPDATE instances SET status = 'deleting' WHERE id = ?", (instance_id,))
+        affected_users = [entry['user_id'] for entry in conn.execute(
+            'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
+
+    for user_id in {owner_id, *affected_users}:
+        _invalidate_user_instances_cache(user_id)
 
     import threading
+    row['_affected_users'] = list({owner_id, *affected_users})
     threading.Thread(target=_delete_instance_async, args=(instance_id, row, backup), daemon=True).start()
     return True
 
@@ -1803,7 +1811,6 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 raise RuntimeError('Failed to delete instance authentication Secret')
             with get_db() as conn:
                 conn.execute('DELETE FROM instances WHERE id=?', (instance_id,))
-            _invalidate_user_instances_cache(row['owner_id'])
             return
         if backup:
             try:
@@ -1869,6 +1876,9 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
     else:
         with get_db() as conn:
             conn.execute('DELETE FROM instances WHERE id = ?', (instance_id,))
+    finally:
+        for user_id in row.get('_affected_users', [row['owner_id']]):
+            _invalidate_user_instances_cache(user_id)
 
 
 def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_namespace: str, proxy: str = None):
@@ -1911,13 +1921,20 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
 
 _instances_cache = {}
 _instances_cache_lock = threading.Lock()
+_instances_inflight = {}
 _INSTANCES_CACHE_TTL = 30
+
+
+def _invalidate_user_instances_cache_locked(owner_id: int):
+    for key in [key for key in _instances_cache if key[0] == owner_id]:
+        _instances_cache.pop(key, None)
+    for key in [key for key in _instances_inflight if key[0] == owner_id]:
+        _instances_inflight[key]['invalidated'] = True
 
 
 def _invalidate_user_instances_cache(owner_id: int):
     with _instances_cache_lock:
-        for key in [key for key in _instances_cache if key[0] == owner_id]:
-            _instances_cache.pop(key, None)
+        _invalidate_user_instances_cache_locked(owner_id)
 
 
 _STATUS_TIMEOUT = 15
@@ -1928,6 +1945,14 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
     cmd = 'kubectl'
     if not inst.get('storage_class'):
         inst['storage_class'] = cluster_sc.get(inst.get('cluster_id'), '')
+    # Check key availability in parallel with the other instances; the key is
+    # fetched again and authorized when the owner actually requests it.
+    try:
+        inst['api_key_available'] = bool(_instance_token(inst, 'mcp', timeout=5)) if inst.get('is_owner') else False
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        logger.warning('Unable to check API key availability for %s', inst.get('id'))
+        inst['api_key_available'] = False
+    inst.pop('auto_login_token', None)
 
     if inst.get('status') == 'deleting':
         inst['pod_status'] = 'Deleting'
@@ -1942,15 +1967,20 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
     elif last_known not in ('Running', 'Pending', 'Error', 'Failed', 'Unknown'):
         last_known = 'Unknown'
 
+    cluster = None
+    remote_config = None
     def run_status(args):
+        nonlocal cluster, remote_config
         if inst.get('hosted_on') != 'target':
             return subprocess.run([cmd] + args, capture_output=True, text=True, timeout=_STATUS_TIMEOUT)
-        with get_db() as conn:
-            cluster_row = conn.execute('SELECT * FROM clusters WHERE id=?', (inst['cluster_id'],)).fetchone()
-        if not cluster_row:
-            raise RuntimeError('Target cluster unavailable')
-        cluster = dict(cluster_row)
-        return _remote_kubectl(_cluster_config(cluster, inst['namespace']), args, cluster.get('proxy'))
+        if cluster is None:
+            with get_db() as conn:
+                cluster_row = conn.execute('SELECT * FROM clusters WHERE id=?', (inst['cluster_id'],)).fetchone()
+            if not cluster_row:
+                raise RuntimeError('Target cluster unavailable')
+            cluster = dict(cluster_row)
+            remote_config = _cluster_config(cluster, inst['namespace'])
+        return _remote_kubectl(remote_config, args, cluster.get('proxy'))
     target_ns = inst['workload_namespace'] if inst.get('hosted_on') == 'target' else inst['namespace']
     try:
         r = run_status(['get', 'pod', '-l', f"app={inst['deployment_name']}",
@@ -2001,7 +2031,7 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
         except (subprocess.TimeoutExpired, RuntimeError):
             inst['pod_status'] = 'Starting'
 
-    if not inst.get('service_url') and inst['pod_status'] == 'Running':
+    if inst.get('hosted_on') != 'target' and not inst.get('service_url') and inst['pod_status'] == 'Running':
         try:
             r = subprocess.run(
                 [cmd, 'get', 'route', f"{inst['deployment_name']}-ui", '-n', inst['namespace'],
@@ -2025,11 +2055,34 @@ def invalidate_instances_cache(owner_id: int, cluster_id: int = None):
 
 def list_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
     cache_key = (owner_id, cluster_id)
-    with _instances_cache_lock:
-        cached = _instances_cache.get(cache_key)
-        if cached and time.time() - cached['ts'] < _INSTANCES_CACHE_TTL:
-            return cached['data']
+    while True:
+        with _instances_cache_lock:
+            cached = _instances_cache.get(cache_key)
+            if cached and time.time() - cached['ts'] < _INSTANCES_CACHE_TTL:
+                return cached['data']
+            active = _instances_inflight.get(cache_key)
+            if active is None:
+                active = {'event': threading.Event(), 'invalidated': False}
+                _instances_inflight[cache_key] = active
+                leader = True
+            else:
+                leader = False
+        if not leader:
+            active['event'].wait()
+            continue
+        try:
+            instances = _load_instances(owner_id, cluster_id)
+            with _instances_cache_lock:
+                if not active['invalidated']:
+                    _instances_cache[cache_key] = {'ts': time.time(), 'data': instances}
+                    return instances
+        finally:
+            with _instances_cache_lock:
+                _instances_inflight.pop(cache_key, None)
+                active['event'].set()
 
+
+def _load_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
     with get_db() as conn:
         if cluster_id is not None:
             rows = conn.execute('''
@@ -2060,15 +2113,11 @@ def list_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
     raw_instances = []
     for row in rows:
         inst = dict(row)
-        inst['api_key_available'] = bool(_instance_token(inst, 'mcp') or _instance_token(inst))
-        inst.pop('auto_login_token', None)
         ci = cluster_info.get(inst.get('cluster_id'), {})
         inst['cluster_name'] = ci.get('name', 'local')
         raw_instances.append(inst)
 
     if not raw_instances:
-        with _instances_cache_lock:
-            _instances_cache[cache_key] = {'ts': time.time(), 'data': []}
         return []
 
     instances = []
@@ -2080,12 +2129,10 @@ def list_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
                 instances.append(future.result(timeout=15))
             except Exception:
                 inst = futures[future]
+                inst.pop('auto_login_token', None)
                 inst['pod_status'] = 'Unknown'
                 instances.append(inst)
 
     instances.sort(key=lambda x: x.get('created_at', ''), reverse=True)
-
-    with _instances_cache_lock:
-        _instances_cache[cache_key] = {'ts': time.time(), 'data': instances}
 
     return instances

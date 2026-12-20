@@ -998,6 +998,7 @@ var _lastLoadedClusterId = null;
 var _instancesAbort = null;
 var _instancesLoading = false;
 var _instancesHtmlCache = {};
+var _instanceCacheSubject = null;
 function loadInstances(clusterId, isRefresh, userId, forceRefresh){
     if(!clusterId) return;
     var list = document.getElementById('instance-list');
@@ -1006,6 +1007,8 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
     if(document.querySelector('#nav-users.active, #nav-restore.active, #nav-settings.active')) return;
     // Skip refresh if a full load is already in progress
     if(isRefresh && _instancesLoading) return;
+    var cacheSubject = userId || 'self';
+    if(_instanceCacheSubject !== cacheSubject){_instancesHtmlCache={};_lastLoadedClusterId=null;_instanceCacheSubject=cacheSubject;}
     // Cancel any previous in-flight request
     if(_instancesAbort) { try { _instancesAbort.abort(); } catch(e){} }
     _instancesAbort = new AbortController();
@@ -1915,11 +1918,12 @@ function _applyStatusInterval(sec){
     if(!sec || sec <= 0) return;
     sec = Math.max(60, sec);
     _statusIntervalId = setInterval(function(){
+        if(document.hidden) return;
         if(document.getElementById('session-expired-overlay')) return;
         if(currentClusterId && !document.querySelector('#nav-users.active, #nav-restore.active, #nav-settings.active')) {
             loadInstances(currentClusterId, true, viewingUserId);
         }
-        fetch('/api/clusters')
+        fetch('/api/session/status')
         .then(function(r){
             if(r.status === 401 || r.status === 302 || r.type === 'opaqueredirect'){
                 _showSessionExpiredOverlay();
@@ -2097,7 +2101,7 @@ function revokeUser(instId, userId){
 
 // Auto-refresh (status only, no flicker) + session health check
 // Load saved interval from settings, fallback to 60s
-fetch('/api/settings').then(function(r){return r.json()}).then(function(s){
+fetch('/api/status-refresh-settings').then(function(r){if(!r.ok)throw new Error('Settings unavailable');return r.json()}).then(function(s){
     var enabled = (s.status_refresh_enabled || 'true') === 'true';
     _applyStatusInterval(enabled ? parseInt(s.status_refresh_sec || '60') : 0);
 }).catch(function(){ _applyStatusInterval(60); });

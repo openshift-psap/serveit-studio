@@ -1,0 +1,109 @@
+"""Concurrent Launcher sessions should share instance-status work safely."""
+
+from concurrent.futures import ThreadPoolExecutor
+import threading
+import subprocess
+
+from launcher import instance_manager
+
+
+def test_concurrent_instance_cache_misses_share_one_refresh(monkeypatch):
+    key = (98761, 54321)
+    instance_manager.invalidate_instances_cache(*key)
+    started, release, follower_waiting = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+
+    def load(owner, cluster):
+        calls.append((owner, cluster))
+        started.set()
+        assert release.wait(5)
+        return [{'id': 1}]
+
+    monkeypatch.setattr(instance_manager, '_load_instances', load)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(instance_manager.list_instances, *key)
+        assert started.wait(5)
+        with instance_manager._instances_cache_lock:
+            event = instance_manager._instances_inflight[key]['event']
+            class ObservableEvent:
+                def wait(self, timeout=None):
+                    follower_waiting.set()
+                    return event.wait(timeout)
+                def set(self): event.set()
+            instance_manager._instances_inflight[key]['event'] = ObservableEvent()
+        second = pool.submit(instance_manager.list_instances, *key)
+        assert follower_waiting.wait(5)
+        release.set()
+        assert first.result(timeout=5) == second.result(timeout=5) == [{'id': 1}]
+    assert calls == [key]
+    instance_manager.invalidate_instances_cache(*key)
+
+
+def test_access_invalidation_discards_inflight_results(monkeypatch):
+    key = (98762, 54322)
+    instance_manager.invalidate_instances_cache(*key)
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def load(owner, cluster):
+        calls.append((owner, cluster))
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(5)
+            return [{'id': 1, 'is_owner': 0}]
+        return []
+
+    monkeypatch.setattr(instance_manager, '_load_instances', load)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(instance_manager.list_instances, *key)
+        assert started.wait(5)
+        instance_manager._invalidate_user_instances_cache(key[0])
+        release.set()
+        assert pending.result(timeout=5) == []
+    assert len(calls) == 2
+    instance_manager.invalidate_instances_cache(*key)
+
+
+def test_instance_status_uses_one_remote_credential_lookup(monkeypatch):
+    calls = []
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def execute(self, *args): return self
+        def fetchone(self): return {'proxy': None}
+    monkeypatch.setattr(instance_manager, 'get_db', lambda: Connection())
+    monkeypatch.setattr(instance_manager, '_cluster_config', lambda *args: calls.append('credential') or 'config')
+    monkeypatch.setattr(instance_manager, '_instance_token', lambda *args, **kwargs: 'key')
+    def remote(config, args, proxy=None):
+        calls.append(args[1])
+        return subprocess.CompletedProcess(args, 0, 'Running::0' if args[1] == 'pod' else '1', '')
+    monkeypatch.setattr(instance_manager, '_remote_kubectl', remote)
+    inst = {'id': 1, 'cluster_id': 1, 'namespace': 'management', 'workload_namespace': 'target',
+            'hosted_on': 'target', 'deployment_name': 'test', 'status': 'running', 'is_owner': 1}
+    result = instance_manager._get_pod_status_for_instance(inst, {})
+    assert result['pod_status'] == 'Running'
+    assert calls == ['credential', 'pod', 'deployment']
+
+
+def test_cluster_list_omits_large_scan_payload(monkeypatch, tmp_path):
+    from launcher import auth, database
+    from launcher.app import create_app
+    monkeypatch.setenv('HOME_STORAGE_DIR', str(tmp_path))
+    monkeypatch.setattr(database, 'DB_PATH', str(tmp_path / 'launcher.db'))
+    monkeypatch.setattr(auth, 'DB_PATH', database.DB_PATH)
+    database.init_db()
+    with database.get_db() as conn:
+        conn.execute("INSERT INTO users (id,username,password_hash,created_at) VALUES (1,'alice','x','now')")
+        conn.execute("INSERT INTO clusters (id,name,owner_id,target_cluster,scan_data,created_at) VALUES (1,'cluster',1,'local','{\"large\":true}','now')")
+    client = create_app().test_client()
+    with client.session_transaction() as session:
+        session.update(user_id=1, username='alice', is_admin=False, session_epoch=0)
+    response = client.get('/api/clusters')
+    assert response.status_code == 200
+    assert response.json[0]['name'] == 'cluster'
+    assert 'scan_data' not in response.json[0]
+    assert 'kubeconfig_secret' not in response.json[0]
+    assert client.get('/api/session/status').json == {'ok': True}
+    assert create_app().test_client().get('/api/session/status').status_code == 401
+    assert client.get('/api/status-refresh-settings').json == {
+        'status_refresh_enabled': 'true', 'status_refresh_sec': '60'}
