@@ -424,6 +424,28 @@ class TestTemplateIntegration(unittest.TestCase):
         self.assertIsNone(legacy.get("spec_mode"))
         self.assertEqual(legacy["prefix_cache_weight"], 2.0)
 
+    def test_real_prereq_deployment_preserves_structured_picker(self):
+        from types import SimpleNamespace
+        from core.prereq_manager import PrereqManager
+        class Kubectl:
+            def run(self, args, **kwargs):
+                return SimpleNamespace(returncode=0, stdout='', stderr='')
+        mgr = PrereqManager(namespace='ns', kubectl_runner=Kubectl(),
+                            scheduler_image='router:v0.11.0', gateway_class='istio')
+        mgr._ensure_modelserver_rbac = lambda *args: None
+        mgr._ensure_pod_monitor = lambda *args: None
+        mgr._ensure_rdma_discovery = lambda *args: None
+        mgr._wait_for_deployment_ready = lambda *args, **kwargs: True
+        mgr._epp_configmap_changed = lambda *args: False
+        spec = EPPSpec(name='weighted', arch='aggregated', picker='weighted-random-picker',
+                       scorers={'queue': 2})
+        assert mgr.deploy_prereqs('aggregated', epp_config=spec.to_epp_config())
+        doc = yaml.safe_load(mgr.last_epp_configmap_yaml)
+        config = yaml.safe_load(doc['data']['aggregated-config.yaml'])
+        types = [p['type'] for p in config['plugins']]
+        assert 'weighted-random-picker' in types
+        assert 'max-score-picker' not in types
+
 
 if __name__ == "__main__":
     unittest.main()

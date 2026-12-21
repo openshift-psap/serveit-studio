@@ -18,13 +18,17 @@ def test_resume_restores_ep_final_and_reapplies_its_exact_picker(tmp_path, monke
                      'architecture TEXT, ttft_p90 REAL, test_config_json TEXT, metrics_json TEXT)')
         conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
                      (1, 'completed', 'step11-epp-ep-final-weighted', 'ep', 80,
-                      json.dumps({'epp_config': spec.to_epp_config(), 'enable_dbo': False}), '{}'))
+                      json.dumps({'epp_config': spec.to_epp_config(), 'enable_dbo': False}),
+                      json.dumps({'additional_metrics': {'fate': {'timed_out': 0, 'length_capped': 0}, 'blis_measured_failed_requests': 0}})))
         conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
                      (1, 'completed', 'step7-ep-invalid', 'ep', 10,
                       json.dumps({'enable_dbo': True}), '{}'))
         conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
                      (1, 'completed', 'step11-epp-ep-legacy', 'ep', 5,
                       json.dumps({'epp_config': spec.to_epp_config()}), '{}'))
+        conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
+                     (1, 'completed', 'step11-epp-aggregated-legacy', 'aggregated', 5,
+                      json.dumps({'epp_config': spec.to_epp_config(), 'enable_dbo': False}), '{}'))
         conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
                      (1, 'completed', 'step6-agg-failed', 'aggregated', 1,
                       json.dumps({'enable_dbo': False}),
@@ -45,6 +49,7 @@ def test_resume_restores_ep_final_and_reapplies_its_exact_picker(tmp_path, monke
     optimizer._load_completed_tests()
     assert 'step7-ep-invalid' not in optimizer.completed_tests
     assert 'step11-epp-ep-legacy' not in optimizer.completed_tests
+    assert 'step11-epp-aggregated-legacy' not in optimizer.completed_tests
     assert 'step6-agg-failed' not in optimizer.completed_tests
     assert 'ep' in optimizer.epp_benchmark_results, logs
     name, weights, result = optimizer.epp_benchmark_results['ep'][0]
@@ -94,3 +99,14 @@ def test_blis_epp_search_rejects_max_request_mode():
     optimizer.log_callback = lambda message, level: logs.append(message)
     optimizer._benchmark_epp_strategies()
     assert any('max-request stopping' in message for message in logs)
+
+
+def test_screening_result_is_not_applied_without_final_validation():
+    optimizer = object.__new__(RecipeOptimizer)
+    optimizer.config = SimpleNamespace(use_blis=True, epp_apply_tuned=True)
+    optimizer.log_callback = lambda *args: None
+    spec = EPPSpec(name='screen', arch='aggregated', phase='screen', scorers={'queue': 1})
+    optimizer.epp_benchmark_results = {'aggregated': [('screen', spec.legacy_weights(),
+                                                       SimpleNamespace(ttft_p90=1))]}
+    optimizer._apply_best_epp_config()
+    assert not getattr(optimizer, '_tuned_epp_by_arch', {})

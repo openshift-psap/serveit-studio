@@ -522,14 +522,10 @@ class PrereqManager:
                 "use_prefix_based_decider": epp.get("usePrefixBasedDecider", True),
             }
 
-            # Raw-YAML EPP configs: replace the flat legacy template vars
-            # with the exact raw render so the MAIN loop applies the correct
-            # configmap on the first pass. Without this, the main loop
-            # applies the legacy render, then the post-deploy gate
-            # overwrites with the raw version — detected as a change every
-            # cycle, restarting the EPP pod repeatedly.
+            # Exact raw and structured tuner configs must both reach the main
+            # configmap render; a legacy render would overwrite tuned pickers.
             _raw_yaml = (epp.get("raw_yaml") or "").strip()
-            if _raw_yaml and not epp_use_defaults:
+            if (_raw_yaml or epp.get('spec')) and not epp_use_defaults:
                 _raw_ctx = self.build_epp_template_context(
                     architecture, epp,
                     scheduler_image=self.scheduler_image,
@@ -780,7 +776,7 @@ class PrereqManager:
             # + affinity-filter configs that don't carry raw_yaml). Raw-yaml
             # configs are handled in the main loop's context above.
             _epp_cfg_for_spec = epp_config or {}
-            if not _epp_cfg_for_spec.get("raw_yaml") and (
+            if not _epp_cfg_for_spec.get("raw_yaml") and not _epp_cfg_for_spec.get("spec") and (
                 _epp_cfg_for_spec.get("preset") == "custom"
                 and _epp_cfg_for_spec.get("prefixCacheAffinityEnabled")
             ):

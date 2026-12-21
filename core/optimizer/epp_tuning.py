@@ -1248,6 +1248,10 @@ class EPPTuningMixin:
         default_concurrency = int(self.config.qps)
         if hasattr(self, "effective_concurrency") and self.effective_concurrency:
             default_concurrency = self.effective_concurrency
+        if getattr(self.config, 'use_blis', False) and getattr(self.config, 'parallel_workloads', None):
+            default_concurrency = sum(int(shape.get('concurrency') or 1)
+                                      for shape in self.config.parallel_workloads)
+            self.log(f'  BLIS mixed workload: fixed per-shape concurrency totals {default_concurrency}', 'info')
 
         import json as _json
 
@@ -1543,8 +1547,9 @@ class EPPTuningMixin:
         from core.optimizer.epp_search import EPPSpec
 
         for arch, results in self.epp_benchmark_results.items():
-            valid = [r for r in results if r[2] is not None]
+            valid = [r for r in results if r[2] is not None and (r[1] or {}).get('phase') == 'final']
             if not valid:
+                self.log(f'  ⚠️ Keeping original EPP config for {arch}: no successful full-duration validation', 'warning')
                 continue
             best_name, best_weights, best_result = self._epp_best_entry(valid)
 

@@ -1089,6 +1089,13 @@ class RecipeOptimizer(
                                 raise ValueError('test configuration is not an object')
                             metadata = json.loads(row_dict.get('metrics_json') or '{}')
                             extra = metadata.get('additional_metrics') or {}
+                            if (name.startswith('step11-epp-') and
+                                    (not isinstance(extra.get('fate'), dict)
+                                     or extra.get('blis_measured_failed_requests') is None
+                                     or extra['fate'].get('timed_out') is None
+                                     or extra['fate'].get('length_capped') is None)):
+                                self.log(f"   ⚠️ Skipping resumed {name}: BLIS request-failure evidence is unavailable", 'warning')
+                                continue
                             fate = extra.get('fate') or {}
                             failed = sum(int(fate.get(key, 0) or 0) for key in
                                          ('timed_out', 'length_capped', 'failed', 'errored'))

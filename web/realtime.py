@@ -2524,7 +2524,12 @@ def handle_setup_storage(data):
 
     if data.get('use_blis'):
         log_to_ui('🔬 BLIS: skipping model storage and download setup', 'info')
-        handle_start_optimization(data)
+        optimization_data = dict(data)
+        if data.get('optimization_goal') is not None:
+            optimization_data['optimization_metric'] = data['optimization_goal']
+        if data.get('duration') is not None:
+            optimization_data['test_duration'] = data['duration']
+        handle_start_optimization(optimization_data)
         return
 
     try:

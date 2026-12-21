@@ -913,6 +913,7 @@ class SingleTestStrategy(OptimizationStrategy):
                 if not getattr(self.opt, 'best_ep_result', None):
                     self.opt.best_ep_result = result
                     self.opt.best_ep_config = split
+                self.opt.ep_results = [(split, result)]
             else:
                 if not self.opt.aggregated_result:
                     self.opt.aggregated_tp = tp

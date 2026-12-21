@@ -1940,6 +1940,19 @@ def _invalidate_user_instances_cache(owner_id: int):
 _STATUS_TIMEOUT = 15
 
 
+def _authorized_instance_snapshot(owner_id, cluster_id):
+    """Read current visibility on every request, including across workers."""
+    with get_db() as conn:
+        rows = conn.execute('''
+            SELECT DISTINCT i.id, CASE WHEN i.owner_id = ? THEN 1 ELSE 0 END AS is_owner
+            FROM instances i LEFT JOIN instance_access ia
+              ON i.id = ia.instance_id AND ia.user_id = ?
+            WHERE (i.owner_id = ? OR ia.user_id = ?)
+              AND (? IS NULL OR i.cluster_id = ?)
+        ''', (owner_id, owner_id, owner_id, owner_id, cluster_id, cluster_id)).fetchall()
+    return {row['id']: bool(row['is_owner']) for row in rows}
+
+
 def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
     """Get pod status for a single instance via kubectl (runs in thread pool)."""
     cmd = 'kubectl'
@@ -2078,7 +2091,13 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
         with _instances_cache_lock:
             cached = _instances_cache.get(cache_key)
             if cached and time.time() - cached['ts'] < _INSTANCES_CACHE_TTL:
-                return cached['data']
+                authorized = _authorized_instance_snapshot(owner_id, cluster_id)
+                # A different worker may have granted/revoked access while
+                # our status snapshot was cached. Never expose a stale entry.
+                visible = {row['id']: bool(row.get('is_owner')) for row in cached['data']}
+                if visible == authorized:
+                    return cached['data']
+                _instances_cache.pop(cache_key, None)
             active = _instances_inflight.get(cache_key)
             if active is None:
                 active = {'event': threading.Event(), 'invalidated': False}
@@ -2092,9 +2111,12 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
         try:
             instances = _load_instances(owner_id, cluster_id)
             with _instances_cache_lock:
-                if not active['invalidated']:
+                current = _authorized_instance_snapshot(owner_id, cluster_id)
+                visible = {row['id']: bool(row.get('is_owner')) for row in instances}
+                if not active['invalidated'] and visible == current:
                     _instances_cache[cache_key] = {'ts': time.time(), 'data': instances, 'event': active['event']}
                     return instances
+                authorized = current
         finally:
             with _instances_cache_lock:
                 _instances_inflight.pop(cache_key, None)

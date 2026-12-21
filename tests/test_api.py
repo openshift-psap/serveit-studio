@@ -100,6 +100,19 @@ def test_blis_start_regenerates_plan_without_storage_or_pvc_probe(app, monkeypat
     assert state['optimization_running'] is True
 
 
+def test_blis_storage_handoff_preserves_goal_and_duration(app, monkeypatch):
+    from web import realtime, benchmark_jobs
+    monkeypatch.setattr(benchmark_jobs, 'active_handoff', lambda: None)
+    monkeypatch.setattr(realtime, 'log_to_ui', lambda *args: None)
+    captured = []
+    monkeypatch.setattr(realtime, 'handle_start_optimization', captured.append)
+    with app.test_request_context('/'):
+        realtime.handle_setup_storage({'use_blis': True, 'model': 'test/model',
+                                       'optimization_goal': 'long_run', 'duration': 42})
+    assert captured[0]['optimization_metric'] == 'long_run'
+    assert captured[0]['test_duration'] == 42
+
+
 def test_config_persists_image(client):
     """Image set via /api/config should persist in DB."""
     client.post('/api/config',

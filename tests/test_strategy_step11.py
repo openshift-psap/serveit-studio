@@ -137,3 +137,41 @@ def test_single_ep_builds_explicit_disaggregated_split():
     assert len(captured) == 1
     assert (captured[0].prefill_pods, captured[0].prefill_tp,
             captured[0].decode_pods, captured[0].decode_tp, captured[0].total_gpus) == (2, 2, 1, 4, 8)
+
+
+def test_single_ep_registers_candidate_for_calibrated_sweep():
+    from core.optimization_strategies import SingleTestStrategy
+    from types import SimpleNamespace
+    cfg = SimpleNamespace(single_test_architecture='ep', single_test_prefill_tp=2,
+                          single_test_decode_tp=4, single_test_prefill_pods=2,
+                          single_test_decode_pods=1, single_test_tp=None,
+                          use_blis=True, calibrated_load_enabled=True,
+                          epp_benchmark=False, lora_enabled=False)
+    result = SimpleNamespace(guidellm_success=True, ttft_p90=100, throughput_mean=10)
+    calls = []
+    opt = SimpleNamespace(config=cfg, cluster_resources=SimpleNamespace(has_rdma=True),
+                          completed_tests={}, all_test_results=[], pareto_results=[], ep_results=[],
+                          best_ep_result=None, best_ep_config=None,
+                          log=lambda *args: None, _should_stop=lambda: False,
+                          _create_ep_config=lambda split: SimpleNamespace(test_id=''),
+                          _run_blis_test=lambda test: result, _save_test_to_database=lambda *args: None)
+    opt._validate_at_calibrated_load = lambda: calls.extend(opt.ep_results)
+    SingleTestStrategy(opt).execute()
+    assert len(calls) == 1 and calls[0][1] is result
+    assert calls[0][0] is opt.best_ep_config
+
+
+def test_mixed_blis_sweep_preserves_fixed_shape_concurrency():
+    from core.optimizer.latency_search import LatencySearchMixin
+    from types import SimpleNamespace
+    class Optimizer(LatencySearchMixin):
+        def __init__(self):
+            self.config = SimpleNamespace(use_blis=True, parallel_workloads=[{'concurrency': 3}, {'concurrency': 4}])
+            self.concurrency_sweep_results = {}
+            self.logs = []
+        def log(self, msg, level='info'): self.logs.append(msg)
+    opt = Optimizer()
+    result = opt._run_sweep_for_arch('aggregated', 7, [4, 8],
+                                     lambda: (_ for _ in ()).throw(AssertionError('must not run')), 8)
+    assert result == []
+    assert any('configured concurrency' in msg for msg in opt.logs)

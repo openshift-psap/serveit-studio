@@ -411,6 +411,11 @@ class LatencySearchMixin:
         results = self.concurrency_sweep_results[arch_key]
         self.log(f"\n📊 Concurrency Sweep: {arch_label} ({len(levels)} levels: {levels})", 'info')
         self.log(f"   Calibrated load: {calibrated} users", 'info')
+        if (getattr(self.config, 'use_blis', False)
+                and getattr(self.config, 'parallel_workloads', None)):
+            self.log('BLIS: mixed workloads keep each shape’s configured concurrency; '
+                     'a global concurrency sweep would not change the load, so it is skipped', 'warning')
+            return results
 
         # Check which levels need testing vs already completed
         levels_to_run = []
@@ -572,6 +577,12 @@ class LatencySearchMixin:
         """
         if not hasattr(self, 'concurrency_sweep_results'):
             self.concurrency_sweep_results = {}
+
+        if (getattr(self.config, 'use_blis', False)
+                and getattr(self.config, 'parallel_workloads', None)):
+            self.log('BLIS: mixed workloads keep their configured per-shape concurrency; '
+                     'calibrated-load and global concurrency sweeps are skipped', 'warning')
+            return
 
         original_concurrency = int(self.config.qps)
         sweep_on = self.config.inferencex_sweep_enabled or getattr(self.config, 'concurrency_sweep_count', None)
@@ -807,7 +818,7 @@ class LatencySearchMixin:
             # Check if any EPP result actually improved over baseline
             has_improvement = False
             for arch, results in self.epp_benchmark_results.items():
-                valid_epp = [r for r in results if r[2] is not None]
+                valid_epp = [r for r in results if r[2] is not None and (r[1] or {}).get('phase') == 'final']
                 if not valid_epp:
                     continue
                 best_epp_ttft = min((r[2].ttft_p90 for r in valid_epp if r[2].ttft_p90), default=float('inf'))
@@ -830,7 +841,7 @@ class LatencySearchMixin:
                 self.log("📊 Re-testing with EPP-tuned weights at calibrated load (EPP improved over baseline)...", 'info')
 
                 for arch, results in self.epp_benchmark_results.items():
-                    valid_epp = [r for r in results if r[2] is not None]
+                    valid_epp = [r for r in results if r[2] is not None and (r[1] or {}).get('phase') == 'final']
                     if not valid_epp:
                         continue
                     best_name, best_weights, best_epp_result = self._epp_best_entry(valid_epp)
