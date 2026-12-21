@@ -817,8 +817,16 @@ class SystemScanner:
                         speed = float(speed)
                     except (ValueError, TypeError):
                         speed = 0
+                    encap = value('encapsulation').lower()
+                    if encap == 'ether':
+                        nic_type = 'RoCE'
+                    elif encap in ('infiniband', 'ib', 'ibu'):
+                        nic_type = 'InfiniBand'
+                    else:
+                        # Unrecognized encapsulation — cannot distinguish RoCE from IB
+                        nic_type = 'RDMA'
                     dra_nics.setdefault(spec['nodeName'], []).append({
-                        'type': 'RoCE' if value('encapsulation').lower() == 'ether' else 'RDMA',
+                        'type': nic_type,
                         'vendor': value('pciVendor', 'unknown'),
                         'model': value('pciDevice', 'unknown'),
                         'numa': value('numaNode', None), 'speed': speed,

@@ -2152,7 +2152,10 @@ class RecipeOptimizer(
                                   guidellm_success=False, metrics_collected=False,
                                   deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
             profile['fabric'] = requested_fabric
-            self.log(f'BLIS fabric override: {requested_fabric}', 'info')
+            if fabric_type is None:
+                self.log(f'BLIS fabric override: {requested_fabric} (user-asserted; hardware did not provide a fabric type)', 'warning')
+            else:
+                self.log(f'BLIS fabric override: {requested_fabric}', 'info')
         for warning in profile['warnings']:
             self.log(f"BLIS: {warning}", 'warning')
         self.log(f"BLIS cluster: hardware={profile['hardware']} gpus_per_node={profile['gpus_per_node']} "

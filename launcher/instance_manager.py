@@ -1060,6 +1060,9 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
             updated = conn.execute("UPDATE instances SET status='running',service_url=? WHERE id=? AND status!='deleting'",
                          (f'/instances/{instance_id}/',instance_id)).rowcount
         if not updated:
+            # The delete worker may have already claimed and removed this row;
+            # queue deletion of whatever this attempt created.
+            _finish_inflight_delete(instance_id, owner_id)
             _creation_state.id = None
             _creation_state.cleanup = True
             return {'id': instance_id, 'name': name, 'deployment': deployment,
@@ -1372,6 +1375,9 @@ def create_instance(owner_id: int, username: str, name: str,
             updated = conn.execute('UPDATE instances SET status = ?, service_url = ? WHERE id = ? AND status != ?',
                          ('running', service_url, instance_id, 'deleting')).rowcount
         if not updated:
+            # The delete worker may have already claimed and removed this row;
+            # queue deletion of whatever this attempt created.
+            _finish_inflight_delete(instance_id, owner_id)
             _creation_state.id = None
             _creation_state.cleanup = True
             return {
@@ -1774,6 +1780,26 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
     }
 
 
+def _sweep_serveit_workloads(_run, wl_ns):
+    """Delete ServeIt-owned test/prereq workloads in a namespace we cannot
+    delete outright (e.g. a dedicated namespace pre-provisioned for an
+    instance) — scoped strictly by ServeIt's component labels so foreign
+    objects are never removed."""
+    selectors = ['component in (serveit-test,serveit-prereq,serveit-benchmark,pd-disaggregation)']
+    for r in (
+        ['delete', 'leaderworkersets.leaderworkerset.x-k8s.io', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
+        ['delete', 'deployments', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
+        ['delete', 'services', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
+        ['delete', 'inferencepools.inference.networking.k8s.io', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
+        ['delete', 'httproutes.gateway.networking.k8s.io', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
+        ['delete', 'gateways.gateway.networking.k8s.io', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
+        ['delete', 'destinationrules.networking.istio.io', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
+    ):
+        result = _run(r)
+        if result.returncode != 0:
+            logger.warning('ServeIt sweep delete failed in %s: %s', wl_ns, result.stderr)
+
+
 def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) -> dict:
     """Clean up all workload resources in the instance's workload namespace.
 
@@ -1999,6 +2025,19 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
 
 
 def _mark_delete_error(instance_id: int, reason: str, terminal: bool = False):
+    # Best-effort: never leave a dead instance's bearer material behind in the
+    # launcher namespace. This does not require the workload namespace to be
+    # managed; it is strictly better to scrub credentials than leave them.
+    try:
+        with get_db() as conn:
+            row = conn.execute('SELECT deployment_name, namespace FROM instances WHERE id = ?',
+                               (instance_id,)).fetchone()
+        if row:
+            # The mirror lives in the instance's management namespace
+            _kubectl(['delete', 'secret', row['deployment_name'] + '-auth',
+                      '-n', row['namespace'], '--ignore-not-found=true'])
+    except Exception:
+        pass
     with get_db() as conn:
         if terminal:
             conn.execute("UPDATE instances SET status = 'error', delete_requested = 0, creation_error = ? WHERE id = ?",
@@ -2066,6 +2105,11 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 result = _remote_kubectl(config, ['delete',kind,name,'-n',target_ns,'--ignore-not-found=true'], cluster.get('proxy'))
                 if result.returncode:
                     raise RuntimeError(f'Failed to delete target {kind}')
+            if row.get('preprovisioned_namespace'):
+                # Dedicated namespace we cannot delete outright — sweep any
+                # ServeIt test workloads this instance created.
+                _sweep_serveit_workloads(
+                    lambda args: _remote_kubectl(config, args, cluster.get('proxy')), target_ns)
             if not row.get('preprovisioned_namespace'):
                 result = _remote_kubectl(config, ['get','namespace',target_ns,'-o',
                     r'jsonpath={.metadata.labels.serveit\.io/managed}'], cluster.get('proxy'))
@@ -2111,7 +2155,11 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             if result.returncode:
                 raise RuntimeError(f'Failed to delete {resource}')
 
-        _kubectl(['delete', 'route', f"{row['deployment_name']}-ui", '-n', ns, '--ignore-not-found=true'])
+        if _is_oc():
+            route_result = _kubectl(['delete', 'route', f"{row['deployment_name']}-ui", '-n', ns,
+                                      '--ignore-not-found=true'])
+            if route_result.returncode:
+                logger.warning('Failed to delete instance route %s-ui in namespace %s', row['deployment_name'], ns)
 
         if row.get('kubeconfig_secret'):
             try:
@@ -2150,6 +2198,10 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                 r'jsonpath={.metadata.labels.serveit\.io/managed}'])
             if row.get('preprovisioned_namespace'):
                 logger.info('Leaving administrator-preprovisioned local namespace %s intact', wl_ns)
+                try:
+                    _sweep_serveit_workloads(lambda args: _kubectl(args, timeout=60), wl_ns)
+                except Exception as sweep_err:
+                    logger.warning('ServeIt workload sweep failed in %s: %s', wl_ns, sweep_err)
             elif managed.returncode != 0 and _is_namespace_notfound(managed, wl_ns):
                 logger.info('Namespace %s is already absent; continuing deletion', wl_ns)
             elif managed.returncode != 0:
