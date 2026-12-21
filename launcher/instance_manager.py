@@ -904,6 +904,19 @@ def _backup_auth_headers(instance: dict) -> dict:
     return {'Authorization': f'Bearer {token}'} if token else {}
 
 
+def _finish_inflight_delete(instance_id: int, owner_id: int) -> bool:
+    """Complete a pending delete instead of racing it back to running."""
+    with get_db() as conn:
+        row = conn.execute('SELECT * FROM instances WHERE id = ? AND status = ?',
+                           (instance_id, 'deleting')).fetchone()
+    if not row:
+        return False
+    row = dict(row)
+    row['_affected_users'] = [owner_id]
+    _start_delete_worker(row, False)
+    return True
+
+
 def _create_target_instance(owner_id, username, name, cluster_id, management_namespace,
                             image, prepared, preset_gpus, preset_nodes, storage_size,
                             storage_class_override):
@@ -991,6 +1004,9 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
         create_resource('deployment', deployment, deploy)
         create_resource('service', service, _render('service.yaml.j2', name=deployment, namespace=ns,
                                                        is_openshift=False, target_only=True))
+        if _finish_inflight_delete(instance_id, owner_id):
+            return {'id': instance_id, 'name': name, 'deployment': deployment,
+                    'service_url': '', 'target_cluster': cluster['target_cluster'], 'status': 'deleting'}
         with get_db() as conn:
             conn.execute("UPDATE instances SET status='running',service_url=? WHERE id=?",
                          (f'/instances/{instance_id}/',instance_id))
@@ -1272,9 +1288,15 @@ def create_instance(owner_id: int, username: str, name: str,
         if password_hash:
             _seed_instance_user(deployment_name, namespace, username, password_hash)
 
+        if _finish_inflight_delete(instance_id, owner_id):
+            return {
+                'id': instance_id, 'name': name, 'deployment': deployment_name,
+                'service_url': '', 'target_cluster': target_cluster,
+                'status': 'deleting',
+            }
         with get_db() as conn:
-            conn.execute('UPDATE instances SET status = ?, service_url = ? WHERE id = ?',
-                         ('running', service_url, instance_id))
+            conn.execute('UPDATE instances SET status = ?, service_url = ? WHERE id = ? AND status != ?',
+                         ('running', service_url, instance_id, 'deleting'))
 
         return {
             'id': instance_id, 'name': name, 'deployment': deployment_name,
@@ -1539,8 +1561,10 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
     _private_backup_dir(backup_dir)
 
     errors = []
+    outcomes = {}
 
     def _download(endpoint, dest_filename, label):
+        http_codes = []
         if row.get('hosted_on') == 'target':
             try:
                 from launcher.instance_proxy import request_instance
@@ -1552,22 +1576,25 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                 except Exception:
                     dest.unlink(missing_ok=True)
                     raise
+                http_codes.append(resp.status_code)
                 if resp.status_code == 200:
                     expected = resp.headers.get('x-md5')
                     if not expected:
                         dest.unlink(missing_ok=True)
                         errors.append(f'{label}: backup checksum unavailable')
-                        return False
+                        return 'fail'
                     if not resp.md5 or resp.md5.lower() != expected.lower():
                         dest.unlink(missing_ok=True)
                         errors.append(f'{label}: MD5 mismatch')
-                        return False
+                        return 'fail'
                     os.chmod(dest, 0o600)
-                    return True
+                    return 'ok'
             except Exception:
                 pass
+            if label == 'Artifacts' and http_codes and all(code == 404 for code in http_codes):
+                return 'absent'
             errors.append(f'{label}: target download failed')
-            return False
+            return 'fail'
         for base in [internal_url, service_url]:
             try:
                 url = f"{base}{endpoint}"
@@ -1575,6 +1602,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                 resp = _req.get(url, timeout=600, stream=True, proxies=use_proxies,
                                 headers=headers)
                 if resp.status_code != 200:
+                    http_codes.append(resp.status_code)
                     continue
                 dest = backup_dir / dest_filename
                 md5 = hashlib.md5()
@@ -1592,14 +1620,17 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                     errors.append(f'{label}: MD5 mismatch (expected {expected_md5}, got {md5.hexdigest()})')
                     dest.unlink(missing_ok=True)
                 else:
-                    return True
+                    return 'ok'
             except Exception:
+                if 'dest' in locals():
+                    dest.unlink(missing_ok=True)
                 continue
+        if label == 'Artifacts' and http_codes and all(code == 404 for code in http_codes):
+            return 'absent'
         errors.append(f'{label}: download failed from all URLs')
-        return False
-
-    _download('/api/backup/database', 'serveit.db.gz', 'Database')
-    _download('/api/backup/artifacts', 'serveit-artifacts.tar.gz', 'Artifacts')
+        return 'fail'
+    outcomes['Database'] = _download('/api/backup/database', 'serveit.db.gz', 'Database')
+    outcomes['Artifacts'] = _download('/api/backup/artifacts', 'serveit-artifacts.tar.gz', 'Artifacts')
 
     total_size = sum(f.stat().st_size for f in backup_dir.rglob('*') if f.is_file())
     size_mb = total_size / (1024 * 1024)
@@ -1614,6 +1645,8 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
     )
     if errors:
         info += f"Warnings: {'; '.join(errors)}\n"
+    if outcomes.get('Artifacts') == 'absent':
+        info += "Artifacts: none returned by the instance\n"
     (backup_dir / 'backup_info.txt').write_text(info)
     os.chmod(backup_dir / 'backup_info.txt', 0o600)
 
@@ -1626,12 +1659,13 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
         'size_mb': round(size_mb, 1),
         'has_db': (backup_dir / 'serveit.db.gz').exists(),
         'has_artifacts': (backup_dir / 'serveit-artifacts.tar.gz').exists(),
+        'artifacts': outcomes.get('Artifacts'),
     }
     (backup_dir / 'metadata.json').write_text(json.dumps(metadata, indent=2))
     os.chmod(backup_dir / 'metadata.json', 0o600)
 
     return {
-        'ok': (backup_dir / 'serveit.db.gz').exists(),
+        'ok': outcomes.get('Database') == 'ok' and outcomes.get('Artifacts') != 'fail',
         'path': str(backup_dir),
         'size_mb': round(size_mb, 1),
         'timestamp': timestamp,

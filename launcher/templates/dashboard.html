@@ -1070,7 +1070,15 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
         }
         list.innerHTML = '';
         instances.forEach(function(inst){
-            if(inst.status === 'deleting') return;
+            if(inst.status === 'deleting') {
+                var deletingCard = document.createElement('div');
+                deletingCard.className = 'card';
+                deletingCard.id = 'instance-' + inst.id;
+                deletingCard.style.cssText = 'position:relative;opacity:0.65;pointer-events:none;';
+                deletingCard.innerHTML = '<div class="card-body"><div class="card-name">'+escapeHtml(inst.display_name||inst.name)+'</div><span class="status status-creating">Deleting…</span></div>';
+                list.appendChild(deletingCard);
+                return;
+            }
             var ps = inst.pod_status || inst.status;
             var cls = ps==='Running'?'running':(ps==='Pending'||ps==='Creating'||ps==='Starting'?'creating':(ps==='Error'||ps==='CrashLoopBackOff'||ps==='Failed'||ps==='Deleted'?'error':'unknown'));
             var targetHosted = inst.hosted_on === 'target';
