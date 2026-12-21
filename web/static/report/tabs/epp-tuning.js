@@ -35,7 +35,7 @@
 
             // Summary cards
             // Best VARIANT — the as-run baseline is the reference row, not a candidate
-            const _variants = trials.filter(t => !t.is_baseline && t.phase === 'final' && t.ttft_p90 != null);
+            const _variants = trials.filter(t => !t.is_baseline && t.phase === 'final' && t.validated === true && t.ttft_p90 != null);
             const bestTrial = _variants.length ? _variants.reduce((a, b) => a.ttft_p90 < b.ttft_p90 ? a : b) : null;
             if (bestTrial) {
             s += '<div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; padding:12px 20px;">';

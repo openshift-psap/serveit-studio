@@ -16,7 +16,8 @@ logger = logging.getLogger(__name__)
 
 def _validated_epp_winner(entry, manifest, current):
     """Only full-duration final evaluations may expose a deployable router."""
-    if entry.get('phase') != 'final' or entry.get('ttft_p90') is None or not manifest:
+    if (entry.get('phase') != 'final' or not entry.get('validated')
+            or entry.get('ttft_p90') is None or not manifest):
         return current
     import json
     import yaml
@@ -2096,6 +2097,22 @@ class ReportAnalyzer:
                                 pass
                     except Exception:
                         pass
+                entry['validated'] = phase == 'final'
+                if phase == 'final' and (_run_cfg.get('use_blis') or
+                                         (r.metrics_json and 'blis_simulation' in str(r.metrics_json))):
+                    try:
+                        _metric = _json2.loads(r.metrics_json) if isinstance(r.metrics_json, str) else (r.metrics_json or {})
+                        _extra = _metric.get('additional_metrics') or {}
+                        _fate = _extra.get('fate') or {}
+                        entry['validated'] = (
+                            _metric.get('duration_exceeded') is True
+                            and entry.get('duration') is not None
+                            and _metric.get('configured_duration_s') == entry['duration']
+                            and _extra.get('blis_measured_failed_requests') == 0
+                            and _fate.get('timed_out') == 0 and _fate.get('length_capped') == 0
+                            and not _fate.get('failed') and not _fate.get('errored'))
+                    except (ValueError, TypeError, AttributeError):
+                        entry['validated'] = False
                 by_arch.setdefault(arch, []).append(entry)
                 # Track the winner's as-run configmap for a deployable spec
                 winner = _validated_epp_winner(entry, r.manifests_yaml, winner_specs.get(arch))

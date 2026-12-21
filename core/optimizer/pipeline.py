@@ -124,7 +124,7 @@ class RecipeOptimizer(
         if self.config.network_type is None:
             self.config.network_type = self._detect_network_type()
             self.log(f"Auto-detected network type: {self.config.network_type}")
-        elif self.config.network_type == "dra":
+        elif self.config.network_type == "dra" and not getattr(self.config, 'use_blis', False):
             # Defensive: don't trust a stale 'dra' claim (e.g. from a saved config
             # captured under an old provider heuristic) if the cluster no longer
             # reports any DRA support.

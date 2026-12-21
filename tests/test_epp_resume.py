@@ -177,12 +177,14 @@ def test_report_winner_only_uses_successful_final_epp():
     def manifest(picker):
         body = yaml.safe_dump({'kind': 'EndpointPickerConfig', 'plugins': [{'type': picker}]})
         return json.dumps({'epp-configmap': yaml.safe_dump({'data': {'router.yaml': body}})})
-    winner = _validated_epp_winner({'phase': 'screen', 'ttft_p90': 1, 'name': 'screen'},
+    winner = _validated_epp_winner({'phase': 'screen', 'validated': True, 'ttft_p90': 1, 'name': 'screen'},
                                    manifest('screen-picker'), None)
     assert winner is None
-    winner = _validated_epp_winner({'phase': 'final', 'ttft_p90': 10, 'name': 'final'},
+    assert _validated_epp_winner({'phase': 'final', 'validated': False, 'ttft_p90': 1, 'name': 'old'},
+                                 manifest('old-picker'), None) is None
+    winner = _validated_epp_winner({'phase': 'final', 'validated': True, 'ttft_p90': 10, 'name': 'final'},
                                    manifest('final-picker'), winner)
-    winner = _validated_epp_winner({'phase': 'screen', 'ttft_p90': .5, 'name': 'screen'},
+    winner = _validated_epp_winner({'phase': 'screen', 'validated': True, 'ttft_p90': .5, 'name': 'screen'},
                                    manifest('screen-picker'), winner)
     assert winner[2] == 'final'
     assert winner[1]['plugins'][0]['type'] == 'final-picker'
