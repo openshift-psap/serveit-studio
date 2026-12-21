@@ -1915,6 +1915,11 @@ class RecipeOptimizer(
                ('first_prompt_tokens', 'first_prompt_tokens_stdev', 'first_prompt_tokens_min',
                 'first_prompt_tokens_max', 'first_output_tokens', 'first_output_tokens_stdev')):
             unsupported.append('first-turn prompt or output overrides')
+        elif (not getattr(test_config, 'test_id', '').startswith(('step2-', 'step3-'))
+              and any(getattr(self.config, key, None) is not None for key in
+                      ('first_prompt_tokens', 'first_prompt_tokens_stdev', 'first_prompt_tokens_min',
+                       'first_prompt_tokens_max', 'first_output_tokens', 'first_output_tokens_stdev'))):
+            unsupported.append('first-turn prompt or output overrides')
         if any(getattr(test_config, key, None) for key in ('turn_delay', 'turn_delay_stdev', 'turn_delay_min', 'turn_delay_max')):
             unsupported.append('inter-turn delay')
         if not getattr(test_config, 'parallel_workloads', None) and int(getattr(test_config, 'prefix_count', 1) or 1) > 1:
@@ -3686,6 +3691,9 @@ spec:
                 min_conc = 1
             reserve_pct = getattr(self.config, "memory_reserve_pct", 0.0)
             model_size = self._estimate_model_size_gb()
+            sizing_kwargs = {}
+            if getattr(self.config, 'use_blis', False):
+                sizing_kwargs['gpu_memory_per_gpu_mb'] = int(self._gpu_vram_gb * 1024)
             min_tp = self.cluster_resources.estimate_model_gpu_requirement(
                 model_size_gb=model_size,
                 dtype=self._model_dtype,
@@ -3695,6 +3703,7 @@ spec:
                 min_concurrency=min_conc,
                 extra_reserve_pct=reserve_pct,
                 gpu_memory_utilization=gmu,
+                **sizing_kwargs,
             )
             tp_options = [tp for tp in tp_options if tp >= min_tp]
             # pd_only calibration runs 1P+1D per TP, consuming 2×TP GPUs
@@ -4236,20 +4245,21 @@ spec:
                 arch: [
                     {
                         "name": name,
+                        "status": "completed" if r is not None else "skipped",
                         "weights": {
-                            "prefix_cache": w["prefix_cache_weight"],
-                            "kv_cache": w["kv_cache_weight"],
-                            "queue": w["queue_weight"],
+                            "prefix_cache": w.get("prefix_cache_weight"),
+                            "kv_cache": w.get("kv_cache_weight"),
+                            "queue": w.get("queue_weight"),
                         },
-                        "ttft_p50": r.ttft_p50,
-                        "ttft_p90": r.ttft_p90,
-                        "ttft_p95": r.ttft_p95,
-                        "ttft_p99": r.ttft_p99,
-                        "throughput_p50": r.throughput_p50,
-                        "throughput_p90": r.throughput_p90,
-                        "throughput_p95": r.throughput_p95,
-                        "throughput_p99": r.throughput_p99,
-                        "itl_p90": r.itl_p90,
+                        "ttft_p50": getattr(r, 'ttft_p50', None),
+                        "ttft_p90": getattr(r, 'ttft_p90', None),
+                        "ttft_p95": getattr(r, 'ttft_p95', None),
+                        "ttft_p99": getattr(r, 'ttft_p99', None),
+                        "throughput_p50": getattr(r, 'throughput_p50', None),
+                        "throughput_p90": getattr(r, 'throughput_p90', None),
+                        "throughput_p95": getattr(r, 'throughput_p95', None),
+                        "throughput_p99": getattr(r, 'throughput_p99', None),
+                        "itl_p90": getattr(r, 'itl_p90', None),
                     }
                     for name, w, r in results
                 ]

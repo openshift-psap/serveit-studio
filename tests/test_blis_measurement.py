@@ -81,6 +81,9 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
     config.first_prompt_tokens = 20
     assert 'first-turn prompt' in optimizer._run_blis_test(config).error_message
     config.first_prompt_tokens = None
+    optimizer.config.first_prompt_tokens = 99999  # clamped/cleared by config builder
+    assert 'first-turn prompt' in optimizer._run_blis_test(config).error_message
+    optimizer.config.first_prompt_tokens = None
     config.architecture, config.enable_dbo = 'ep', True
     result = optimizer._run_blis_test(config)
     assert not result.guidellm_success

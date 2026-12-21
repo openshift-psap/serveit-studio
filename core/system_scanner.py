@@ -49,6 +49,7 @@ class NodeResources:
     labels: Dict[str, str]
     status: str = 'Unknown'  # Ready, NotReady, Unknown
     numa_nodes: int = 1  # Number of NUMA nodes
+    gpu_memory_source: str = 'unknown'  # nvidia-label, coreweave-label, or estimated
 
 
 @dataclass
@@ -123,7 +124,8 @@ class ClusterResources:
                                         seq_len: int = 0,
                                         min_concurrency: int = 4,
                                         extra_reserve_pct: float = 0.0,
-                                        gpu_memory_utilization: float = 0.80) -> int:
+                                        gpu_memory_utilization: float = 0.80,
+                                        gpu_memory_per_gpu_mb: Optional[int] = None) -> int:
         """
         Estimate minimum number of GPUs needed to load a model AND serve
         a workload with reasonable concurrency.
@@ -146,7 +148,8 @@ class ClusterResources:
         Returns:
             Minimum number of GPUs required (power of 2)
         """
-        gpu_memory_gb = self.gpu_memory_per_gpu_mb / 1024
+        gpu_memory_gb = (gpu_memory_per_gpu_mb if gpu_memory_per_gpu_mb is not None
+                         else self.gpu_memory_per_gpu_mb) / 1024
 
         # Framework/CUDA overhead: ~5% of VRAM
         overhead_gb = gpu_memory_gb * 0.05
@@ -848,6 +851,15 @@ class SystemScanner:
             cpu_cores, memory_gb = self._get_cpu_memory(node_data)
             cpu_model = self._get_cpu_model(node_data)
             gpu_memory_mb = self._estimate_gpu_memory(gpu_type, gpu_count, labels)
+            memory_source = 'estimated'
+            for key, source in (('nvidia.com/gpu.memory', 'nvidia-label'),
+                                ('gpu.nvidia.com/vram', 'coreweave-label')):
+                try:
+                    if int(labels.get(key, 0)) > 0:
+                        memory_source = source
+                        break
+                except (ValueError, TypeError):
+                    pass
             has_rdma, rdma_devices = self._check_rdma_support(node_data)
             network_interfaces = self._detect_network_interfaces(node_data)
             numa_nodes = 1
@@ -885,6 +897,7 @@ class SystemScanner:
                 gpu_vendor=gpu_vendor,
                 gpu_model=gpu_model,
                 gpu_memory_mb=gpu_memory_mb,
+                gpu_memory_source=memory_source,
                 cpu_cores=cpu_cores,
                 cpu_model=cpu_model,
                 memory_gb=memory_gb,

@@ -209,3 +209,24 @@ def test_pd_final_epp_candidate_can_run_calibrated_retest():
     opt = Optimizer()
     opt._validate_at_calibrated_load()
     assert opt.executed.test_id.startswith('step10-epp-')
+
+
+def test_blis_soak_does_not_kill_shared_workload_processes(monkeypatch, tmp_path):
+    import glob
+    import subprocess
+    from core.optimization_strategies import LongRunStrategy
+    from types import SimpleNamespace
+    monkeypatch.setattr(glob, 'glob', lambda *args: [])
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **k: (_ for _ in ()).throw(AssertionError('kubectl invoked')))
+    cfg = SimpleNamespace(use_blis=True, long_run_cycles=1, single_test_architecture='aggregated',
+                          single_test_tp=1, single_test_replicas=1, single_test_pipeline_parallelism=1,
+                          isl=128, osl=32)
+    base = SimpleNamespace(test_id='', architecture='aggregated', isl=128, osl=32, num_users=1)
+    result = SimpleNamespace(guidellm_success=True, ttft_p90=1, throughput_mean=1)
+    opt = SimpleNamespace(config=cfg, cluster_resources=SimpleNamespace(has_rdma=True),
+                          completed_tests={}, all_test_results=[], orchestrator=SimpleNamespace(_guidellm_pod_name='workload'),
+                          log=lambda *args: None, _should_stop=lambda: False,
+                          _create_aggregated_config=lambda **kwargs: base,
+                          _run_blis_test=lambda config: result, _save_test_to_database=lambda *args: None)
+    LongRunStrategy(opt).execute()
+    assert len(opt.all_test_results) == 1

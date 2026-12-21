@@ -128,3 +128,23 @@ def test_tuned_epp_does_not_change_other_architecture_auto_weights():
     assert optimizer.config.epp_auto_weights == original
     assert 'aggregated' in optimizer._tuned_epp_by_arch
     assert 'pd' not in optimizer._tuned_epp_by_arch
+
+
+def test_single_pod_epp_skip_serializes_without_metrics():
+    optimizer = object.__new__(RecipeOptimizer)
+    optimizer.config = SimpleNamespace(qps=1, total_gpus=1, objective='single_test')
+    for field in ('optimal_decode_tp', 'optimal_prefill_tp', 'aggregated_result',
+                  'latency_bounded_result', 'calibrated_pd_result', 'calibrated_agg_result',
+                  'best_ep_result', 'best_ep_config', 'calibrated_ep_result',
+                  'sustainable_throughput_rps', 'achievable_concurrency'):
+        setattr(optimizer, field, None)
+    for field in ('feasible_splits', 'pareto_results', 'all_test_results',
+                  'aggregated_search_results', 'ep_results'):
+        setattr(optimizer, field, [])
+    optimizer.constraint_notes = []
+    optimizer.stopped = False
+    optimizer.epp_benchmark_results = {'aggregated': [('_skipped_single_pod', {}, None)]}
+    row = optimizer._build_results()['epp_tuning']['aggregated'][0]
+    assert row['status'] == 'skipped'
+    assert row['ttft_p90'] is None
+    assert row['weights']['prefix_cache'] is None

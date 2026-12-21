@@ -1780,27 +1780,28 @@ class LongRunStrategy(OptimizationStrategy):
             # workload pod — they hold GiBs of RSS across cycles and
             # eventually exhaust the pod (fork failures starve the next
             # cycle's benchmark). Zombies are reaped by the pod's PID 1.
-            try:
-                import subprocess as _sp
-                import os as _os
-                _wp = getattr(self.opt.orchestrator, "_guidellm_pod_name", None)
-                if not _wp:
-                    _r = _sp.run(
-                        ["kubectl", "get", "pods", "-n", self.opt.orchestrator.namespace,
-                         "-l", "app=serveit-workload",
-                         "-o", "jsonpath={.items[0].metadata.name}"],
-                        capture_output=True, text=True, timeout=15,
-                        env=dict(_os.environ))
-                    _wp = _r.stdout.strip() if _r.returncode == 0 else ""
-                if _wp:
-                    _sp.run(
-                        ["kubectl", "exec", _wp, "-n", self.opt.orchestrator.namespace,
-                         "--", "bash", "-c",
-                         "pkill -f guidellm 2>/dev/null; pkill -f pt_data_worker 2>/dev/null; true"],
-                        capture_output=True, timeout=30,
-                        env=dict(_os.environ))
-            except Exception:
-                pass
+            if not getattr(cfg, 'use_blis', False):
+                try:
+                    import subprocess as _sp
+                    import os as _os
+                    _wp = getattr(self.opt.orchestrator, "_guidellm_pod_name", None)
+                    if not _wp:
+                        _r = _sp.run(
+                            ["kubectl", "get", "pods", "-n", self.opt.orchestrator.namespace,
+                             "-l", "app=serveit-workload",
+                             "-o", "jsonpath={.items[0].metadata.name}"],
+                            capture_output=True, text=True, timeout=15,
+                            env=dict(_os.environ))
+                        _wp = _r.stdout.strip() if _r.returncode == 0 else ""
+                    if _wp:
+                        _sp.run(
+                            ["kubectl", "exec", _wp, "-n", self.opt.orchestrator.namespace,
+                             "--", "bash", "-c",
+                             "pkill -f guidellm 2>/dev/null; pkill -f pt_data_worker 2>/dev/null; true"],
+                            capture_output=True, timeout=30,
+                            env=dict(_os.environ))
+                except Exception:
+                    pass
 
             # Fixed settle pause between cycles (not after the last) —
             # identical every cycle so cross-cycle timing is comparable

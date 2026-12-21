@@ -58,6 +58,9 @@ def resolve_cluster_profile(resources, selected_nodes=None, network_type=None, s
         models = {_chip(_get(resources, 'gpu_model'))}
     if None in models or len(models) != 1:
         raise ValueError('GPU model is unknown, unsupported, or heterogeneous in the selected nodes')
+    if nodes and any(_get(n, 'gpu_memory_source', 'unknown') not in ('nvidia-label', 'coreweave-label')
+                     for n in nodes):
+        raise ValueError('BLIS GPU memory is estimated or unknown; a verified per-node VRAM label is required')
     counts = {int(_get(n, 'gpus')) for n in nodes}
     if not counts:
         count = _get(resources, 'max_gpus_per_node') or _get(resources, 'gpu_count_per_node')
@@ -70,6 +73,8 @@ def resolve_cluster_profile(resources, selected_nodes=None, network_type=None, s
     memories = {int(_get(n, 'memory_gb')) for n in nodes if _get(n, 'memory_gb', 0)}
     gpu_memories = {int(_get(n, 'gpu_memory_mb')) // int(_get(n, 'gpus'))
                     for n in nodes if _get(n, 'gpu_memory_mb', 0) and _get(n, 'gpus', 0)}
+    if nodes and len(gpu_memories) == 0:
+        raise ValueError('BLIS GPU memory is unavailable on selected nodes')
     if len(gpu_memories) > 1:
         raise ValueError('GPU memory differs across selected nodes')
     warnings = []

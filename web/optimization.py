@@ -1097,6 +1097,7 @@ data:
                 scheduler_image=scheduler_image,
                 pvc_name="serveit-cache",
                 nccl_ib_hca="mlx",
+                network_type=network_type,
                 hf_token=hf_token,
                 tp_options=tp_options,  # Dynamic based on cluster hardware
                 objective=optimization_goal,  # 'ttft' selects TP by lowest latency

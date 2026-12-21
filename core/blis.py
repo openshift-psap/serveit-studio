@@ -803,6 +803,21 @@ pools:
         except OSError:
             self.last_epp_config = None
 
+    def _stage_catalog_overlay(self, overlay, pod_scenarios_dir):
+        """Stage an overlay in a fresh remote directory; never reuse stale files."""
+        if not overlay:
+            return None
+        if not os.path.isdir(overlay):
+            raise ValueError(f'BLIS: catalog overlay not found: {overlay}')
+        if not self.remote:
+            return overlay
+        dest = f'{pod_scenarios_dir}/catalog-overlay-{uuid.uuid4().hex}'
+        staged = self.kubectl.run(['cp', overlay, f'{self.pod_name}:{dest}',
+                                   '-n', self.namespace], check=False, timeout=300)
+        if staged.returncode != 0:
+            raise ValueError('BLIS: catalog overlay transfer failed')
+        return dest
+
     def run(self, scenario_path: str, scenario_name: str, cfg,
             seed: int = 42, timeout: int = 900, instances: int = None):
         """Run the simulator with the workload derived from cfg.
@@ -910,17 +925,7 @@ pools:
                     workload_spec_flag = f"{pod_scenarios_dir}/serveit-workload-spec.yaml"
                 else:
                     workload_spec_flag = spec_path
-        overlay_flag = None
-        overlay = getattr(self, '_selected_overlay', None)
-        if overlay and os.path.isdir(overlay):
-            if self.remote:
-                _pod_overlay = f"{pod_scenarios_dir}/catalog-overlay"
-                self.kubectl.run(
-                    ["cp", overlay, f"{self.pod_name}:{_pod_overlay}",
-                     "-n", self.namespace], check=False, timeout=300)
-                overlay_flag = _pod_overlay
-            else:
-                overlay_flag = overlay
+        overlay_flag = self._stage_catalog_overlay(getattr(self, '_selected_overlay', None), pod_scenarios_dir)
         args = [
             "run",
             "--scenarios", scenarios_dir,
@@ -1415,17 +1420,7 @@ pools:
             _th, _td = trace_header, trace_data
 
         scenarios_dir = pod_scenarios_dir or os.path.dirname(scenario_path)
-        overlay_flag = None
-        overlay = getattr(self, '_selected_overlay', None)
-        if overlay and os.path.isdir(overlay):
-            if self.remote:
-                _pod_overlay = f"{pod_scenarios_dir}/catalog-overlay"
-                self.kubectl.run(
-                    ["cp", overlay, f"{self.pod_name}:{_pod_overlay}",
-                     "-n", self.namespace], check=False, timeout=300)
-                overlay_flag = _pod_overlay
-            else:
-                overlay_flag = overlay
+        overlay_flag = self._stage_catalog_overlay(getattr(self, '_selected_overlay', None), pod_scenarios_dir)
 
         args = [
             "replay",

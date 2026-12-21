@@ -174,6 +174,21 @@ def test_failed_scenario_copy_stops_before_running(tmp_path):
     assert runner.run(path, 'case', config) is None
 
 
+def test_overlay_copy_failure_cannot_reuse_stale_remote_catalog(tmp_path):
+    runner = _runner(tmp_path)
+    config = _config('aggregated')
+    path = runner.generate_scenario(config, 'overlay-test', str(tmp_path))
+    overlay = tmp_path / 'overlay'
+    overlay.mkdir()
+    runner._selected_overlay = str(overlay)
+    runner.kubectl = SimpleNamespace(run=lambda args, **kwargs: SimpleNamespace(
+        returncode=1 if args[0] == 'cp' and args[1] == str(overlay) else 0))
+    runner.pod_name, runner.namespace = 'pod', 'test'
+    runner._exec_result_file = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('must not execute'))
+    with pytest.raises(ValueError, match='overlay transfer failed'):
+        runner.run(path, 'overlay-test', config)
+
+
 def test_parallel_input_distribution_preserves_mean_stdev_and_bounds(tmp_path):
     shapes = [{'name': 'asymmetric', 'isl': 1200, 'isl_stdev': 100,
                'isl_min': 900, 'isl_max': 1500, 'osl': 32,
