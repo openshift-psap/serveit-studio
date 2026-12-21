@@ -106,7 +106,10 @@ class RecipeOptimizer(
         self.cluster_resources = self.scanner.scan_cluster()
         if self.cluster_resources and getattr(config, 'use_blis', False):
             self.scanner.enrich_rdma_port_rates(
-                self.cluster_resources.nodes, self.orchestrator.deployment_manager.kubectl)
+                self.cluster_resources.nodes, self.orchestrator.deployment_manager.kubectl,
+                allow_operator_probe=bool(
+                    getattr(config, 'allow_operator_port_rate_probe', False)
+                    or getattr(config, 'network_type', None) == 'dra'))
 
         # The EPP affinity calibration key is (model, gpu, tp). The hardware
         # label lives on the scanner's ClusterResources object, but the object
@@ -1093,31 +1096,15 @@ class RecipeOptimizer(
                 for row in rows:
                     row_dict = dict(row)
                     if getattr(self.config, 'use_blis', False):
+                        from core.blis import blis_evidence_trusted
                         try:
                             cfg = json.loads(row_dict.get('test_config_json') or '{}')
                             name = row_dict['config_name']
                             if not isinstance(cfg, dict):
                                 raise ValueError('test configuration is not an object')
                             metadata = json.loads(row_dict.get('metrics_json') or '{}')
-                            extra = metadata.get('additional_metrics') or {}
-                            if (name.startswith('step11-epp-') and
-                                    (not isinstance(extra.get('fate'), dict)
-                                     or extra.get('blis_measured_failed_requests') is None
-                                     or extra['fate'].get('timed_out') is None
-                                     or extra['fate'].get('length_capped') is None)):
-                                self.log(f"   ⚠️ Skipping resumed {name}: BLIS request-failure evidence is unavailable", 'warning')
-                                continue
-                            fate = extra.get('fate') or {}
-                            failed = sum(int(fate.get(key, 0) or 0) for key in
-                                         ('timed_out', 'length_capped', 'failed', 'errored'))
-                            failed = max(failed, int(extra.get('blis_measured_failed_requests', 0) or 0))
-                            if failed:
-                                self.log(f"   ⚠️ Skipping resumed {name}: BLIS reported {failed} failed requests", 'warning')
-                                continue
-                            if (name.startswith('step11-epp-') and '-final-' in name and
-                                    (metadata.get('duration_exceeded') is not True
-                                     or metadata.get('configured_duration_s') != cfg.get('test_duration'))):
-                                self.log(f"   ⚠️ Skipping resumed {name}: full-duration BLIS validation is unverified", 'warning')
+                            if not blis_evidence_trusted(metadata, cfg):
+                                self.log(f"   ⚠️ Skipping resumed {name}: BLIS horizon or request-failure evidence is unavailable or invalid", 'warning')
                                 continue
                             uncertain_ep_epp = (name.startswith('step11-epp-ep-')
                                                 and 'enable_dbo' not in cfg)

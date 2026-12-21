@@ -1290,18 +1290,9 @@ class EPPTuningMixin:
                                    key=lambda x: x[1].ttft_p90 or float('inf'),
                                    default=(None, None))[1])
                 if getattr(self.config, 'use_blis', False):
-                    valid = []
-                    for row in rows:
-                        try:
-                            extra = (_json.loads(row[9] or '{}').get('additional_metrics') or {})
-                            fate = extra.get('fate') or {}
-                            failed = sum(int(fate.get(k, 0) or 0) for k in
-                                         ('timed_out', 'length_capped', 'failed', 'errored'))
-                            if not failed and not int(extra.get('blis_measured_failed_requests', 0) or 0):
-                                valid.append(row)
-                        except (ValueError, TypeError, AttributeError):
-                            continue
-                    rows = valid
+                    from core.blis import blis_evidence_trusted
+                    rows = [row for row in rows
+                            if blis_evidence_trusted(row[9], row[8])]
                 winner_id = getattr(winner, 'test_id', None)
                 if winner_id:
                     matches = [row for row in rows if row[0] == winner_id]

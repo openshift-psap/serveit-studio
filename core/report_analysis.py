@@ -2104,19 +2104,8 @@ class ReportAnalyzer:
                 entry['validated'] = phase == 'final'
                 if phase == 'final' and (_run_cfg.get('use_blis') or
                                          (r.metrics_json and 'blis_simulation' in str(r.metrics_json))):
-                    try:
-                        _metric = _json2.loads(r.metrics_json) if isinstance(r.metrics_json, str) else (r.metrics_json or {})
-                        _extra = _metric.get('additional_metrics') or {}
-                        _fate = _extra.get('fate') or {}
-                        entry['validated'] = (
-                            _metric.get('duration_exceeded') is True
-                            and entry.get('duration') is not None
-                            and _metric.get('configured_duration_s') == entry['duration']
-                            and _extra.get('blis_measured_failed_requests') == 0
-                            and _fate.get('timed_out') == 0 and _fate.get('length_capped') == 0
-                            and not _fate.get('failed') and not _fate.get('errored'))
-                    except (ValueError, TypeError, AttributeError):
-                        entry['validated'] = False
+                    from core.blis import blis_evidence_trusted
+                    entry['validated'] = blis_evidence_trusted(r.metrics_json, r.test_config_json)
                 by_arch.setdefault(arch, []).append(entry)
                 # Track the winner's as-run configmap for a deployable spec
                 winner = _validated_epp_winner(entry, r.manifests_yaml, winner_specs.get(arch), _winner_percentile)

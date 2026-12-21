@@ -516,15 +516,15 @@ class SystemScanner:
             logger.debug('RDMA port-rate discovery unavailable: %s', exc)
         return rates
 
-    def enrich_rdma_port_rates(self, nodes, kubectl=None):
+    def enrich_rdma_port_rates(self, nodes, kubectl=None, allow_operator_probe=False):
         """Enrich scanned DRA NICs using the workload executor's credential."""
         rates = self._rdma_port_rates(kubectl)
         # Some clusters expose node sysfs through the operator's device
-        # plugin. Use that read-only probe when the executor is authorized;
-        # otherwise leave the node unknown rather than copying another rate.
+        # plugin. Use that read-only probe only with explicit authorization;
+        # otherwise leave the node unknown rather than reaching foreign pods.
         runner = kubectl or self.kubectl
         try:
-            pods = runner.run_json(['get', 'pods', '-A', '-l', 'app=nvidia-device-plugin-daemonset'])
+            pods = runner.run_json(['get', 'pods', '-A', '-l', 'app=nvidia-device-plugin-daemonset']) if allow_operator_probe else {'items': []}
             for pod in pods.get('items', []):
                 node = pod.get('spec', {}).get('nodeName')
                 if not node or node in rates or pod.get('status', {}).get('phase') != 'Running':

@@ -213,6 +213,33 @@ def _engine_settings(cfg, arch: str, gpu_type: str):
     return settings
 
 
+def blis_evidence_trusted(metrics_json, config=None):
+    """Return whether a simulated row has complete, zero-failure horizon evidence."""
+    try:
+        metrics = json.loads(metrics_json) if isinstance(metrics_json, str) else metrics_json
+        if not isinstance(metrics, dict):
+            return False
+        extra = metrics.get('additional_metrics') or {}
+        fate = extra.get('fate') or {}
+        if (not isinstance(fate, dict)
+                or extra.get('blis_measured_failed_requests') is None
+                or fate.get('timed_out') is None or fate.get('length_capped') is None):
+            return False
+        failed = sum(int(fate.get(key, 0) or 0) for key in
+                     ('timed_out', 'length_capped', 'failed', 'errored'))
+        failed = max(failed, int(extra.get('blis_measured_failed_requests', 0) or 0))
+        if failed:
+            return False
+        cfg = json.loads(config) if isinstance(config, str) else (config or {})
+        if cfg.get('stop_mode', 'duration') == 'max_requests':
+            return True
+        duration = cfg.get('test_duration')
+        return duration is not None and metrics.get('duration_exceeded') is True \
+            and metrics.get('configured_duration_s') == duration
+    except (TypeError, ValueError, AttributeError, json.JSONDecodeError):
+        return False
+
+
 def _not_modelled(cfg):
     """Deployment settings BLIS does not model (warned, not silently dropped)."""
     out = []
@@ -886,7 +913,11 @@ pools:
                 raise ValueError('BLIS max-request stopping requires a positive request count')
             num_requests = max_requests
         else:
-            num_requests = max(1000, int(qps * duration * 5))
+            concurrency = int(getattr(cfg, 'num_users', 0) or getattr(cfg, 'concurrency', 0) or 1)
+            if str(rate_type).lower() == 'concurrent':
+                num_requests = max(1000, concurrency * duration * 100)
+            else:
+                num_requests = max(1000, int(qps * duration * 5))
         prefix_tokens = int(getattr(cfg, "prefix_tokens", 0) or 0)
 
         out_file = os.path.splitext(scenario_path)[0] + ".result.json"
@@ -1101,7 +1132,7 @@ pools:
             return False
         # A finite request cap that was exhausted can terminate early. The
         # measured window ends at the last completion even at a full horizon.
-        if horizon != float(duration_s) or requested <= 0 or generated >= requested:
+        if abs(horizon - float(duration_s)) > 1e-6 or requested <= 0 or generated >= requested:
             return False
         horizon_us = int(duration_s * 1_000_000)
         rows = result.get('request_rows') or []
@@ -1200,7 +1231,7 @@ pools:
         # horizon caps the simulated duration
         # generous request budget — the horizon is the binding
         # constraint, matching the real run's duration semantics
-        num_requests = max(1000, total_conc * duration_s * 5)
+        num_requests = max(1000, total_conc * duration_s * 100)
         spec = {"version": "2", "num_requests": num_requests, "clients": clients}
         os.makedirs(out_dir, exist_ok=True)
         spec_path = os.path.join(out_dir, filename)

@@ -83,7 +83,10 @@ def test_epp_search_uses_selected_throughput_winner(tmp_path):
                                tensor_parallelism=tp, replicas=8 // tp, max_num_seqs=77)
             conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
                          (1, 'completed', name, 'aggregated', tp, None, 8 // tp, 0, latency, latency,
-                          throughput, json.dumps(asdict(saved)), '{}'))
+                          throughput, json.dumps(asdict(saved)),
+                          json.dumps({'duration_exceeded': True, 'configured_duration_s': saved.test_duration,
+                                      'additional_metrics': {'fate': {'timed_out': 0, 'length_capped': 0},
+                                                             'blis_measured_failed_requests': 0}})))
     opt = object.__new__(RecipeOptimizer)
     opt.db_manager = SimpleNamespace(get_connection=lambda: sqlite3.connect(db))
     opt.run_id = 1

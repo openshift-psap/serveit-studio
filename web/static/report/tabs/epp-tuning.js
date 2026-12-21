@@ -37,7 +37,7 @@
             // Best VARIANT — the as-run baseline is the reference row, not a candidate
             const _winnerPct = eppData.winner_percentile || eppData.target_percentile || 'p90';
             const _objectiveKey = `ttft_${_winnerPct}`;
-            const _objectiveOf = t => (t[_objectiveKey] > 0 ? t[_objectiveKey] : t.ttft_p90);
+            const _objectiveOf = t => (t[_objectiveKey] > 0 ? t[_objectiveKey] : null);
             const _variants = trials.filter(t => !t.is_baseline && t.phase === 'final' && t.validated === true && _objectiveOf(t) != null);
             const bestTrial = _variants.length ? _variants.reduce((a, b) => _objectiveOf(a) < _objectiveOf(b) ? a : b) : null;
             if (bestTrial) {

@@ -1955,6 +1955,7 @@ def _authorized_instance_snapshot(owner_id, cluster_id):
 
 def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
     """Get pod status for a single instance via kubectl (runs in thread pool)."""
+    inst.pop('kubeconfig_secret', None)
     cmd = 'kubectl'
     if not inst.get('storage_class'):
         inst['storage_class'] = cluster_sc.get(inst.get('cluster_id'), '')
