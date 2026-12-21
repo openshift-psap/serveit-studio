@@ -58,7 +58,15 @@ def full_duration_evidence(result, config):
         allowance = 0
         for w in cfg.get('parallel_workloads') or []:
             try:
-                allowance += int((w or {}).get('concurrency') or 0)
+                rate_type = (w or {}).get('rate_type', 'concurrent')
+                if rate_type and rate_type not in ('concurrent', 'closed-loop'):
+                    # Open-loop shapes are unbounded; contribute no credit.
+                    continue
+                conc = int((w or {}).get('concurrency') or 0)
+                if conc <= 0:
+                    # Shape inherits the global stream count
+                    conc = int(cfg.get('num_users') or 0)
+                allowance += conc
             except (TypeError, ValueError):
                 pass
         if allowance == 0:

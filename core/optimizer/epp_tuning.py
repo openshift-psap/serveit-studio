@@ -478,7 +478,7 @@ class EPPTuningMixin:
             return float("inf")
 
         if getattr(self.config, "objective", None) == "throughput":
-            throughput = getattr(test_result, "throughput_p90", None) or getattr(test_result, "throughput_mean", None)
+            throughput = getattr(test_result, "throughput_p90", None)
             return -float(throughput) if throughput and throughput > 0 else float("inf")
         if getattr(self.config, "lora_enabled", False):
             ttft = getattr(test_result, "ttft_p99", None)

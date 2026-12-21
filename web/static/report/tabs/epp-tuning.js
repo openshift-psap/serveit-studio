@@ -41,8 +41,8 @@
             const _objectiveOf = t => (t[_objectiveKey] > 0 ? t[_objectiveKey] : null);
             const _variants = trials.filter(t => !t.is_baseline && t.phase === 'final' && t.validated === true && _objectiveOf(t) != null);
             const bestTrial = _variants.length ? _variants.reduce((a, b) => _isThroughput
-                ? (_objectiveOf(a) > _objectiveOf(b) ? a : b)
-                : (_objectiveOf(a) < _objectiveOf(b) ? a : b)) : null;
+                ? (_objectiveOf(a) >= _objectiveOf(b) ? a : b)
+                : (_objectiveOf(a) <= _objectiveOf(b) ? a : b)) : null;
             if (bestTrial) {
             s += '<div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; padding:12px 20px;">';
             s += `<div style="background:#f0fdf4; border-radius:10px; padding:16px; text-align:center; border:1px solid #bbf7d0;"><div style="font-size:1.5em; font-weight:800; color:#059669;">${bestTrial.name}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Best Strategy</div></div>`;
