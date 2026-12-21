@@ -153,6 +153,8 @@ def init_db():
         conn.execute("ALTER TABLE instances ADD COLUMN storage_size TEXT")
     if 'delete_started_at' not in inst_cols:
         conn.execute("ALTER TABLE instances ADD COLUMN delete_started_at TEXT")
+    if 'delete_backup_requested' not in inst_cols:
+        conn.execute("ALTER TABLE instances ADD COLUMN delete_backup_requested INTEGER NOT NULL DEFAULT 1")
 
     # Allow same instance name on different clusters
     try:

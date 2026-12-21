@@ -1754,25 +1754,64 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
     return {'ok': not errors, 'message': '. '.join(msg_parts), 'namespace': wl_ns}
 
 
+_deletion_inflight = set()
+_deletion_inflight_lock = threading.Lock()
+
+
+def _delete_worker(instance_id: int, row: dict, backup: bool):
+    try:
+        _delete_instance_async(instance_id, row, backup)
+    finally:
+        with _deletion_inflight_lock:
+            _deletion_inflight.discard(instance_id)
+
+
+def _start_delete_worker(row: dict, backup: bool) -> bool:
+    instance_id = row['id']
+    with _deletion_inflight_lock:
+        if instance_id in _deletion_inflight:
+            return False
+        _deletion_inflight.add(instance_id)
+    threading.Thread(target=_delete_worker, args=(instance_id, row, backup), daemon=True).start()
+    return True
+
+
+def _claim_stalled_deletion(instance_id: int, expected_started_at: str) -> bool:
+    with get_db() as conn:
+        cur = conn.execute(
+            "UPDATE instances SET delete_started_at = ? "
+            "WHERE id = ? AND status = 'deleting' AND delete_started_at = ?",
+            (datetime.now().isoformat(), instance_id, expected_started_at))
+        return cur.rowcount == 1
+
+
 def _resume_stalled_deletions(owner_id: int):
-    """Re-queue deletions whose worker disappeared before finishing."""
+    """Re-queue stale deletion rows without duplicating live workers."""
     try:
         with get_db() as conn:
             rows = conn.execute(
-                "SELECT * FROM instances WHERE owner_id = ? AND status = 'deleting' "
-                "AND delete_started_at IS NOT NULL "
-                "AND datetime(delete_started_at) < datetime('now', '-15 minutes')",
+                "SELECT * FROM instances WHERE owner_id = ? AND status = 'deleting'",
                 (owner_id,)).fetchall()
     except Exception as exc:
         logger.debug('Could not inspect stale instance deletions: %s', exc)
         return
+    now = datetime.now()
     for row in rows:
         row = dict(row)
-        row['_affected_users'] = [owner_id]
+        try:
+            started = datetime.fromisoformat(row.get('delete_started_at') or row['created_at'])
+        except (TypeError, ValueError):
+            continue
+        if (now - started).total_seconds() < 900:
+            continue
+        started_at = row.get('delete_started_at')
+        if not started_at or not _claim_stalled_deletion(row['id'], started_at):
+            continue
         with get_db() as conn:
-            conn.execute("UPDATE instances SET delete_started_at = ? WHERE id = ?",
-                         (datetime.now().isoformat(), row['id']))
-        threading.Thread(target=_delete_instance_async, args=(row['id'], row, False), daemon=True).start()
+            users = [entry['user_id'] for entry in conn.execute(
+                'SELECT user_id FROM instance_access WHERE instance_id = ?', (row['id'],)).fetchall()]
+        row['_affected_users'] = list({owner_id, *users})
+        _start_delete_worker(row, bool(row.get('delete_backup_requested', 1)))
 
 
 def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> bool:
@@ -1785,28 +1824,19 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
             return False
         row = dict(row)
         if row['status'] == 'deleting':
-            try:
-                age = datetime.fromisoformat(row.get('delete_started_at') or row['created_at'])
-            except (TypeError, ValueError):
-                age = datetime.now()
-            if (datetime.now() - age).total_seconds() > 900:
-                row['_affected_users'] = [owner_id]
-                with get_db() as conn:
-                    conn.execute("UPDATE instances SET delete_started_at = ? WHERE id = ?",
-                                 (datetime.now().isoformat(), instance_id))
-                threading.Thread(target=_delete_instance_async, args=(instance_id, row, False), daemon=True).start()
             return True
-        conn.execute("UPDATE instances SET status = 'deleting', delete_started_at = ? WHERE id = ?",
-                     (datetime.now().isoformat(), instance_id))
+        now = datetime.now().isoformat()
+        conn.execute("UPDATE instances SET status = 'deleting', delete_started_at = ?, "
+                     "delete_backup_requested = ? WHERE id = ?",
+                     (now, int(bool(backup)), instance_id))
         affected_users = [entry['user_id'] for entry in conn.execute(
             'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
 
     for user_id in {owner_id, *affected_users}:
         _invalidate_user_instances_cache(user_id)
 
-    import threading
     row['_affected_users'] = list({owner_id, *affected_users})
-    threading.Thread(target=_delete_instance_async, args=(instance_id, row, backup), daemon=True).start()
+    _start_delete_worker(row, backup)
     return True
 
 
@@ -2178,6 +2208,8 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
         with _instances_cache_lock:
             active_at_request = _request_instances_refresh_locked(cache_key)
         if active_at_request:
+            # The just-published inflight snapshot is intentionally discarded so
+            # a forced refresh starts a genuinely new snapshot.
             if not active_at_request.wait(timeout=_INSTANCES_LOAD_WAIT):
                 return _degraded_instance_cache(owner_id, cluster_id, cache_key)
             with _instances_cache_lock:

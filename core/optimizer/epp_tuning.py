@@ -447,6 +447,19 @@ class EPPTuningMixin:
 
         return result
 
+    def _objective_label(self) -> str:
+        if getattr(self.config, "objective", None) == "throughput":
+            return "throughput"
+        if getattr(self.config, "lora_enabled", False):
+            return "p99"
+        if getattr(self.config, "latency_constraint_enabled", False):
+            from core.orchestrator.parser import objective_percentile
+            return objective_percentile(self.config)
+        return "p90"
+
+    def _objective_display(self, value: float) -> float:
+        return -value if getattr(self.config, "objective", None) == "throughput" else value
+
     def _epp_objective(self, test_result) -> float:
         """Objective for comparing EPP variants.
 
@@ -729,26 +742,35 @@ class EPPTuningMixin:
         result.epp_test_config = epp_test_config
 
         obj = self._epp_objective(result)
-        obj_label = "p99" if getattr(self.config, "lora_enabled", False) else "p90"
+        obj_label = self._objective_label()
+        obj_display = self._objective_display(obj)
         tput = result.throughput_p90 or 0
         tps = self._epp_tokens_per_second(result) or 0
         if baseline_ttft:
-            if obj > baseline_ttft * 1.5:
+            baseline_display = self._objective_display(baseline_ttft)
+            unit = "req/s" if getattr(self.config, "objective", None) == "throughput" else "ms"
+            if getattr(self.config, "objective", None) == "throughput":
+                degraded = obj_display < baseline_display * (2.0 / 3.0)
+                improvement = ((obj_display - baseline_display) / baseline_display * 100) if baseline_display else 0
+            else:
+                degraded = obj > baseline_ttft * 1.5
+                improvement = ((baseline_ttft - obj) / baseline_ttft * 100) if baseline_ttft else 0
+            if degraded:
                 self.log(
-                    f"  ⚠️  {spec.name}: TTFT {obj:.0f}ms is {obj / baseline_ttft:.1f}x worse than "
-                    f"baseline ({baseline_ttft:.0f}ms) — routing degraded performance",
+                    f"  ⚠️  {spec.name}: objective {obj_display:.3g}{unit} is materially worse than "
+                    f"baseline ({baseline_display:.3g}{unit}) — routing degraded performance",
                     "warning",
                 )
             else:
-                improvement = ((baseline_ttft - obj) / baseline_ttft * 100) if baseline_ttft else 0
                 self.log(
-                    f"  ✅ {spec.name}: TTFT {obj_label}={obj:.1f}ms ({improvement:+.1f}% vs baseline), "
+                    f"  ✅ {spec.name}: {obj_label}={obj_display:.3g}{unit} ({improvement:+.1f}% vs baseline), "
                     f"{tps:.0f} tok/s, {tput:.2f} req/s, duration={duration}s",
                     "success",
                 )
         else:
+            unit = "req/s" if getattr(self.config, "objective", None) == "throughput" else "ms"
             self.log(
-                f"  ✅ {spec.name}: TTFT {obj_label}={obj:.1f}ms, {tps:.0f} tok/s, {tput:.2f} req/s, duration={duration}s",
+                f"  ✅ {spec.name}: {obj_label}={obj_display:.3g}{unit}, {tps:.0f} tok/s, {tput:.2f} req/s, duration={duration}s",
                 "success",
             )
 
@@ -1051,14 +1073,18 @@ class EPPTuningMixin:
 
         ctx, peak = self._epp_search_context(arch, arch_pods, base_cfg=base_cfg)
         base_epp = ctx.base_epp
+        baseline_result = None
         baseline_ttft = None
         if arch == "aggregated" and self.aggregated_result:
-            baseline_ttft = self.aggregated_result.ttft_p90
+            baseline_result = self.aggregated_result
         elif arch == "pd" and self.pareto_results:
-            best_pd = min(self.pareto_results, key=lambda x: x[1].ttft_p90 or 1e9)
-            baseline_ttft = best_pd[1].ttft_p90
+            best_pd = min(self.pareto_results,
+                          key=lambda x: self._epp_objective(x[1]))
+            baseline_result = best_pd[1]
         elif arch == "ep" and getattr(self, "best_ep_result", None):
-            baseline_ttft = self.best_ep_result.ttft_p90
+            baseline_result = self.best_ep_result
+        if baseline_result is not None:
+            baseline_ttft = self._epp_objective(baseline_result)
 
         max_evals = self._epp_max_evals()
         evals = 0
@@ -1626,9 +1652,11 @@ class EPPTuningMixin:
                 continue
 
             epp_ttft = self._epp_objective(best_result)
-            if baseline_ttft and epp_ttft >= baseline_ttft:
+            if epp_ttft >= baseline_ttft:
                 self.log(
-                    f"  ⏩ Keeping original preset for {arch} — tuned TTFT {epp_ttft:.0f}ms >= baseline {baseline_ttft:.0f}ms",
+                    f"  ⏩ Keeping original preset for {arch} — tuned {self._objective_label()} "
+                    f"{self._objective_display(epp_ttft):.3g} is not better than baseline "
+                    f"{self._objective_display(baseline_ttft):.3g}",
                     "info",
                 )
                 continue
