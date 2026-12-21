@@ -1701,6 +1701,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
         'has_db': (backup_dir / 'serveit.db.gz').exists(),
         'has_artifacts': (backup_dir / 'serveit-artifacts.tar.gz').exists(),
         'artifacts': outcomes.get('Artifacts'),
+        'error': '; '.join(errors) if errors else None,
     }
     (backup_dir / 'metadata.json').write_text(json.dumps(metadata, indent=2))
     os.chmod(backup_dir / 'metadata.json', 0o600)
@@ -1849,7 +1850,7 @@ def _claim_stalled_deletion(instance_id: int, expected_started_at: Optional[str]
         else:
             cur = conn.execute(
                 "UPDATE instances SET delete_started_at = ? "
-                "WHERE id = ? AND status = 'deleting' AND delete_started_at = ?",
+                "WHERE id = ? AND status IN ('deleting', 'error') AND delete_started_at = ?",
                 (datetime.now().isoformat(), instance_id, expected_started_at))
         return cur.rowcount == 1
 
@@ -1859,7 +1860,8 @@ def _resume_stalled_deletions(owner_id: int):
     try:
         with get_db() as conn:
             rows = conn.execute(
-                "SELECT * FROM instances WHERE owner_id = ? AND status = 'deleting'",
+                "SELECT * FROM instances WHERE owner_id = ? AND ((status = 'deleting' AND delete_started_at IS NOT NULL) "
+                "OR (status = 'error' AND delete_requested = 1))",
                 (owner_id,)).fetchall()
     except Exception as exc:
         logger.debug('Could not inspect stale instance deletions: %s', exc)
@@ -1893,8 +1895,6 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
         ).fetchone()
         if not row:
             return False
-        if row['status'] == 'creating':
-            backup = False
         row = dict(row)
         if row['status'] == 'deleting':
             if instance_id in _deletion_inflight:
@@ -1945,9 +1945,14 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
         if backup:
             result = backup_instance(instance_id, row['owner_id'])
             if not result.get('ok'):
-                reason = f'Backup failed: {result.get("error") or "backup could not be verified"}'
                 logger.error('Backup failed for instance %s: %s', instance_id, result.get('error'))
-                _mark_delete_error(instance_id, reason)
+                if row.get('status') == 'creating':
+                    now = datetime.now().isoformat()
+                    with get_db() as conn:
+                        conn.execute("UPDATE instances SET delete_started_at = ? WHERE id = ?",
+                                     (now, instance_id))
+                    return
+                _mark_delete_error(instance_id, f'Backup failed: {result.get("error") or "backup could not be verified"}')
                 return
         if row.get('hosted_on') == 'target':
             with get_db() as conn:
@@ -2336,7 +2341,8 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
                 current = _instances_cache.get(cache_key)
                 if current is cached and visible == authorized:
                     return cached['data']
-                _instances_cache.pop(cache_key, None)
+                if current is cached:
+                    _instances_cache.pop(cache_key, None)
             stale = None
             continue
         if not leader:
