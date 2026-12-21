@@ -19,6 +19,10 @@ def _report_row_usable(row):
     """Exclude BLIS results that lack zero-failure/horizon evidence from rankings."""
     if not row.is_successful:
         return False
+    if getattr(row, 'status', '') == 'skipped':
+        return False
+    if getattr(row, 'quality', 'ok') == 'discard':
+        return False
     try:
         metrics = json.loads(row.metrics_json) if isinstance(row.metrics_json, str) else row.metrics_json
     except (ValueError, TypeError, AttributeError):
@@ -39,7 +43,7 @@ def _report_row_usable(row):
 def _validated_epp_winner(entry, manifest, current, percentile='p90'):
     """Only full-duration final evaluations may expose a deployable router."""
     if percentile == 'throughput':
-        throughput = entry.get('throughput_p90') or entry.get('throughput_mean')
+        throughput = entry.get('throughput_p90')
         objective = -float(throughput) if throughput and throughput > 0 else None
     else:
         objective = entry.get(f'ttft_{percentile}')

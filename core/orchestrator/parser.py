@@ -44,13 +44,32 @@ def full_duration_evidence(result, config):
         if errored is None or int(errored) != 0:
             return False
         incomplete = metrics.get('request_incomplete')
-        if incomplete is None or int(incomplete) != 0:
+        if incomplete is None or int(incomplete) < 0:
             return False
+        incomplete = int(incomplete)
         if cfg.get('stop_mode', 'duration') == 'max_requests':
             created = metrics.get('created_requests')
             requested = cfg.get('max_requests')
             return (metrics.get('requests_exhausted') is True and created is not None
-                    and requested is not None and int(created) >= int(requested))
+                    and requested is not None and int(created) >= int(requested)
+                    and incomplete == 0)
+        # Closed-loop duration workloads deterministically end with the
+        # configured concurrency still in flight at the horizon — not an error.
+        allowance = 0
+        for w in cfg.get('parallel_workloads') or []:
+            try:
+                allowance += int((w or {}).get('concurrency') or 0)
+            except (TypeError, ValueError):
+                pass
+        if allowance == 0:
+            try:
+                allowance = int(cfg.get('num_users') or 0)
+            except (TypeError, ValueError):
+                allowance = 0
+        # Zero incomplete always passes; positive incomplete requires the
+        # closed-loop horizon allowance.
+        if incomplete > 0 and (allowance <= 0 or incomplete > allowance):
+            return False
         duration = cfg.get('test_duration')
         configured = metrics.get('configured_duration_s')
         try:
