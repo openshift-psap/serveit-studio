@@ -18,29 +18,63 @@ _cached_kubectl_cmd: Optional[str] = None
 
 def _run_stoppable(cmd, input_data, check, timeout, env, stop_check):
     """Run a command with the same result shape as subprocess.run, but stop promptly on request."""
+    import threading
     import time
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, env=env)
-    if input_data is not None:
-        proc.stdin.write(input_data)
-        proc.stdin.close()
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if input_data is not None else None,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=env or os.environ.copy())
+    stdout_parts = []
+    stderr_parts = []
+
+    def drain(stream, target):
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            target.append(chunk)
+
+    def feed_stdin():
+        if input_data is None:
+            return
+        try:
+            proc.stdin.write(input_data.encode('utf-8'))
+            proc.stdin.close()
+        except (BrokenPipeError, ValueError):
+            pass
+
+    threads = [threading.Thread(target=drain, args=(proc.stdout, stdout_parts), daemon=True),
+               threading.Thread(target=drain, args=(proc.stderr, stderr_parts), daemon=True),
+               threading.Thread(target=feed_stdin, daemon=True)]
+    for thread in threads:
+        thread.start()
     deadline = time.monotonic() + timeout
+    timed_out = False
+    stopped = False
     while proc.poll() is None:
         if stop_check():
+            stopped = True
             proc.terminate()
             try:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 proc.kill()
-            stdout, stderr = proc.communicate()
-            return subprocess.CompletedProcess(cmd, 130, stdout, (stderr or '') + '\nStopped by user')
+            break
         if time.monotonic() >= deadline:
+            timed_out = True
             proc.kill()
-            stdout, stderr = proc.communicate()
-            logger.error(f"kubectl command timed out: {' '.join(cmd)}")
-            return subprocess.CompletedProcess(cmd, 1, '', 'Command timed out')
+            break
         time.sleep(0.1)
-    stdout, stderr = proc.communicate()
+    proc.wait()
+    for thread in threads:
+        thread.join(timeout=1)
+    stdout = b''.join(stdout_parts).decode('utf-8', 'replace')
+    stderr = b''.join(stderr_parts).decode('utf-8', 'replace')
+    if stopped:
+        stderr += '\nStopped by user'
+        return subprocess.CompletedProcess(cmd, 130, stdout, stderr)
+    if timed_out:
+        logger.error(f"kubectl command timed out: {' '.join(cmd)}")
+        return subprocess.CompletedProcess(cmd, 1, '', 'Command timed out')
     if check and proc.returncode:
         raise subprocess.CalledProcessError(proc.returncode, cmd, stdout, stderr)
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)

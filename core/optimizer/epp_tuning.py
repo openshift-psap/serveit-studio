@@ -466,12 +466,15 @@ class EPPTuningMixin:
 
         if getattr(self.config, "lora_enabled", False):
             ttft = getattr(test_result, "ttft_p99", None)
-            return ttft if ttft and ttft > 0 else float("inf")
+            if not ttft or ttft <= 0:
+                ttft = self._prom_ttft_fallback(test_result, 'p99')
+            return ttft or float("inf")
         if getattr(self.config, "latency_constraint_enabled", False):
-            pct = getattr(self.config, "latency_constraint_percentile", "p90") or "p90"
+            from core.orchestrator.parser import objective_percentile
+            pct = objective_percentile(self.config)
             ttft = getattr(test_result, f"ttft_{pct}", None)
             if not ttft or ttft <= 0:
-                ttft = self._prom_ttft_fallback(test_result) if pct == "p90" else None
+                ttft = self._prom_ttft_fallback(test_result, pct)
             return ttft or float("inf")
         ttft = test_result.ttft_p90
         if not ttft or ttft <= 0:
@@ -515,8 +518,8 @@ class EPPTuningMixin:
         except Exception:
             return None
 
-    def _prom_ttft_fallback(self, test_result) -> Optional[float]:
-        """Read the Prometheus TTFT p90 (seconds) from a variant's own metrics.
+    def _prom_ttft_fallback(self, test_result, percentile='p90') -> Optional[float]:
+        """Read the requested Prometheus TTFT percentile from a variant's own metrics.
 
         Returns milliseconds or None. Used when guidellm's TTFT is broken
         (count=0) so the search still ranks on real latency.
@@ -535,7 +538,7 @@ class EPPTuningMixin:
             if not row or not row[0]:
                 return None
             prom = _json.loads(row[0]).get("prometheus_metrics", {})
-            val = prom.get("vllm_ttft_p90")
+            val = prom.get(f"vllm_ttft_{percentile}")
             if isinstance(val, dict):
                 val = val.get("avg")
             if val and val > 0:

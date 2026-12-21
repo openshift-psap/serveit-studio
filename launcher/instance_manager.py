@@ -1866,9 +1866,14 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
 
         wl_ns = row.get('workload_namespace', '')
         if wl_ns and wl_ns != ns and not row.get('kubeconfig_secret') and row.get('target_cluster') in (None, '', 'local'):
-            result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
-            if result.returncode:
-                raise RuntimeError('Failed to delete local workload namespace')
+            managed = _kubectl(['get', 'namespace', wl_ns, '-o',
+                                r'jsonpath={.metadata.labels.serveit\.io/managed}'])
+            if row.get('preprovisioned_namespace') or managed.returncode or managed.stdout.strip() != 'true':
+                logger.warning('Skipping namespace deletion for local instance %s: namespace is preprovisioned or not managed', instance_id)
+            else:
+                result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
+                if result.returncode:
+                    raise RuntimeError('Failed to delete local workload namespace')
     except Exception as e:
         logger.error(f"Error during async deletion of instance {instance_id}: {e}")
         with get_db() as conn:
@@ -1900,6 +1905,12 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
         env = os.environ.copy()
         if proxy:
             env['HTTPS_PROXY'] = env['https_proxy'] = proxy
+        ownership = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'get', 'namespace',
+                                   workload_namespace, '-o',
+                                   'jsonpath={.metadata.labels.serveit\\.io/managed}'],
+                                  capture_output=True, text=True, timeout=20, env=env)
+        if ownership.returncode or ownership.stdout.strip() != 'true':
+            raise RuntimeError('Refusing to delete cluster resources: workload namespace is not managed')
         safe_name = workload_namespace.removeprefix('serveit-')
         for kind, name in (
             ('clusterrolebinding', f'serveit-prometheus-{safe_name}'),
@@ -2087,24 +2098,34 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
                 cached = _instances_cache.get(cache_key)
                 if cached and cached.get('event') is active_at_request:
                     _instances_cache.pop(cache_key, None)
+    stale = None
     while True:
         with _instances_cache_lock:
             cached = _instances_cache.get(cache_key)
             if cached and time.time() - cached['ts'] < _INSTANCES_CACHE_TTL:
-                authorized = _authorized_instance_snapshot(owner_id, cluster_id)
-                # A different worker may have granted/revoked access while
-                # our status snapshot was cached. Never expose a stale entry.
                 visible = {row['id']: bool(row.get('is_owner')) for row in cached['data']}
-                if visible == authorized:
+                active = None
+                leader = False
+                stale = (cached, visible)
+            else:
+                cached = None
+                active = _instances_inflight.get(cache_key)
+                if active is None:
+                    active = {'event': threading.Event(), 'invalidated': False}
+                    _instances_inflight[cache_key] = active
+                    leader = True
+                else:
+                    leader = False
+        if stale is not None:
+            cached, visible = stale
+            authorized = _authorized_instance_snapshot(owner_id, cluster_id)
+            with _instances_cache_lock:
+                current = _instances_cache.get(cache_key)
+                if current is cached and visible == authorized:
                     return cached['data']
                 _instances_cache.pop(cache_key, None)
-            active = _instances_inflight.get(cache_key)
-            if active is None:
-                active = {'event': threading.Event(), 'invalidated': False}
-                _instances_inflight[cache_key] = active
-                leader = True
-            else:
-                leader = False
+            stale = None
+            continue
         if not leader:
             if not active['event'].wait(timeout=_INSTANCES_LOAD_WAIT):
                 return []
@@ -2169,15 +2190,30 @@ def _load_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
     with ThreadPoolExecutor(max_workers=min(len(raw_instances), 8)) as pool:
         futures = {pool.submit(_get_pod_status_for_instance, inst, cluster_sc): inst
                    for inst in raw_instances}
-        for future in as_completed(futures):
-            try:
-                instances.append(future.result(timeout=15))
-            except Exception:
+        completed = set()
+        try:
+            for future in as_completed(futures, timeout=_INSTANCES_LOAD_WAIT):
                 inst = futures[future]
-                inst.pop('auto_login_token', None)
-                inst.pop('kubeconfig_secret', None)
-                inst['pod_status'] = 'Unknown'
-                instances.append(inst)
+                try:
+                    instances.append(future.result())
+                except Exception:
+                    inst.pop('auto_login_token', None)
+                    inst.pop('kubeconfig_secret', None)
+                    inst['pod_status'] = 'Unknown'
+                    instances.append(inst)
+                completed.add(future)
+        except TimeoutError:
+            logger.warning('Instance status snapshot exceeded %ss; returning remaining entries as unknown',
+                           _INSTANCES_LOAD_WAIT)
+        for future, inst in futures.items():
+            if future in completed:
+                continue
+            future.cancel()
+            inst.pop('auto_login_token', None)
+            inst.pop('kubeconfig_secret', None)
+            inst['pod_status'] = 'Unknown'
+            instances.append(inst)
+        pool.shutdown(wait=False, cancel_futures=True)
 
     instances.sort(key=lambda x: x.get('created_at', ''), reverse=True)
 
