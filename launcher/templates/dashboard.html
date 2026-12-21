@@ -1060,10 +1060,18 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                         status.className = 'status status-'+cls;
                     }
                     if(inst.status === 'error' && !card.querySelector('.delete-error-banner')) {
-                        loadInstances(currentClusterId);
+                        loadInstances(currentClusterId, true, viewingUserId, true);
                         return;
                     }
+                    if(inst.status !== 'error') {
+                        var banner = card.querySelector('.delete-error-banner');
+                        if(banner) banner.remove();
+                    }
                 }
+            });
+            var returnedIds = new Set(instances.map(function(i){return 'instance-' + i.id;}));
+            list.querySelectorAll('.card[id^="instance-"]').forEach(function(card){
+                if(!returnedIds.has(card.id)) card.remove();
             });
             return;
         }

@@ -185,7 +185,10 @@ def test_pd_final_epp_candidate_can_run_calibrated_retest():
     from types import SimpleNamespace
     split = SimpleNamespace(prefill_pods=1, prefill_tp=1, decode_pods=1, decode_tp=1)
     baseline = SimpleNamespace(ttft_p90=100, ttft_p50=90, throughput_mean=2, throughput_p90=2)
-    final = SimpleNamespace(ttft_p90=50, throughput_p90=2, guidellm_success=True)
+    final = SimpleNamespace(ttft_p90=50, throughput_p90=2, guidellm_success=True,
+                                success=True, request_errored=0, duration_exceeded=True,
+                                configured_duration_s=60, requests_exhausted=False, created_requests=2,
+                                epp_test_config=SimpleNamespace(test_duration=60, stop_mode='duration', max_requests=None))
     class Optimizer(LatencySearchMixin):
         def __init__(self):
             self.config = SimpleNamespace(qps=2, total_gpus=2, use_blis=False,
@@ -202,6 +205,7 @@ def test_pd_final_epp_candidate_can_run_calibrated_retest():
         def _run_sweep_for_arch(self, *args, **kwargs): return []
         def _create_pd_config(self, split): return SimpleNamespace()
         def _epp_best_entry(self, entries): return entries[0]
+        def _epp_objective(self, result): return result.ttft_p90
         def _epp_tuned_config_for(self, *args): return {'preset': 'custom'}
         def _execute_test(self, cfg, **kwargs):
             self.executed = cfg

@@ -1029,6 +1029,14 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
             _kubectl(['delete','secret',deployment+'-auth','-n',management_namespace,'--ignore-not-found=true'])
         with get_db() as conn:
             conn.execute("UPDATE instances SET status='error',creation_error=? WHERE id=?", (str(exc)[:1000],instance_id))
+        with get_db() as conn:
+            row = conn.execute('SELECT * FROM instances WHERE id = ? AND delete_requested = ?',
+                               (instance_id, 1)).fetchone()
+        if row:
+            row = dict(row)
+            row['_affected_users'] = [owner_id]
+            row['delete_backup_requested'] = 0
+            _start_delete_worker(row, False)
         _invalidate_user_instances_cache(owner_id)
         raise
 
@@ -1324,6 +1332,14 @@ def create_instance(owner_id: int, username: str, name: str,
         with get_db() as conn:
             conn.execute("UPDATE instances SET status='error', creation_error=? WHERE id=?",
                          (str(exc)[:1000], instance_id))
+        with get_db() as conn:
+            row = conn.execute('SELECT * FROM instances WHERE id = ? AND delete_requested = ?',
+                               (instance_id, 1)).fetchone()
+        if row:
+            row = dict(row)
+            row['_affected_users'] = [owner_id]
+            row['delete_backup_requested'] = 0
+            _start_delete_worker(row, False)
         if sa_created:
             _kubectl(['delete', 'deployment', deployment_name, '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'svc', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])

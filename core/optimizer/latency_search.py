@@ -846,8 +846,30 @@ class LatencySearchMixin:
             else:
                 def _objective_key(result):
                     return getattr(result, f'ttft_{_pct}', None) or float('inf')
+            from core.orchestrator.parser import full_duration_evidence
+            def _validated_final(entry):
+                result = entry[2]
+                if result is None or (entry[1] or {}).get('phase') != 'final':
+                    return False
+                if getattr(self.config, 'use_blis', False):
+                    from core.blis import blis_evidence_trusted
+                    candidate = {
+                        'duration_exceeded': getattr(result, 'duration_exceeded', None),
+                        'configured_duration_s': getattr(result, 'configured_duration_s', None),
+                        'additional_metrics': getattr(result, 'blis_metrics', None) or {},
+                    }
+                    epp_test_config = getattr(result, 'epp_test_config', None)
+                    return (getattr(result, 'guidellm_success', False)
+                            and epp_test_config is not None
+                            and blis_evidence_trusted(candidate, epp_test_config)
+                            and self._epp_objective(result) != float('inf'))
+                epp_test_config = getattr(result, 'epp_test_config', None)
+                return (epp_test_config is not None
+                        and full_duration_evidence(result, epp_test_config)
+                        and callable(getattr(self, '_epp_objective', None))
+                        and self._epp_objective(result) != float('inf'))
             for arch, results in self.epp_benchmark_results.items():
-                valid_epp = [r for r in results if r[2] is not None and (r[1] or {}).get('phase') == 'final']
+                valid_epp = [r for r in results if _validated_final(r)]
                 if not valid_epp:
                     continue
                 best_epp_result = min((r[2] for r in valid_epp), key=_objective_key)
@@ -875,7 +897,7 @@ class LatencySearchMixin:
                 for arch, results in self.epp_benchmark_results.items():
                     if arch not in getattr(self, '_tuned_epp_by_arch', {}):
                         continue
-                    valid_epp = [r for r in results if r[2] is not None and (r[1] or {}).get('phase') == 'final']
+                    valid_epp = [r for r in results if _validated_final(r)]
                     if not valid_epp:
                         continue
                     best_name, best_weights, best_epp_result = self._epp_best_entry(valid_epp)
