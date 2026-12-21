@@ -161,18 +161,19 @@ class CacheSweepMixin:
             # which causes request pileup on pods with cached prefixes
             if is_first:
                 epp = config.epp_config or self._build_epp_config() or {}
-                try:
-                    from core import PrereqManager
-                    prereq = PrereqManager(
-                        namespace=self.config.namespace,
-                        kubectl_runner=self.orchestrator.deployment_manager.kubectl,
+                from core import PrereqManager
+                prereq = PrereqManager(
+                    namespace=self.config.namespace,
+                    kubectl_runner=self.orchestrator.deployment_manager.kubectl,
+                )
+                ok = prereq.update_epp_config(
+                    config.architecture, epp,
+                    log_callback=lambda msg: self.log(msg, 'info')
+                )
+                if not ok:
+                    raise RuntimeError(
+                        f'Cache sweep aborted: failed to update EPP for {config.architecture}'
                     )
-                    prereq.update_epp_config(
-                        config.architecture, epp,
-                        log_callback=lambda msg: self.log(msg, 'info')
-                    )
-                except Exception as e:
-                    self.log(f"  ⚠️  Failed to update EPP for cache sweep: {e}", 'warning')
 
             if dataset_path:
                 config.workload_mode = 'dataset'
@@ -480,10 +481,12 @@ class CacheSweepMixin:
                 user_epp = dict(self.config.epp_config or {})
                 user_epp['preset'] = user_preset
                 for arch in ('aggregated', 'pd', 'ep'):
-                    prereq.update_epp_config(
+                    ok = prereq.update_epp_config(
                         arch, user_epp,
                         log_callback=lambda msg: self.log(msg, 'info')
                     )
+                    if not ok:
+                        self.log(f"  ⚠️  Failed to restore EPP preset for {arch} — cluster may still have sweep router", 'warning')
                 self.log(f"  🔄 Restored EPP preset: {user_preset}", 'info')
         except Exception as e:
             self.log(f"  ⚠️  Failed to restore EPP preset: {e}", 'warning')

@@ -492,7 +492,13 @@ class EPPTuningMixin:
             return False
         if not row:
             return False
-        quality = row[0] if isinstance(row, (tuple, list)) else (row.get('quality') if hasattr(row, 'get') else None)
+        try:
+            quality = row['quality'] if hasattr(row, 'keys') else row[0]
+        except (IndexError, KeyError, TypeError):
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.warning('Unable to read quality for %s — treating as untrusted', test_id)
+            return False
         return (quality or 'ok') != 'discard'
 
     def _epp_objective(self, test_result) -> float:

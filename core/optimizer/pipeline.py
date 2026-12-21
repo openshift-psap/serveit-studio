@@ -819,6 +819,7 @@ class RecipeOptimizer(
 
     def _save_epp_test_to_database(self, test_config: TestConfig, test_result: TestResult):
         """Save EPP tuning test result with configmap YAML as manifest."""
+        self._last_save_kept_existing = False
         if self.db_manager and self.run_id:
             try:
                 manifests_yaml = getattr(test_config, "_epp_manifests", None)
@@ -839,6 +840,7 @@ class RecipeOptimizer(
             test_config: Test configuration
             test_result: Test result from orchestrator
         """
+        self._last_save_kept_existing = False
         if self.db_manager and self.run_id:
             try:
                 manifests_yaml = self._render_manifests_json(test_config)

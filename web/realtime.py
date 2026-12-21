@@ -3577,6 +3577,27 @@ def upload_database():
                         imported_tests += 1
 
                     if has_history:
+                        # Ensure the destination history table exists with the
+                        # live schema so migrated history rows land intact.
+                        try:
+                            dst_conn.execute(
+                                """
+                                CREATE TABLE IF NOT EXISTS test_configurations_history AS
+                                SELECT datetime('now') AS archived_at, * FROM test_configurations WHERE 0
+                                """
+                            )
+                            history_dst_cols = [r[1] for r in dst_conn.execute(
+                                'PRAGMA table_info(test_configurations_history)').fetchall()]
+                            for col in dst_conn.execute('PRAGMA table_info(test_configurations)').fetchall():
+                                if col[1] not in history_dst_cols:
+                                    declared = col[2] if col[2] else 'TEXT'
+                                    dst_conn.execute(
+                                        f'ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}'
+                                    )
+                        except Exception as e:
+                            logger.warning('History schema alignment failed; history reimport skipped: %s', e)
+                            has_history = False
+                    if has_history:
                         history_src_cols = [r['name'] for r in src_conn.execute(
                             'PRAGMA table_info(test_configurations_history)').fetchall()]
                         history_dst_cols = [r[1] for r in dst_conn.execute(

@@ -733,6 +733,9 @@ class PrereqManager:
                         )
                         if r_restart.returncode == 0:
                             log("   🔄 EPP config changed — restarting to load new config")
+                        else:
+                            log(f"   ⚠️  EPP restart failed: {r_restart.stderr}")
+                            return False
                     else:
                         log("   ✅ EPP config unchanged — skipping restart (pod recycling preserved)")
 
@@ -780,11 +783,13 @@ class PrereqManager:
                 _epp_cfg_for_spec.get("preset") == "custom"
                 and _epp_cfg_for_spec.get("prefixCacheAffinityEnabled")
             ):
-                self.update_epp_config(
-                    architecture,
-                    _epp_cfg_for_spec,
-                    log_callback=log,
-                )
+                if not self.update_epp_config(
+                        architecture,
+                        _epp_cfg_for_spec,
+                        log_callback=log,
+                    ):
+                    log("❌ EPP spec-mode configmap update failed")
+                    return False
 
             log("✅ All prerequisite infrastructure deployed and ready")
             return True
