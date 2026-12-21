@@ -1320,10 +1320,17 @@ class EPPTuningMixin:
                            'decode_pods', 'ttft_p90', 'ttft_p99', 'throughput_p90',
                            'test_config_json', 'metrics_json', 'ttft_p50', 'ttft_p95')
                 rows = [dict(zip(columns, row)) for row in rows]
+                if arch == 'ep':
+                    rows = [row for row in rows
+                            if isinstance(_json.loads(row['test_config_json'] or '{}'), dict)
+                            and _json.loads(row['test_config_json'] or '{}').get('enable_dbo') is False]
                 from core.orchestrator.parser import objective_percentile
                 _pct = objective_percentile(self.config)
 
                 def _row_objective(row):
+                    if _pct == 'throughput':
+                        value = row.get('throughput_p90')
+                        return -float(value) if value and value > 0 else float('inf')
                     value = row.get(f'ttft_{_pct}')
                     return value if value and value > 0 else float('inf')
                 winner = (getattr(self, 'aggregated_result', None) if arch == 'aggregated'

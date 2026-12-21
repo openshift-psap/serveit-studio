@@ -109,6 +109,11 @@ def request_instance(instance, method, path, *, headers=None, data=None, files=N
                                timeout=timeout, allow_redirects=False, stream=to_path is not None)
         if to_path:
             import hashlib
+            if response.status_code != 200:
+                response.close()
+                return SimpleNamespace(status_code=response.status_code,
+                                       headers={k.lower(): v for k, v in response.headers.items()},
+                                       md5=None)
             md5 = hashlib.md5()
             fd = os.open(to_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             try:
@@ -118,7 +123,9 @@ def request_instance(instance, method, path, *, headers=None, data=None, files=N
                         md5.update(chunk)
             finally:
                 response.close()
-            return SimpleNamespace(status_code=response.status_code, headers=dict(response.headers), md5=md5.hexdigest())
+            return SimpleNamespace(status_code=response.status_code,
+                                   headers={k.lower(): v for k, v in response.headers.items()},
+                                   md5=md5.hexdigest())
         # Read before deleting temporary TLS files and closing the session.
         body = response.content
         # The Kubernetes Service proxy rewrites root-relative href/src values

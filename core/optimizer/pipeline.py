@@ -1092,6 +1092,7 @@ class RecipeOptimizer(
 
                 for row in rows:
                     row_dict = dict(row)
+                    name = row_dict['config_name']
                     if getattr(self.config, 'use_blis', False):
                         from core.blis import blis_evidence_trusted
                         try:
@@ -1110,6 +1111,17 @@ class RecipeOptimizer(
                                 continue
                         except (ValueError, TypeError, AttributeError):
                             self.log(f"   ⚠️ Skipping resumed {row_dict['config_name']}: invalid BLIS test configuration", 'warning')
+                            continue
+                    else:
+                        from core.orchestrator.parser import full_duration_evidence
+                        try:
+                            ev_cfg = json.loads(row_dict.get('test_config_json') or '{}')
+                            ev_metrics = json.loads(row_dict.get('metrics_json') or '{}')
+                            if not full_duration_evidence(ev_metrics, ev_cfg):
+                                self.log(f"   ⚠️ Skipping resumed {name}: GuideLLM request or duration evidence is unavailable or invalid", 'warning')
+                                continue
+                        except (ValueError, TypeError, AttributeError):
+                            self.log(f"   ⚠️ Skipping resumed {row_dict['config_name']}: invalid GuideLLM test configuration", 'warning')
                             continue
                     self.completed_tests[row["config_name"]] = row_dict
 

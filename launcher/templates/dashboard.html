@@ -814,7 +814,7 @@ function saveCluster(){
 
 function showConfirm(title, msg, warn, btnText, onConfirm, showBackup){
     document.getElementById('confirm-backup-option').style.display = showBackup ? 'block' : 'none';
-    if(showBackup) document.getElementById('confirm-backup-cb').checked = false;
+    if(showBackup) document.getElementById('confirm-backup-cb').checked = true;
     document.getElementById('confirm-title').textContent = title;
     document.getElementById('confirm-msg').textContent = msg;
     document.getElementById('confirm-warn').innerHTML = warn;

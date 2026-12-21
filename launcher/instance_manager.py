@@ -1622,7 +1622,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
     os.chmod(backup_dir / 'metadata.json', 0o600)
 
     return {
-        'ok': not errors and (backup_dir / 'serveit.db.gz').exists(),
+        'ok': (backup_dir / 'serveit.db.gz').exists(),
         'path': str(backup_dir),
         'size_mb': round(size_mb, 1),
         'timestamp': timestamp,
@@ -1811,6 +1811,20 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
             return False
         row = dict(row)
         if row['status'] == 'deleting':
+            if instance_id in _deletion_inflight:
+                return True
+            try:
+                started = datetime.fromisoformat(row.get('delete_started_at') or row['created_at'])
+                stale = (datetime.now() - started).total_seconds() >= 900
+            except (TypeError, ValueError):
+                stale = False
+            if stale and _claim_stalled_deletion(instance_id, row.get('delete_started_at')):
+                with get_db() as conn:
+                    users = [entry['user_id'] for entry in conn.execute(
+                        'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
+                row['_affected_users'] = list({owner_id, *(entry['user_id'] for entry in users)})
+                row['delete_backup_requested'] = row.get('delete_backup_requested', 1)
+                _start_delete_worker(row, bool(row['delete_backup_requested']))
             return True
         now = datetime.now().isoformat()
         claimed = conn.execute(
