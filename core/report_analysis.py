@@ -21,9 +21,13 @@ def _report_row_usable(row):
         return False
     try:
         metrics = json.loads(row.metrics_json) if isinstance(row.metrics_json, str) else row.metrics_json
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, AttributeError):
         return False
-    extra = metrics.get('additional_metrics') or {} if isinstance(metrics, dict) else {}
+    if not isinstance(metrics, dict):
+        return False
+    extra = metrics.get('additional_metrics') or {}
+    if not isinstance(extra, dict):
+        return False
     if not extra.get('blis') and 'fate' not in extra:
         return True
     from core.blis import blis_evidence_trusted
