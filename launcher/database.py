@@ -158,6 +158,9 @@ def init_db():
     if 'delete_requested' not in inst_cols:
         conn.execute("ALTER TABLE instances ADD COLUMN delete_requested INTEGER NOT NULL DEFAULT 0")
         conn.execute("UPDATE instances SET delete_requested = 1 WHERE status = 'deleting'")
+    if 'delete_attempts' not in inst_cols:
+        conn.execute("ALTER TABLE instances ADD COLUMN delete_attempts INTEGER NOT NULL DEFAULT 0")
+        conn.execute("UPDATE instances SET delete_attempts = 3 WHERE status = 'error' AND delete_requested = 1")
 
     # Allow same instance name on different clusters
     try:

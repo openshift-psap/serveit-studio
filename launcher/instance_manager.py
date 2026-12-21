@@ -1842,14 +1842,20 @@ def _start_delete_worker(row: dict, backup: bool) -> bool:
 
 def _claim_stalled_deletion(instance_id: int, expected_started_at: Optional[str]) -> bool:
     with get_db() as conn:
+        row = conn.execute('SELECT delete_attempts FROM instances WHERE id = ?', (instance_id,)).fetchone()
+        if row and (row[0] or 0) >= 3:
+            conn.execute("UPDATE instances SET delete_requested = 0, status = 'error',"
+                         " creation_error = 'Deletion stopped after repeated failures' WHERE id = ?",
+                         (instance_id,))
+            return False
         if expected_started_at is None:
             cur = conn.execute(
-                "UPDATE instances SET delete_started_at = ? "
+                "UPDATE instances SET delete_started_at = ?, delete_attempts = delete_attempts + 1 "
                 "WHERE id = ? AND status = 'deleting' AND delete_started_at IS NULL",
                 (datetime.now().isoformat(), instance_id))
         else:
             cur = conn.execute(
-                "UPDATE instances SET delete_started_at = ? "
+                "UPDATE instances SET delete_started_at = ?, delete_attempts = delete_attempts + 1 "
                 "WHERE id = ? AND status IN ('deleting', 'error') AND delete_started_at = ?",
                 (datetime.now().isoformat(), instance_id, expected_started_at))
         return cur.rowcount == 1
@@ -1915,7 +1921,7 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
         now = datetime.now().isoformat()
         claimed = conn.execute(
             "UPDATE instances SET status = 'deleting', delete_started_at = ?, "
-            "delete_backup_requested = ?, delete_requested = 1 "
+            "delete_backup_requested = ?, delete_requested = 1, delete_attempts = 0 "
             "WHERE id = ? AND owner_id = ? AND status != 'deleting'",
             (now, int(bool(backup)), instance_id, owner_id)).rowcount
         if claimed:
