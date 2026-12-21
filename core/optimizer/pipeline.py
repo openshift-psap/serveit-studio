@@ -1612,6 +1612,7 @@ class RecipeOptimizer(
             request_successful=mj.get("request_successful"),
             request_incomplete=mj.get("request_incomplete"),
             request_errored=mj.get("request_errored"),
+            nixl_errors=int(mj.get("nixl_errors") or 0),
             benchmark_duration_s=mj.get("benchmark_duration_s"),
             warmup_duration_s=mj.get("warmup_duration_s"),
             configured_duration_s=mj.get("configured_duration_s"),

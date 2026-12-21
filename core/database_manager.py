@@ -711,6 +711,9 @@ class DatabaseManager:
         test_config_json = json.dumps(tc_dict)
 
         with self.get_connection() as conn:
+            # Explicit atomic read-modify-write so concurrent savers serialize.
+            # SQLite tracks the explicit BEGIN and skips its implicit transaction.
+            conn.execute('BEGIN IMMEDIATE')
             cursor = conn.cursor()
             # Every attempt is preserved, and the main table keeps the BEST
             # result found for a config: min TTFT p99 (tie: max tok/s).
@@ -721,29 +724,24 @@ class DatabaseManager:
             _prev_cols = None
             _prev_row = None
             # Align history schema with the live table, adding any missed columns.
-            # History accounting is diagnostic: failures there must not lose the run row.
-            try:
+            # Fail closed: unaudited attempts must never destroy a known-good row.
+            cursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_configurations_history'"
+            )
+            if not cursor.fetchone():
                 cursor.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_configurations_history'"
+                    """
+                    CREATE TABLE IF NOT EXISTS test_configurations_history AS
+                    SELECT datetime('now') AS archived_at, * FROM test_configurations WHERE 0
+                    """
                 )
-                if not cursor.fetchone():
-                    cursor.execute(
-                        """
-                        CREATE TABLE IF NOT EXISTS test_configurations_history AS
-                        SELECT datetime('now') AS archived_at, * FROM test_configurations WHERE 0
-                        """
-                    )
-                else:
-                    history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
-                    for col in cursor.execute("PRAGMA table_info(test_configurations)").fetchall():
-                        if col[1] not in history_cols:
-                            declared = col[2] if col[2] else 'TEXT'
-                            cursor.execute(f"ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}")
-                _history_alignment_ok = True
-            except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(f"History schema alignment failed; proceeding unaudited: {e}")
-                _history_alignment_ok = False
+            else:
+                history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
+                for col in cursor.execute("PRAGMA table_info(test_configurations)").fetchall():
+                    if col[1] not in history_cols:
+                        declared = col[2] if col[2] else 'TEXT'
+                        cursor.execute(f"ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}")
+            _history_alignment_ok = True
             _prev_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations)")]
             _history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")] if _history_alignment_ok else []
             _shared = [c for c in _prev_cols if c in _history_cols] if _history_alignment_ok else []
