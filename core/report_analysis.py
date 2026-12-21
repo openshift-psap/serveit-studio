@@ -2145,7 +2145,7 @@ class ReportAnalyzer:
                     candidates = [r for r in candidates if r.config_name in baseline_ids]
                 if candidates:
                     best = (max(candidates, key=lambda r: r.throughput_p90 or 0)
-                            if arch_key == 'ep' or (arch_key == 'aggregated' and _run_goal == 'throughput')
+                            if _run_goal == 'throughput'
                             else min(candidates, key=lambda r: getattr(r, f'ttft_{_winner_percentile}', None) or float('inf')))
                     baselines[arch_key] = {
                         'config_name': best.display_label,

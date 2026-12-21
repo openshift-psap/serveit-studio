@@ -1884,12 +1884,19 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
         if wl_ns and wl_ns != ns and not row.get('kubeconfig_secret') and row.get('target_cluster') in (None, '', 'local'):
             managed = _kubectl(['get', 'namespace', wl_ns, '-o',
                                 r'jsonpath={.metadata.labels.serveit\.io/managed}'])
-            if row.get('preprovisioned_namespace') or managed.returncode or managed.stdout.strip() != 'true':
-                logger.warning('Skipping namespace deletion for local instance %s: namespace is preprovisioned or not managed', instance_id)
+            if row.get('preprovisioned_namespace'):
+                logger.info('Leaving administrator-preprovisioned local namespace %s intact', wl_ns)
+            elif managed.returncode != 0 or managed.stdout.strip() != 'true':
+                logger.error('Refusing to delete unmanaged local namespace %s', wl_ns)
+                with get_db() as conn:
+                    conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                return
             else:
                 result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
                 if result.returncode:
-                    raise RuntimeError('Failed to delete local workload namespace')
+                    with get_db() as conn:
+                        conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                    return
     except Exception as e:
         logger.error(f"Error during async deletion of instance {instance_id}: {e}")
         with get_db() as conn:
@@ -1940,14 +1947,21 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
                            capture_output=True, text=True, timeout=20, env=env)
             if result.returncode:
                 raise RuntimeError(f'Failed to delete remote {kind}')
-        # Namespace deletion requires verified ownership of the namespace;
-        # remote namespace cleanup is deliberately not attempted here.
+        namespace_result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
+                              workload_namespace, '--ignore-not-found=true', '--request-timeout=30s'],
+                             capture_output=True, text=True, timeout=60, env=env)
+        if namespace_result.returncode:
+            logger.warning('Failed to delete remote workload namespace %s', workload_namespace)
+            return False
+        # Namespace and cluster-scoped resources were created only after the
+        # ownership check above succeeded.
         return True
     finally:
         os.unlink(tmp_path)
 
 
 _instances_cache = {}
+_degraded_instances = {}
 _instances_cache_lock = threading.Lock()
 _instances_inflight = {}
 _INSTANCES_CACHE_TTL = 30
@@ -2092,8 +2106,12 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
 
 
 def _request_instances_refresh_locked(key):
-    """Discard cached data and invalidate an older in-flight snapshot."""
-    _instances_cache.pop(key, None)
+    """Invalidate an older in-flight snapshot and retain it for degraded reads."""
+    cached = _instances_cache.pop(key, None)
+    if cached:
+        if len(_degraded_instances) >= 64:
+            _degraded_instances.pop(next(iter(_degraded_instances)))
+        _degraded_instances[key] = cached['data']
     active = _instances_inflight.get(key)
     return active['event'] if active is not None else None
 
@@ -2107,9 +2125,7 @@ def _degraded_instance_cache(owner_id: int, cluster_id: int = None, cache_key=No
     """Return the last known entries still authorized now, else an empty list."""
     cache_key = cache_key or (owner_id, cluster_id)
     with _instances_cache_lock:
-        cached = _instances_cache.get(cache_key)
-    if not cached:
-        return []
+        cached = _instances_cache.get(cache_key) or {'data': _degraded_instances.get(cache_key, [])}
     current = _authorized_instance_snapshot(owner_id, cluster_id)
     with _instances_cache_lock:
         return [row for row in cached['data']
@@ -2174,6 +2190,7 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
                     instances = [row for row in instances
                                  if row['id'] in current and bool(row.get('is_owner')) == current[row['id']]]
                 _instances_cache[cache_key] = {'ts': time.time(), 'data': instances, 'event': active['event']}
+                _degraded_instances.pop(cache_key, None)
                 return instances
         finally:
             with _instances_cache_lock:

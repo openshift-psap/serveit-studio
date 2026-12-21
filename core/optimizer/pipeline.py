@@ -1335,6 +1335,12 @@ class RecipeOptimizer(
                                     "queue_weight": pw[2],
                                     "slo_enabled": False,
                                 }
+                            phase = (spec_dict.get('phase') if isinstance(spec_dict, dict) else None) or (
+                                'final' if combo_name.startswith('final-') else
+                                'weight' if combo_name.startswith('w-') else
+                                'ablate' if combo_name.startswith('abl-') else 'screen'
+                            )
+                            weights['phase'] = phase
                             if arch not in self.epp_benchmark_results:
                                 self.epp_benchmark_results[arch] = []
                             self.epp_benchmark_results[arch].append((combo_name, weights, result))
