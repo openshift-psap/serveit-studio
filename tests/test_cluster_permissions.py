@@ -98,7 +98,7 @@ def test_scoped_service_account_can_renew_only_its_named_token():
 
 def test_namespace_discovery_uses_projects_and_verifies_full_permissions(monkeypatch):
     import yaml
-    config = yaml.safe_dump({'current-context': 'test', 'contexts': [{'name': 'test', 'context': {'namespace': 'default'}}]})
+    config = yaml.safe_dump({'current-context': 'test', 'contexts': [{'name': 'test', 'context': {'namespace': 'team-c'}}]})
     def run(cmd, **kwargs):
         if 'projects.project.openshift.io' in cmd:
             return subprocess.CompletedProcess(cmd, 0, json.dumps({'items': [{'metadata': {'name': 'team-a'}}, {'metadata': {'name': 'team-b'}}]}), '')

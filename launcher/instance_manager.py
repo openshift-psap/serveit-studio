@@ -583,11 +583,8 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
             raise ValueError('Invalid workload namespace')
         if not kubeconfig_data:
             raise ValueError('A dedicated workload namespace requires remote cluster credentials')
-        reserved = ('default', 'kube-system', 'kube-public', 'kube-node-lease',
-                    'openshift', 'openshift-kube-apiserver', 'openshift-kube-controller-manager',
-                    'openshift-kube-scheduler', 'openshift-etcd', 'openshift-image-registry',
-                    'openshift-ingress', 'openshift-monitoring', 'openshift-marketplace')
-        if workload_namespace == namespace or workload_namespace in reserved or workload_namespace.startswith('openshift-'):
+        from launcher.cluster_permissions import reserved_namespace
+        if workload_namespace == namespace or reserved_namespace(workload_namespace):
             raise ValueError('That namespace is reserved for the launcher or cluster components')
 
     if kubeconfig_data:
@@ -762,6 +759,9 @@ def reconnect_cluster(cluster_id: int, owner_id: int, namespace: str, login: dic
     selected = row['workload_namespace'] or login.get('workload_namespace')
     if not isinstance(selected, str) or len(selected) > 63 or not re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', selected):
         raise ValueError('Select an administrator-prepared workload namespace before reconnecting')
+    from launcher.cluster_permissions import reserved_namespace
+    if reserved_namespace(selected) or selected == namespace:
+        raise ValueError('That namespace is reserved for the launcher or cluster components')
     if row['workload_namespace'] and login.get('workload_namespace') and login['workload_namespace'] != selected:
         raise ValueError('Reconnect namespace must match the cluster dedicated namespace')
     config = _password_login_kubeconfig(server, login.get('username'), login.get('password'),
@@ -1172,7 +1172,8 @@ def prepare_instance_namespace(owner_id: int, cluster_id: int, namespace: str,
         # The instance itself is created outside the launcher's namespace;
         # letting tenant test workloads in would break both the launcher and them.
         raise ValueError('Select a dedicated workload namespace other than the launcher namespace')
-    if selected in ('default', 'kube-system', 'kube-public', 'kube-node-lease'):
+    from launcher.cluster_permissions import reserved_namespace
+    if reserved_namespace(selected):
         raise ValueError('That namespace is reserved for cluster components')
     if requested_namespace and cluster.get('workload_namespace') and requested_namespace != selected:
         raise ValueError('Instance namespace must match the cluster dedicated namespace')
@@ -1736,6 +1737,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
 
     def _download(endpoint, dest_filename, label):
         http_codes = []
+        dest = None
         if row.get('hosted_on') == 'target':
             try:
                 from launcher.instance_proxy import request_instance
@@ -1767,6 +1769,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
             errors.append(f'{label}: target download failed')
             return 'fail'
         for base in [internal_url, service_url]:
+            dest = None
             try:
                 url = f"{base}{endpoint}"
                 use_proxies = proxies if base == service_url else None
@@ -1793,7 +1796,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                 else:
                     return 'ok'
             except Exception as exc:
-                if 'dest' in locals():
+                if dest is not None:
                     dest.unlink(missing_ok=True)
                 errors.append(f'{label}: download error: {exc}')
                 continue
@@ -1887,11 +1890,30 @@ def _sweep_cluster_scoped_prereqs(_run, wl_ns):
                 continue
             logger.warning('Cluster-scoped prereq sweep (legacy) failed for %s %s: %s', kind, name, r.stderr)
             ok = False
-    # Verify label-based remnants are gone
+    # Verify label-based remnants are gone; non-zero reads are unverifiable,
+    # which must fail closed rather than pass silently.
     for kind in ('clusterrolebindings', 'clusterroles', 'scc'):
         r = _run(['get', kind, '-l', selector, '-o', 'name'])
         if r.returncode == 0 and r.stdout.strip():
             logger.warning('Cluster-scoped prereqs remain in %s: %s', wl_ns, r.stdout.strip())
+            ok = False
+        elif r.returncode != 0:
+            out = ((r.stdout or '') + (r.stderr or '')).lower()
+            if re.search(r'(doesn\'t have a resource type|no matches for kind|404)', out):
+                continue
+            logger.warning('Cluster-scoped prereq verification failed in %s: %s', wl_ns, r.stderr)
+            ok = False
+    # Verify legacy remnants are gone; not-found is fine, other errors are not
+    for kind, name in legacy:
+        r = _run(['get', kind, name, '-o', 'name'])
+        if r.returncode == 0 and r.stdout.strip():
+            logger.warning('Cluster-scoped prereq %s %s remains in %s', kind, name, wl_ns)
+            ok = False
+        elif r.returncode != 0:
+            out = ((r.stdout or '') + (r.stderr or '')).lower()
+            if re.search(r'(no matches for kind|name not found|not found)', out):
+                continue
+            logger.warning('Cluster-scoped prereq verification failed for %s %s: %s', kind, name, r.stderr)
             ok = False
     return ok
 

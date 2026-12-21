@@ -388,7 +388,8 @@ def test_exact_job_persists_real_parser_metrics_and_measurement_bundle(
                             deployment_success=True, deployment_ready=True, guidellm_success=True,
                             metrics_collected=False, deployment_start_time='now')
             dist = {'successful': {'count': successful, 'mean': 40, 'percentiles': {'p50': 30, 'p90': 50, 'p99': 70, 'p999': 90}}}
-            bench = {'duration': 10, 'metrics': {'time_to_first_token_ms': dist,
+            bench = {'duration': 20, 'configured_duration_s': 20, 'duration_exceeded': True,
+                     'metrics': {'time_to_first_token_ms': dist,
                      'time_per_output_token_ms': dist, 'inter_token_latency_ms': dist,
                      'requests_per_second': {'successful': {'mean': 1.9}},
                      'output_tokens_per_second': {'successful': {'mean': 100}},

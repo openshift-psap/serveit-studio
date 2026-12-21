@@ -113,6 +113,17 @@ class PermissionCheckError(ValueError):
         super().__init__(f"Cluster permission check failed: {len(missing)} required permissions are missing or unverified")
 
 
+def reserved_namespace(name: str) -> bool:
+    """OpenShift / Kubernetes system namespaces users must not select."""
+    if not name:
+        return False
+    if name == 'openshift' or name.startswith('openshift-'):
+        return True
+    return name in ('default', 'kube-system', 'kube-public', 'kube-node-lease',
+                    'kube-dns', 'kube-proxy', 'kube-flannel', 'kube-apiserver',
+                    'kube-controller-manager', 'kube-scheduler', 'local-path-storage')
+
+
 def check_cluster_permissions(kubeconfig_data: str, proxy: str = None, workload_namespace: str = None) -> dict:
     """Check each required verb, returning every denial and review failure."""
     cluster_checks = SCOPED_CLUSTER_CHECKS if workload_namespace else CLUSTER_CHECKS
@@ -169,6 +180,11 @@ def check_cluster_permissions(kubeconfig_data: str, proxy: str = None, workload_
 
 
 def require_cluster_permissions(kubeconfig_data: str, proxy: str = None, workload_namespace: str = None) -> dict:
+    if workload_namespace and reserved_namespace(workload_namespace):
+        raise PermissionCheckError({'missing': [{'resource': 'namespace',
+                                                  'namespace': workload_namespace,
+                                                  'status': 'reserved'}],
+                                    'scope': 'dedicated namespace'})
     report = check_cluster_permissions(kubeconfig_data, proxy, workload_namespace)
     if report['missing']:
         raise PermissionCheckError(report)
@@ -216,7 +232,8 @@ def discover_workload_namespaces(kubeconfig_data: str, proxy: str = None, max_ca
             except (OSError, json.JSONDecodeError, subprocess.TimeoutExpired):
                 continue
     candidates = sorted(n for n in candidates if isinstance(n, str) and len(n) <= 63
-                        and re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', n))
+                        and re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', n)
+                        and not reserved_namespace(n))
     if not candidates and not listing_succeeded:
         raise ValueError('Unable to list projects or namespaces and the kubeconfig has no current namespace. Enter a dedicated namespace manually or ask your administrator for listing access.')
     if len(candidates) > max_candidates:

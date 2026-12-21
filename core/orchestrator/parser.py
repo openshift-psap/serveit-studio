@@ -179,8 +179,8 @@ class ParserMixin:
         result.benchmark_duration_s = max(s.benchmark_duration_s or 0 for s in subs)
         _configured = [s.configured_duration_s for s in subs if s.configured_duration_s is not None]
         result.configured_duration_s = max(_configured) if _configured else None
-        result.requests_exhausted = any(bool(s.requests_exhausted) for s in subs)
-        result.duration_exceeded = any(bool(s.duration_exceeded) for s in subs)
+        result.requests_exhausted = all(bool(s.requests_exhausted) for s in subs)
+        result.duration_exceeded = all(bool(s.duration_exceeded) for s in subs)
         result.created_requests = (
             sum(s.created_requests or 0 for s in subs)
             if any(s.created_requests is not None for s in subs) else None
