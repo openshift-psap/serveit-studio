@@ -1794,6 +1794,15 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 if not result.get('ok'):
                     raise RuntimeError('Backup failed; instance retained')
             target_ns = row['workload_namespace']
+            if not row.get('preprovisioned_namespace'):
+                ownership = _remote_kubectl(config, ['get','namespace',target_ns,'-o',
+                    r'jsonpath={.metadata.labels.serveit\.io/managed}'], cluster.get('proxy'))
+                if ownership.returncode != 0 or ownership.stdout.strip() != 'true':
+                    logger.error('Refusing to delete remote instance %s: namespace %s is not verified as managed',
+                                 instance_id, target_ns)
+                    with get_db() as conn:
+                        conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                    return
             for kind, name in [('deployment',row['deployment_name']),('service',row['service_name']),
                                ('pvc',row['pvc_name']),('serviceaccount',row['deployment_name']),
                                ('secret',row['deployment_name']+'-auth'),('secret',row['deployment_name']+'-kubeconfig')]:
@@ -1912,8 +1921,9 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
                                    workload_namespace, '-o',
                                    'jsonpath={.metadata.labels.serveit\\.io/managed}'],
                                   capture_output=True, text=True, timeout=20, env=env)
-        logger.warning('Leaving remote namespace %s intact: ownership is unknown or unmanaged', workload_namespace)
-        return False
+        if ownership.returncode != 0 or ownership.stdout.strip() != 'true':
+            logger.warning('Leaving remote namespace %s intact: ownership is unknown or unmanaged', workload_namespace)
+            return False
         safe_name = workload_namespace.removeprefix('serveit-')
         for kind, name in (
             ('clusterrolebinding', f'serveit-prometheus-{safe_name}'),
@@ -2087,6 +2097,19 @@ def invalidate_instances_cache(owner_id: int, cluster_id: int = None):
         _request_instances_refresh_locked((owner_id, cluster_id))
 
 
+def _degraded_instance_cache(owner_id: int, cluster_id: int = None, cache_key=None):
+    """Return the last known entries still authorized now, else an empty list."""
+    cache_key = cache_key or (owner_id, cluster_id)
+    with _instances_cache_lock:
+        cached = _instances_cache.get(cache_key)
+    if not cached:
+        return []
+    current = _authorized_instance_snapshot(owner_id, cluster_id)
+    with _instances_cache_lock:
+        return [row for row in cached['data']
+                if row['id'] in current and bool(row.get('is_owner')) == current[row['id']]]
+
+
 def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = False) -> List[Dict]:
     cache_key = (owner_id, cluster_id)
     # A forced caller waits out any snapshot that was already underway when
@@ -2097,7 +2120,7 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
             active_at_request = _request_instances_refresh_locked(cache_key)
         if active_at_request:
             if not active_at_request.wait(timeout=_INSTANCES_LOAD_WAIT):
-                return []
+                return _degraded_instance_cache(owner_id, cluster_id, cache_key)
             with _instances_cache_lock:
                 cached = _instances_cache.get(cache_key)
                 if cached and cached.get('event') is active_at_request:
@@ -2132,7 +2155,7 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
             continue
         if not leader:
             if not active['event'].wait(timeout=_INSTANCES_LOAD_WAIT):
-                return []
+                return _degraded_instance_cache(owner_id, cluster_id, cache_key)
             continue
         try:
             instances = _load_instances(owner_id, cluster_id)
@@ -2214,10 +2237,11 @@ def _load_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
             if future in completed:
                 continue
             future.cancel()
-            inst.pop('auto_login_token', None)
-            inst.pop('kubeconfig_secret', None)
-            inst['pod_status'] = 'Unknown'
-            instances.append(inst)
+            safe_inst = dict(inst)
+            safe_inst.pop('auto_login_token', None)
+            safe_inst.pop('kubeconfig_secret', None)
+            safe_inst['pod_status'] = 'Unknown'
+            instances.append(safe_inst)
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
 

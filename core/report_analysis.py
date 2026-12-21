@@ -2043,17 +2043,17 @@ class ReportAnalyzer:
                 # Prometheus TTFT fallback: guidellm's TTFT measurement
                 # is broken for some EPP configs (count=0). Use Prometheus
                 # vllm_ttft_p90 (seconds→ms) when the guidellm value is 0.
-                _pr_all = {}
+                _prom_ttft = {}
                 try:
-                    import json as _prj
-                    _pr_all = _prj.loads(r.metrics_json).get('prometheus_metrics', {}) if r.metrics_json else {}
+                    _prom_ttft = _prj.loads(r.metrics_json).get('prometheus_metrics', {}) if r.metrics_json else {}
                 except Exception:
                     pass
-                _prom_ttft_p90 = _pr_all.get('vllm_ttft_p90')
-                _prom_ttft_p90 = _prom_ttft_p90.get('avg') if isinstance(_prom_ttft_p90, dict) else _prom_ttft_p90
-                _prom_ttft_ms = round(_prom_ttft_p90 * 1000, 2) if _prom_ttft_p90 and _prom_ttft_p90 > 0 else None
+                def _prom_ttft_ms(percentile):
+                    val = _prom_ttft.get(f'vllm_ttft_{percentile}')
+                    val = val.get('avg') if isinstance(val, dict) else val
+                    return round(val * 1000, 2) if val and val > 0 else None
                 def _ttft(value, percentile):
-                    return round(value, 2) if value else (_prom_ttft_ms if percentile == 'p90' else None)
+                    return round(value, 2) if value else _prom_ttft_ms(percentile)
                 entry = {
                     'name': name,
                     'phase': phase,

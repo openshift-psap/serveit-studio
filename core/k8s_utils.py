@@ -50,17 +50,20 @@ def _run_stoppable(cmd, input_data, check, timeout, env, stop_check):
     deadline = time.monotonic() + timeout
     timed_out = False
     stopped = False
+    stop_failed = False
     while proc.poll() is None:
         try:
             stop_requested = stop_check()
         except Exception as exc:
-            stopped = True
+            stop_failed = True
+            stop_requested = True
             proc.terminate()
             try:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 proc.kill()
             stderr_parts.append(f'\nStop check failed: {exc}\n'.encode())
+            stopped = True
             break
         if stop_requested:
             stopped = True
@@ -81,11 +84,14 @@ def _run_stoppable(cmd, input_data, check, timeout, env, stop_check):
     stdout = b''.join(stdout_parts).decode('utf-8', 'replace')
     stderr = b''.join(stderr_parts).decode('utf-8', 'replace')
     if stopped:
-        stderr += '\nStopped by user'
-        return subprocess.CompletedProcess(cmd, 130, stdout, stderr)
+        stderr += '\nStopped by user' if not stop_failed else '\nStop check failed'
+        return subprocess.CompletedProcess(cmd, 125 if stop_failed else 130, stdout, stderr)
     if timed_out:
         logger.error(f"kubectl command timed out: {' '.join(cmd)}")
-        return subprocess.CompletedProcess(cmd, 1, '', 'Command timed out')
+        stderr = stderr or 'Command timed out'
+        if check:
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        return subprocess.CompletedProcess(cmd, 124, stdout, stderr)
     if check and proc.returncode:
         raise subprocess.CalledProcessError(proc.returncode, cmd, stdout, stderr)
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)

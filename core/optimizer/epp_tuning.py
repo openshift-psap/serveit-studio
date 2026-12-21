@@ -1260,10 +1260,10 @@ class EPPTuningMixin:
         def _saved_blis_baseline(row):
             """Use the benchmarked test config, not a newly derived approximation."""
             from dataclasses import fields
-            raw = _json.loads(row[8] or '{}')
+            raw = _json.loads(row['test_config_json'] or '{}')
             allowed = {field.name for field in fields(TestConfig)}
             baseline = TestConfig(**{key: value for key, value in raw.items() if key in allowed})
-            baseline.test_id = row[0]
+            baseline.test_id = row['config_name']
             baseline.selected_nodes = list(getattr(self.config, 'selected_nodes', None) or [])
             baseline.rdma_device_resources = list(getattr(self.config, 'rdma_device_resources', None) or [])
             return baseline
@@ -1287,12 +1287,15 @@ class EPPTuningMixin:
                     """,
                         (self.run_id, arch, f"{step_prefix}%", int(bool(getattr(self.config, 'use_blis', False)))),
                     ).fetchall()
+                columns = ('config_name', 'tensor_parallelism', 'decode_tp', 'prefill_pods',
+                           'decode_pods', 'ttft_p90', 'ttft_p99', 'throughput_p90',
+                           'test_config_json', 'metrics_json', 'ttft_p50', 'ttft_p95')
+                rows = [dict(zip(columns, row)) for row in rows]
                 from core.orchestrator.parser import objective_percentile
                 _pct = objective_percentile(self.config)
-                _pct_index = {'p50': 10, 'p95': 11, 'p99': 6}.get(_pct, 5)
 
                 def _row_objective(row):
-                    value = row[_pct_index]
+                    value = row.get(f'ttft_{_pct}')
                     return value if value and value > 0 else float('inf')
                 winner = (getattr(self, 'aggregated_result', None) if arch == 'aggregated'
                           else getattr(self, 'best_ep_result', None) if arch == 'ep'
@@ -1302,10 +1305,10 @@ class EPPTuningMixin:
                 if getattr(self.config, 'use_blis', False):
                     from core.blis import blis_evidence_trusted
                     rows = [row for row in rows
-                            if blis_evidence_trusted(row[9], row[8])]
+                            if blis_evidence_trusted(row['metrics_json'], row['test_config_json'])]
                 winner_id = getattr(winner, 'test_id', None)
                 if winner_id:
-                    matches = [row for row in rows if row[0] == winner_id]
+                    matches = [row for row in rows if row['config_name'] == winner_id]
                     if not matches:
                         self.log(f'  ⚠️ EPP tuning skipped for {arch}: selected baseline is unavailable or unsupported', 'warning')
                     return matches[0] if matches else None
@@ -1313,7 +1316,7 @@ class EPPTuningMixin:
                     return None
                 if (arch == 'ep' or (arch == 'aggregated' and getattr(self.config, 'objective', '') == 'throughput')
                         or (arch == 'pd' and getattr(self.config, 'objective', '') == 'throughput')):
-                    return max(rows, key=lambda row: row[7] or 0)
+                    return max(rows, key=lambda row: row['throughput_p90'] or 0)
                 return min(rows, key=_row_objective)
             except Exception:
                 return None
@@ -1322,15 +1325,15 @@ class EPPTuningMixin:
         # one config under a single-* id — fall back to it)
         pd_row = _best_from_db("pd", "step7-") or _best_from_db("pd", "single-")
         if pd_row:
-            tc_raw = pd_row[8]
+            tc_raw = pd_row['test_config_json']
             tc = _json.loads(tc_raw) if tc_raw else {}
             split = FeasibleSplit(
-                prefill_pods=tc.get("prefill_replicas", pd_row[3]),
-                decode_pods=tc.get("decode_replicas", pd_row[4]),
-                prefill_tp=tc.get("prefill_tp", pd_row[1]),
-                decode_tp=tc.get("decode_tp", pd_row[2] or pd_row[1]),
-                prefill_gpus=tc.get("prefill_replicas", pd_row[3]) * tc.get("prefill_tp", pd_row[1]),
-                decode_gpus=tc.get("decode_replicas", pd_row[4]) * tc.get("decode_tp", pd_row[2] or pd_row[1]),
+                prefill_pods=tc.get("prefill_replicas", pd_row['prefill_pods']),
+                decode_pods=tc.get("decode_replicas", pd_row['decode_pods']),
+                prefill_tp=tc.get("prefill_tp", pd_row['tensor_parallelism']),
+                decode_tp=tc.get("decode_tp", pd_row['decode_tp'] or pd_row['tensor_parallelism']),
+                prefill_gpus=tc.get("prefill_replicas", pd_row['prefill_pods']) * tc.get("prefill_tp", pd_row['tensor_parallelism']),
+                decode_gpus=tc.get("decode_replicas", pd_row['decode_pods']) * tc.get("decode_tp", pd_row['decode_tp'] or pd_row['tensor_parallelism']),
                 total_gpus=self.config.total_gpus,
                 prefill_pct=0,
             )
@@ -1341,7 +1344,7 @@ class EPPTuningMixin:
                 self.log('  ⚠️ PD EPP tuning skipped: saved baseline configuration is incomplete', 'warning')
                 pd_cfg = None
         if pd_row and pd_cfg:
-            pd_cfg.test_id = pd_row[0]
+            pd_cfg.test_id = pd_row['config_name']
             configs_to_test.append(("pd", pd_cfg, default_concurrency))
             self.log(
                 f"  PD: {split.prefill_pods}P×TP{split.prefill_tp} + {split.decode_pods}D×TP{split.decode_tp} at c={default_concurrency}",
@@ -1351,10 +1354,10 @@ class EPPTuningMixin:
         # Best Aggregated config from step6 DB results (single-test fallback)
         agg_row = _best_from_db("aggregated", "step6-") or _best_from_db("aggregated", "single-")
         if agg_row:
-            agg_tp = agg_row[1]
+            agg_tp = agg_row['tensor_parallelism']
             agg_pp = None
             agg_num_gpus = self.config.total_gpus
-            tc_raw = agg_row[8]
+            tc_raw = agg_row['test_config_json']
             if tc_raw:
                 try:
                     _tc = _json.loads(tc_raw)
@@ -1372,7 +1375,7 @@ class EPPTuningMixin:
                 num_gpus=agg_num_gpus,
                 isl=self.config.isl,
                 osl=self.config.osl,
-                test_id=agg_row[0],
+                test_id=agg_row['config_name'],
                 use_concurrency=True,
                 pipeline_parallel_size=agg_pp or 1,
                 ))
@@ -1390,15 +1393,15 @@ class EPPTuningMixin:
         # Best EP config from step7-ep DB results (single-test fallback)
         ep_row = _best_from_db("ep", "step7-ep-") or _best_from_db("ep", "single-")
         if ep_row:
-            tc_raw = ep_row[8]
+            tc_raw = ep_row['test_config_json']
             tc = _json.loads(tc_raw) if tc_raw else {}
             ep_split = FeasibleSplit(
-                prefill_pods=tc.get("prefill_replicas", ep_row[3]),
-                decode_pods=tc.get("decode_replicas", ep_row[4]),
-                prefill_tp=tc.get("prefill_tp", ep_row[1]),
-                decode_tp=tc.get("decode_tp", ep_row[2] or ep_row[1]),
-                prefill_gpus=tc.get("prefill_replicas", ep_row[3]) * tc.get("prefill_tp", ep_row[1]),
-                decode_gpus=tc.get("decode_replicas", ep_row[4]) * tc.get("decode_tp", ep_row[2] or ep_row[1]),
+                prefill_pods=tc.get("prefill_replicas", ep_row['prefill_pods']),
+                decode_pods=tc.get("decode_replicas", ep_row['decode_pods']),
+                prefill_tp=tc.get("prefill_tp", ep_row['tensor_parallelism']),
+                decode_tp=tc.get("decode_tp", ep_row['decode_tp'] or ep_row['tensor_parallelism']),
+                prefill_gpus=tc.get("prefill_replicas", ep_row['prefill_pods']) * tc.get("prefill_tp", ep_row['tensor_parallelism']),
+                decode_gpus=tc.get("decode_replicas", ep_row['decode_pods']) * tc.get("decode_tp", ep_row['decode_tp'] or ep_row['tensor_parallelism']),
                 total_gpus=self.config.total_gpus,
                 prefill_pct=0,
             )
@@ -1411,7 +1414,7 @@ class EPPTuningMixin:
                 self.log('  ⚠️ EP EPP tuning skipped: saved baseline configuration is incomplete', 'warning')
                 ep_cfg = None
         if ep_row and ep_cfg:
-            ep_cfg.test_id = ep_row[0]
+            ep_cfg.test_id = ep_row['config_name']
             configs_to_test.append(("ep", ep_cfg, default_concurrency))
             self.log(
                 f"  EP: {ep_split.prefill_pods}P+{ep_split.decode_pods}D "
@@ -1426,7 +1429,7 @@ class EPPTuningMixin:
             if arch == "aggregated" and agg_row:
                 total_pods = int(getattr(cfg, 'replicas', 1) or 1)
             elif arch == "pd" and pd_row:
-                total_pods = pd_row[3] + pd_row[4]
+                total_pods = pd_row['prefill_pods'] + pd_row['decode_pods']
             elif arch == "ep" and ep_row:
                 total_pods = int(cfg.prefill_replicas or 0) + int(cfg.decode_replicas or 0)
             if total_pods <= 1:
@@ -1498,9 +1501,9 @@ class EPPTuningMixin:
             # Compute per-architecture pod count from DB rows (resume-safe)
             arch_pods = 1
             if arch == "pd" and pd_row:
-                arch_pods = pd_row[3] + pd_row[4]
+                arch_pods = pd_row['prefill_pods'] + pd_row['decode_pods']
             elif arch == "aggregated" and agg_row:
-                agg_tp_val = agg_row[1]
+                agg_tp_val = agg_row['tensor_parallelism']
                 arch_pods = self.config.total_gpus // agg_tp_val if agg_tp_val else 1
                 if agg_cfg is not None:
                     arch_pods = max(1, (agg_cfg.replicas or arch_pods))
