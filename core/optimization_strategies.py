@@ -1660,8 +1660,8 @@ class LongRunStrategy(OptimizationStrategy):
             import os
             import shutil
             import time as _t
-            _art = glob.glob(f"/mnt/storage/test-artifacts/{base.test_id}-c*")
-            _res = glob.glob(f"/mnt/storage/results/{base.test_id}-c*")
+            _art = [] if getattr(cfg, 'use_blis', False) else glob.glob(f"/mnt/storage/test-artifacts/{base.test_id}-c*")
+            _res = [] if getattr(cfg, 'use_blis', False) else glob.glob(f"/mnt/storage/results/{base.test_id}-c*")
             if _art or _res:
                 _stamp = _t.strftime('%Y%m%d-%H%M%S')
                 _adir = f"/mnt/storage/test-artifacts/run-archive-{_stamp}"

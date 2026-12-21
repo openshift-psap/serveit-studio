@@ -79,6 +79,16 @@ def test_ep_scenario_has_disaggregated_role_pools(tmp_path):
     assert deployment['pd_transfer']['connector'] == 'NixlConnector'
 
 
+def test_ep_rejects_unmodelled_load_balancing_and_backends(tmp_path):
+    runner = _runner(tmp_path)
+    config = _config('ep')
+    config.enable_eplb = True
+    assert runner.generate_scenario(config, 'ep-eplb', str(tmp_path)) is None
+    config.enable_eplb = False
+    config.decode_all2all_backend = 'deepep'
+    assert runner.generate_scenario(config, 'ep-backend', str(tmp_path)) is None
+
+
 def test_pd_pools_share_one_node_without_overlapping_gpus(tmp_path):
     runner = _runner(tmp_path)
     config = _config('pd')
@@ -172,6 +182,15 @@ def test_failed_scenario_copy_stops_before_running(tmp_path):
     runner.pod_name, runner.namespace = 'pod', 'test'
     runner._exec_result_file = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('must not execute'))
     assert runner.run(path, 'case', config) is None
+
+
+def test_remote_attempt_directories_are_distinct(tmp_path):
+    runner = _runner(tmp_path)
+    runner.kubectl = SimpleNamespace(run=lambda *args, **kwargs: SimpleNamespace(returncode=0))
+    runner.pod_name, runner.namespace = 'pod', 'test'
+    first, second = runner._new_remote_scenario_dir(), runner._new_remote_scenario_dir()
+    assert first.startswith('/tmp/blis-runs/')
+    assert first != second
 
 
 def test_overlay_copy_failure_cannot_reuse_stale_remote_catalog(tmp_path):

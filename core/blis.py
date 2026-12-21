@@ -220,6 +220,12 @@ def _not_modelled(cfg):
         out.append("lora (--enable-lora/--lora-modules)")
     if getattr(cfg, "enable_dbo", False):
         out.append("dbo thresholds")
+    if getattr(cfg, 'architecture', '').lower() == 'ep':
+        if getattr(cfg, 'enable_eplb', False):
+            out.append('expert load balancing')
+        for field in ('moe_backend', 'all2all_backend', 'prefill_all2all_backend', 'decode_all2all_backend'):
+            if getattr(cfg, field, None):
+                out.append(field)
     if getattr(cfg, "enable_scale_out", False):
         out.append("enable_scale_out (kv scale-out)")
     for attr, label in (("cpu_offload_gb", "cpu offload"),
@@ -566,6 +572,10 @@ class BlisRunner:
         arch = (getattr(cfg, "architecture", "aggregated") or "aggregated").lower()
         router_ref = "router/default-colocated.yaml"
         if arch in ("pd", "ep"):
+            unsupported = _not_modelled(cfg)
+            if unsupported:
+                self._log('BLIS: unsupported deployment settings: ' + ', '.join(unsupported), 'warn')
+                return None
             router_ref = "router/default-pd.yaml"
             with open(os.path.join(out_dir, router_ref), "w") as f:
                 f.write(_DEFAULT_PD_ROUTER_CONFIG)
@@ -818,6 +828,16 @@ pools:
             raise ValueError('BLIS: catalog overlay transfer failed')
         return dest
 
+    def _new_remote_scenario_dir(self):
+        """Allocate an isolated staging directory for one simulation attempt."""
+        directory = f'/tmp/blis-runs/{uuid.uuid4().hex}'
+        staged = self.kubectl.run(['exec', self.pod_name, '-n', self.namespace, '--',
+                                   'mkdir', '-p', directory + '/router'], check=False)
+        if staged.returncode:
+            self._log('BLIS: scenario staging directory failed', 'warn')
+            return None
+        return directory
+
     def run(self, scenario_path: str, scenario_name: str, cfg,
             seed: int = 42, timeout: int = 900, instances: int = None):
         """Run the simulator with the workload derived from cfg.
@@ -860,10 +880,9 @@ pools:
         # document from stdout so nothing needs copying back.
         pod_scenarios_dir = None
         if self.remote:
-            pod_scenarios_dir = "/tmp/blis-runs"
-            staged = self.kubectl.run(
-                ["exec", self.pod_name, "-n", self.namespace, "--",
-                 "mkdir", "-p", pod_scenarios_dir + "/router"], check=False)
+            pod_scenarios_dir = self._new_remote_scenario_dir()
+            if not pod_scenarios_dir:
+                return None
             staged = self.kubectl.run(
                 ["cp", scenario_path,
                   f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
@@ -1366,12 +1385,8 @@ pools:
 
         pod_scenarios_dir = None
         if self.remote:
-            pod_scenarios_dir = "/tmp/blis-runs"
-            staged = self.kubectl.run(
-                ["exec", self.pod_name, "-n", self.namespace, "--",
-                 "mkdir", "-p", pod_scenarios_dir + "/router"], check=False)
-            if staged.returncode != 0:
-                self._log("BLIS: replay staging directory failed", "warn")
+            pod_scenarios_dir = self._new_remote_scenario_dir()
+            if not pod_scenarios_dir:
                 return None
             staged = self.kubectl.run(
                 ["cp", scenario_path,

@@ -2658,6 +2658,8 @@ class RecipeOptimizer(
         # llm-d default EPP routing).
         user_epp_raw = (self.config.epp_config or {}).get("raw_yaml")
         if user_epp_raw:
+            if getattr(self.config, 'use_blis', False):
+                return {"preset": "custom", "raw_yaml": user_epp_raw}
             # Inject stored affinity-filter calibration (measured on a prior
             # run) so the config renders tuned from the start — the runner
             # calibrates post-deploy only when nothing is stored.

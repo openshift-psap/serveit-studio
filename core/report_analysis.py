@@ -14,6 +14,26 @@ from core.report_data import TestResult, ParetoPoint
 logger = logging.getLogger(__name__)
 
 
+def _validated_epp_winner(entry, manifest, current):
+    """Only full-duration final evaluations may expose a deployable router."""
+    if entry.get('phase') != 'final' or entry.get('ttft_p90') is None or not manifest:
+        return current
+    import json
+    import yaml
+    try:
+        configmap = json.loads(manifest).get('epp-configmap', '')
+        document = yaml.safe_load(configmap) or {}
+        data = document.get('data') or {}
+        body = yaml.safe_load(next(iter(data.values())))
+        if not isinstance(body, dict):
+            return current
+        if current is None or entry['ttft_p90'] < current[0]:
+            return (entry['ttft_p90'], body, entry['name'])
+    except (ValueError, TypeError, StopIteration, yaml.YAMLError):
+        pass
+    return current
+
+
 class ReportAnalyzer:
     """Analyze optimization test results."""
 
@@ -2077,19 +2097,9 @@ class ReportAnalyzer:
                         pass
                 by_arch.setdefault(arch, []).append(entry)
                 # Track the winner's as-run configmap for a deployable spec
-                if entry.get('ttft_p90') is not None and r.manifests_yaml:
-                    try:
-                        import yaml as _yaml5
-                        _cm_w = _json2.loads(r.manifests_yaml).get('epp-configmap', '')
-                        if _cm_w:
-                            _cm_doc_w = _yaml5.safe_load(_cm_w)
-                            _body_w = _yaml5.safe_load(
-                                _cm_doc_w['data'][list(_cm_doc_w['data'].keys())[0]])
-                            cur = winner_specs.get(arch)
-                            if cur is None or (entry['ttft_p90'] or 1e18) < cur[0]:
-                                winner_specs[arch] = (entry['ttft_p90'], _body_w, name)
-                    except Exception:
-                        pass
+                winner = _validated_epp_winner(entry, r.manifests_yaml, winner_specs.get(arch))
+                if winner is not None:
+                    winner_specs[arch] = winner
 
             # Get run config for SLA target info
             target_ms = None

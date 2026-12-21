@@ -216,7 +216,7 @@ def test_blis_soak_does_not_kill_shared_workload_processes(monkeypatch, tmp_path
     import subprocess
     from core.optimization_strategies import LongRunStrategy
     from types import SimpleNamespace
-    monkeypatch.setattr(glob, 'glob', lambda *args: [])
+    monkeypatch.setattr(glob, 'glob', lambda *args: (_ for _ in ()).throw(AssertionError('artifact scan')))
     monkeypatch.setattr(subprocess, 'run', lambda *a, **k: (_ for _ in ()).throw(AssertionError('kubectl invoked')))
     cfg = SimpleNamespace(use_blis=True, long_run_cycles=1, single_test_architecture='aggregated',
                           single_test_tp=1, single_test_replicas=1, single_test_pipeline_parallelism=1,

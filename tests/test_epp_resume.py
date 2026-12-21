@@ -148,3 +148,20 @@ def test_single_pod_epp_skip_serializes_without_metrics():
     assert row['status'] == 'skipped'
     assert row['ttft_p90'] is None
     assert row['weights']['prefix_cache'] is None
+
+
+def test_report_winner_only_uses_successful_final_epp():
+    from core.report_analysis import _validated_epp_winner
+    import yaml
+    def manifest(picker):
+        body = yaml.safe_dump({'kind': 'EndpointPickerConfig', 'plugins': [{'type': picker}]})
+        return json.dumps({'epp-configmap': yaml.safe_dump({'data': {'router.yaml': body}})})
+    winner = _validated_epp_winner({'phase': 'screen', 'ttft_p90': 1, 'name': 'screen'},
+                                   manifest('screen-picker'), None)
+    assert winner is None
+    winner = _validated_epp_winner({'phase': 'final', 'ttft_p90': 10, 'name': 'final'},
+                                   manifest('final-picker'), winner)
+    winner = _validated_epp_winner({'phase': 'screen', 'ttft_p90': .5, 'name': 'screen'},
+                                   manifest('screen-picker'), winner)
+    assert winner[2] == 'final'
+    assert winner[1]['plugins'][0]['type'] == 'final-picker'

@@ -162,3 +162,12 @@ def test_tuned_epp_specs_remain_separate_by_architecture():
     assert optimizer._build_epp_config('aggregated') == agg
     assert optimizer._build_epp_config('pd') == pd
     assert optimizer._build_epp_config('aggregated')['picker'] == 'weighted-random-picker'
+
+
+def test_blis_raw_epp_config_is_not_calibrated_or_rewritten():
+    optimizer = object.__new__(RecipeOptimizer)
+    raw = ('apiVersion: llm-d.ai/v1\nkind: EndpointPickerConfig\nplugins:\n'
+           '- type: prefix-cache-affinity-filter\n')
+    optimizer.config = SimpleNamespace(use_blis=True, epp_config={'raw_yaml': raw},
+                                       epp_calibrate_affinity=True)
+    assert optimizer._build_epp_config('aggregated')['raw_yaml'] == raw
