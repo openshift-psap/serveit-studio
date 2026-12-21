@@ -1868,10 +1868,11 @@ class RecipeOptimizer(
     def _execute_test(self, test_config, **orchestrator_kwargs):
         """Dispatch every benchmark through the selected execution backend."""
         if getattr(self.config, 'use_blis', False):
-            return self._run_blis_test(test_config)
+            return self._run_blis_test(test_config,
+                                       stop_check=orchestrator_kwargs.get('stop_check'))
         return self.orchestrator.run_test(test_config, **orchestrator_kwargs)
 
-    def _run_blis_test(self, test_config) -> "TestResult":
+    def _run_blis_test(self, test_config, stop_check=None) -> "TestResult":
         """Execute a test in BLIS simulation instead of on GPU pods.
 
         Generates a scenario from the test config with OUR EndpointPicker
@@ -2228,7 +2229,9 @@ class RecipeOptimizer(
                              or getattr(test_config, "num_pods", 1) or 1)
             try:
                 sim = runner_scenario.run(scenario, name, test_config, seed=42,
-                                          instances=_instances)
+                                          instances=_instances,
+                                          timeout=900,
+                                          stop_check=stop_check)
             except ValueError as exc:
                 self.log(f'BLIS: unsupported workload: {exc}', 'warning')
                 return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,

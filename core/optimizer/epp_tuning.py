@@ -1308,7 +1308,8 @@ class EPPTuningMixin:
                     return matches[0] if matches else None
                 if not rows:
                     return None
-                if arch == 'ep' or (arch == 'aggregated' and getattr(self.config, 'objective', '') == 'throughput'):
+                if (arch == 'ep' or (arch == 'aggregated' and getattr(self.config, 'objective', '') == 'throughput')
+                        or (arch == 'pd' and getattr(self.config, 'objective', '') == 'throughput')):
                     return max(rows, key=lambda row: row[7] or 0)
                 return min(rows, key=_row_objective)
             except Exception:
@@ -1590,9 +1591,11 @@ class EPPTuningMixin:
                         'configured_duration_s': getattr(result[2], 'configured_duration_s', None),
                         'additional_metrics': getattr(result[2], 'blis_metrics', None) or {},
                     }
-                    if getattr(result[2], 'guidellm_success', False) and blis_evidence_trusted(candidate, epp_test_config):
+                    if (getattr(result[2], 'guidellm_success', False)
+                            and blis_evidence_trusted(candidate, epp_test_config)
+                            and self._epp_objective(result[2]) != float('inf')):
                         valid.append(result)
-                elif full_duration_evidence(result[2], epp_test_config):
+                elif full_duration_evidence(result[2], epp_test_config) and self._epp_objective(result[2]) != float('inf'):
                     valid.append(result)
             if not valid:
                 self.log(f'  ⚠️ Keeping original EPP config for {arch}: no successful full-duration validation', 'warning')

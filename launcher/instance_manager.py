@@ -1910,11 +1910,8 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
                            capture_output=True, text=True, timeout=20, env=env)
             if result.returncode:
                 raise RuntimeError(f'Failed to delete remote {kind}')
-        result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
-                         workload_namespace, '--ignore-not-found=true', '--wait=false'],
-                        capture_output=True, text=True, timeout=60, env=env)
-        if result.returncode:
-            raise RuntimeError('Failed to delete remote workload namespace')
+        # Namespace deletion requires verified ownership of the namespace;
+        # remote namespace cleanup is deliberately not attempted here.
     finally:
         os.unlink(tmp_path)
 
@@ -1923,6 +1920,7 @@ _instances_cache = {}
 _instances_cache_lock = threading.Lock()
 _instances_inflight = {}
 _INSTANCES_CACHE_TTL = 30
+_INSTANCES_LOAD_WAIT = 35
 
 
 def _invalidate_user_instances_cache_locked(owner_id: int):
@@ -2083,7 +2081,8 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
         with _instances_cache_lock:
             active_at_request = _request_instances_refresh_locked(cache_key)
         if active_at_request:
-            active_at_request.wait()
+            if not active_at_request.wait(timeout=_INSTANCES_LOAD_WAIT):
+                return []
             with _instances_cache_lock:
                 cached = _instances_cache.get(cache_key)
                 if cached and cached.get('event') is active_at_request:
@@ -2107,7 +2106,8 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
             else:
                 leader = False
         if not leader:
-            active['event'].wait()
+            if not active['event'].wait(timeout=_INSTANCES_LOAD_WAIT):
+                return []
             continue
         try:
             instances = _load_instances(owner_id, cluster_id)
@@ -2115,11 +2115,10 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
                 current = _authorized_instance_snapshot(owner_id, cluster_id)
                 visible = {row['id']: bool(row.get('is_owner')) for row in instances}
                 if active['invalidated'] or visible != current:
-                    # A change landed while the snapshot was loading. Serve
-                    # only entries still authorized now; never blindly retry,
-                    # and do not cache an unverified intermediate snapshot.
-                    return [row for row in instances
-                            if row['id'] in current and bool(row.get('is_owner')) == current[row['id']]]
+                    # A change landed while the snapshot was loading. Cache
+                    # only the entries authorized now, not the stale view.
+                    instances = [row for row in instances
+                                 if row['id'] in current and bool(row.get('is_owner')) == current[row['id']]]
                 _instances_cache[cache_key] = {'ts': time.time(), 'data': instances, 'event': active['event']}
                 return instances
         finally:
@@ -2176,6 +2175,7 @@ def _load_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
             except Exception:
                 inst = futures[future]
                 inst.pop('auto_login_token', None)
+                inst.pop('kubeconfig_secret', None)
                 inst['pod_status'] = 'Unknown'
                 instances.append(inst)
 

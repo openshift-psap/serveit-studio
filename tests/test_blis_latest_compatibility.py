@@ -42,8 +42,8 @@ def test_incompatible_router_fails_without_policy_substitution(tmp_path):
     config = _config('pd')
     path = runner.generate_scenario(config, 'fallback', str(tmp_path), fabric='roce-400g', epp_config={'kind': 'EndpointPickerConfig'})
     runner.available = lambda: True
-    runner._exec_result_file = lambda args, out_file, timeout: SimpleNamespace(
-        returncode=1, stderr='failed to parse', stdout='')
+    runner._exec_result_file = lambda args, out_file, timeout, **kwargs: SimpleNamespace(
+            returncode=1, stderr='failed to parse', stdout='')
     runner.kubectl = SimpleNamespace(run=lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=''))
     runner.pod_name, runner.namespace = 'pod', 'test'
     assert runner.run(path, 'fallback', config) is None
@@ -128,7 +128,7 @@ def test_per_test_load_and_duration_reach_blis(tmp_path):
     path = runner.generate_scenario(config, 'calibration', str(tmp_path))
     runner.available = lambda: True
     captured = []
-    def execute(args, out_file, timeout):
+    def execute(args, out_file, timeout, **kwargs):
         captured.extend(args)
         with open(out_file, 'w') as f:
             json.dump({'metrics': {}}, f)

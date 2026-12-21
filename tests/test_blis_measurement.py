@@ -101,7 +101,7 @@ def test_blis_dispatch_never_calls_real_orchestrator():
     optimizer = object.__new__(RecipeOptimizer)
     optimizer.config = SimpleNamespace(use_blis=True)
     optimizer.orchestrator = SimpleNamespace(run_test=lambda *a, **k: (_ for _ in ()).throw(AssertionError('real deploy')))
-    optimizer._run_blis_test = lambda cfg: ('simulated', cfg)
+    optimizer._run_blis_test = lambda cfg, **kwargs: ('simulated', cfg)
     config = object()
     assert optimizer._execute_test(config, cleanup=True) == ('simulated', config)
 

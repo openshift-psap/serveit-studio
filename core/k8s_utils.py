@@ -9,11 +9,41 @@ import os
 import json
 import subprocess
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Callable
 
 logger = logging.getLogger(__name__)
 
 _cached_kubectl_cmd: Optional[str] = None
+
+
+def _run_stoppable(cmd, input_data, check, timeout, env, stop_check):
+    """Run a command with the same result shape as subprocess.run, but stop promptly on request."""
+    import time
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, env=env)
+    if input_data is not None:
+        proc.stdin.write(input_data)
+        proc.stdin.close()
+    deadline = time.monotonic() + timeout
+    while proc.poll() is None:
+        if stop_check():
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            stdout, stderr = proc.communicate()
+            return subprocess.CompletedProcess(cmd, 130, stdout, (stderr or '') + '\nStopped by user')
+        if time.monotonic() >= deadline:
+            proc.kill()
+            stdout, stderr = proc.communicate()
+            logger.error(f"kubectl command timed out: {' '.join(cmd)}")
+            return subprocess.CompletedProcess(cmd, 1, '', 'Command timed out')
+        time.sleep(0.1)
+    stdout, stderr = proc.communicate()
+    if check and proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, stdout, stderr)
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
 class KubectlRunner:
@@ -44,7 +74,8 @@ class KubectlRunner:
         args: List[str],
         input_data: Optional[str] = None,
         check: bool = True,
-        timeout: int = 60
+        timeout: int = 60,
+        stop_check: Optional[Callable[[], bool]] = None
     ) -> subprocess.CompletedProcess:
         """Run kubectl command and return result.
 
@@ -61,6 +92,8 @@ class KubectlRunner:
             subprocess.CalledProcessError: If check=True and command fails
         """
         cmd = [self.kubectl_cmd] + args
+        if stop_check is not None:
+            return _run_stoppable(cmd, input_data, check, timeout, self._env, stop_check)
 
         try:
             result = subprocess.run(

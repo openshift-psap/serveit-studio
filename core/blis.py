@@ -351,6 +351,7 @@ class BlisRunner:
         # settings BLIS cannot model, and P/D instance counts
         self.last_engine_settings = None
         self.last_not_modelled = []
+        self._remote_attempt_dirs = []
         self.last_scenario_arch = None
         self.last_instance_counts = (0, 0)
 
@@ -365,6 +366,20 @@ class BlisRunner:
             return True  # workload pod guarantees the binary (image or NFS)
         return os.path.isfile(self.binary) and os.access(self.binary, os.X_OK)
 
+    def _cleanup_remote_attempt(self, directory):
+        """Stop attempt-scoped simulators and remove their staging directory."""
+        if not self.remote or not directory or not directory.startswith('/tmp/blis-runs/'):
+            return
+        import shlex
+        marker = directory.rsplit('/', 1)[-1]
+        command = f'pkill -f "[b]lis .*blis-runs/{marker}" 2>/dev/null || true; rm -rf {shlex.quote(directory)}'
+        try:
+            self.kubectl.run(["exec", self.pod_name, "-n", self.namespace,
+                              "--", "bash", "-c", command],
+                             check=False, timeout=30)
+        except Exception as exc:
+            self._log(f"BLIS: could not clean remote attempt directory: {exc}", "warn")
+
     def _cleanup_remote_files(self, paths):
         """Best-effort removal of attempt-owned files from the workload pod."""
         if not self.remote or not paths:
@@ -375,7 +390,7 @@ class BlisRunner:
         except Exception as exc:
             self._log(f"BLIS: could not remove remote result files: {exc}", "warn")
 
-    def _exec_result_file(self, args, out_file, timeout=600):
+    def _exec_result_file(self, args, out_file, timeout=600, stop_check=None):
         """Execute writing the Result to a file, then copy it back.
 
         A Result with thousands of request rows is ~10 MB of JSON; streaming
@@ -385,7 +400,11 @@ class BlisRunner:
         single EXIT line, and the copy is a plain file transfer.
         """
         if not self.remote:
-            return subprocess.run([self.binary] + args, capture_output=True,
+            cmd = [self.binary] + args
+            if stop_check is not None:
+                from core.k8s_utils import _run_stoppable
+                return _run_stoppable(cmd, None, False, timeout, None, stop_check)
+            return subprocess.run(cmd, capture_output=True,
                                   text=True, timeout=timeout)
         import shlex
         # out_file is a *server-side* path; /mnt/storage is not mounted in
@@ -404,7 +423,7 @@ class BlisRunner:
         )
         r = self.kubectl.run(
             ["exec", self.pod_name, "-n", self.namespace, "--", "bash", "-c", cmd_str],
-            check=False, timeout=timeout,
+            check=False, timeout=timeout, stop_check=stop_check,
         )
         rc = 1
         for line in (r.stdout or "").splitlines() if r.returncode == 0 else ():
@@ -910,7 +929,22 @@ pools:
         return directory
 
     def run(self, scenario_path: str, scenario_name: str, cfg,
-            seed: int = 42, timeout: int = 900, instances: int = None):
+            seed: int = 42, timeout: int = 900, instances: int = None,
+            stop_check=None):
+        """Run once, always cleaning attempt-owned remote state."""
+        self._remote_attempt_dirs = []
+        try:
+            return self._run_attempt(scenario_path, scenario_name, cfg,
+                                     seed=seed, timeout=timeout, instances=instances,
+                                     stop_check=stop_check)
+        finally:
+            for directory in self._remote_attempt_dirs:
+                self._cleanup_remote_attempt(directory)
+            self._remote_attempt_dirs = []
+
+    def _run_attempt(self, scenario_path: str, scenario_name: str, cfg,
+                     seed: int = 42, timeout: int = 900, instances: int = None,
+                     stop_check=None):
         """Run the simulator with the workload derived from cfg.
 
         Returns the parsed Result dict, or None on failure (with the
@@ -958,6 +992,7 @@ pools:
             pod_scenarios_dir = self._new_remote_scenario_dir()
             if not pod_scenarios_dir:
                 return None
+            self._remote_attempt_dirs.append(pod_scenarios_dir)
             staged = self.kubectl.run(
                 ["cp", scenario_path,
                   f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
@@ -1083,7 +1118,8 @@ pools:
         self._last_remote_result_files = []
         try:
             try:
-                r = self._exec_result_file(args, out_file, timeout=timeout)
+                r = self._exec_result_file(args, out_file, timeout=timeout,
+                                           stop_check=stop_check)
             except subprocess.TimeoutExpired:
                 self._log(f"BLIS: simulation timed out after {timeout}s", "warn")
                 return None
@@ -1452,6 +1488,20 @@ pools:
     def run_replay(self, scenario_path: str, scenario_name: str,
                    trace_header: str, trace_data: str, timeout: int = 1800,
                    instances: int = None, slo_ttft_ms: int = None):
+        """Replay once, always cleaning attempt-owned remote state."""
+        self._remote_attempt_dirs = []
+        try:
+            return self._run_replay_attempt(scenario_path, scenario_name,
+                                            trace_header, trace_data, timeout=timeout,
+                                            instances=instances, slo_ttft_ms=slo_ttft_ms)
+        finally:
+            for directory in self._remote_attempt_dirs:
+                self._cleanup_remote_attempt(directory)
+            self._remote_attempt_dirs = []
+
+    def _run_replay_attempt(self, scenario_path: str, scenario_name: str,
+                            trace_header: str, trace_data: str, timeout: int = 1800,
+                            instances: int = None, slo_ttft_ms: int = None):
         """Replay a TraceV2 file through the scenario (blis replay).
 
         Stages scenario, router config, catalog overlay and both trace
@@ -1469,6 +1519,7 @@ pools:
             pod_scenarios_dir = self._new_remote_scenario_dir()
             if not pod_scenarios_dir:
                 return None
+            self._remote_attempt_dirs.append(pod_scenarios_dir)
             staged = self.kubectl.run(
                 ["cp", scenario_path,
                  f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
