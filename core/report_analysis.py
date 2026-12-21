@@ -29,8 +29,8 @@ def _report_row_usable(row):
     if not isinstance(extra, dict):
         return False
     if not extra.get('blis') and 'fate' not in extra:
-        # Non-BLIS rows only need to have completed; deploy/winner gates use
-        # full_duration_evidence separately (_validated_epp_winner).
+        # Non-BLIS rows appear in diagnostic reports; deploy/winner gates use
+        # full_duration_evidence separately (_validated_epp_winner, EPP apply).
         return True
     from core.blis import blis_evidence_trusted
     return blis_evidence_trusted(metrics, row.test_config_json)
