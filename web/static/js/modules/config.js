@@ -1530,7 +1530,7 @@ function showSingleTestModal(recId) {
     var prefillPods = rc.prefill_pods || 0;
     var decodePods = rc.decode_pods || 0;
     var replicas = rc.replicas || (rc.gpus ? Math.floor(rc.gpus / tp) : 1);
-    var totalGpus = arch === 'pd' ? (prefillTp * prefillPods) + (decodeTp * decodePods) : tp * replicas;
+    var totalGpus = (arch === 'pd' || arch === 'ep') ? (prefillTp * prefillPods) + (decodeTp * decodePods) : tp * replicas;
 
     var maxGpus = config.max_gpus || (config.cluster_resources ? config.cluster_resources.total_gpus : null);
     var presetMax = config.cluster_resources ? config.cluster_resources.preset_max_gpus : null;
@@ -1549,7 +1549,7 @@ function showSingleTestModal(recId) {
 
     var ts = rc.test_settings || {};
     var configHtml = '<strong>Architecture:</strong> ' + arch.toUpperCase() + '<br>';
-    if (arch === 'pd') {
+    if (arch === 'pd' || arch === 'ep') {
         configHtml += '<strong>Prefill:</strong> ' + prefillPods + ' pods × TP' + prefillTp + '<br>';
         configHtml += '<strong>Decode:</strong> ' + decodePods + ' pods × TP' + decodeTp + '<br>';
     } else {
@@ -1633,7 +1633,7 @@ function confirmSingleTest() {
     if (stCard) stCard.classList.add('selected');
 
     var tp = rc.tp || 1;
-    if (arch === 'pd') {
+    if (arch === 'pd' || arch === 'ep') {
         var ptpEl = document.getElementById('single-test-prefill-tp');
         var dtpEl = document.getElementById('single-test-decode-tp');
         var ppEl = document.getElementById('single-test-prefill-pods');
@@ -1813,8 +1813,8 @@ function selectSingleTestArch(arch) {
     config.single_test_architecture = arch;
     var aggFields = document.getElementById('single-test-agg-fields');
     var pdFields = document.getElementById('single-test-pd-fields');
-    if (aggFields) aggFields.style.display = arch !== 'pd' ? 'block' : 'none';
-    if (pdFields) pdFields.style.display = arch === 'pd' ? 'block' : 'none';
+    if (aggFields) aggFields.style.display = arch === 'aggregated' ? 'block' : 'none';
+    if (pdFields) pdFields.style.display = (arch === 'pd' || arch === 'ep') ? 'block' : 'none';
     syncSingleTestToConfig();
     updateSingleTestGpuSummary();
     saveConfig();
@@ -1822,7 +1822,7 @@ function selectSingleTestArch(arch) {
 
 function syncSingleTestToConfig() {
     var arch = config.single_test_architecture || 'aggregated';
-    if (arch === 'pd') {
+    if (arch === 'pd' || arch === 'ep') {
         var el;
         el = document.getElementById('single-test-prefill-tp');
         if (el) config.single_test_prefill_tp = parseInt(el.value) || 1;
@@ -1852,7 +1852,7 @@ function syncSingleTestToConfig() {
 function updateSingleTestGpuSummary() {
     syncSingleTestToConfig();
     var arch = config.single_test_architecture || 'aggregated';
-    if (arch === 'pd') {
+    if (arch === 'pd' || arch === 'ep') {
         var ptpEl = document.getElementById('single-test-prefill-tp');
         var ppEl = document.getElementById('single-test-prefill-pods');
         var dtpEl = document.getElementById('single-test-decode-tp');

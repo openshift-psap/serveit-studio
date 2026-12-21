@@ -14,6 +14,8 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
         last_workload_spec = None
         last_epp_config = None
         last_scenario_arch = 'aggregated'
+        result = {'window': {'duration_s': 2.5}, 'request_rows': [
+            {'fate': 'completed'}, {'fate': 'completed'}, {'fate': 'in_flight_at_horizon'}]}
 
         def __init__(self, **kwargs):
             pass
@@ -26,8 +28,7 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
             return str(scenario)
 
         def run(self, *args, **kwargs):
-            return {'window': {'duration_s': 2.5}, 'request_rows': [
-                {'fate': 'completed'}, {'fate': 'completed'}, {'fate': 'failed'}]}
+            return self.result
 
     monkeypatch.setattr('core.blis.BlisRunner', Runner)
     Runner.summarize = staticmethod(lambda sim: {'ttft_p95_ms': 3, 'itl_mean_ms': 1, 'request_throughput': 1})
@@ -52,11 +53,19 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
         'hardware': 'h200', 'nodes': 1, 'gpus_per_node': 8, 'host_memory_gib': 1762}
     assert 'kind: Deployment' in result.blis_metrics['blis_scenario']
 
+    Runner.result = {'requests': {'completed': 2, 'timed_out': 1}, 'request_rows': [
+        {'fate': 'completed'}, {'fate': 'completed'}, {'fate': 'timed_out'}]}
+    failed = optimizer._run_blis_test(config)
+    assert not failed.guidellm_success and failed.request_errored == 1
+
     config.parallel_workloads = None
     result = optimizer._run_blis_test(config)
     assert 'configured cache-hit percentage' in result.error_message
 
     optimizer.config.prefix_cache_hit_pct = 0
+    optimizer.config.use_corpus = True
+    assert 'corpus workload' in optimizer._run_blis_test(config).error_message
+    optimizer.config.use_corpus = False
     config.architecture, config.enable_dbo = 'ep', True
     result = optimizer._run_blis_test(config)
     assert not result.guidellm_success

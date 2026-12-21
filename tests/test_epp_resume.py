@@ -18,10 +18,17 @@ def test_resume_restores_ep_final_and_reapplies_its_exact_picker(tmp_path, monke
                      'architecture TEXT, ttft_p90 REAL, test_config_json TEXT, metrics_json TEXT)')
         conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
                      (1, 'completed', 'step11-epp-ep-final-weighted', 'ep', 80,
-                      json.dumps({'epp_config': spec.to_epp_config()}), '{}'))
+                      json.dumps({'epp_config': spec.to_epp_config(), 'enable_dbo': False}), '{}'))
         conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
                      (1, 'completed', 'step7-ep-invalid', 'ep', 10,
                       json.dumps({'enable_dbo': True}), '{}'))
+        conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
+                     (1, 'completed', 'step11-epp-ep-legacy', 'ep', 5,
+                      json.dumps({'epp_config': spec.to_epp_config()}), '{}'))
+        conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
+                     (1, 'completed', 'step6-agg-failed', 'aggregated', 1,
+                      json.dumps({'enable_dbo': False}),
+                      json.dumps({'additional_metrics': {'fate': {'timed_out': 1}}})))
 
     optimizer = object.__new__(RecipeOptimizer)
     optimizer.run_id = 1
@@ -37,6 +44,8 @@ def test_resume_restores_ep_final_and_reapplies_its_exact_picker(tmp_path, monke
     optimizer._rebuild_state_from_db = lambda: None
     optimizer._load_completed_tests()
     assert 'step7-ep-invalid' not in optimizer.completed_tests
+    assert 'step11-epp-ep-legacy' not in optimizer.completed_tests
+    assert 'step6-agg-failed' not in optimizer.completed_tests
     assert 'ep' in optimizer.epp_benchmark_results, logs
     name, weights, result = optimizer.epp_benchmark_results['ep'][0]
     assert name == 'final-weighted'
@@ -45,3 +54,43 @@ def test_resume_restores_ep_final_and_reapplies_its_exact_picker(tmp_path, monke
     optimizer._apply_best_epp_config()
     assert optimizer._build_epp_config('ep')['picker'] == 'weighted-random-picker'
     assert optimizer._build_epp_config('ep')['spec'] == spec.to_dict()
+
+
+def test_epp_search_uses_selected_throughput_winner(tmp_path):
+    from core.optimizer.epp_tuning import EPPTuningMixin
+    db = tmp_path / 'topologies.db'
+    with sqlite3.connect(db) as conn:
+        conn.execute('CREATE TABLE test_configurations (run_id INTEGER, status TEXT, config_name TEXT, '
+                     'architecture TEXT, tensor_parallelism INTEGER, decode_tp INTEGER, prefill_pods INTEGER, '
+                     'decode_pods INTEGER, ttft_p90 REAL, ttft_p99 REAL, throughput_p90 REAL, test_config_json TEXT, metrics_json TEXT)')
+        for name, tp, latency, throughput in [('step6-fast', 4, 100, 40), ('step6-throughput', 2, 200, 80)]:
+            conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                         (1, 'completed', name, 'aggregated', tp, None, 8 // tp, 0, latency, latency,
+                          throughput, json.dumps({'replicas': 8 // tp, 'enable_dbo': False}), '{}'))
+    opt = object.__new__(RecipeOptimizer)
+    opt.db_manager = SimpleNamespace(get_connection=lambda: sqlite3.connect(db))
+    opt.run_id = 1
+    opt.config = SimpleNamespace(use_blis=True, epp_benchmark=True, stop_mode='duration',
+                                 dataset_source_mode='synthetic', qps=8, total_gpus=8, isl=128, osl=32,
+                                 namespace='test', objective='throughput', epp_auto_weights={})
+    opt.aggregated_result = SimpleNamespace(test_id='step6-throughput', ttft_p90=200)
+    opt.pareto_results, opt.epp_benchmark_results, opt.all_test_results = [], {}, []
+    opt.log_callback = lambda *args: None
+    opt._should_stop = lambda: False
+    seen = []
+    opt._create_aggregated_config = lambda **kw: SimpleNamespace(replicas=kw['num_gpus'] // kw['tp'],
+                                                                   tensor_parallelism=kw['tp'])
+    opt._get_best_result_prom = lambda arch: {}
+    opt._run_epp_search = lambda manager, arch, cfg, concurrency, pods: seen.append((arch, cfg.tensor_parallelism, pods)) or []
+    opt.orchestrator = SimpleNamespace(deployment_manager=SimpleNamespace(kubectl=SimpleNamespace()))
+    EPPTuningMixin._benchmark_epp_strategies(opt)
+    assert seen == [('aggregated', 2, 4)]
+
+
+def test_blis_epp_search_rejects_max_request_mode():
+    optimizer = object.__new__(RecipeOptimizer)
+    optimizer.config = SimpleNamespace(epp_benchmark=True, use_blis=True, stop_mode='max_requests')
+    logs = []
+    optimizer.log_callback = lambda message, level: logs.append(message)
+    optimizer._benchmark_epp_strategies()
+    assert any('max-request stopping' in message for message in logs)

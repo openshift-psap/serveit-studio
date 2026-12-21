@@ -115,3 +115,25 @@ class TestEPOnlyStrategyStep11:
         from core.optimization_strategies import EPOnlyStrategy
         opt = _run_strategy(EPOnlyStrategy, calibrated_load_enabled=False)
         assert 'validate_ep' not in opt.calls
+
+
+def test_single_ep_builds_explicit_disaggregated_split():
+    from core.optimization_strategies import SingleTestStrategy
+    from types import SimpleNamespace
+    cfg = SimpleNamespace(single_test_architecture='ep', single_test_prefill_tp=2,
+                          single_test_decode_tp=4, single_test_prefill_pods=2,
+                          single_test_decode_pods=1, single_test_tp=None,
+                          use_blis=True, calibrated_load_enabled=False,
+                          epp_benchmark=False, lora_enabled=False)
+    captured = []
+    opt = SimpleNamespace(config=cfg, cluster_resources=SimpleNamespace(has_rdma=True),
+                          completed_tests={}, all_test_results=[], pareto_results=[],
+                          best_ep_result=None, best_ep_config=None,
+                          log=lambda *args: None,
+                          _create_ep_config=lambda split: captured.append(split) or SimpleNamespace(test_id=''),
+                          _run_blis_test=lambda test: SimpleNamespace(guidellm_success=False),
+                          _save_test_to_database=lambda *args: None)
+    SingleTestStrategy(opt).execute()
+    assert len(captured) == 1
+    assert (captured[0].prefill_pods, captured[0].prefill_tp,
+            captured[0].decode_pods, captured[0].decode_tp, captured[0].total_gpus) == (2, 2, 1, 4, 8)

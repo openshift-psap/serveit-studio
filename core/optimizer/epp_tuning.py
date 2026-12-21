@@ -599,6 +599,9 @@ class EPPTuningMixin:
         epp_cfg = spec.to_epp_config()
 
         simulated = bool(getattr(self.config, 'use_blis', False))
+        if simulated and getattr(base_cfg, 'stop_mode', 'duration') == 'max_requests':
+            self.log('BLIS: EPP variants cannot preserve max-request stopping during screening', 'warning')
+            return None
         success = simulated or prereq_mgr.update_epp_config(
             architecture=arch, epp_config=epp_cfg, log_callback=lambda msg: self.log(msg, "info")
         )
@@ -1047,7 +1050,7 @@ class EPPTuningMixin:
         if arch == "aggregated" and self.aggregated_result:
             baseline_ttft = self.aggregated_result.ttft_p90
         elif arch == "pd" and self.pareto_results:
-            best_pd = min(self.pareto_results, key=lambda x: x[1].ttft_p99 or x[1].ttft_p90 or 1e9)
+            best_pd = min(self.pareto_results, key=lambda x: x[1].ttft_p90 or 1e9)
             baseline_ttft = best_pd[1].ttft_p90
         elif arch == "ep" and getattr(self, "best_ep_result", None):
             baseline_ttft = self.best_ep_result.ttft_p90
@@ -1223,6 +1226,10 @@ class EPPTuningMixin:
         if not self.config.epp_benchmark:
             return
         if (getattr(self.config, 'use_blis', False)
+                and getattr(self.config, 'stop_mode', 'duration') == 'max_requests'):
+            self.log('BLIS: EPP search cannot preserve max-request stopping during screening; skipping', 'warning')
+            return
+        if (getattr(self.config, 'use_blis', False)
                 and getattr(self.config, 'dataset_source_mode', '') == 'wekatrace'):
             self.log('BLIS: EPP search on WekaTrace is unavailable because screening changes trace pacing', 'warning')
             return
@@ -1253,18 +1260,44 @@ class EPPTuningMixin:
                     rows = conn.execute(
                         """
                         SELECT config_name, tensor_parallelism, decode_tp, prefill_pods, decode_pods,
-                               ttft_p90, ttft_p99, throughput_p90, test_config_json
+                               ttft_p90, ttft_p99, throughput_p90, test_config_json, metrics_json
                         FROM test_configurations
                         WHERE run_id = ? AND architecture = ? AND status = 'completed'
                           AND config_name LIKE ? AND ttft_p90 IS NOT NULL AND ttft_p90 > 0
                           AND (? = 0 OR (json_valid(test_config_json) AND
                                COALESCE(json_extract(test_config_json, '$.enable_dbo'), 0) = 0))
-                        ORDER BY ttft_p90 ASC
-                        LIMIT 1
                     """,
                         (self.run_id, arch, f"{step_prefix}%", int(bool(getattr(self.config, 'use_blis', False)))),
                     ).fetchall()
-                return rows[0] if rows else None
+                winner = (getattr(self, 'aggregated_result', None) if arch == 'aggregated'
+                          else getattr(self, 'best_ep_result', None) if arch == 'ep'
+                          else min(getattr(self, 'pareto_results', []) or [],
+                                   key=lambda x: x[1].ttft_p90 or float('inf'),
+                                   default=(None, None))[1])
+                if getattr(self.config, 'use_blis', False):
+                    valid = []
+                    for row in rows:
+                        try:
+                            extra = (_json.loads(row[9] or '{}').get('additional_metrics') or {})
+                            fate = extra.get('fate') or {}
+                            failed = sum(int(fate.get(k, 0) or 0) for k in
+                                         ('timed_out', 'length_capped', 'failed', 'errored'))
+                            if not failed and not int(extra.get('blis_measured_failed_requests', 0) or 0):
+                                valid.append(row)
+                        except (ValueError, TypeError, AttributeError):
+                            continue
+                    rows = valid
+                winner_id = getattr(winner, 'test_id', None)
+                if winner_id:
+                    matches = [row for row in rows if row[0] == winner_id]
+                    if not matches:
+                        self.log(f'  ⚠️ EPP tuning skipped for {arch}: selected baseline is unavailable or unsupported', 'warning')
+                    return matches[0] if matches else None
+                if not rows:
+                    return None
+                if arch == 'ep' or (arch == 'aggregated' and getattr(self.config, 'objective', '') == 'throughput'):
+                    return max(rows, key=lambda row: row[7] or 0)
+                return min(rows, key=lambda row: row[5] or float('inf'))
             except Exception:
                 return None
 

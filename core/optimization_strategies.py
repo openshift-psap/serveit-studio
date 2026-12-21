@@ -47,6 +47,21 @@ class OptimizationStrategy(ABC):
             self.opt._benchmark_epp_strategies()
             self.opt._apply_best_epp_config()
 
+    def _single_disaggregated_split(self):
+        """Build the exact prefill/decode topology selected for a single run."""
+        from core.optimizer.config import FeasibleSplit
+        cfg = self.opt.config
+        prefill_tp = cfg.single_test_prefill_tp or cfg.single_test_tp or 4
+        decode_tp = cfg.single_test_decode_tp or cfg.single_test_tp or 8
+        prefill_pods = cfg.single_test_prefill_pods or 1
+        decode_pods = cfg.single_test_decode_pods or 1
+        return FeasibleSplit(
+            prefill_pods=prefill_pods, decode_pods=decode_pods,
+            prefill_tp=prefill_tp, decode_tp=decode_tp,
+            prefill_gpus=prefill_tp * prefill_pods, decode_gpus=decode_tp * decode_pods,
+            total_gpus=prefill_tp * prefill_pods + decode_tp * decode_pods,
+            prefill_pct=prefill_pods / (prefill_pods + decode_pods))
+
     def _run_speculative_if_enabled(self):
         """Step 12: Speculative decoding comparison."""
         if self.opt._should_run_speculative() and not self.opt._should_stop():
@@ -811,6 +826,9 @@ class SingleTestStrategy(OptimizationStrategy):
         # fall back to slow eth0) — only aggregated configs are tested.
         has_rdma = bool(self.opt.cluster_resources and self.opt.cluster_resources.has_rdma)
         if not has_rdma and arch in ('pd', 'ep'):
+            if getattr(cfg, 'use_blis', False):
+                self.opt.log(f"⛔ No RDMA detected — cannot run requested {arch.upper()} simulation", 'error')
+                return
             self.opt.log(f"⛔ No RDMA detected — architecture '{arch}' is not valid "
                          f"without RDMA; forcing aggregated instead", 'warning')
             arch = 'aggregated'
@@ -836,44 +854,15 @@ class SingleTestStrategy(OptimizationStrategy):
                 pipeline_parallel_size=pp,
             )
 
-        elif arch == 'pd':
-            from core.optimizer.config import FeasibleSplit
-            prefill_tp = cfg.single_test_prefill_tp or cfg.single_test_tp or 4
-            decode_tp = cfg.single_test_decode_tp or cfg.single_test_tp or 8
-            prefill_pods = cfg.single_test_prefill_pods or 1
-            decode_pods = cfg.single_test_decode_pods or 1
-            total_gpus = (prefill_tp * prefill_pods) + (decode_tp * decode_pods)
-
-            self.opt.log(f"Prefill: {prefill_pods} pods × TP{prefill_tp}, "
-                         f"Decode: {decode_pods} pods × TP{decode_tp} "
-                         f"({total_gpus} GPUs)", 'info')
-
-            split = FeasibleSplit(
-                prefill_pods=prefill_pods,
-                decode_pods=decode_pods,
-                prefill_tp=prefill_tp,
-                decode_tp=decode_tp,
-                prefill_gpus=prefill_tp * prefill_pods,
-                decode_gpus=decode_tp * decode_pods,
-                total_gpus=total_gpus,
-                prefill_pct=prefill_pods / (prefill_pods + decode_pods),
-            )
-            test_config = self.opt._create_pd_config(split)
-            test_config.test_id = f"single-pd-{prefill_pods}p{decode_pods}d-ptp{prefill_tp}-dtp{decode_tp}"
-
-        elif arch == 'ep':
-            tp = cfg.single_test_tp or 1
-            replicas = cfg.single_test_replicas or 1
-            num_gpus = tp * replicas
-            self.opt.log(f"TP={tp}, {replicas} replicas ({num_gpus} GPUs)", 'info')
-
-            test_config = self.opt._create_ep_config(
-                tp=tp,
-                num_gpus=num_gpus,
-                isl=cfg.isl,
-                osl=cfg.osl,
-                test_id=f"single-ep-tp{tp}-{replicas}r",
-            )
+        elif arch in ('pd', 'ep'):
+            split = self._single_disaggregated_split()
+            self.opt.log(f"Prefill: {split.prefill_pods} pods × TP{split.prefill_tp}, "
+                         f"Decode: {split.decode_pods} pods × TP{split.decode_tp} "
+                         f"({split.total_gpus} GPUs)", 'info')
+            test_config = (self.opt._create_pd_config(split) if arch == 'pd'
+                           else self.opt._create_ep_config(split))
+            test_config.test_id = (f"single-{arch}-{split.prefill_pods}p{split.decode_pods}d-"
+                                   f"ptp{split.prefill_tp}-dtp{split.decode_tp}")
 
         else:
             self.opt.log(f"❌ Unknown architecture: {arch}", 'error')
@@ -923,6 +912,7 @@ class SingleTestStrategy(OptimizationStrategy):
             elif arch == 'ep':
                 if not getattr(self.opt, 'best_ep_result', None):
                     self.opt.best_ep_result = result
+                    self.opt.best_ep_config = split
             else:
                 if not self.opt.aggregated_result:
                     self.opt.aggregated_tp = tp
@@ -953,9 +943,8 @@ class SingleTestStrategy(OptimizationStrategy):
                 elif arch == 'pd':
                     self.opt.pareto_results = [(split, result)]
                 elif arch == 'ep':
-                    self.opt.aggregated_tp = tp
-                    self.opt.aggregated_gpus = num_gpus
-                    self.opt.aggregated_result = result
+                    self.opt.best_ep_config = split
+                    self.opt.best_ep_result = result
                 self.opt._validate_at_calibrated_load()
 
             # LoRA adapter sweep (Step 14): re-test this configuration at
@@ -1632,6 +1621,9 @@ class LongRunStrategy(OptimizationStrategy):
         arch = cfg.single_test_architecture or 'aggregated'
         has_rdma = bool(self.opt.cluster_resources and self.opt.cluster_resources.has_rdma)
         if not has_rdma and arch in ('pd', 'ep'):
+            if getattr(cfg, 'use_blis', False):
+                self.opt.log(f"⛔ No RDMA detected — cannot run requested {arch.upper()} simulation", 'error')
+                return
             self.opt.log(f"⛔ No RDMA — architecture '{arch}' not valid; forcing aggregated", 'warning')
             arch = 'aggregated'
             cfg.single_test_architecture = 'aggregated'
@@ -1646,30 +1638,15 @@ class LongRunStrategy(OptimizationStrategy):
                 test_id=f"longrun-agg-tp{tp}-pp{pp}-{replicas}r",
                 use_concurrency=True, pipeline_parallel_size=pp,
             )
-        elif arch == 'pd':
-            from core.optimizer.config import FeasibleSplit
-            prefill_tp = cfg.single_test_prefill_tp or cfg.single_test_tp or 4
-            decode_tp = cfg.single_test_decode_tp or cfg.single_test_tp or 8
-            prefill_pods = cfg.single_test_prefill_pods or 1
-            decode_pods = cfg.single_test_decode_pods or 1
-            split = FeasibleSplit(
-                prefill_pods=prefill_pods, decode_pods=decode_pods,
-                prefill_tp=prefill_tp, decode_tp=decode_tp,
-                prefill_gpus=prefill_tp * prefill_pods,
-                decode_gpus=decode_tp * decode_pods,
-                total_gpus=(prefill_tp * prefill_pods) + (decode_tp * decode_pods),
-                prefill_pct=prefill_pods / (prefill_pods + decode_pods),
-            )
-            base = self.opt._create_pd_config(split)
-            base.test_id = f"longrun-pd-{prefill_pods}p{decode_pods}d-ptp{prefill_tp}-dtp{decode_tp}"
+        elif arch in ('pd', 'ep'):
+            split = self._single_disaggregated_split()
+            base = (self.opt._create_pd_config(split) if arch == 'pd'
+                    else self.opt._create_ep_config(split))
+            base.test_id = (f"longrun-{arch}-{split.prefill_pods}p{split.decode_pods}d-"
+                            f"ptp{split.prefill_tp}-dtp{split.decode_tp}")
         else:
-            tp = cfg.single_test_tp or 1
-            replicas = cfg.single_test_replicas or 1
-            num_gpus = tp * replicas
-            base = self.opt._create_ep_config(
-                tp=tp, num_gpus=num_gpus, isl=cfg.isl, osl=cfg.osl,
-                test_id=f"longrun-ep-tp{tp}-{replicas}r",
-            )
+            self.opt.log(f"❌ Unknown architecture: {arch}", 'error')
+            return
 
         # All cycles share one deployment identity
         base.deploy_key = base.test_id

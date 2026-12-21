@@ -1081,14 +1081,29 @@ class RecipeOptimizer(
 
                 for row in rows:
                     row_dict = dict(row)
-                    if getattr(self.config, 'use_blis', False) and row_dict.get('test_config_json'):
+                    if getattr(self.config, 'use_blis', False):
                         try:
-                            cfg = json.loads(row_dict['test_config_json'])
-                            if cfg.get('enable_dbo'):
-                                self.log(f"   ⚠️ Skipping resumed {row['config_name']}: BLIS does not model DBO", 'warning')
+                            cfg = json.loads(row_dict.get('test_config_json') or '{}')
+                            name = row_dict['config_name']
+                            if not isinstance(cfg, dict):
+                                raise ValueError('test configuration is not an object')
+                            metadata = json.loads(row_dict.get('metrics_json') or '{}')
+                            extra = metadata.get('additional_metrics') or {}
+                            fate = extra.get('fate') or {}
+                            failed = sum(int(fate.get(key, 0) or 0) for key in
+                                         ('timed_out', 'length_capped', 'failed', 'errored'))
+                            failed = max(failed, int(extra.get('blis_measured_failed_requests', 0) or 0))
+                            if failed:
+                                self.log(f"   ⚠️ Skipping resumed {name}: BLIS reported {failed} failed requests", 'warning')
                                 continue
-                        except (ValueError, TypeError):
-                            pass
+                            uncertain_ep_epp = (name.startswith('step11-epp-ep-')
+                                                and 'enable_dbo' not in cfg)
+                            if cfg.get('enable_dbo') or uncertain_ep_epp:
+                                self.log(f"   ⚠️ Skipping resumed {name}: BLIS DBO configuration is unsupported or unverified", 'warning')
+                                continue
+                        except (ValueError, TypeError, AttributeError):
+                            self.log(f"   ⚠️ Skipping resumed {row_dict['config_name']}: invalid BLIS test configuration", 'warning')
+                            continue
                     self.completed_tests[row["config_name"]] = row_dict
 
                     # Restore profiled vLLM data from metrics_json into all_test_results
@@ -1394,11 +1409,10 @@ class RecipeOptimizer(
                 if name.startswith("step6-agg-") and row.get("quality", "ok") != "discard"
             ]
             if step6:
-                use_ttft = self.config.objective == "ttft"
-                if use_ttft:
-                    best_name, best_row = min(step6, key=lambda x: x[1].get("ttft_p99") or x[1].get("ttft_p90") or 1e9)
-                else:
+                if self.config.objective == "throughput":
                     best_name, best_row = max(step6, key=lambda x: x[1].get("throughput_p90") or 0)
+                else:
+                    best_name, best_row = min(step6, key=lambda x: x[1].get("ttft_p90") or 1e9)
                 self.aggregated_result = self._make_test_result_from_db(best_row)
                 self.aggregated_tp = best_row.get("tensor_parallelism", 8)
                 self.aggregated_gpus = self.config.total_gpus
@@ -1408,6 +1422,8 @@ class RecipeOptimizer(
                     try:
                         tc = json.loads(tc_raw)
                         self.aggregated_pp = tc.get("pipeline_parallel_size") or None
+                        if tc.get('replicas'):
+                            self.aggregated_gpus = int(tc['replicas']) * int(self.aggregated_tp) * int(self.aggregated_pp or 1)
                     except Exception:
                         pass
                 pp_str = f" xPP={self.aggregated_pp}" if self.aggregated_pp else ""
@@ -1869,6 +1885,9 @@ class RecipeOptimizer(
         if not getattr(test_config, 'test_id', '').startswith(('step2-', 'step3-')):
             if getattr(self.config, 'workload_mode', 'synthetic') == 'dataset':
                 unsupported.append('dataset workload')
+            if (getattr(self.config, 'use_corpus', False)
+                    and not getattr(test_config, 'parallel_workloads', None)):
+                unsupported.append('corpus workload')
             if (getattr(self.config, 'prefix_cache_hit_pct', 0)
                     and not getattr(test_config, 'parallel_workloads', None)):
                 unsupported.append('configured cache-hit percentage')
@@ -2169,9 +2188,16 @@ class RecipeOptimizer(
                                   guidellm_success=False, metrics_collected=False,
                                   deployment_start_time=datetime.datetime.now().isoformat(), error_message=str(exc))
         summary = BlisRunner.summarize(sim)
-        completed = ((sim or {}).get('requests') or {}).get('completed')
-        if not summary or completed == 0:
-            fate = (sim or {}).get('requests') or {}
+        fate = (sim or {}).get('requests') or {}
+        completed = fate.get('completed')
+        rows = (sim or {}).get('request_rows') or []
+        row_failures = sum(1 for row in rows if row.get('fate') not in
+                           ('completed', 'in_flight_at_horizon', 'queued_at_horizon', 'not_started'))
+        reported_failures = sum(int(fate.get(key, 0) or 0) for key in
+                                ('timed_out', 'length_capped', 'failed', 'errored'))
+        engine_failures = (((sim or {}).get('reports') or {}).get('engine') or {}).get('cluster') or {}
+        failed = max(row_failures, reported_failures, int(engine_failures.get('measured_failed_requests', 0) or 0))
+        if not summary or completed == 0 or failed:
             return TestResult(
                 test_id=test_config.test_id,
                 architecture=test_config.architecture,
@@ -2180,7 +2206,10 @@ class RecipeOptimizer(
                 guidellm_success=False,
                 metrics_collected=False,
                 deployment_start_time=datetime.datetime.now().isoformat(),
-                error_message=f"BLIS simulation failed or completed no requests: {fate}",
+                request_total=len(rows) if rows else None,
+                request_successful=completed,
+                request_errored=failed,
+                error_message=f"BLIS simulation failed, completed no requests, or had {failed} failed requests: {fate}",
             )
 
         # Simulator telemetry for the report: routing distribution,

@@ -142,7 +142,9 @@ document.getElementById('start-optimization').addEventListener('click', () => {
         return;
     }
 
-    if (useExistingPvc) {
+    if (config.use_blis) {
+        logToConsole('\n🔬 Starting BLIS simulation without model storage setup...', 'info');
+    } else if (useExistingPvc) {
         logToConsole('\n📦 Using existing PVC...', 'info');
     } else {
         logToConsole('\n📦 Setting up storage and downloading model...', 'info');
