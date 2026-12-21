@@ -87,7 +87,13 @@ class OptimizationStrategy(ABC):
         if (self.opt.config.cache_sweep_enabled or self.opt.config.cache_sweep_use_calibrated) and not self.opt._should_stop():
             self.opt.log("STEP 13: Cache Hit Sweep", 'decision')
             self.opt.log("-" * 80, 'info')
-            self.opt._run_cache_hit_sweep()
+            try:
+                self.opt._run_cache_hit_sweep()
+            except Exception as e:
+                self.opt.log(f"  ⚠️  Cache sweep failed; continuing with remaining steps: {e}", 'warning')
+                if not hasattr(self.opt, '_skipped_tests'):
+                    self.opt._skipped_tests = 0
+                self.opt._skipped_tests += 1
             self.opt.log("", 'info')
 
 

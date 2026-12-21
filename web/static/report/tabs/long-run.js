@@ -14,6 +14,7 @@
     function cycles(data) {
         var out = [];
         (data.all_results || []).forEach(function(r) {
+            if (r.quality === 'discard' || r.usable === false) return;
             var m = rawName(r).match(CYCLE_RE);
             if (m) {
                 r._cycle = parseInt(m[1], 10);

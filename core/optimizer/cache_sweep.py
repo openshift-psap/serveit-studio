@@ -97,6 +97,9 @@ class CacheSweepMixin:
         results = []
         if getattr(self.config, 'use_blis', False):
             self.log('BLIS: cache sweep is unsupported and skipped', 'warning')
+            if not hasattr(self, '_skipped_tests'):
+                self._skipped_tests = 0
+            self._skipped_tests += 1
             if not hasattr(self, 'cache_sweep_results'):
                 self.cache_sweep_results = {}
             return results
@@ -177,18 +180,33 @@ class CacheSweepMixin:
         # Apply the EPP once, up-front, before any deployment exists. If this
         # fails the whole per-arch sweep is skipped cleanly rather than
         # benchmarked against a never-created deployment.
-        arch = (create_config_fn().architecture or 'aggregated') if create_config_fn else (self.config.architecture or 'aggregated')
+        try:
+            arch = (create_config_fn().architecture or 'aggregated') if create_config_fn else (self.config.architecture or 'aggregated')
+        except Exception as e:
+            self.log(f'  ⚠️  Cache sweep skipped: could not render config: {e}', 'warning')
+            if not hasattr(self, '_skipped_tests'):
+                self._skipped_tests = 0
+            self._skipped_tests += 1
+            return results
         epp = self._build_epp_config(arch) or (self.config.epp_config or {})
         from core import PrereqManager
-        prereq = PrereqManager(
-            namespace=self.config.namespace,
-            kubectl_runner=self.orchestrator.deployment_manager.kubectl,
-        )
-        if not prereq.update_epp_config(
-            arch, epp,
-            log_callback=lambda msg: self.log(msg, 'info')
-        ):
+        try:
+            prereq = PrereqManager(
+                namespace=self.config.namespace,
+                kubectl_runner=self.orchestrator.deployment_manager.kubectl,
+            )
+            applied = prereq.update_epp_config(
+                arch, epp,
+                log_callback=lambda msg: self.log(msg, 'info')
+            )
+        except Exception as e:
+            self.log(f'  ⚠️  Cache sweep skipped: EPP apply raised: {e}', 'warning')
+            applied = False
+        if not applied:
             self.log('  ⚠️  Cache sweep skipped: failed to apply EPP', 'warning')
+            if not hasattr(self, '_skipped_tests'):
+                self._skipped_tests = 0
+            self._skipped_tests += 1
             return results
 
         try:
@@ -311,9 +329,14 @@ class CacheSweepMixin:
         finally:
             if deploy_test_id:
                 self.log(f"  🧹 Cleaning up {arch_label} cache sweep deployment...", 'info')
-                cleanup_config = create_config_fn()
-                cleanup_config.test_id = deploy_test_id
-                self.orchestrator.cleanup_deployment(cleanup_config, log_callback=lambda msg: self.log(msg, 'info'))
+                try:
+                    cleanup_config = create_config_fn()
+                except Exception as e:
+                    self.log(f'  ⚠️  Could not create cleanup config: {e}', 'warning')
+                    cleanup_config = None
+                if cleanup_config is not None:
+                    cleanup_config.test_id = deploy_test_id
+                    self.orchestrator.cleanup_deployment(cleanup_config, log_callback=lambda msg: self.log(msg, 'info'))
 
         return results
 
@@ -326,6 +349,9 @@ class CacheSweepMixin:
         """
         if getattr(self.config, 'use_blis', False):
             self.log('BLIS: cache-hit percentage sweep is not modeled; skipping instead of changing live routing', 'warning')
+            if not hasattr(self, '_skipped_tests'):
+                self._skipped_tests = 0
+            self._skipped_tests += 1
             return
         try:
             self._run_cache_hit_sweep_body()
