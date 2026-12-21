@@ -15,6 +15,17 @@ from core.report_data import TestResult, ParetoPoint
 logger = logging.getLogger(__name__)
 
 
+def _report_ranking_ok(row):
+    """Rankings accept only rows whose content can be trusted."""
+    if not row.is_successful:
+        return False
+    if getattr(row, 'status', '') == 'skipped':
+        return False
+    if getattr(row, 'quality', 'ok') == 'discard':
+        return False
+    return _report_row_usable(row)
+
+
 def _report_row_usable(row):
     """Exclude BLIS results that lack zero-failure/horizon evidence from rankings."""
     if not row.is_successful:
@@ -79,7 +90,7 @@ class ReportAnalyzer:
         A configuration is on the Pareto frontier if no other configuration
         is strictly better in all objectives (lower latency, higher throughput, lower cost).
         """
-        successful = [r for r in results if r.is_successful]
+        successful = [r for r in results if _report_ranking_ok(r)]
 
         if not successful:
             logger.warning("No successful test results for Pareto analysis")
@@ -131,14 +142,16 @@ class ReportAnalyzer:
 
     def get_summary_statistics(self, results: List[TestResult]) -> Dict[str, Any]:
         """Calculate summary statistics across all tests."""
-        successful = [r for r in results if r.is_successful]
+        successful = [r for r in results if _report_ranking_ok(r)]
+        completed = [r for r in results if r.is_successful]
         broken = [r for r in results if r.status == 'completed' and not r.is_successful]
 
-        if not successful:
+        if not completed:
             return {
                 'total_tests': len(results),
                 'successful_tests': 0,
                 'failed_tests': len([r for r in results if r.status == 'failed']),
+                'discarded_tests': len([r for r in results if r.quality == 'discard']) + len([r for r in results if r.status == 'failed']),
                 'broken_tests': len(broken),
                 'error': 'No successful tests'
             }
@@ -172,7 +185,7 @@ class ReportAnalyzer:
 
         return {
             'total_tests': len(results),
-            'successful_tests': len(successful),
+            'successful_tests': len(completed),
             'failed_tests': len([r for r in results if r.status == 'failed']),
             'discarded_tests': len([r for r in results if r.quality == 'discard']) + len([r for r in results if r.status == 'failed']),
             'broken_tests': len(broken),
@@ -506,7 +519,7 @@ class ReportAnalyzer:
         all_pd_tests = []
         all_ep_tests = []
         for r in results:
-            if not r.is_successful:
+            if not _report_ranking_ok(r):
                 continue
             if r.config_name.startswith('step2'):
                 step2_tests.append(r)
@@ -1692,7 +1705,7 @@ class ReportAnalyzer:
         Returns a dict with charts, summary, all_results, and recommendation.
         """
         self._sweep_config_keys = []
-        results = [r for r in loader.get_all_test_results(run_id) if _report_row_usable(r)]
+        results = loader.get_all_test_results(run_id)
         if not results:
             return None
 
@@ -1707,7 +1720,7 @@ class ReportAnalyzer:
         # Step 2/3 calibration results for the TP sweep Pareto chart
         calibration_results = [
             r for r in results
-            if r.config_name.startswith(('step2', 'step3')) and r.is_successful
+            if r.config_name.startswith(('step2', 'step3')) and _report_ranking_ok(r)
         ]
 
         # Step 10 calibrated QPS results + Step 11 EPP results (separate section)
@@ -2134,7 +2147,9 @@ class ReportAnalyzer:
                     except Exception:
                         pass
                 entry['validated'] = False
-                if phase == 'final' and (_run_cfg.get('use_blis') or
+                if getattr(r, 'quality', 'ok') == 'discard':
+                    entry['validated'] = False
+                elif phase == 'final' and (_run_cfg.get('use_blis') or
                                          (r.metrics_json and 'blis_simulation' in str(r.metrics_json))):
                     from core.blis import blis_evidence_trusted
                     entry['validated'] = blis_evidence_trusted(r.metrics_json, r.test_config_json)
@@ -2163,7 +2178,7 @@ class ReportAnalyzer:
             non_epp = [r for r in results if not r.config_name.startswith('step11-epp-')
                        and not r.config_name.startswith(('step2', 'step3', 'step9', 'step10',
                                                          'step12', 'step13', 'step14'))
-                       and r.is_successful]
+                       and _report_ranking_ok(r)]
             for arch_key in by_arch:
                 candidates = [r for r in non_epp if r.architecture == arch_key]
                 baseline_ids = {e['baseline_test_id'] for e in by_arch[arch_key] if e.get('baseline_test_id')}
@@ -2404,7 +2419,7 @@ class ReportAnalyzer:
             }
         elif run_config and run_config.get('epp_benchmark') and has_post_step9:
             skipped = []
-            successful = [r for r in results if r.is_successful and not r.config_name.startswith(('step2', 'step3', 'step9', 'step10', 'step11'))]
+            successful = [r for r in results if _report_ranking_ok(r) and not r.config_name.startswith(('step2', 'step3', 'step9', 'step10', 'step11'))]
             for arch_key in ['pd', 'aggregated', 'ep']:
                 if any(r.architecture.lower() == arch_key for r in successful):
                     arch_results_for_key = [r for r in successful if r.architecture.lower() == arch_key]
@@ -2473,7 +2488,7 @@ class ReportAnalyzer:
         sweep = {}
         for r in results:
             m = re.match(r'step14-lora-(.+)-n(\d+)$', r.config_name or '')
-            if not m or not r.is_successful:
+            if not m or not _report_ranking_ok(r):
                 continue
             skey, n = m.group(1), int(m.group(2))
             gpu_resident = None
