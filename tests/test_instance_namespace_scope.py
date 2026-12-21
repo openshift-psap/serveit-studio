@@ -35,14 +35,14 @@ def test_selected_namespace_provisioning_and_cleanup(launcher_db, monkeypatch):
     calls = []
     reviews = []
     def kubectl(args, **kwargs):
-            calls.append((args, kwargs.get('input_data')))
-            joined = ' '.join(args)
-            if 'jsonpath={.metadata.labels.serveit\\.io/workload-namespace}' in joined:
-                return subprocess.CompletedProcess(args, 0, 'dedicated', '')
-            output = base64.b64encode(b'config').decode() if args[:2] == ['get', 'secret'] else ''
-            if 'namespace' in args and 'get' in args:
-                output = 'namespace/dedicated'
-            return subprocess.CompletedProcess(args, 0, output, '')
+        calls.append((args, kwargs.get('input_data')))
+        joined = ' '.join(args)
+        if 'jsonpath={.metadata.labels.serveit\\.io/owner}:{.metadata.labels.serveit\\.io/workload-namespace}' in joined:
+            return subprocess.CompletedProcess(args, 0, '1:dedicated', '')
+        output = base64.b64encode(b'config').decode() if args[:2] == ['get', 'secret'] else ''
+        if 'namespace' in args and 'get' in args:
+            output = 'namespace/dedicated'
+        return subprocess.CompletedProcess(args, 0, output, '')
     def run(args, **kwargs):
         calls.append((args, kwargs.get('input')))
         return subprocess.CompletedProcess(args, 0, '', '')
@@ -92,8 +92,8 @@ def test_existing_service_account_is_not_deleted_on_collision(launcher_db, monke
     def kubectl(args, **kwargs):
         calls.append(args)
         joined = ' '.join(args)
-        if 'jsonpath={.metadata.labels.serveit\\.io/workload-namespace}' in joined:
-            return subprocess.CompletedProcess(args, 0, 'dedicated', '')
+        if 'jsonpath={.metadata.labels.serveit\\.io/owner}:{.metadata.labels.serveit\\.io/workload-namespace}' in joined:
+            return subprocess.CompletedProcess(args, 0, '1:dedicated', '')
         if args[:2] == ['get', 'secret']:
             return subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode(), '')
         if '--kubeconfig' in args and 'get' in args and 'namespace' in args:
@@ -195,8 +195,8 @@ def test_concurrent_reservations_only_create_one_instance(launcher_db, monkeypat
     barrier = threading.Barrier(2)
     def _kubectl_factory(args, **kw):
         joined = ' '.join(args)
-        if 'jsonpath={.metadata.labels.serveit\\.io/workload-namespace}' in joined:
-            return subprocess.CompletedProcess(args, 0, 'dedicated', '')
+        if 'jsonpath={.metadata.labels.serveit\\.io/owner}:{.metadata.labels.serveit\\.io/workload-namespace}' in joined:
+            return subprocess.CompletedProcess(args, 0, '1:dedicated', '')
         return subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode() if args[:2] == ['get', 'secret'] else '', '')
     monkeypatch.setattr(instance_manager, '_kubectl', _kubectl_factory)
     monkeypatch.setattr(instance_manager, '_is_oc', lambda: True)
