@@ -252,7 +252,7 @@ function generateComparison() {
 
     // Scatter: all configs from all runs
     const scatterTraces = runs.map(r => {
-        const results = r.data.all_results || [];
+        const results = (r.data.all_results || []).filter(c => c.quality !== 'discard' && c.usable !== false);
         return {
             x: results.map(c => c.ttft_p90),
             y: results.map(c => c.throughput_p90),

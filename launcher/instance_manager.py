@@ -1574,6 +1574,9 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
         return {'ok': False, 'error': 'Target instance not found or not authorized'}
 
     row = dict(row)
+    if row.get('status') != 'running':
+        return {'ok': False,
+                'error': 'Restore requires the target instance to be running (current status: %s)' % (row.get('status') or 'unknown')}
     headers = _backup_auth_headers(row)
     if row.get('hosted_on') == 'target':
         from launcher.instance_proxy import request_instance

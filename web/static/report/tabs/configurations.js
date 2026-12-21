@@ -754,7 +754,8 @@
             var engResults = (data.all_results || []).filter(function(r) {
                 var tid = r.test_id || '';
                 return tid.indexOf('step2-') !== 0 && tid.indexOf('step3-') !== 0 &&
-                       tid.indexOf('step11-') !== 0 && tid.indexOf('step12-') !== 0 && tid.indexOf('step13-') !== 0;
+                       tid.indexOf('step11-') !== 0 && tid.indexOf('step12-') !== 0 && tid.indexOf('step13-') !== 0 &&
+                       r.quality !== 'discard' && r.usable !== false;
             });
             if (engResults.length) {
                 var labels = [], kvAvg = [], kvMax = [], runAvg = [], runMax = [], waitAvg = [], prefillT = [], decodeT = [];

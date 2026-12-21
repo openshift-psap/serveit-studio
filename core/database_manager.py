@@ -724,18 +724,22 @@ class DatabaseManager:
                 ).fetchone()
                 if _prev is not None:
                     _prev_row = dict(zip(_prev_cols, _prev))
-                    if _prev_row.get("status") == "completed" and status == "completed":
-                        try:
-                            prev_tps = json.loads(_prev_row.get("metrics_json") or "{}").get("tokens_per_second")
-                        except Exception:
-                            prev_tps = None
-                        try:
-                            new_tps = json.loads(metrics_json).get("tokens_per_second")
-                        except Exception:
-                            new_tps = None
-                        _keep_old = _attempt_is_better(
-                            _prev_row.get("ttft_p99"), prev_tps, test_result.ttft_p99, new_tps
-                        )
+                    if _prev_row.get("status") == "completed":
+                        if status == "completed":
+                            try:
+                                prev_tps = json.loads(_prev_row.get("metrics_json") or "{}").get("tokens_per_second")
+                            except Exception:
+                                prev_tps = None
+                            try:
+                                new_tps = json.loads(metrics_json).get("tokens_per_second")
+                            except Exception:
+                                new_tps = None
+                            _keep_old = _attempt_is_better(
+                                _prev_row.get("ttft_p99"), prev_tps, test_result.ttft_p99, new_tps
+                            )
+                        else:
+                            # Never overwrite a trusted completed row with a failed attempt.
+                            _keep_old = True
                     if not _keep_old:
                         # this attempt supersedes the previous one — preserve it
                         cursor.execute(

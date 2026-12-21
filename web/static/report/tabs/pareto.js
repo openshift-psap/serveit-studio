@@ -196,7 +196,8 @@
             var ttftAllResults = (data.all_results || []).filter(function(r) {
                 var tid = r.test_id || r.config_name || '';
                 return tid.indexOf('step2-') !== 0 && tid.indexOf('step3-') !== 0 &&
-                       r.ttft_p90 > 0 && (r.throughput_mean > 0 || r.throughput_p90 > 0);
+                       r.ttft_p90 > 0 && (r.quality !== 'discard' && r.usable !== false) &&
+                       (r.throughput_mean > 0 || r.throughput_p90 > 0);
             });
 
             var ttftAllPts = ttftAllResults.map(function(r) {
@@ -290,7 +291,8 @@
             var itlPts = (data.all_results || []).filter(function(r) {
                 var tid = r.test_id || r.config_name || '';
                 return tid.indexOf('step2-') !== 0 && tid.indexOf('step3-') !== 0 &&
-                       r.itl_p90 > 0 && (r.throughput_mean > 0 || r.throughput_p90 > 0);
+                       r.itl_p90 > 0 && r.quality !== 'discard' && r.usable !== false &&
+                       (r.throughput_mean > 0 || r.throughput_p90 > 0);
             }).map(function(r) {
                 var tput = r.throughput_mean || r.throughput_p90 || 0;
                 var conc = r.concurrency || 100;

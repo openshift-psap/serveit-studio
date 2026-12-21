@@ -1770,4 +1770,15 @@ class EPPTuningMixin:
                     kubectl_runner=self.orchestrator.deployment_manager.kubectl,
                     scheduler_image=getattr(self.config, "scheduler_image", None),
                 )
-                mgr.update_epp_config(arch, epp_config, log_callback=self.log)
+                apply_ok = mgr.update_epp_config(arch, epp_config, log_callback=self.log)
+                if not apply_ok:
+                    self.log(
+                        "  ⚠️ Live EPP apply failed — subsequent tests will use the "
+                        "tuned profile but the existing router remains unchanged",
+                        "warning",
+                    )
+                else:
+                    self.log(
+                        "  ✓ Live EPP router updated to the tuned profile",
+                        "success",
+                    )
