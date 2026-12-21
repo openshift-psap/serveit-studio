@@ -1888,8 +1888,11 @@ def _sweep_cluster_scoped_prereqs(_run, wl_ns):
         if check.returncode != 0:
             continue
         component = (check.stdout or '').strip()
-        if component and component != 'serveit-prereq':
-            # Object is named like ours but isn't ours — leave it alone.
+        if not component:
+            # Unlabeled legacy object — cannot prove it is ours; do not delete.
+            logger.warning('Skipping unlabeled %s %s in %s: ownership cannot be proven', kind, name, wl_ns)
+            continue
+        if component != 'serveit-prereq':
             logger.warning('Skipping %s %s in %s: component label is %r', kind, name, wl_ns, component)
             continue
         r = _run(['delete', kind, name, '--ignore-not-found=true'])

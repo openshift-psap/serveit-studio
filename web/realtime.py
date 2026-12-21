@@ -3595,8 +3595,8 @@ def upload_database():
                                         f'ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}'
                                     )
                         except Exception as e:
-                            logger.warning('History schema alignment failed; history reimport skipped: %s', e)
-                            has_history = False
+                            logger.warning('History schema alignment failed; aborting restore: %s', e)
+                            raise
                     if has_history:
                         history_src_cols = [r['name'] for r in src_conn.execute(
                             'PRAGMA table_info(test_configurations_history)').fetchall()]

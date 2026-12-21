@@ -975,14 +975,26 @@ class RecipeOptimizer(
         are unreliable for comparison, so the run stops with guidance to either
         lower concurrency or enable Auto-Scale Concurrency.
         """
-        if getattr(self, '_last_save_kept_existing', False):
-            # The save already restored the better prior row; do not overwrite it.
-            return
+        kept_existing = getattr(self, '_last_save_kept_existing', False)
         total = test_result.request_total or 0
         errored = test_result.request_errored or 0
-        if total == 0 or errored == 0:
+        if total == 0:
             return
         error_pct = errored / total * 100
+        # Always emit operator-visible overload signal; stamp DB only when the
+        # row we just wrote actually belongs to this attempt.
+        if kept_existing:
+            if error_pct > 2.0:
+                self.log(
+                    f"   ⚠️  {errored}/{total} requests failed ({error_pct:.1f}%) — cluster overloaded (503 from EPP)",
+                    "warning",
+                )
+                self.log(
+                    "   Skipped: the previous (better) attempt was restored to the main table; "
+                    "not tagging this attempt's overload on it",
+                    "warning",
+                )
+            return
         # Set quality based on HTTP error rate
         if error_pct > 3:
             if self.db_manager and self.run_id:

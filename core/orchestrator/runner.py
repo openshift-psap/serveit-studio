@@ -572,16 +572,21 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         })
         r = kubectl.run(["apply", "-f", "-"], input_data=configmap,
                         check=False, timeout=30)
-        if r.returncode == 0:
-            kubectl.run(["rollout", "restart", "deployment", gaie_name, "-n", self.namespace],
-                        check=False, timeout=60)
-            kubectl.run(["rollout", "status", "deployment", gaie_name, "-n", self.namespace,
-                         "--timeout=120s"], check=False, timeout=140)
+        if r.returncode != 0:
+            # Patch didn't land — keep the pre-existing router and measure truthfully.
             if log_callback:
-                log_callback("   ✅ EPP config updated with calibrated parameters")
-        else:
+                log_callback(f"   ⚠️  EPP calibration patch failed: {(r.stderr or b'')[:150]}")
+            return
+        rr = kubectl.run(["rollout", "restart", "deployment", gaie_name, "-n", self.namespace],
+                         check=False, timeout=60)
+        rs = kubectl.run(["rollout", "status", "deployment", gaie_name, "-n", self.namespace,
+                          "--timeout=120s"], check=False, timeout=140)
+        if rr.returncode != 0 or rs.returncode != 0:
             if log_callback:
-                log_callback(f"   ⚠️  EPP configmap patch failed: {(r.stderr or b'')[:150]}")
+                log_callback("   ⚠️  EPP calibration router did not restart cleanly — continuing with the previous router")
+            return
+        if log_callback:
+            log_callback("   ✅ EPP config updated with calibrated parameters")
 
     def _wait_for_model_loaded(
         self,

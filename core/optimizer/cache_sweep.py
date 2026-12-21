@@ -6,6 +6,33 @@ from typing import Dict, List, Optional
 class CacheSweepMixin:
     """Mixin providing cache hit sweep methods for RecipeOptimizer."""
 
+    def _restore_user_epp_preset(self):
+        """Best-effort restore of the user's EPP preset after the sweep."""
+        if getattr(self.config, 'use_blis', False):
+            self.log('  🔄 BLIS: cache sweep skipped; EPP preset unchanged', 'info')
+            return
+        try:
+            user_preset = (self.config.epp_config or {}).get('preset', 'balanced')
+            if user_preset == 'cache_optimized':
+                return
+            from core import PrereqManager
+            prereq = PrereqManager(
+                namespace=self.config.namespace,
+                kubectl_runner=self.orchestrator.deployment_manager.kubectl,
+            )
+            user_epp = dict(self.config.epp_config or {})
+            user_epp['preset'] = user_preset
+            for arch in ('aggregated', 'pd', 'ep'):
+                ok = prereq.update_epp_config(
+                    arch, user_epp,
+                    log_callback=lambda msg: self.log(msg, 'info')
+                )
+                if not ok:
+                    self.log(f"  ⚠️  Failed to restore EPP preset for {arch} — cluster may still have sweep router", 'warning')
+            self.log(f"  🔄 Restored EPP preset: {user_preset}", 'info')
+        except Exception as e:
+            self.log(f"  ⚠️  Failed to restore EPP preset: {e}", 'warning')
+
     def _get_cache_sweep_levels(self) -> List[int]:
         levels = self.config.cache_sweep_levels
         if levels:
@@ -298,6 +325,12 @@ class CacheSweepMixin:
         if getattr(self.config, 'use_blis', False):
             self.log('BLIS: cache-hit percentage sweep is not modeled; skipping instead of changing live routing', 'warning')
             return
+        try:
+            self._run_cache_hit_sweep_body()
+        finally:
+            self._restore_user_epp_preset()
+
+    def _run_cache_hit_sweep_body(self):
         if not hasattr(self, 'cache_sweep_results'):
             self.cache_sweep_results = {}
 
@@ -466,30 +499,7 @@ class CacheSweepMixin:
                     for r in sweep:
                         r['config_label'] = config_label
 
-        # --- Restore user's EPP preset ---
-        if getattr(self.config, 'use_blis', False):
-            self.log('  🔄 BLIS: cache sweep skipped; EPP preset unchanged', 'info')
-            return
-        try:
-            user_preset = (self.config.epp_config or {}).get('preset', 'balanced')
-            if user_preset != 'cache_optimized':
-                from core import PrereqManager
-                prereq = PrereqManager(
-                    namespace=self.config.namespace,
-                    kubectl_runner=self.orchestrator.deployment_manager.kubectl,
-                )
-                user_epp = dict(self.config.epp_config or {})
-                user_epp['preset'] = user_preset
-                for arch in ('aggregated', 'pd', 'ep'):
-                    ok = prereq.update_epp_config(
-                        arch, user_epp,
-                        log_callback=lambda msg: self.log(msg, 'info')
-                    )
-                    if not ok:
-                        self.log(f"  ⚠️  Failed to restore EPP preset for {arch} — cluster may still have sweep router", 'warning')
-                self.log(f"  🔄 Restored EPP preset: {user_preset}", 'info')
-        except Exception as e:
-            self.log(f"  ⚠️  Failed to restore EPP preset: {e}", 'warning')
+        # --- Restore is now performed by the outer finally block ---
 
         # --- Summary ---
         if self.cache_sweep_results:

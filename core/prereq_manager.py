@@ -1074,18 +1074,18 @@ class PrereqManager:
                     log(f"⚠️  Could not restart EPP pod: {result.stderr}")
                     return False
                 log("✅ EPP config changed — pod restarting...")
+
+                # Wait for rollout to complete (new EPP pod ready with updated configmap)
+                rollout_result = self.kubectl.run(
+                    ["rollout", "status", f"deployment/{config['gaie_name']}", "-n", self.namespace, "--timeout=60s"],
+                    check=False,
+                )
+                if rollout_result.returncode != 0:
+                    log(f"⚠️  EPP rollout did not finish cleanly: {rollout_result.stderr}")
+                    return False
+                log("✅ EPP pod ready")
             else:
                 log("✅ EPP config unchanged — skipping restart (pod recycling preserved)")
-
-            # Wait for rollout to complete (new EPP pod ready with updated configmap)
-            rollout_result = self.kubectl.run(
-                ["rollout", "status", f"deployment/{config['gaie_name']}", "-n", self.namespace, "--timeout=60s"],
-                check=False,
-            )
-            if rollout_result.returncode != 0:
-                log(f"⚠️  EPP rollout did not finish cleanly: {rollout_result.stderr}")
-                return False
-            log("✅ EPP pod ready")
             time.sleep(5)
             return True
         except Exception as e:
