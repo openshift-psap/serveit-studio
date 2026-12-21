@@ -158,7 +158,7 @@ class ReportAnalyzer:
                 'total_tests': len(results),
                 'successful_tests': 0,
                 'failed_tests': len([r for r in results if r.status == 'failed']),
-                'discarded_tests': len([r for r in results if r.quality == 'discard']) + len([r for r in results if r.status == 'failed']),
+                'discarded_tests': len({id(r) for r in results if r.quality == 'discard' or r.status == 'failed' or r.status == 'skipped'}),
                 'broken_tests': len(broken),
                 'error': 'No successful tests'
             }
@@ -1724,6 +1724,16 @@ class ReportAnalyzer:
         Returns a dict with charts, summary, all_results, and recommendation.
         """
         self._sweep_config_keys = []
+        self._skipped_tests = 0
+        try:
+            _skip_row = loader.conn.execute(
+                'SELECT optimal_config FROM optimization_runs WHERE id = ?', (run_id,)
+            ).fetchone()
+            if _skip_row and _skip_row['optimal_config']:
+                import json as _json
+                self._skipped_tests = int((_json.loads(_skip_row['optimal_config']) or {}).get('skipped_tests') or 0)
+        except Exception:
+            pass
         results = loader.get_all_test_results(run_id)
         if not results:
             return None
@@ -1988,7 +1998,7 @@ class ReportAnalyzer:
         from core.orchestrator.parser import objective_percentile
         _winner_percentile = objective_percentile(_run_cfg)
         has_post_step9 = any(r.config_name.startswith(('step10', 'step11', 'step12', 'step13')) for r in results)
-        epp_results = [r for r in results if r.config_name.startswith('step11-epp-') and r.is_successful]
+        epp_results = [r for r in results if r.config_name.startswith('step11-epp-') and _report_ranking_ok(r)]
         def _prom_tokens_per_second(prom_dict):
             pt = prom_dict.get('vllm_prompt_tokens_rate')
             gn = prom_dict.get('vllm_generation_tokens_rate')

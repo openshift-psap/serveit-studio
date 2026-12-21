@@ -94,15 +94,15 @@ class CacheSweepMixin:
                                    gpus: int, concurrency_tag: str = '',
                                    sweep_key: str = '') -> List[Dict]:
         """Run cache hit sweep for one architecture, return list of results."""
-        results = []
         if getattr(self.config, 'use_blis', False):
             self.log('BLIS: cache sweep is unsupported and skipped', 'warning')
             if not hasattr(self, '_skipped_tests'):
                 self._skipped_tests = 0
-            self._skipped_tests += 1
+            self._skipped_tests += len(levels)
             if not hasattr(self, 'cache_sweep_results'):
                 self.cache_sweep_results = {}
-            return results
+            return []
+        results = []
         if not hasattr(self, 'cache_sweep_results'):
             self.cache_sweep_results = {}
         if sweep_key and sweep_key not in self.cache_sweep_results:
@@ -186,7 +186,7 @@ class CacheSweepMixin:
             self.log(f'  ⚠️  Cache sweep skipped: could not render config: {e}', 'warning')
             if not hasattr(self, '_skipped_tests'):
                 self._skipped_tests = 0
-            self._skipped_tests += 1
+            self._skipped_tests += len(levels_to_run)
             return results
         epp = self._build_epp_config(arch) or (self.config.epp_config or {})
         from core import PrereqManager
@@ -206,7 +206,7 @@ class CacheSweepMixin:
             self.log('  ⚠️  Cache sweep skipped: failed to apply EPP', 'warning')
             if not hasattr(self, '_skipped_tests'):
                 self._skipped_tests = 0
-            self._skipped_tests += 1
+            self._skipped_tests += len(levels_to_run)
             return results
 
         try:
@@ -275,7 +275,7 @@ class CacheSweepMixin:
                                 if queries > 0:
                                     actual_hit_rate = round(hits / queries * 100, 1)
                                 else:
-                                    actual_hit_rate = 0.0
+                                    actual_hit_rate = None
                                 cache_hits_rate = round(hits, 1)
                                 cache_queries_rate = round(queries, 1)
                     except Exception:
@@ -450,7 +450,7 @@ class CacheSweepMixin:
                     config_label = sc[4]
                     pd_label = 'EP' if sc[0] == 'ep' else 'PD'
                     current_split = split
-                    sweep_key = f"{pd_label.lower()}-{split.prefill_pods}p{split.decode_pods}d"
+                    sweep_key = f"{pd_label.lower()}-{split.prefill_pods}p{split.decode_pods}d-ptp{split.prefill_tp}-dtp{split.decode_tp}"
                     sweep = self._run_cache_sweep_for_arch(
                         f"{pd_label}-{config_label}", cal_c, levels,
                         lambda: self._create_pd_config(current_split) if pd_label == 'PD' else self._create_ep_config(split=current_split),

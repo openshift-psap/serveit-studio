@@ -1614,21 +1614,21 @@ class EPPTuningMixin:
                 self.epp_benchmark_results[arch] = [("_skipped_few_pods", self._get_user_baseline_weights(), None)]
                 continue
 
-            self.epp_benchmark_results[arch] = self._run_epp_search(prereq_mgr, arch, base_cfg, concurrency, arch_pods)
-
-            # Clean up the reused deployment after all variants for this arch
-            if getattr(self.config, 'use_blis', False):
-                continue
-            self.log("  🧹 Cleaning up deployment after EPP tuning variants", "info")
             try:
-                self.orchestrator.deployment_manager.delete_deployment(
-                    base_cfg.test_id, base_cfg.architecture, log_callback=lambda msg: self.log(msg, "info")
-                )
-                self.orchestrator.deployment_manager.wait_for_pods_terminated(
-                    base_cfg.test_id, timeout=300, log_callback=lambda msg: self.log(msg, "info")
-                )
-            except Exception:
-                pass
+                self.epp_benchmark_results[arch] = self._run_epp_search(prereq_mgr, arch, base_cfg, concurrency, arch_pods)
+            finally:
+                # Clean up the reused deployment after all variants for this arch
+                if not getattr(self.config, 'use_blis', False):
+                    self.log("  🧹 Cleaning up deployment after EPP tuning variants", "info")
+                    try:
+                        self.orchestrator.deployment_manager.delete_deployment(
+                            base_cfg.test_id, base_cfg.architecture, log_callback=lambda msg: self.log(msg, "info")
+                        )
+                        self.orchestrator.deployment_manager.wait_for_pods_terminated(
+                            base_cfg.test_id, timeout=300, log_callback=lambda msg: self.log(msg, "info")
+                        )
+                    except Exception as e:
+                        self.log(f"  ⚠️  Post-EPP cleanup failed: {e}", "warning")
 
     def _epp_tuned_config_for(self, arch: str, best_weights: Dict) -> Dict:
         """Rebuild the tuned epp_config for later steps (step 10 re-tests).
