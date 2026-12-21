@@ -822,10 +822,13 @@ class RecipeOptimizer(
         self._last_save_kept_existing = False
         if self.db_manager and self.run_id:
             try:
+                from core.orchestrator.parser import objective_percentile
                 manifests_yaml = getattr(test_config, "_epp_manifests", None)
                 save_result = self.db_manager.insert_test_result(
                     run_id=self.run_id, test_config=test_config, test_result=test_result, manifests_yaml=manifests_yaml,
-                    metrics=dict(getattr(test_result, 'blis_metrics', None) or {})
+                    metrics=dict(getattr(test_result, 'blis_metrics', None) or {}),
+                    objective=getattr(self.config, 'objective', None),
+                    percentile=objective_percentile(self.config),
                 )
                 self._last_save_kept_existing = bool(save_result and save_result.get('kept_existing'))
                 self.log(f"  💾 Saved to database (test_id={test_config.test_id})", "info")
@@ -850,11 +853,12 @@ class RecipeOptimizer(
                 # BLIS runs carry simulator telemetry (routing, per-request
                 # latencies, fate) — persist it alongside the standard metrics
                 _blis_extra = getattr(test_result, "blis_metrics", None)
+                from core.orchestrator.parser import objective_percentile
                 save_result = self.db_manager.insert_test_result(
                     run_id=self.run_id, test_config=test_config, test_result=test_result,
                     manifests_yaml=manifests_yaml, metrics=dict(_blis_extra or {}),
                     objective=getattr(self.config, 'objective', None),
-                    percentile=getattr(self.config, 'latency_constraint_percentile', None),
+                    percentile=objective_percentile(self.config),
                 )
                 self._last_save_kept_existing = bool(save_result and save_result.get('kept_existing'))
                 self.log(f"  💾 Saved to database (test_id={test_config.test_id})", "info")
@@ -1557,9 +1561,16 @@ class RecipeOptimizer(
                     except Exception:
                         continue
                 if self.ep_results:
-                    best_split, best_result = max(
-                        self.ep_results, key=lambda x: x[1].throughput_p90 if x[1].throughput_p90 else 0
-                    )
+                    from core.orchestrator.parser import objective_percentile
+                    _pct = objective_percentile(self.config)
+
+                    def _ep_key(item):
+                        r = item[1]
+                        if _pct == 'throughput':
+                            return r.throughput_p90 if r.throughput_p90 else 0
+                        value = getattr(r, f'ttft_{_pct}', None)
+                        return -(value) if value else float('-inf')
+                    best_split, best_result = max(self.ep_results, key=_ep_key)
                     self.best_ep_config = best_split
                     self.best_ep_result = best_result
                     self.log(f"   🔄 Rebuilt ep_results ({len(self.ep_results)} configs)", "info")
@@ -2291,8 +2302,15 @@ class RecipeOptimizer(
                 _slo = None
                 if getattr(self.config, "latency_constraint_enabled", False):
                     _slo = int(getattr(self.config, "latency_constraint_ms", 0) or 0)
-                sim = runner_scenario.run_replay(scenario, name, th, td,
-                                                 instances=_rep, slo_ttft_ms=_slo)
+                try:
+                    sim = runner_scenario.run_replay(scenario, name, th, td,
+                                                     instances=_rep, slo_ttft_ms=_slo)
+                except ValueError as exc:
+                    self.log(f'BLIS: replay failed: {exc}', 'warning')
+                    return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                                      deployment_success=False, deployment_ready=False,
+                                      guidellm_success=False, metrics_collected=False,
+                                      deployment_start_time=datetime.datetime.now().isoformat(), error_message=str(exc))
             else:
                 self.log("   BLIS: WekaTrace conversion failed — falling back "
                          "to the synthetic workload shape", "warn")

@@ -18,7 +18,7 @@ from .secret_store import encrypt, decrypt, PREFIX
 
 
 def _attempt_is_better(new_p99, new_tps, new_tput_p90, prev_p99, prev_tps, prev_tput_p90,
-                       goal='latency', percentile='p99', new_quality=None):
+                       goal='latency', percentile='p99', new_quality=None, prev_quality=None):
     """True if attempt A (new) beats attempt B (previous best in the main table).
 
     Throughput-objective runs keep the higher throughput_p90; latency runs keep
@@ -26,7 +26,11 @@ def _attempt_is_better(new_p99, new_tps, new_tput_p90, prev_p99, prev_tps, prev_
     never displaces a trusted row. Missing measurements never win.
     """
     if new_quality == 'discard':
+        # A degraded attempt never displaces a trusted one.
         return False
+    if prev_quality == 'discard' and new_quality != 'discard':
+        # A trusted challenger beats a discarded incumbent.
+        return True
     if goal == 'throughput':
         if (new_tput_p90 or 0) <= 0:
             return False
@@ -35,7 +39,7 @@ def _attempt_is_better(new_p99, new_tps, new_tput_p90, prev_p99, prev_tps, prev_
         if abs(new_tput_p90 - prev_tput_p90) > 1e-6:
             return new_tput_p90 > prev_tput_p90
         return (new_tps or 0) > (prev_tps or 0)
-    new_latency = new_p99  # column used when percentile is p99; caller passes the correct col value
+    new_latency = new_p99  # caller passes the configured percentile column
     prev_latency = prev_p99
     if new_latency is None or new_latency <= 0:
         return False  # missing or phantom measurement never wins
@@ -777,6 +781,7 @@ class DatabaseManager:
             ).fetchone()
             if _prev is not None:
                 _prev_row = dict(zip(_prev_cols, _prev))
+                _prev_quality = _prev_row.get('quality', 'ok') or 'ok'
                 if _prev_row.get("status") == "completed":
                     if status == "completed":
                         try:
@@ -797,7 +802,8 @@ class DatabaseManager:
                         _keep_old = _attempt_is_better(
                             new_pct, new_tps, test_result.throughput_p90,
                             prev_pct, prev_tps, _prev_row.get('throughput_p90'),
-                            goal=goal, percentile=pctl, new_quality=quality)
+                            goal=goal, percentile=pctl, new_quality=quality,
+                            prev_quality=_prev_quality)
                     else:
                         # Never overwrite a trusted completed row with a failed attempt.
                         _keep_old = True
@@ -819,8 +825,8 @@ class DatabaseManager:
                  throughput_p50, throughput_p90, throughput_p95, throughput_p99,
                  gpu_utilization, kv_cache_usage, started_at, completed_at, metrics_json,
                  manifests_yaml, architecture, decode_tp, guidellm_command, test_config_json,
-                 lora_num_adapters, lora_max_loras, profiles_blob)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 lora_num_adapters, lora_max_loras, profiles_blob, quality)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 run_id,
                 test_config.test_id,
@@ -853,6 +859,7 @@ class DatabaseManager:
                 test_config.lora_num_adapters if getattr(test_config, 'lora_enabled', False) else None,
                 getattr(test_config, 'lora_max_loras', None),
                 profiles_blob,
+                quality or 'ok',
             ))
             if _keep_old and _prev_row is not None and _col_list:
                 # The previous attempt was better: preserve this new attempt

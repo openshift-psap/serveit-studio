@@ -1399,8 +1399,8 @@ class EPPTuningMixin:
                     return matches[0] if matches else None
                 if not rows:
                     return None
-                if (arch == 'ep' or (arch == 'aggregated' and getattr(self.config, 'objective', '') == 'throughput')
-                        or (arch == 'pd' and getattr(self.config, 'objective', '') == 'throughput')):
+                obj = getattr(self.config, 'objective', '')
+                if (arch == 'ep' and obj == 'throughput') or ((arch == 'aggregated' or arch == 'pd') and obj == 'throughput'):
                     return max(rows, key=lambda row: row['throughput_p90'] or 0)
                 return min(rows, key=_row_objective)
             except Exception:

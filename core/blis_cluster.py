@@ -114,7 +114,10 @@ def resolve_cluster_profile(resources, selected_nodes=None, network_type=None, s
         raise ValueError('BLIS GPU memory is unavailable on selected nodes')
     if len(gpu_memories) > 1:
         raise ValueError('GPU memory differs across selected nodes')
-    warnings = []
+    if nodes and not memories:
+        warnings = ['host memory is unavailable on selected nodes; BLIS will fall back to its default capacity model']
+    else:
+        warnings = []
     if len(memories) > 1:
         warnings.append('host memory differs across selected nodes; using the smallest allocatable value')
     def transfer_interfaces(node):
