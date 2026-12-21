@@ -243,8 +243,12 @@ def blis_evidence_trusted(metrics_json, config=None):
             return (requested is not None and requested > 0 and generated is not None
                     and int(generated) >= int(requested))
         duration = cfg.get('test_duration')
-        return duration is not None and metrics.get('duration_exceeded') is True \
-            and metrics.get('configured_duration_s') == duration
+        try:
+            duration_match = duration is not None and abs(float(metrics.get('configured_duration_s')) - float(duration)) < 1e-6
+        except (TypeError, ValueError):
+            duration_match = False
+        return (metrics.get('duration_exceeded') is True or metrics.get('duration_exceeded') == 1) \
+            and duration_match
     except (TypeError, ValueError, AttributeError, json.JSONDecodeError):
         return False
 

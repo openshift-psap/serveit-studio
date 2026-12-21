@@ -830,19 +830,31 @@ class LatencySearchMixin:
         if use_epp_tuned and getattr(self, 'epp_benchmark_results', None) and not self._should_stop():
             # Check if any EPP result actually improved over baseline
             has_improvement = False
+            from core.orchestrator.parser import objective_percentile
+            _pct = objective_percentile(self.config)
+            _objective = getattr(self, '_epp_objective', None)
+            if callable(_objective):
+                def _objective_key(result):
+                    return _objective(result)
+            else:
+                def _objective_key(result):
+                    return getattr(result, f'ttft_{_pct}', None) or float('inf')
             for arch, results in self.epp_benchmark_results.items():
                 valid_epp = [r for r in results if r[2] is not None and (r[1] or {}).get('phase') == 'final']
                 if not valid_epp:
                     continue
-                best_epp_ttft = min((r[2].ttft_p90 for r in valid_epp if r[2].ttft_p90), default=float('inf'))
-                baseline_ttft = None
+                best_epp_result = min((r[2] for r in valid_epp), key=_objective_key)
+                best_epp_ttft = _objective_key(best_epp_result)
+                baseline_result = None
                 if arch == 'aggregated' and self.aggregated_result:
-                    baseline_ttft = self.aggregated_result.ttft_p90
+                    baseline_result = self.aggregated_result
                 elif arch == 'pd' and self.pareto_results:
-                    baseline_ttft = min((r.ttft_p90 for s, r in self.pareto_results if r.ttft_p90), default=None)
+                    baseline_result = min(
+                        [r for s, r in self.pareto_results], key=_objective_key, default=None)
                 elif arch == 'ep' and getattr(self, 'best_ep_result', None):
-                    baseline_ttft = self.best_ep_result.ttft_p90
-                if baseline_ttft and best_epp_ttft < baseline_ttft:
+                    baseline_result = self.best_ep_result
+                baseline_ttft = _objective_key(baseline_result) if baseline_result else None
+                if baseline_ttft is not None and best_epp_ttft < baseline_ttft:
                     has_improvement = True
                     break
 

@@ -1274,19 +1274,27 @@ class EPPTuningMixin:
                     rows = conn.execute(
                         """
                         SELECT config_name, tensor_parallelism, decode_tp, prefill_pods, decode_pods,
-                               ttft_p90, ttft_p99, throughput_p90, test_config_json, metrics_json
+                               ttft_p90, ttft_p99, throughput_p90, test_config_json, metrics_json,
+                               ttft_p50, ttft_p95
                         FROM test_configurations
                         WHERE run_id = ? AND architecture = ? AND status = 'completed'
-                          AND config_name LIKE ? AND ttft_p90 IS NOT NULL AND ttft_p90 > 0
+                          AND config_name LIKE ?
                           AND (? = 0 OR (json_valid(test_config_json) AND
                                COALESCE(json_extract(test_config_json, '$.enable_dbo'), 0) = 0))
                     """,
                         (self.run_id, arch, f"{step_prefix}%", int(bool(getattr(self.config, 'use_blis', False)))),
                     ).fetchall()
+                from core.orchestrator.parser import objective_percentile
+                _pct = objective_percentile(self.config)
+                _pct_index = {'p50': 10, 'p95': 11, 'p99': 6}.get(_pct, 5)
+
+                def _row_objective(row):
+                    value = row[_pct_index]
+                    return value if value and value > 0 else float('inf')
                 winner = (getattr(self, 'aggregated_result', None) if arch == 'aggregated'
                           else getattr(self, 'best_ep_result', None) if arch == 'ep'
                           else min(getattr(self, 'pareto_results', []) or [],
-                                   key=lambda x: x[1].ttft_p90 or float('inf'),
+                                   key=self._epp_objective,
                                    default=(None, None))[1])
                 if getattr(self.config, 'use_blis', False):
                     from core.blis import blis_evidence_trusted
@@ -1302,7 +1310,7 @@ class EPPTuningMixin:
                     return None
                 if arch == 'ep' or (arch == 'aggregated' and getattr(self.config, 'objective', '') == 'throughput'):
                     return max(rows, key=lambda row: row[7] or 0)
-                return min(rows, key=lambda row: row[5] or float('inf'))
+                return min(rows, key=_row_objective)
             except Exception:
                 return None
 
@@ -1576,14 +1584,14 @@ class EPPTuningMixin:
                 epp_test_config = getattr(result[2], 'epp_test_config', None)
                 if epp_test_config is None:
                     continue
-                candidate = {
-                    'duration_exceeded': getattr(result[2], 'duration_exceeded', None),
-                    'configured_duration_s': getattr(result[2], 'configured_duration_s', None),
-                    'additional_metrics': getattr(result[2], 'blis_metrics', None) or {},
-                }
-                if (getattr(self.config, 'use_blis', False) and getattr(result[2], 'guidellm_success', False)
-                        and blis_evidence_trusted(candidate, epp_test_config)):
-                    valid.append(result)
+                if getattr(self.config, 'use_blis', False):
+                    candidate = {
+                        'duration_exceeded': getattr(result[2], 'duration_exceeded', None),
+                        'configured_duration_s': getattr(result[2], 'configured_duration_s', None),
+                        'additional_metrics': getattr(result[2], 'blis_metrics', None) or {},
+                    }
+                    if getattr(result[2], 'guidellm_success', False) and blis_evidence_trusted(candidate, epp_test_config):
+                        valid.append(result)
                 elif full_duration_evidence(result[2], epp_test_config):
                     valid.append(result)
             if not valid:

@@ -106,8 +106,7 @@ class RecipeOptimizer(
         self.cluster_resources = self.scanner.scan_cluster()
         if self.cluster_resources and getattr(config, 'use_blis', False):
             self.scanner.enrich_rdma_port_rates(
-                self.cluster_resources.nodes, self.orchestrator.deployment_manager.kubectl,
-                allow_operator_probe=bool(getattr(config, 'allow_operator_port_rate_probe', False)))
+                self.cluster_resources.nodes, self.orchestrator.deployment_manager.kubectl)
 
         # The EPP affinity calibration key is (model, gpu, tp). The hardware
         # label lives on the scanner's ClusterResources object, but the object

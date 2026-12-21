@@ -48,8 +48,11 @@ def full_duration_evidence(result, config):
                     and requested is not None and int(created) >= int(requested))
         duration = cfg.get('test_duration')
         configured = metrics.get('configured_duration_s')
-        return (metrics.get('duration_exceeded') is True and duration is not None
-                and configured is not None and int(configured) == int(duration))
+        try:
+            duration_match = duration is not None and abs(float(configured) - float(duration)) < 1e-6
+        except (TypeError, ValueError):
+            duration_match = False
+        return (metrics.get('duration_exceeded') is True or metrics.get('duration_exceeded') == 1) and duration_match
     except (TypeError, ValueError, json.JSONDecodeError, AttributeError):
         return False
 

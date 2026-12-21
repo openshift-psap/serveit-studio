@@ -75,18 +75,19 @@ def test_epp_search_uses_selected_throughput_winner(tmp_path):
     db = tmp_path / 'topologies.db'
     with sqlite3.connect(db) as conn:
         conn.execute('CREATE TABLE test_configurations (run_id INTEGER, status TEXT, config_name TEXT, '
-                     'architecture TEXT, tensor_parallelism INTEGER, decode_tp INTEGER, prefill_pods INTEGER, '
-                     'decode_pods INTEGER, ttft_p90 REAL, ttft_p99 REAL, throughput_p90 REAL, test_config_json TEXT, metrics_json TEXT)')
+                         'architecture TEXT, tensor_parallelism INTEGER, decode_tp INTEGER, prefill_pods INTEGER, '
+                         'decode_pods INTEGER, ttft_p90 REAL, ttft_p99 REAL, throughput_p90 REAL, test_config_json TEXT, metrics_json TEXT, '
+                         'ttft_p50 REAL, ttft_p95 REAL)')
         for name, tp, latency, throughput in [('step6-fast', 4, 100, 40), ('step6-throughput', 2, 200, 80)]:
             saved = TestConfig(test_id=name, architecture='aggregated', model_name='test/model',
                                namespace='test', isl=128, osl=32, num_users=8,
                                tensor_parallelism=tp, replicas=8 // tp, max_num_seqs=77)
-            conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                          (1, 'completed', name, 'aggregated', tp, None, 8 // tp, 0, latency, latency,
                           throughput, json.dumps(asdict(saved)),
                           json.dumps({'duration_exceeded': True, 'configured_duration_s': saved.test_duration,
                                       'additional_metrics': {'fate': {'timed_out': 0, 'length_capped': 0},
-                                                             'blis_measured_failed_requests': 0}})))
+                                                             'blis_measured_failed_requests': 0}}), latency, latency))
     opt = object.__new__(RecipeOptimizer)
     opt.db_manager = SimpleNamespace(get_connection=lambda: sqlite3.connect(db))
     opt.run_id = 1

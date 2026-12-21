@@ -2158,7 +2158,7 @@ function showInstanceInfo(btn) {
 <script>
 // Load cluster viz after cluster-viz.js is loaded
 if(currentClusterId) {
-    var _cachedScans = { {% for g in clusters %}{% if g.scan_data %}{{ g.id }}: {{ g.scan_data | safe }}{% if not loop.last %},{% endif %}{% endif %}{% endfor %} };
+    var _cachedScans = { {% for g in clusters %}{% if g.scan_data %}{{ g.id }}: {{ g.scan_data | replace('</', '<\\/') | safe }}{% if not loop.last %},{% endif %}{% endif %}{% endfor %} };
     if(_cachedScans[currentClusterId]) {
         renderClusterDiagram(document.getElementById('cluster-viz'), _cachedScans[currentClusterId]);
     } else {

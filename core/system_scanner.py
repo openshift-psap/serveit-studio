@@ -500,7 +500,7 @@ class SystemScanner:
         try:
             # Prefer ServeIt's own workload pod: target-cluster credentials
             # may not have exec access to the GPU operator namespace.
-            pods = runner.run_json(['get', 'pods', '-A'])
+            pods = runner.run_json(['get', 'pods', '-n', self.namespace])
             for pod in pods.get('items', []):
                 node = pod.get('spec', {}).get('nodeName')
                 if not node or pod.get('status', {}).get('phase') != 'Running':
@@ -516,24 +516,9 @@ class SystemScanner:
             logger.debug('RDMA port-rate discovery unavailable: %s', exc)
         return rates
 
-    def enrich_rdma_port_rates(self, nodes, kubectl=None, allow_operator_probe=False):
-        """Enrich scanned DRA NICs using the workload executor's credential."""
+    def enrich_rdma_port_rates(self, nodes, kubectl=None):
+        """Enrich scanned DRA NICs from the authorized workload pod only."""
         rates = self._rdma_port_rates(kubectl)
-        # Some clusters expose node sysfs through the operator's device
-        # plugin. Use that read-only probe only with explicit authorization;
-        # otherwise leave the node unknown rather than reaching foreign pods.
-        runner = kubectl or self.kubectl
-        try:
-            pods = runner.run_json(['get', 'pods', '-A', '-l', 'app=nvidia-device-plugin-daemonset']) if allow_operator_probe else {'items': []}
-            for pod in pods.get('items', []):
-                node = pod.get('spec', {}).get('nodeName')
-                if not node or node in rates or pod.get('status', {}).get('phase') != 'Running':
-                    continue
-                values = self._read_rdma_port_rates(runner, pod)
-                if values:
-                    rates[node] = values
-        except Exception as exc:
-            logger.debug('Optional operator port-rate discovery unavailable: %s', exc)
         for node in nodes:
             measured = rates.get(node.name, [])
             nics = [nic for nic in node.network_interfaces if nic.type.lower() in ('roce', 'infiniband', 'rdma')]
