@@ -1136,7 +1136,7 @@ class RecipeOptimizer(
                                 continue
                             uncertain_ep_epp = (name.startswith(('step11-epp-ep-', 'step7-ep-'))
                                                 and cfg.get('enable_dbo') is not False)
-                            if cfg.get('enable_dbo') is not False and uncertain_ep_epp:
+                            if cfg.get('enable_dbo') or uncertain_ep_epp:
                                 self.log(f"   ⚠️ Skipping resumed {name}: BLIS DBO configuration is unsupported or unverified", 'warning')
                                 continue
                         except (ValueError, TypeError, AttributeError):
@@ -2727,7 +2727,7 @@ class RecipeOptimizer(
             pm.deploy_prereqs(
                 architecture=architecture,
                 log_callback=lambda msg: None,
-                epp_config=epp_override if epp_override is not None else self._build_epp_config(),
+                epp_config=epp_override if epp_override is not None else self._build_epp_config(architecture),
                 optimizer_config=self.config,
             )
             import yaml as _yaml

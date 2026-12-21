@@ -17,12 +17,6 @@ logger = logging.getLogger(__name__)
 
 def _report_ranking_ok(row):
     """Rankings accept only rows whose content can be trusted."""
-    if not row.is_successful:
-        return False
-    if getattr(row, 'status', '') == 'skipped':
-        return False
-    if getattr(row, 'quality', 'ok') == 'discard':
-        return False
     return _report_row_usable(row)
 
 
@@ -40,6 +34,8 @@ def _report_row_usable(row):
         cfg = {}
     if isinstance(cfg, dict) and cfg.get('use_blis'):
         from core.blis import blis_evidence_trusted
+        if cfg.get('enable_dbo'):
+            return False
         return blis_evidence_trusted(
             row.metrics_json, row.test_config_json)
     try:
@@ -158,7 +154,7 @@ class ReportAnalyzer:
                 'total_tests': len(results),
                 'successful_tests': 0,
                 'failed_tests': len([r for r in results if r.status == 'failed']),
-                'discarded_tests': len({id(r) for r in results if r.quality == 'discard' or r.status == 'failed' or r.status == 'skipped'}),
+                'discarded_tests': sum(1 for r in results if r.quality == 'discard' or r.status == 'failed' or r.status == 'skipped'),
                 'broken_tests': len(broken),
                 'error': 'No successful tests'
             }
@@ -194,7 +190,7 @@ class ReportAnalyzer:
                 'total_tests': len(results),
                 'successful_tests': len(completed),
                 'failed_tests': len([r for r in results if r.status == 'failed']),
-                'discarded_tests': len({id(r) for r in results if r.quality == 'discard' or r.status == 'failed' or r.status == 'skipped'}),
+                'discarded_tests': sum(1 for r in results if r.quality == 'discard' or r.status == 'failed' or r.status == 'skipped'),
                 'broken_tests': len(broken),
                 'by_architecture': {},
                 'best_configs': {},
@@ -205,7 +201,7 @@ class ReportAnalyzer:
             'total_tests': len(results),
             'successful_tests': len(completed),
             'failed_tests': len([r for r in results if r.status == 'failed']),
-            'discarded_tests': len({id(r) for r in results if r.quality == 'discard' or r.status == 'failed' or r.status == 'skipped'}),
+            'discarded_tests': sum(1 for r in results if r.quality == 'discard' or r.status == 'failed' or r.status == 'skipped'),
             'broken_tests': len(broken),
             'by_architecture': by_arch,
             'best_configs': {
