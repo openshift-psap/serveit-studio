@@ -220,6 +220,8 @@ def _not_modelled(cfg):
         out.append("lora (--enable-lora/--lora-modules)")
     if getattr(cfg, "enable_dbo", False):
         out.append("dbo thresholds")
+    if getattr(cfg, "disable_custom_all_reduce", False):
+        out.append("disabled custom all-reduce")
     if (getattr(cfg, 'architecture', '').lower() == 'pd'
             and any(getattr(cfg, key, False) for key in
                     ('enable_expert_parallel', 'prefill_expert_parallel', 'decode_expert_parallel'))):

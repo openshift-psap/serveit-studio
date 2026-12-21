@@ -183,6 +183,13 @@ def test_failed_workload_copy_stops_before_running_stale_spec(tmp_path):
     assert runner.run(path, 'case', config) is None
 
 
+def test_disabled_custom_all_reduce_is_rejected(tmp_path):
+    runner = _runner(tmp_path)
+    config = _config('aggregated')
+    config.disable_custom_all_reduce = True
+    assert runner.generate_scenario(config, 'custom-all-reduce', str(tmp_path)) is None
+
+
 def test_failed_scenario_copy_stops_before_running(tmp_path):
     runner = _runner(tmp_path)
     config = _config('aggregated')

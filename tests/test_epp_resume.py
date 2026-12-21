@@ -208,3 +208,9 @@ def test_report_winner_only_uses_successful_final_epp():
                                    manifest('screen-picker'), winner)
     assert winner[2] == 'final'
     assert winner[1]['plugins'][0]['type'] == 'final-picker'
+    winner = _validated_epp_winner({'phase': 'final', 'validated': True, 'ttft_p90': 20, 'ttft_p99': 30, 'name': 'low-p90-high-p99'},
+                                   manifest('old-picker'), None, 'p99')
+    winner = _validated_epp_winner({'phase': 'final', 'validated': True, 'ttft_p90': 30, 'ttft_p99': 15, 'name': 'better-p99'},
+                                   manifest('better-picker'), winner, 'p99')
+    assert winner[0] == 15
+    assert winner[2] == 'better-p99'

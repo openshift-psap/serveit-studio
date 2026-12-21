@@ -14,10 +14,11 @@ from core.report_data import TestResult, ParetoPoint
 logger = logging.getLogger(__name__)
 
 
-def _validated_epp_winner(entry, manifest, current):
+def _validated_epp_winner(entry, manifest, current, percentile='p90'):
     """Only full-duration final evaluations may expose a deployable router."""
+    objective = entry.get(f'ttft_{percentile}')
     if (entry.get('phase') != 'final' or not entry.get('validated')
-            or entry.get('ttft_p90') is None or not manifest):
+            or objective is None or not manifest):
         return current
     import json
     import yaml
@@ -28,8 +29,8 @@ def _validated_epp_winner(entry, manifest, current):
         body = yaml.safe_load(next(iter(data.values())))
         if not isinstance(body, dict):
             return current
-        if current is None or entry['ttft_p90'] < current[0]:
-            return (entry['ttft_p90'], body, entry['name'])
+        if current is None or objective < current[0]:
+            return (objective, body, entry['name'])
     except (ValueError, TypeError, StopIteration, yaml.YAMLError):
         pass
     return current
@@ -1922,6 +1923,9 @@ class ReportAnalyzer:
 
         # Step 11: EPP tuning results (grouped by architecture)
         epp_tuning_data = None
+        _winner_percentile = ('p99' if _run_cfg.get('lora_enabled')
+                              else _run_cfg.get('latency_constraint_percentile') or 'p90') \
+            if _run_cfg.get('latency_constraint_enabled') or _run_cfg.get('lora_enabled') else 'p90'
         has_post_step9 = any(r.config_name.startswith(('step10', 'step11', 'step12', 'step13')) for r in results)
         epp_results = [r for r in results if r.config_name.startswith('step11-epp-') and r.is_successful]
         def _prom_tokens_per_second(prom_dict):
@@ -2115,7 +2119,7 @@ class ReportAnalyzer:
                         entry['validated'] = False
                 by_arch.setdefault(arch, []).append(entry)
                 # Track the winner's as-run configmap for a deployable spec
-                winner = _validated_epp_winner(entry, r.manifests_yaml, winner_specs.get(arch))
+                winner = _validated_epp_winner(entry, r.manifests_yaml, winner_specs.get(arch), _winner_percentile)
                 if winner is not None:
                     winner_specs[arch] = winner
 
@@ -2368,8 +2372,9 @@ class ReportAnalyzer:
                 'baselines': baselines,
                 'target_ms': target_ms,
                 'target_percentile': target_pct,
+                'winner_percentile': _winner_percentile,
                 'winner_specs': {
-                    arch: {'name': w[2], 'ttft_p90': w[0], 'spec': w[1]}
+                    arch: {'name': w[2], 'ttft_objective': w[0], 'percentile': _winner_percentile, 'spec': w[1]}
                     for arch, w in winner_specs.items()
                 },
             }
