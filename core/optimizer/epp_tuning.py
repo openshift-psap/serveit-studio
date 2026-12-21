@@ -1584,18 +1584,18 @@ class EPPTuningMixin:
             best_name, best_weights, best_result = self._epp_best_entry(valid)
 
             # Compare against Step 6/7 baseline — only apply if EPP result is better
-            baseline_ttft = None
+            baseline_result = None
             if arch == "aggregated" and self.aggregated_result:
-                baseline_ttft = self.aggregated_result.ttft_p90
+                baseline_result = self.aggregated_result
             elif arch == "pd" and self.pareto_results:
                 best_pd = min(self.pareto_results, key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1e9)
-                baseline_ttft = best_pd[1].ttft_p90
+                baseline_result = best_pd[1]
             elif arch == "ep" and getattr(self, "best_ep_result", None):
-                baseline_ttft = self.best_ep_result.ttft_p90
-            if not baseline_ttft:
-                prom = self._get_best_result_prom(arch)
-                if not prom:
-                    baseline_ttft = self._epp_objective(best_result)
+                baseline_result = self.best_ep_result
+            baseline_ttft = self._epp_objective(baseline_result)
+            if baseline_ttft == float('inf'):
+                self.log(f'  ⚠️ Keeping original EPP config for {arch}: baseline objective is unavailable', 'warning')
+                continue
 
             epp_ttft = self._epp_objective(best_result)
             if baseline_ttft and epp_ttft >= baseline_ttft:

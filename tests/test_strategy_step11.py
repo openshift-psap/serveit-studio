@@ -194,6 +194,7 @@ def test_pd_final_epp_candidate_can_run_calibrated_retest():
             self.aggregated_tp = self.aggregated_result = None
             self.ep_results = []
             self.epp_benchmark_results = {'pd': [('final', {'phase': 'final'}, final)]}
+            self._tuned_epp_by_arch = {'pd': {'preset': 'custom'}}
             self.completed_tests, self.all_test_results = {}, []
         def log(self, *args): pass
         def _should_stop(self): return False

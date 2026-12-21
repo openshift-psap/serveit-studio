@@ -21,6 +21,17 @@ def test_selected_node_profile_uses_scanned_resources():
     assert profile['fabric'] == 'roce-200g'
 
 
+def test_partitioned_gpu_is_not_simulated_as_full_gpu():
+    node = {'name': 'gpu', 'gpus': 1, 'gpu_model': 'NVIDIA H100 MIG 1g.10gb',
+            'gpu_memory_mb': 10240, 'gpu_memory_source': 'nvidia-label'}
+    with pytest.raises(ValueError, match='unknown, unsupported'):
+        resolve_cluster_profile({'nodes': [node]})
+    node['gpu_model'] = 'NVIDIA H100'
+    node['labels'] = {'nvidia.com/mig-1g.10gb.count': '7'}
+    with pytest.raises(ValueError, match='partitions'):
+        resolve_cluster_profile({'nodes': [node]})
+
+
 def test_unknown_speed_is_not_guessed():
     resources = {'nodes': [{'name': 'gpu', 'gpus': 4, 'gpu_model': 'H100', 'memory_gb': 500,
                             'gpu_memory_mb': 4 * 80000, 'gpu_memory_source': 'nvidia-label',

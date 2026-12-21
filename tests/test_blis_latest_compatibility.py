@@ -89,6 +89,15 @@ def test_ep_rejects_unmodelled_load_balancing_and_backends(tmp_path):
     assert runner.generate_scenario(config, 'ep-backend', str(tmp_path)) is None
 
 
+@pytest.mark.parametrize('field', ['prefill_attention_config', 'prefill_kernel_config',
+                                   'speculative_extra_config', 'extra_vllm_args'])
+def test_unmapped_engine_overrides_are_rejected(tmp_path, field):
+    runner = _runner(tmp_path)
+    config = _config('aggregated')
+    setattr(config, field, 'configured')
+    assert runner.generate_scenario(config, 'unsupported', str(tmp_path)) is None
+
+
 def test_pd_pools_share_one_node_without_overlapping_gpus(tmp_path):
     runner = _runner(tmp_path)
     config = _config('pd')

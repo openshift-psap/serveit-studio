@@ -6,6 +6,8 @@ def _get(obj, key, default=None):
 
 def _chip(model):
     name = str(model or '').lower().replace('_', '-').replace(' ', '-')
+    if 'mig' in name:
+        return None
     for token, chip in (('gb200', 'gb200-nvl72'), ('gb300', 'gb300'),
                         ('rtx-pro-6000', 'rtx6000pro-server'),
                         ('rtx6000pro', 'rtx6000pro-server'),
@@ -79,6 +81,15 @@ def resolve_cluster_profile(resources, selected_nodes=None, network_type=None, s
             raise ValueError('selected GPU nodes missing from scan: ' + ', '.join(sorted(missing)))
     elif len({str(_get(n, 'gpu_model', '')).lower() for n in nodes}) > 1:
         raise ValueError('select homogeneous GPU nodes for BLIS')
+    for node in nodes:
+        labels = _get(node, 'labels', {}) or {}
+        try:
+            mig_count = int(labels.get('nvidia.com/mig.count') or 0)
+        except (TypeError, ValueError):
+            raise ValueError('BLIS GPU partition inventory is invalid')
+        if mig_count or any('mig' in str(key).lower() and 'count' in str(key).lower()
+                            and str(value) not in ('', '0', 'false') for key, value in labels.items()):
+            raise ValueError('BLIS GPU partitions are not mapped')
     models = {_chip(_get(n, 'gpu_model')) for n in nodes}
     if not nodes:
         models = {_chip(_get(resources, 'gpu_model'))}

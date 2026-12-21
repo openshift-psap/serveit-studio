@@ -410,6 +410,14 @@ class LatencySearchMixin:
         then cleans up at the end. Only guidellm is re-run per level.
         Results are saved incrementally to self.concurrency_sweep_results.
         """
+        def baseline_config():
+            previous = getattr(self, '_building_baseline_sweep', False)
+            self._building_baseline_sweep = True
+            try:
+                return create_config_fn()
+            finally:
+                self._building_baseline_sweep = previous
+
         arch_key = arch_label.lower()
         if arch_key not in self.concurrency_sweep_results:
             self.concurrency_sweep_results[arch_key] = []
@@ -458,7 +466,7 @@ class LatencySearchMixin:
                 break
 
             test_id = f"step11-sweep-{arch_label.lower()}-c{concurrency}"
-            config = create_config_fn()
+            config = baseline_config()
             config.test_id = test_id if getattr(self.config, 'use_blis', False) else deploy_test_id
             config.num_users = concurrency
             config.request_rate = concurrency
@@ -510,7 +518,7 @@ class LatencySearchMixin:
         # Cleanup after all levels are done
         if deploy_test_id:
             self.log(f"  🧹 Cleaning up {arch_label} sweep deployment...", 'info')
-            cleanup_config = create_config_fn()
+            cleanup_config = baseline_config()
             cleanup_config.test_id = deploy_test_id
             if not getattr(self.config, 'use_blis', False):
                 self.orchestrator.cleanup_deployment(cleanup_config, log_callback=lambda msg: self.log(msg, 'info'))
@@ -846,6 +854,8 @@ class LatencySearchMixin:
                 self.log("📊 Re-testing with EPP-tuned weights at calibrated load (EPP improved over baseline)...", 'info')
 
                 for arch, results in self.epp_benchmark_results.items():
+                    if arch not in getattr(self, '_tuned_epp_by_arch', {}):
+                        continue
                     valid_epp = [r for r in results if r[2] is not None and (r[1] or {}).get('phase') == 'final']
                     if not valid_epp:
                         continue

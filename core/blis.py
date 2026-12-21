@@ -236,6 +236,10 @@ def _not_modelled(cfg):
     for field in ('kv_cache_memory_bytes', 'prefill_kv_cache_memory_bytes'):
         if getattr(cfg, field, None):
             out.append(field)
+    for field in ('prefill_attention_config', 'prefill_kernel_config',
+                  'speculative_extra_config', 'extra_vllm_args'):
+        if getattr(cfg, field, None):
+            out.append(field)
     if (getattr(cfg, 'architecture', '').lower() in ('pd', 'ep')
             and (getattr(cfg, 'speculative_method', None) or getattr(cfg, 'speculative_num_tokens', None))):
         out.append('per-role speculative decoding')

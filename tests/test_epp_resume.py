@@ -155,6 +155,22 @@ def test_validated_epp_winner_is_retained_with_default_sweep_setting():
     assert optimizer._tuned_epp_by_arch['aggregated']['spec'] == spec.to_dict()
 
 
+def test_epp_winner_compares_same_selected_percentile():
+    optimizer = object.__new__(RecipeOptimizer)
+    optimizer.config = SimpleNamespace(use_blis=True, epp_config={'raw_yaml': 'original'}, lora_enabled=False,
+                                       latency_constraint_enabled=True, latency_constraint_percentile='p99')
+    optimizer.log_callback = lambda *args: None
+    optimizer.aggregated_result = SimpleNamespace(ttft_p90=100, ttft_p99=200)
+    optimizer.pareto_results = []
+    spec = EPPSpec(name='winner', arch='aggregated', phase='final', scorers={'queue': 1})
+    optimizer.epp_benchmark_results = {'aggregated': [('winner', spec.legacy_weights(),
+                                                       SimpleNamespace(ttft_p90=90, ttft_p99=150))]}
+    optimizer._apply_best_epp_config()
+    assert optimizer._tuned_epp_by_arch['aggregated']['spec'] == spec.to_dict()
+    optimizer._building_baseline_sweep = True
+    assert optimizer._build_epp_config('aggregated') != optimizer._tuned_epp_by_arch['aggregated']
+
+
 def test_single_pod_epp_skip_serializes_without_metrics():
     optimizer = object.__new__(RecipeOptimizer)
     optimizer.config = SimpleNamespace(qps=1, total_gpus=1, objective='single_test')

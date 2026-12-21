@@ -2662,7 +2662,7 @@ class RecipeOptimizer(
     def _build_epp_config(self, architecture=None) -> Optional[Dict]:
         """Build EPP config dict for prereq_manager from optimizer config."""
         tuned = getattr(self, '_tuned_epp_by_arch', {})
-        if architecture and architecture in tuned:
+        if architecture and architecture in tuned and not getattr(self, '_building_baseline_sweep', False):
             return copy.deepcopy(tuned[architecture])
         # Raw-YAML passthrough: the user's exact EndpointPickerConfig —
         # no plugin munging, no derived parameters, render verbatim.
