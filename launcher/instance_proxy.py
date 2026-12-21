@@ -106,15 +106,16 @@ def request_instance(instance, method, path, *, headers=None, data=None, files=N
                 with os.fdopen(fd, 'wb') as f:
                     f.write(base64.b64decode(credential[field], validate=True))
         proxies = {'https': cluster['proxy']} if cluster.get('proxy') else None
-        response = client.send(prepared, verify=verify, cert=cert, proxies=proxies,
-                               timeout=timeout, allow_redirects=False, stream=to_path is not None)
         if to_path:
-            import hashlib
             from launcher.instance_manager import BACKUP_ROOT
             root = BACKUP_ROOT.resolve()
             dest_resolved = Path(to_path).resolve()
             if root not in dest_resolved.parents and root != dest_resolved:
                 raise RuntimeError('to_path must stay under the backup root')
+        response = client.send(prepared, verify=verify, cert=cert, proxies=proxies,
+                               timeout=timeout, allow_redirects=False, stream=to_path is not None)
+        if to_path:
+            import hashlib
             if response.status_code != 200:
                 response.close()
                 return SimpleNamespace(status_code=response.status_code,

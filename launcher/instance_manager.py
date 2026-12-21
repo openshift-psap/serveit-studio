@@ -583,6 +583,12 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
             raise ValueError('Invalid workload namespace')
         if not kubeconfig_data:
             raise ValueError('A dedicated workload namespace requires remote cluster credentials')
+        reserved = ('default', 'kube-system', 'kube-public', 'kube-node-lease',
+                    'openshift', 'openshift-kube-apiserver', 'openshift-kube-controller-manager',
+                    'openshift-kube-scheduler', 'openshift-etcd', 'openshift-image-registry',
+                    'openshift-ingress', 'openshift-monitoring', 'openshift-marketplace')
+        if workload_namespace == namespace or workload_namespace in reserved or workload_namespace.startswith('openshift-'):
+            raise ValueError('That namespace is reserved for the launcher or cluster components')
 
     if kubeconfig_data:
         target_cluster, kubeconfig_data = _validate_kubeconfig(kubeconfig_data, proxy=proxy, api_server_ip=api_server_ip,
@@ -1846,9 +1852,11 @@ def _sweep_cluster_scoped_prereqs(_run, wl_ns):
     """Delete cluster-scoped ServeIt prereqs bound to this dedicated namespace.
 
     Scoped strictly by the workload-namespace label stamped into the SCC and
-    EPP ClusterRole/ClusterRoleBinding at creation. Objects pre-dating the
-    label are matched by their deterministic per-namespace names."""
-    selector = f'serveit.io/workload-namespace={wl_ns}'
+    EPP ClusterRole/ClusterRoleBinding at creation (plus the serveit-prereq
+    component label). Objects pre-dating the label are matched by their
+    deterministic per-namespace names. Objects carrying foreign labels are
+    never deleted."""
+    selector = f'serveit.io/workload-namespace={wl_ns},component=serveit-prereq'
     ok = True
     for kind in ('clusterrolebindings', 'clusterroles', 'scc'):
         r = _run(['delete', kind, '-l', selector, '--ignore-not-found=true'])
@@ -1864,10 +1872,18 @@ def _sweep_cluster_scoped_prereqs(_run, wl_ns):
         legacy.append(('clusterrolebinding', f'{base}-{wl_ns}-epp'))
         legacy.append(('clusterrole', f'{base}-{wl_ns}-epp'))
     for kind, name in legacy:
+        check = _run(['get', kind, name, '-o', 'jsonpath={.metadata.labels.component}'])
+        if check.returncode != 0:
+            continue
+        component = (check.stdout or '').strip()
+        if component and component != 'serveit-prereq':
+            # Object is named like ours but isn't ours — leave it alone.
+            logger.warning('Skipping %s %s in %s: component label is %r', kind, name, wl_ns, component)
+            continue
         r = _run(['delete', kind, name, '--ignore-not-found=true'])
         if r.returncode != 0:
             out = ((r.stdout or '') + (r.stderr or '')).lower()
-            if re.search(r'(doesn\'t have a resource type|no matches for kind|404|name not found)', out):
+            if re.search(r'(doesn\'t have a resource type|no matches for kind|404|name not found|not found)', out):
                 continue
             logger.warning('Cluster-scoped prereq sweep (legacy) failed for %s %s: %s', kind, name, r.stderr)
             ok = False
@@ -2034,6 +2050,7 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
         # Use the same sweep semantics as the delete path — missing CRDs are not
         # errors, and objects vanishing after delete is success.
         sweep_ok = _sweep_serveit_workloads(_run, wl_ns)
+        sweep_ok = _sweep_cluster_scoped_prereqs(_run, wl_ns) and sweep_ok
     except Exception as sweep_err:
         logger.warning('ServeIt sweep failed in %s: %s', wl_ns, sweep_err)
         sweep_ok = False
@@ -2236,7 +2253,11 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                        'Deletion refused: pre-provisioned namespace workloads could not be cleaned',
                                        terminal=False)
                     return
-                _sweep_cluster_scoped_prereqs(remote_run, target_ns)
+                if not _sweep_cluster_scoped_prereqs(remote_run, target_ns):
+                    _mark_delete_error(instance_id,
+                                       'Deletion refused: pre-provisioned namespace prereqs (SCC/role bindings) could not be cleaned',
+                                       terminal=False)
+                    return
             if not row.get('preprovisioned_namespace'):
                 result = _remote_kubectl(config, ['get','namespace',target_ns,'-o',
                     r'jsonpath={.metadata.labels.serveit\.io/managed}'], cluster.get('proxy'))
@@ -2336,7 +2357,11 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                                'Deletion refused: pre-provisioned namespace workloads could not be cleaned',
                                                terminal=False)
                             return
-                        _sweep_cluster_scoped_prereqs(remote_cfg_run, scoped_ns)
+                        if not _sweep_cluster_scoped_prereqs(remote_cfg_run, scoped_ns):
+                            _mark_delete_error(instance_id,
+                                               'Deletion refused: pre-provisioned namespace prereqs could not be cleaned',
+                                               terminal=False)
+                            return
             except Exception:
                 logger.exception('Remote cleanup failed for instance %s', instance_id)
                 raise
@@ -2366,7 +2391,13 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                            'Deletion refused: pre-provisioned namespace workloads could not be cleaned',
                                            terminal=False)
                     return
-                _sweep_cluster_scoped_prereqs(local_run, wl_ns)
+                local_run = lambda args: _kubectl(args, timeout=60)
+                if not _sweep_cluster_scoped_prereqs(local_run, wl_ns):
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id,
+                                           'Deletion refused: pre-provisioned namespace prereqs could not be cleaned',
+                                           terminal=False)
+                    return
             elif managed.returncode != 0 and _is_namespace_notfound(managed, wl_ns):
                 logger.info('Namespace %s is already absent; continuing deletion', wl_ns)
             elif managed.returncode != 0:
@@ -2380,7 +2411,12 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                     _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified', terminal=True)
                 return
             else:
-                _sweep_cluster_scoped_prereqs(lambda args: _kubectl(args, timeout=60), wl_ns)
+                if not _sweep_cluster_scoped_prereqs(lambda args: _kubectl(args, timeout=60), wl_ns):
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id,
+                                           'Deletion refused: namespace prereqs could not be cleaned',
+                                           terminal=False)
+                    return
                 result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
                 if result.returncode:
                     with get_db() as conn:
@@ -2435,7 +2471,9 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
         # be cleaned up safely now.
         remote_run = lambda args: subprocess.run(['kubectl', '--kubeconfig', tmp_path] + args,
                                                  capture_output=True, text=True, timeout=30, env=env)
-        _sweep_cluster_scoped_prereqs(remote_run, workload_namespace)
+        if not _sweep_cluster_scoped_prereqs(remote_run, workload_namespace):
+            logger.warning('Cluster-scoped prereqs could not be verified for %s', workload_namespace)
+            return 'error'
         namespace_result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
                               workload_namespace, '--ignore-not-found=true', '--request-timeout=30s'],
                              capture_output=True, text=True, timeout=60, env=env)

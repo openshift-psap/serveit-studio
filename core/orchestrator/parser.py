@@ -131,6 +131,9 @@ class ParserMixin:
                 deployment_start_time="",
             )
             ParserMixin._parse_single_benchmark(bench, sub)
+            if sub.request_errored is None and sub.request_total is None:
+                sub.guidellm_success = False
+                sub.error_message = 'Sub-benchmark produced no parse evidence'
             subs.append(sub)
 
         def _wavg(vals_weights):
@@ -164,10 +167,15 @@ class ParserMixin:
             setattr(result, field, _wavg([(getattr(s, field), _n(s)) for s in subs]))
         for field in ("throughput_mean", "throughput_p90", "output_tps_mean"):
             setattr(result, field, sum(getattr(s, field) or 0 for s in subs))
-        result.request_total = sum(s.request_total or 0 for s in subs)
-        result.request_successful = sum(s.request_successful or 0 for s in subs)
-        result.request_errored = sum(s.request_errored or 0 for s in subs)
-        result.request_incomplete = sum(s.request_incomplete or 0 for s in subs)
+        def _agg_or_none(field):
+            vals = [getattr(s, field) for s in subs]
+            if any(v is None for v in vals):
+                return None
+            return sum(vals)
+        result.request_total = _agg_or_none('request_total')
+        result.request_successful = _agg_or_none('request_successful')
+        result.request_errored = _agg_or_none('request_errored')
+        result.request_incomplete = _agg_or_none('request_incomplete')
         result.benchmark_duration_s = max(s.benchmark_duration_s or 0 for s in subs)
         _configured = [s.configured_duration_s for s in subs if s.configured_duration_s is not None]
         result.configured_duration_s = max(_configured) if _configured else None
@@ -200,13 +208,13 @@ class ParserMixin:
 
         result.workloads = [
             {
-                "name": (bench.get("workload_name") or f"workload-{i}"),
-                "isl": (bench.get("metrics", {}).get("prompt_token_count", {}).get("successful", {}).get("mean")),
-                "osl": (bench.get("metrics", {}).get("output_token_count", {}).get("successful", {}).get("mean")),
+                "name": ((bench or {}).get("workload_name") or f"workload-{i}"),
+                "isl": ((bench or {}).get("metrics", {}).get("prompt_token_count", {}).get("successful", {}).get("mean")),
+                "osl": ((bench or {}).get("metrics", {}).get("output_token_count", {}).get("successful", {}).get("mean")),
                 "request_successful": sub.request_successful,
                 "request_total": sub.request_total,
                 "tokens": (
-                    bench.get("metrics", {}).get("total_token_count", {}).get("total", {}).get("total_sum")
+                    (bench or {}).get("metrics", {}).get("total_token_count", {}).get("total", {}).get("total_sum")
                 ),
                 "tokens_per_second": sub.tokens_per_second,
                 "ttft_p50": sub.ttft_p50,
@@ -425,6 +433,8 @@ class ParserMixin:
 
         except Exception as e:
             logger.error(f"Failed to parse guidellm benchmark: {e}")
+            result.guidellm_success = False
+            result.error_message = f"Failed to parse guidellm benchmark: {e}"
 
     @staticmethod
     def _get_thanos_url() -> Optional[str]:
