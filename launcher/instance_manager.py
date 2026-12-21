@@ -1939,8 +1939,8 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
     ns = row['namespace']
 
     try:
-        if backup and not row.get('service_url'):
-            logger.warning('Backup skipped for instance %s: it has no reachable service yet', instance_id)
+        if backup and row.get('status') == 'creating':
+            logger.warning('Backup skipped for instance %s: it has not started serving yet', instance_id)
             with get_db() as conn:
                 conn.execute("UPDATE instances SET delete_backup_requested = 0 WHERE id = ?",
                              (instance_id,))

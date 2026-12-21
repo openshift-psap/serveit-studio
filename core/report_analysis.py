@@ -7,11 +7,27 @@ recommendations, chart data preparation.
 """
 
 import logging
+import json
 from typing import List, Dict, Any
 
 from core.report_data import TestResult, ParetoPoint
 
 logger = logging.getLogger(__name__)
+
+
+def _report_row_usable(row):
+    """Exclude BLIS results that lack zero-failure/horizon evidence from rankings."""
+    if not row.is_successful:
+        return False
+    try:
+        metrics = json.loads(row.metrics_json) if isinstance(row.metrics_json, str) else row.metrics_json
+    except (ValueError, TypeError):
+        return False
+    extra = metrics.get('additional_metrics') or {} if isinstance(metrics, dict) else {}
+    if not extra.get('blis') and 'fate' not in extra:
+        return True
+    from core.blis import blis_evidence_trusted
+    return blis_evidence_trusted(metrics, row.test_config_json)
 
 
 def _validated_epp_winner(entry, manifest, current, percentile='p90'):
@@ -1666,7 +1682,7 @@ class ReportAnalyzer:
         Returns a dict with charts, summary, all_results, and recommendation.
         """
         self._sweep_config_keys = []
-        results = loader.get_all_test_results(run_id)
+        results = [r for r in loader.get_all_test_results(run_id) if _report_row_usable(r)]
         if not results:
             return None
 

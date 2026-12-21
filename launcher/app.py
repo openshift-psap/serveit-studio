@@ -952,6 +952,8 @@ def main():
     app = create_app()
     from core.mcp_supervisor import start_mcp_supervisor
     start_mcp_supervisor('launcher')
+    instance_manager._start_deletion_sweeper()
+    print("  Deletion sweeper started (default: every 15s for stalled deletions)")
 
     import threading
     namespace = os.environ.get('NAMESPACE', 'inftune')
