@@ -1554,10 +1554,16 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                     raise
                 if resp.status_code == 200:
                     expected = resp.headers.get('x-md5')
-                    if not expected or resp.md5 == expected:
-                        os.chmod(dest, 0o600)
-                        return True
-                    dest.unlink(missing_ok=True)
+                    if not expected:
+                        dest.unlink(missing_ok=True)
+                        errors.append(f'{label}: backup checksum unavailable')
+                        return False
+                    if not resp.md5 or resp.md5.lower() != expected.lower():
+                        dest.unlink(missing_ok=True)
+                        errors.append(f'{label}: MD5 mismatch')
+                        return False
+                    os.chmod(dest, 0o600)
+                    return True
             except Exception:
                 pass
             errors.append(f'{label}: target download failed')
@@ -1579,7 +1585,10 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                         f.write(chunk)
                         md5.update(chunk)
                 expected_md5 = resp.headers.get('X-MD5') or resp.headers.get('x-md5')
-                if expected_md5 and md5.hexdigest() != expected_md5:
+                if not expected_md5:
+                    errors.append(f'{label}: backup checksum unavailable')
+                    dest.unlink(missing_ok=True)
+                elif md5.hexdigest().lower() != expected_md5.lower():
                     errors.append(f'{label}: MD5 mismatch (expected {expected_md5}, got {md5.hexdigest()})')
                     dest.unlink(missing_ok=True)
                 else:
@@ -1846,6 +1855,12 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
     return True
 
 
+def _mark_delete_error(instance_id: int, reason: str):
+    with get_db() as conn:
+        conn.execute("UPDATE instances SET status = 'error', creation_error = ? WHERE id = ?",
+                     (reason, instance_id))
+
+
 def _delete_instance_async(instance_id: int, row: dict, backup: bool):
     ns = row['namespace']
 
@@ -1853,9 +1868,9 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
         if backup:
             result = backup_instance(instance_id, row['owner_id'])
             if not result.get('ok'):
+                reason = f'Backup failed: {result.get("error") or "backup could not be verified"}'
                 logger.error('Backup failed for instance %s: %s', instance_id, result.get('error'))
-                with get_db() as conn:
-                    conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                _mark_delete_error(instance_id, reason)
                 return
         if row.get('hosted_on') == 'target':
             with get_db() as conn:
@@ -1872,7 +1887,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                     logger.error('Refusing to delete remote instance %s: namespace %s is not verified as managed',
                                  instance_id, target_ns)
                     with get_db() as conn:
-                        conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                        _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified')
                     return
             for kind, name in [('deployment',row['deployment_name']),('service',row['service_name']),
                                ('pvc',row['pvc_name']),('serviceaccount',row['deployment_name']),
@@ -1886,13 +1901,13 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 if result.returncode == 0 and result.stdout.strip() == 'true':
                     if not _cleanup_remote_cluster(row['kubeconfig_secret'], ns, target_ns, cluster.get('proxy')):
                         with get_db() as conn:
-                            conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                            _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified')
                         return
                 else:
                     logger.error('Refusing to finish deletion of instance %s: namespace %s is no longer verified as managed',
                                  instance_id, target_ns)
                     with get_db() as conn:
-                        conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                        _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified')
                     return
             result = _kubectl(['delete','secret',row['deployment_name']+'-auth','-n',ns,'--ignore-not-found=true'])
             if result.returncode:
@@ -1932,7 +1947,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 if not scoped:
                     if not _cleanup_remote_cluster(row['kubeconfig_secret'], ns, row.get('workload_namespace', '')):
                         with get_db() as conn:
-                            conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                            _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified')
                         return
             except Exception:
                 logger.exception('Remote cleanup failed for instance %s', instance_id)
@@ -1959,18 +1974,17 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             elif managed.returncode != 0 or managed.stdout.strip() != 'true':
                 logger.error('Refusing to delete unmanaged local namespace %s', wl_ns)
                 with get_db() as conn:
-                    conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                    _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified')
                 return
             else:
                 result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
                 if result.returncode:
                     with get_db() as conn:
-                        conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                        _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified')
                     return
     except Exception as e:
         logger.error(f"Error during async deletion of instance {instance_id}: {e}")
-        with get_db() as conn:
-            conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+        _mark_delete_error(instance_id, f'Deletion failed: {e}')
     else:
         with get_db() as conn:
             conn.execute('DELETE FROM instances WHERE id = ?', (instance_id,))
