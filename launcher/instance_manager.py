@@ -127,12 +127,12 @@ def _cluster_config(cluster: dict, management_namespace: str) -> str:
     return config
 
 
-def _remote_kubectl(config: str, args: list, proxy: str = None, input_data: str = None):
+def _remote_kubectl(config: str, args: list, proxy: str = None, input_data: str = None, timeout: int = 60):
     import tempfile
     with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig') as tmp:
         tmp.write(config)
         tmp.flush()
-        return _kubectl(['--kubeconfig', tmp.name] + args, input_data=input_data, proxy=proxy)
+        return _kubectl(['--kubeconfig', tmp.name] + args, input_data=input_data, proxy=proxy, timeout=timeout)
 
 
 def _instance_resource_name(username: str, name: str, cluster_name: str, namespace: str) -> str:
@@ -1803,9 +1803,10 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             if not row.get('preprovisioned_namespace'):
                 result = _remote_kubectl(config, ['get','namespace',target_ns,'-o',
                     r'jsonpath={.metadata.labels.serveit\.io/managed}'], cluster.get('proxy'))
-                if result.returncode or result.stdout.strip() != 'true':
-                    raise RuntimeError('Refusing to delete a namespace without the managed ownership label')
-                _cleanup_remote_cluster(row['kubeconfig_secret'], ns, target_ns, cluster.get('proxy'))
+                if result.returncode == 0 and result.stdout.strip() == 'true':
+                    _cleanup_remote_cluster(row['kubeconfig_secret'], ns, target_ns, cluster.get('proxy'))
+                else:
+                    logger.warning('Leaving remote namespace %s intact: ownership is unknown or unmanaged', target_ns)
             result = _kubectl(['delete','secret',row['deployment_name']+'-auth','-n',ns,'--ignore-not-found=true'])
             if result.returncode:
                 raise RuntimeError('Failed to delete instance authentication Secret')
@@ -1888,16 +1889,18 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
 
 def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_namespace: str, proxy: str = None):
     if not workload_namespace:
-        return
+        return False
     import tempfile, base64
     r = _kubectl(['get', 'secret', kubeconfig_secret, '-n', namespace,
                   '-o', 'jsonpath={.data.kubeconfig}'])
     if r.returncode != 0 or not r.stdout.strip():
-        raise RuntimeError('Remote cleanup credential unavailable')
+        logger.warning('Cannot read remote cleanup credential; leaving remote namespace %s intact', workload_namespace)
+        return False
     try:
         kubeconfig_data = base64.b64decode(r.stdout.strip()).decode()
     except Exception as exc:
-        raise RuntimeError('Remote cleanup credential invalid') from exc
+        logger.warning('Remote cleanup credential is invalid; leaving remote namespace %s intact', workload_namespace)
+        return False
     with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig', delete=False) as tmp:
         tmp.write(kubeconfig_data)
         tmp_path = tmp.name
@@ -1909,8 +1912,8 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
                                    workload_namespace, '-o',
                                    'jsonpath={.metadata.labels.serveit\\.io/managed}'],
                                   capture_output=True, text=True, timeout=20, env=env)
-        if ownership.returncode or ownership.stdout.strip() != 'true':
-            raise RuntimeError('Refusing to delete cluster resources: workload namespace is not managed')
+        logger.warning('Leaving remote namespace %s intact: ownership is unknown or unmanaged', workload_namespace)
+        return False
         safe_name = workload_namespace.removeprefix('serveit-')
         for kind, name in (
             ('clusterrolebinding', f'serveit-prometheus-{safe_name}'),
@@ -1923,6 +1926,7 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
                 raise RuntimeError(f'Failed to delete remote {kind}')
         # Namespace deletion requires verified ownership of the namespace;
         # remote namespace cleanup is deliberately not attempted here.
+        return True
     finally:
         os.unlink(tmp_path)
 
@@ -2003,7 +2007,7 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
                 raise RuntimeError('Target cluster unavailable')
             cluster = dict(cluster_row)
             remote_config = _cluster_config(cluster, inst['namespace'])
-        return _remote_kubectl(remote_config, args, cluster.get('proxy'))
+        return _remote_kubectl(remote_config, args, cluster.get('proxy'), timeout=_STATUS_TIMEOUT)
     target_ns = inst['workload_namespace'] if inst.get('hosted_on') == 'target' else inst['namespace']
     try:
         r = run_status(['get', 'pod', '-l', f"app={inst['deployment_name']}",
@@ -2132,8 +2136,8 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
             continue
         try:
             instances = _load_instances(owner_id, cluster_id)
+            current = _authorized_instance_snapshot(owner_id, cluster_id)
             with _instances_cache_lock:
-                current = _authorized_instance_snapshot(owner_id, cluster_id)
                 visible = {row['id']: bool(row.get('is_owner')) for row in instances}
                 if active['invalidated'] or visible != current:
                     # A change landed while the snapshot was loading. Cache
@@ -2187,7 +2191,8 @@ def _load_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
         return []
 
     instances = []
-    with ThreadPoolExecutor(max_workers=min(len(raw_instances), 8)) as pool:
+    pool = ThreadPoolExecutor(max_workers=min(len(raw_instances), 8))
+    try:
         futures = {pool.submit(_get_pod_status_for_instance, inst, cluster_sc): inst
                    for inst in raw_instances}
         completed = set()
@@ -2213,6 +2218,7 @@ def _load_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
             inst.pop('kubeconfig_secret', None)
             inst['pod_status'] = 'Unknown'
             instances.append(inst)
+    finally:
         pool.shutdown(wait=False, cancel_futures=True)
 
     instances.sort(key=lambda x: x.get('created_at', ''), reverse=True)

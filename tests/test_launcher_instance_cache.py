@@ -144,7 +144,7 @@ def test_instance_status_uses_one_remote_credential_lookup(monkeypatch):
     monkeypatch.setattr(instance_manager, 'get_db', lambda: Connection())
     monkeypatch.setattr(instance_manager, '_cluster_config', lambda *args: calls.append('credential') or 'config')
     monkeypatch.setattr(instance_manager, '_instance_token', lambda *args, **kwargs: 'key')
-    def remote(config, args, proxy=None):
+    def remote(config, args, proxy=None, timeout=None):
         calls.append(args[1])
         return subprocess.CompletedProcess(args, 0, 'Running::0' if args[1] == 'pod' else '1', '')
     monkeypatch.setattr(instance_manager, '_remote_kubectl', remote)

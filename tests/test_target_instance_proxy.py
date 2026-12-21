@@ -224,7 +224,7 @@ def test_instance_middleware_only_accepts_signed_prefix(monkeypatch, tmp_path):
 
 def test_target_instance_not_running_until_deployment_ready(target_app, monkeypatch):
     monkeypatch.setattr(instance_manager, '_cluster_config', lambda *args: 'config')
-    def remote(config, args, proxy=None, input_data=None):
+    def remote(config, args, proxy=None, input_data=None, timeout=None):
         output = 'Running::0' if 'pod' in args else ''
         return subprocess.CompletedProcess(args, 0, output, '')
     monkeypatch.setattr(instance_manager, '_remote_kubectl', remote)

@@ -51,7 +51,18 @@ def _run_stoppable(cmd, input_data, check, timeout, env, stop_check):
     timed_out = False
     stopped = False
     while proc.poll() is None:
-        if stop_check():
+        try:
+            stop_requested = stop_check()
+        except Exception as exc:
+            stopped = True
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            stderr_parts.append(f'\nStop check failed: {exc}\n'.encode())
+            break
+        if stop_requested:
             stopped = True
             proc.terminate()
             try:
