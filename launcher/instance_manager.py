@@ -1411,7 +1411,6 @@ def create_instance(owner_id: int, username: str, name: str,
             _start_delete_worker(row, False)
         if sa_created:
             _kubectl(['delete', 'route', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])
-        if sa_created:
             _kubectl(['delete', 'deployment', deployment_name, '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'svc', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'pvc', pvc_name, '-n', namespace, '--ignore-not-found=true'])
@@ -1784,20 +1783,23 @@ def _sweep_serveit_workloads(_run, wl_ns):
     """Delete ServeIt-owned test/prereq workloads in a namespace we cannot
     delete outright (e.g. a dedicated namespace pre-provisioned for an
     instance) — scoped strictly by ServeIt's component labels so foreign
-    objects are never removed."""
-    selectors = ['component in (serveit-test,serveit-prereq,serveit-benchmark,pd-disaggregation)']
+    objects are never removed. Returns True if every delete succeeded."""
+    selector = 'component in (serveit-test,serveit-prereq,serveit-benchmark,pd-disaggregation)'
+    ok = True
     for r in (
-        ['delete', 'leaderworkersets.leaderworkerset.x-k8s.io', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
-        ['delete', 'deployments', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
-        ['delete', 'services', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
-        ['delete', 'inferencepools.inference.networking.k8s.io', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
-        ['delete', 'httproutes.gateway.networking.k8s.io', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
-        ['delete', 'gateways.gateway.networking.k8s.io', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
-        ['delete', 'destinationrules.networking.istio.io', '-n', wl_ns, '-l', selectors[0], '--ignore-not-found=true'],
+        ['delete', 'leaderworkersets.leaderworkerset.x-k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
+        ['delete', 'deployments', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
+        ['delete', 'services', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
+        ['delete', 'inferencepools.inference.networking.k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
+        ['delete', 'httproutes.gateway.networking.k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
+        ['delete', 'gateways.gateway.networking.k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
+        ['delete', 'destinationrules.networking.istio.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
     ):
         result = _run(r)
         if result.returncode != 0:
             logger.warning('ServeIt sweep delete failed in %s: %s', wl_ns, result.stderr)
+            ok = False
+    return ok
 
 
 def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) -> dict:
@@ -2025,19 +2027,10 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
 
 
 def _mark_delete_error(instance_id: int, reason: str, terminal: bool = False):
-    # Best-effort: never leave a dead instance's bearer material behind in the
-    # launcher namespace. This does not require the workload namespace to be
-    # managed; it is strictly better to scrub credentials than leave them.
-    try:
-        with get_db() as conn:
-            row = conn.execute('SELECT deployment_name, namespace FROM instances WHERE id = ?',
-                               (instance_id,)).fetchone()
-        if row:
-            # The mirror lives in the instance's management namespace
-            _kubectl(['delete', 'secret', row['deployment_name'] + '-auth',
-                      '-n', row['namespace'], '--ignore-not-found=true'])
-    except Exception:
-        pass
+    # Note: never strip the launcher `<name>-auth` mirror secret here. The
+    # instance may be running, or the deletion may be resumable by retry;
+    # deleting the credential would brick backup/auth for a live instance.
+    # The mirror is removed only on the terminal delete path (row deleted).
     with get_db() as conn:
         if terminal:
             conn.execute("UPDATE instances SET status = 'error', delete_requested = 0, creation_error = ? WHERE id = ?",
@@ -2108,8 +2101,12 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             if row.get('preprovisioned_namespace'):
                 # Dedicated namespace we cannot delete outright — sweep any
                 # ServeIt test workloads this instance created.
-                _sweep_serveit_workloads(
-                    lambda args: _remote_kubectl(config, args, cluster.get('proxy')), target_ns)
+                if not _sweep_serveit_workloads(
+                        lambda args: _remote_kubectl(config, args, cluster.get('proxy')), target_ns):
+                    _mark_delete_error(instance_id,
+                                       'Deletion refused: pre-provisioned namespace workloads could not be cleaned',
+                                       terminal=False)
+                    return
             if not row.get('preprovisioned_namespace'):
                 result = _remote_kubectl(config, ['get','namespace',target_ns,'-o',
                     r'jsonpath={.metadata.labels.serveit\.io/managed}'], cluster.get('proxy'))
@@ -2176,6 +2173,28 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                             _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified',
                                                terminal=(cleanup_result == 'unmanaged'))
                         return
+                else:
+                    # Scoped/pre-provisioned namespace stays intact; sweep ServeIt workloads instead.
+                    scoped_ns = row.get('workload_namespace', '')
+                    if scoped_ns and scoped_ns != ns:
+                        cfg = None
+                        cluster = None
+                        with get_db() as conn:
+                            cluster_row = conn.execute('SELECT * FROM clusters WHERE id=?', (row.get('cluster_id'),)).fetchone()
+                        if cluster_row:
+                            cluster = dict(cluster_row)
+                            try:
+                                cfg = _cluster_config(cluster, ns)
+                            except Exception as cfg_err:
+                                logger.warning('Unable to read kubeconfig for sweep in %s: %s', scoped_ns, cfg_err)
+                        if cfg:
+                            proxy = cluster.get('proxy')
+                            if not _sweep_serveit_workloads(
+                                    lambda args: _remote_kubectl(cfg, args, proxy), scoped_ns):
+                                _mark_delete_error(instance_id,
+                                                   'Deletion refused: pre-provisioned namespace workloads could not be cleaned',
+                                                   terminal=False)
+                                return
             except Exception:
                 logger.exception('Remote cleanup failed for instance %s', instance_id)
                 raise
@@ -2198,10 +2217,12 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                 r'jsonpath={.metadata.labels.serveit\.io/managed}'])
             if row.get('preprovisioned_namespace'):
                 logger.info('Leaving administrator-preprovisioned local namespace %s intact', wl_ns)
-                try:
-                    _sweep_serveit_workloads(lambda args: _kubectl(args, timeout=60), wl_ns)
-                except Exception as sweep_err:
-                    logger.warning('ServeIt workload sweep failed in %s: %s', wl_ns, sweep_err)
+                if not _sweep_serveit_workloads(lambda args: _kubectl(args, timeout=60), wl_ns):
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id,
+                                           'Deletion refused: pre-provisioned namespace workloads could not be cleaned',
+                                           terminal=False)
+                    return
             elif managed.returncode != 0 and _is_namespace_notfound(managed, wl_ns):
                 logger.info('Namespace %s is already absent; continuing deletion', wl_ns)
             elif managed.returncode != 0:
@@ -2636,7 +2657,9 @@ def _load_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
                                         'namespace', 'workload_namespace', 'deployment_name',
                                         'pvc_name', 'service_name', 'service_url', 'status',
                                         'created_at', 'cluster_name', 'storage_class', 'is_owner',
-                                        'target_cluster', 'hosted_on', 'api_key_available')
+                                        'target_cluster', 'hosted_on', 'api_key_available',
+                                        'preprovisioned_namespace', 'storage_size', 'preset_gpus',
+                                        'preset_nodes', 'creation_error')
                          if k in inst)
             safe_inst['pod_status'] = 'Unknown'
             instances.append(safe_inst)
