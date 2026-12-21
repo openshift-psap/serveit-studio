@@ -1060,7 +1060,7 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                         status.className = 'status status-'+cls;
                     }
                     if(inst.status === 'error' && !card.querySelector('.delete-error-banner')) {
-                        loadInstances(currentClusterId, false, userId, true);
+                        loadInstances(currentClusterId, false, userId, false);
                         return;
                     }
                     if(inst.status !== 'error') {

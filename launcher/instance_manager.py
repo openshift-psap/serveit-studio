@@ -909,6 +909,17 @@ def get_user_assigned_instances(user_id: int) -> List[Dict]:
 
 # ── Instance CRUD ───────────────────────────────────────────────────────────
 
+def _instance_secret_exists(instance: dict, timeout: int = 10) -> bool:
+    """Existence check only — used for status displays; never reads material."""
+    name = instance.get('deployment_name')
+    namespace = instance.get('namespace')
+    if not name or not namespace:
+        return False
+    args = ['get', 'secret', f'{name}-auth', '-n', namespace, '-o', 'name']
+    result = _kubectl(args, timeout=timeout)
+    return result.returncode == 0 and result.stdout.strip().startswith('secret/')
+
+
 def _instance_token(instance: dict, scope: str = 'token', timeout: int = 60) -> str:
     """Read the instance credential from its Secret; support legacy records."""
     name = instance.get('deployment_name')
@@ -939,6 +950,10 @@ def _finish_inflight_delete(instance_id: int, owner_id: int) -> bool:
         return False
     row = dict(row)
     row['_affected_users'] = [owner_id]
+    with get_db() as conn:
+        users = [entry['user_id'] for entry in conn.execute(
+            'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
+    row['_affected_users'] = list({owner_id, *(u['user_id'] for u in users)})
     if instance_id in _deletion_inflight:
         return True
     return _start_delete_worker(row, bool(row.get('delete_backup_requested', 1)))
@@ -1388,7 +1403,7 @@ def create_instance(owner_id: int, username: str, name: str,
                              (instance_id,))
             row['delete_backup_requested'] = 0
             _start_delete_worker(row, False)
-        if _is_oc():
+        if sa_created:
             _kubectl(['delete', 'route', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])
         if sa_created:
             _kubectl(['delete', 'deployment', deployment_name, '-n', namespace, '--ignore-not-found=true'])
@@ -1843,7 +1858,10 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
     try:
         for resource, label in resource_types:
             try:
-                selector = ['-l', 'component!=serveit-instance'] if inst.get('hosted_on') == 'target' and resource in ('deployments', 'services') else ['--all']
+                # Never delete objects ServeIt did not create — only objects
+                # carrying ServeIt's component labels are in scope, and the
+                # instance's own `serveit-instance` pod stays untouched.
+                selector = ['-l', 'component in (serveit-test,serveit-prereq,serveit-benchmark,pd-disaggregation)']
                 r = _run(['delete', resource, '-n', wl_ns, '--ignore-not-found=true'] + selector)
                 if r.returncode == 0:
                     output = r.stdout.strip()
@@ -2093,10 +2111,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             if result.returncode:
                 raise RuntimeError(f'Failed to delete {resource}')
 
-        if _is_oc():
-            result = _kubectl(['delete', 'route', f"{row['deployment_name']}-ui", '-n', ns, '--ignore-not-found=true'])
-            if result.returncode:
-                raise RuntimeError('Failed to delete instance route')
+        _kubectl(['delete', 'route', f"{row['deployment_name']}-ui", '-n', ns, '--ignore-not-found=true'])
 
         if row.get('kubeconfig_secret'):
             try:
@@ -2257,7 +2272,7 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
     # Check key availability in parallel with the other instances; the key is
     # fetched again and authorized when the owner actually requests it.
     try:
-        inst['api_key_available'] = bool(_instance_token(inst, 'mcp', timeout=5)) if inst.get('is_owner') else False
+        inst['api_key_available'] = _instance_secret_exists(inst, timeout=5) if inst.get('is_owner') else False
     except (OSError, RuntimeError, subprocess.TimeoutExpired):
         logger.warning('Unable to check API key availability for %s', inst.get('id'))
         inst['api_key_available'] = False
@@ -2563,9 +2578,15 @@ def _load_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
             if future in completed:
                 continue
             future.cancel()
-            safe_inst = dict(inst)
-            safe_inst.pop('auto_login_token', None)
-            safe_inst.pop('kubeconfig_secret', None)
+            # Workers may still mutate inst concurrently; copy via a fixed key
+            # list instead of iterating the dict to avoid RuntimeError.
+            safe_inst = {k: v for k in ('id', 'name', 'display_name', 'owner_id', 'cluster_id',
+                                        'namespace', 'workload_namespace', 'deployment_name',
+                                        'pvc_name', 'service_name', 'service_url', 'status',
+                                        'created_at', 'cluster_name', 'storage_class', 'is_owner',
+                                        'target_cluster', 'hosted_on', 'api_key_available')
+                         if k in inst}
+            safe_inst['service_url'] = inst.get('service_url')
             safe_inst['pod_status'] = 'Unknown'
             instances.append(safe_inst)
     finally:

@@ -201,7 +201,7 @@ def test_target_cleanup_excludes_instance_resources(target_app, monkeypatch):
     assert instance_manager.cleanup_workloads(7, 1, 'management')['ok']
     for kind in ('deployments', 'services'):
         command = next(command for command in calls if kind in command)
-        assert 'component!=serveit-instance' in command
+        assert 'component in (serveit-test,serveit-prereq,serveit-benchmark,pd-disaggregation)' in command
         assert '--all' not in command
 
 
