@@ -1453,6 +1453,14 @@ def handle_generate_test_plan(data):
 
         # Use VRAM from cluster scan instead of UI default
         gpu_vram_gb = cluster_resources.gpu_memory_per_gpu_mb / 1024 if cluster_resources.gpu_memory_per_gpu_mb > 0 else 80
+        if use_blis:
+            from core.blis_cluster import resolve_cluster_profile
+            profile = resolve_cluster_profile(cluster_resources, _cfg('selected_nodes', []))
+            memory_mb = profile.get('gpu_memory_per_gpu_mb')
+            if not memory_mb:
+                raise ValueError('BLIS GPU nodes lack verified per-GPU memory')
+            gpu_vram_gb = memory_mb / 1024
+            max_gpus_per_node = profile['gpus_per_node']
         log_to_ui(f'   GPU VRAM per GPU: {gpu_vram_gb:.0f} GB (from cluster scan)', 'info')
 
         log_to_ui(f'🧪 Generating test plan for {model}...', 'info')

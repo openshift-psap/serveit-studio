@@ -175,3 +175,37 @@ def test_mixed_blis_sweep_preserves_fixed_shape_concurrency():
                                      lambda: (_ for _ in ()).throw(AssertionError('must not run')), 8)
     assert result == []
     assert any('configured concurrency' in msg for msg in opt.logs)
+    opt._run_latency_bounded_search()
+    assert opt.latency_search_results == {}
+    assert any('latency-bounded concurrency search' in msg for msg in opt.logs)
+
+
+def test_pd_final_epp_candidate_can_run_calibrated_retest():
+    from core.optimizer.latency_search import LatencySearchMixin
+    from types import SimpleNamespace
+    split = SimpleNamespace(prefill_pods=1, prefill_tp=1, decode_pods=1, decode_tp=1)
+    baseline = SimpleNamespace(ttft_p90=100, ttft_p50=90, throughput_mean=2, throughput_p90=2)
+    final = SimpleNamespace(ttft_p90=50, throughput_p90=2, guidellm_success=True)
+    class Optimizer(LatencySearchMixin):
+        def __init__(self):
+            self.config = SimpleNamespace(qps=2, total_gpus=2, use_blis=False,
+                inferencex_sweep_enabled=False, concurrency_sweep_use_epp_tuned=True)
+            self.pareto_results = [(split, baseline)]
+            self.aggregated_tp = self.aggregated_result = None
+            self.ep_results = []
+            self.epp_benchmark_results = {'pd': [('final', {'phase': 'final'}, final)]}
+            self.completed_tests, self.all_test_results = {}, []
+        def log(self, *args): pass
+        def _should_stop(self): return False
+        def _compute_calibrated_concurrency(self, *args, **kwargs): return 2
+        def _run_sweep_for_arch(self, *args, **kwargs): return []
+        def _create_pd_config(self, split): return SimpleNamespace()
+        def _epp_best_entry(self, entries): return entries[0]
+        def _epp_tuned_config_for(self, *args): return {'preset': 'custom'}
+        def _execute_test(self, cfg, **kwargs):
+            self.executed = cfg
+            return final
+        def _save_test_to_database(self, *args): pass
+    opt = Optimizer()
+    opt._validate_at_calibrated_load()
+    assert opt.executed.test_id.startswith('step10-epp-')

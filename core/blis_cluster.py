@@ -38,7 +38,7 @@ def resolve_simulation_nodes(resources, selected_nodes=None, override=None):
     return requested or len(nodes)
 
 
-def resolve_cluster_profile(resources, selected_nodes=None):
+def resolve_cluster_profile(resources, selected_nodes=None, network_type=None, selected_rdma_resources=None):
     """Return catalog identities and warnings; never invent a NIC link rate.
 
     BLIS models one hardware/fabric per cluster. Refuse to collapse differing
@@ -68,11 +68,26 @@ def resolve_cluster_profile(resources, selected_nodes=None):
     if len(counts) != 1:
         raise ValueError('GPU counts per selected node are missing or heterogeneous')
     memories = {int(_get(n, 'memory_gb')) for n in nodes if _get(n, 'memory_gb', 0)}
+    gpu_memories = {int(_get(n, 'gpu_memory_mb')) // int(_get(n, 'gpus'))
+                    for n in nodes if _get(n, 'gpu_memory_mb', 0) and _get(n, 'gpus', 0)}
+    if len(gpu_memories) > 1:
+        raise ValueError('GPU memory differs across selected nodes')
     warnings = []
     if len(memories) > 1:
         warnings.append('host memory differs across selected nodes; using the smallest allocatable value')
     def transfer_interfaces(node):
         interfaces = _get(node, 'network_interfaces', []) or []
+        if network_type == 'eth0':
+            return [i for i in interfaces if str(_get(i, 'type', '')).lower() == 'ethernet']
+        if network_type in ('nad', 'sriov_multinic', 'nmstate') and not selected_rdma_resources:
+            # A generic RDMA NIC is not proof that a chosen CNI attachment or
+            # SR-IOV policy uses that NIC. Require an explicit fabric override.
+            return []
+        if network_type in ('dra', 'shared_device', 'sriov_multinic', 'nad', 'nmstate'):
+            selected = {str(v) for v in (selected_rdma_resources or []) if isinstance(v, str)}
+            return [i for i in interfaces
+                    if str(_get(i, 'type', '')).lower() in ('roce', 'infiniband', 'rdma')
+                    and (not selected or _get(i, 'name') in selected)]
         rdma = [i for i in interfaces if str(_get(i, 'type', '')).lower() in ('roce', 'infiniband', 'rdma')]
         return rdma or interfaces
     interfaces = [i for n in nodes for i in transfer_interfaces(n)]
@@ -97,5 +112,6 @@ def resolve_cluster_profile(resources, selected_nodes=None):
     if not fabric:
         warnings.append('network fabric or link speed is unknown, heterogeneous, or not in the BLIS catalog')
     return {'hardware': next(iter(models)), 'gpus_per_node': next(iter(counts)),
+            'gpu_memory_per_gpu_mb': next(iter(gpu_memories)) if gpu_memories else None,
             'host_memory_gib': min(memories) if memories else None,
             'fabric': fabric, 'warnings': warnings}

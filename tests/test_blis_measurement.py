@@ -30,6 +30,8 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
         def run(self, *args, **kwargs):
             return self.result
 
+    from core.blis import BlisRunner
+    Runner.duration_reached = staticmethod(BlisRunner.duration_reached)
     monkeypatch.setattr('core.blis.BlisRunner', Runner)
     Runner.summarize = staticmethod(lambda sim: {'ttft_p95_ms': 3, 'itl_mean_ms': 1, 'request_throughput': 1})
     optimizer = object.__new__(RecipeOptimizer)
@@ -44,6 +46,10 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
         deployment_manager=SimpleNamespace(kubectl=object()), _guidellm_pod_name='workload')
     config = Config(test_id='t', architecture='aggregated', model_name='model/test', namespace='test',
                     isl=128, osl=32, num_users=2, tensor_parallelism=1, replicas=1, request_type='concurrent')
+    config.test_duration = 3
+    Runner.result.update(frame={'stop': {'horizon_s': 3, 'requests': 100}},
+                         requests={'generated': 3, 'completed': 2})
+    Runner.result['request_rows'][-1]['ended_us'] = 3000000
     config.parallel_workloads = [{'isl': 128, 'osl': 32, 'concurrency': 2}]
     result = optimizer._run_blis_test(config)
     assert result.measurement_end_reason == 'blis_simulation'
@@ -52,6 +58,12 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
     assert result.blis_metrics['blis_cluster'] == {
         'hardware': 'h200', 'nodes': 1, 'gpus_per_node': 8, 'host_memory_gib': 1762}
     assert 'kind: Deployment' in result.blis_metrics['blis_scenario']
+
+    Runner.result = {'frame': {'stop': {'horizon_s': 3, 'requests': 2}},
+                     'requests': {'generated': 2, 'completed': 2},
+                     'window': {'duration_s': .2}, 'request_rows': [{'fate': 'completed'}]}
+    exhausted = optimizer._run_blis_test(config)
+    assert not exhausted.guidellm_success and 'did not reach' in exhausted.error_message
 
     Runner.result = {'requests': {'completed': 2, 'timed_out': 1}, 'request_rows': [
         {'fate': 'completed'}, {'fate': 'completed'}, {'fate': 'timed_out'}]}
@@ -66,6 +78,9 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
     optimizer.config.use_corpus = True
     assert 'corpus workload' in optimizer._run_blis_test(config).error_message
     optimizer.config.use_corpus = False
+    config.first_prompt_tokens = 20
+    assert 'first-turn prompt' in optimizer._run_blis_test(config).error_message
+    config.first_prompt_tokens = None
     config.architecture, config.enable_dbo = 'ep', True
     result = optimizer._run_blis_test(config)
     assert not result.guidellm_success
@@ -94,6 +109,28 @@ def test_real_orchestrator_rejects_simulation_before_profile_or_deployment():
     runner.simulation = True
     with pytest.raises(RuntimeError, match='must use the simulator'):
         runner.run_test(SimpleNamespace(use_blis=True))
+
+
+def test_blis_aggregated_search_never_deletes_real_resources():
+    from core.optimizer.pd_search import PDSearchMixin
+    class Optimizer(PDSearchMixin):
+        config = SimpleNamespace(use_blis=True, total_gpus=8, isl=128, osl=32,
+                                 namespace='ns', objective='full_coverage')
+        cluster_resources = SimpleNamespace(gpu_node_count=1, has_rdma=True, max_gpus_per_node=8)
+        _is_moe = False
+        completed_tests, all_test_results, aggregated_search_results = {}, [], []
+        orchestrator = SimpleNamespace(deployment_manager=SimpleNamespace(
+            kubectl=SimpleNamespace(run=lambda *a, **k: (_ for _ in ()).throw(AssertionError('mutation')))))
+        def log(self, *args): pass
+        def _get_valid_tp_options(self): return [1]
+        def _should_stop(self): return False
+        def _create_aggregated_config(self, **kwargs): return SimpleNamespace(test_id=kwargs['test_id'])
+        def _execute_test(self, *args, **kwargs):
+            return SimpleNamespace(guidellm_success=True, ttft_p90=1, throughput_mean=1, throughput_p90=1)
+        def _save_test_to_database(self, *args): pass
+    opt = Optimizer()
+    opt._search_aggregated_configs()
+    assert opt.aggregated_result.guidellm_success
 
 
 def test_epp_variants_render_distinct_router_documents():

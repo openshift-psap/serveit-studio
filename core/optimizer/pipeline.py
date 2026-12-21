@@ -175,7 +175,18 @@ class RecipeOptimizer(
 
         # GPU VRAM from cluster scan (fallback to 80 GB for A100/H100)
         self._gpu_vram_gb = 80.0
-        if self.cluster_resources and self.cluster_resources.gpu_memory_per_gpu_mb > 0:
+        if getattr(config, 'use_blis', False):
+            from core.blis_cluster import resolve_cluster_profile
+            selected = getattr(config, 'selected_nodes', None)
+            profile = resolve_cluster_profile(self.cluster_resources, selected)
+            memory_mb = profile.get('gpu_memory_per_gpu_mb')
+            if not memory_mb and not selected and self.cluster_resources:
+                memory_mb = getattr(self.cluster_resources, 'gpu_memory_per_gpu_mb', None)
+            if not memory_mb:
+                raise ValueError('BLIS GPU nodes lack verified per-GPU memory')
+            self._gpu_vram_gb = memory_mb / 1024
+            self.log(f"GPU VRAM per GPU: {self._gpu_vram_gb:.0f} GB (selected nodes)")
+        elif self.cluster_resources and self.cluster_resources.gpu_memory_per_gpu_mb > 0:
             self._gpu_vram_gb = self.cluster_resources.gpu_memory_per_gpu_mb / 1024
             self.log(f"GPU VRAM per GPU: {self._gpu_vram_gb:.0f} GB (from cluster scan)")
 
@@ -1900,6 +1911,10 @@ class RecipeOptimizer(
                 unsupported.append('configured cache-hit percentage')
         if int(getattr(test_config, 'turns', 1) or 1) > 1:
             unsupported.append('multi-turn workload')
+        if any(getattr(test_config, key, None) is not None for key in
+               ('first_prompt_tokens', 'first_prompt_tokens_stdev', 'first_prompt_tokens_min',
+                'first_prompt_tokens_max', 'first_output_tokens', 'first_output_tokens_stdev')):
+            unsupported.append('first-turn prompt or output overrides')
         if any(getattr(test_config, key, None) for key in ('turn_delay', 'turn_delay_stdev', 'turn_delay_min', 'turn_delay_max')):
             unsupported.append('inter-turn delay')
         if not getattr(test_config, 'parallel_workloads', None) and int(getattr(test_config, 'prefix_count', 1) or 1) > 1:
@@ -2054,7 +2069,11 @@ class RecipeOptimizer(
         selected_nodes = (getattr(test_config, 'selected_nodes', None)
                           or getattr(self.config, 'selected_nodes', None))
         try:
-            profile = resolve_cluster_profile(resources, selected_nodes)
+            network = getattr(test_config, 'network_type', None) or getattr(self.config, 'network_type', None)
+            shared = getattr(self.config, 'selected_shared_device', None)
+            selected_rdma = [shared] if network == 'shared_device' and shared else None
+            profile = resolve_cluster_profile(resources, selected_nodes,
+                                              network, selected_rdma)
             cluster_nodes = resolve_simulation_nodes(
                 resources, selected_nodes,
                 getattr(self.config, 'blis_cluster_nodes', None))
@@ -2069,6 +2088,12 @@ class RecipeOptimizer(
             known_fabrics = {'roce-200g', 'roce-400g', 'roce-800g', 'ib-400g', 'ib-800g', 'ethernet-100gbe'}
             if requested_fabric not in known_fabrics:
                 msg = f'BLIS: unknown fabric override {requested_fabric!r}'
+                return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                                  deployment_success=False, deployment_ready=False,
+                                  guidellm_success=False, metrics_collected=False,
+                                  deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
+            if network == 'eth0' and not requested_fabric.startswith('ethernet-'):
+                msg = f'BLIS: fabric {requested_fabric} is incompatible with selected pod network eth0'
                 return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
                                   deployment_success=False, deployment_ready=False,
                                   guidellm_success=False, metrics_collected=False,
@@ -2204,7 +2229,9 @@ class RecipeOptimizer(
                                 ('timed_out', 'length_capped', 'failed', 'errored'))
         engine_failures = (((sim or {}).get('reports') or {}).get('engine') or {}).get('cluster') or {}
         failed = max(row_failures, reported_failures, int(engine_failures.get('measured_failed_requests', 0) or 0))
-        if not summary or completed == 0 or failed:
+        duration_incomplete = (getattr(test_config, 'stop_mode', 'duration') != 'max_requests'
+                               and not BlisRunner.duration_reached(sim, duration))
+        if not summary or completed == 0 or failed or duration_incomplete:
             return TestResult(
                 test_id=test_config.test_id,
                 architecture=test_config.architecture,
@@ -2216,7 +2243,8 @@ class RecipeOptimizer(
                 request_total=len(rows) if rows else None,
                 request_successful=completed,
                 request_errored=failed,
-                error_message=f"BLIS simulation failed, completed no requests, or had {failed} failed requests: {fate}",
+                error_message=(f"BLIS simulation failed, completed no requests, had {failed} failed requests, "
+                               f"or did not reach its {duration}s horizon (incomplete={duration_incomplete}): {fate}"),
             )
 
         # Simulator telemetry for the report: routing distribution,
@@ -2436,6 +2464,8 @@ class RecipeOptimizer(
             service_endpoint="blis-simulation",
             measurement_end_reason="blis_simulation",
             benchmark_duration_s=((sim or {}).get("window") or {}).get("duration_s"),
+            configured_duration_s=duration if getattr(test_config, 'stop_mode', 'duration') != 'max_requests' else None,
+            duration_exceeded=not duration_incomplete if getattr(test_config, 'stop_mode', 'duration') != 'max_requests' else None,
             request_total=len(rows) if isinstance(rows, list) else None,
             request_successful=sum(1 for row in rows if row.get("fate") == "completed")
                                if isinstance(rows, list) else None,

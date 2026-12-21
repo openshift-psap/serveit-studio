@@ -17,6 +17,11 @@ class LatencySearchMixin:
         the best PD and best aggregated configurations.  The starting
         concurrency comes from the calibrated (sustainable) QPS calculation.
         """
+        if (getattr(self.config, 'use_blis', False)
+                and getattr(self.config, 'parallel_workloads', None)):
+            self.log('BLIS: latency-bounded concurrency search is unavailable for fixed per-shape workloads', 'warning')
+            self.latency_search_results = {}
+            return
         from core.user_defined_tuning import (
             LatencyBinarySearch, LatencyConstraintConfig
         )
@@ -826,7 +831,7 @@ class LatencySearchMixin:
                 if arch == 'aggregated' and self.aggregated_result:
                     baseline_ttft = self.aggregated_result.ttft_p90
                 elif arch == 'pd' and self.pareto_results:
-                    baseline_ttft = min((r[1].ttft_p90 for s, r in self.pareto_results if r.ttft_p90), default=None)
+                    baseline_ttft = min((r.ttft_p90 for s, r in self.pareto_results if r.ttft_p90), default=None)
                 elif arch == 'ep' and getattr(self, 'best_ep_result', None):
                     baseline_ttft = self.best_ep_result.ttft_p90
                 if baseline_ttft and best_epp_ttft < baseline_ttft:

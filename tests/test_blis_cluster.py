@@ -35,6 +35,26 @@ def test_rdma_fabric_ignores_unrelated_management_network():
                             'network_interfaces': [{'type': 'RoCE', 'speed_gbps': 200},
                                                    {'type': 'Ethernet', 'speed_gbps': 0}]}]}
     assert resolve_cluster_profile(resources)['fabric'] == 'roce-200g'
+    assert resolve_cluster_profile(resources, network_type='eth0')['fabric'] is None
+
+
+def test_selected_gpu_memory_and_network_drive_profile():
+    resources = {'nodes': [
+        {'name': 'h200', 'gpus': 8, 'gpu_model': 'H200', 'gpu_memory_mb': 8 * 143771,
+         'network_interfaces': [{'name': 'roce0', 'type': 'RoCE', 'speed_gbps': 200},
+                                {'name': 'eth0', 'type': 'Ethernet', 'speed_gbps': 100}]},
+        {'name': 'l40s', 'gpus': 8, 'gpu_model': 'L40S', 'gpu_memory_mb': 8 * 48000,
+         'network_interfaces': []},
+    ]}
+    profile = resolve_cluster_profile(resources, ['h200'], network_type='eth0')
+    assert profile['gpu_memory_per_gpu_mb'] == 143771
+    assert profile['hardware'] == 'h200'
+    assert profile['fabric'] == 'ethernet-100gbe'
+    assert resolve_cluster_profile(resources, ['h200'], network_type='shared_device',
+                                   selected_rdma_resources=['other'])['fabric'] is None
+    assert resolve_cluster_profile(resources, ['h200'], network_type='shared_device',
+                                   selected_rdma_resources=['roce0'])['fabric'] == 'roce-200g'
+    assert resolve_cluster_profile(resources, ['h200'], network_type='sriov_multinic')['fabric'] is None
 
 
 def test_scenario_requires_known_fabric_for_cross_node(tmp_path):

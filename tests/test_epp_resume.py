@@ -110,3 +110,21 @@ def test_screening_result_is_not_applied_without_final_validation():
                                                        SimpleNamespace(ttft_p90=1))]}
     optimizer._apply_best_epp_config()
     assert not getattr(optimizer, '_tuned_epp_by_arch', {})
+
+
+def test_tuned_epp_does_not_change_other_architecture_auto_weights():
+    optimizer = object.__new__(RecipeOptimizer)
+    original = {'queue_weight': 7, 'prefix_cache_weight': 4}
+    optimizer.config = SimpleNamespace(use_blis=True, epp_apply_tuned=True,
+                                       epp_auto_weights=dict(original), lora_enabled=False,
+                                       latency_constraint_enabled=False)
+    optimizer.log_callback = lambda *args: None
+    optimizer.aggregated_result = SimpleNamespace(ttft_p90=100)
+    optimizer.pareto_results = []
+    spec = EPPSpec(name='final', arch='aggregated', phase='final', scorers={'queue': 1})
+    optimizer.epp_benchmark_results = {'aggregated': [('final', spec.legacy_weights(),
+                                                       SimpleNamespace(ttft_p90=50))]}
+    optimizer._apply_best_epp_config()
+    assert optimizer.config.epp_auto_weights == original
+    assert 'aggregated' in optimizer._tuned_epp_by_arch
+    assert 'pd' not in optimizer._tuned_epp_by_arch

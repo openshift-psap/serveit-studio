@@ -1618,25 +1618,6 @@ class EPPTuningMixin:
                 if not hasattr(self, '_tuned_epp_by_arch'):
                     self._tuned_epp_by_arch = {}
                 self._tuned_epp_by_arch[arch] = epp_config
-                auto_w = dict(getattr(self.config, "epp_auto_weights", None) or {})
-                auto_w.update(
-                    {
-                        "prefix_cache_weight": best_weights.get("prefix_cache_weight", 3.0) or 0,
-                        "kv_cache_weight": best_weights.get("kv_cache_weight", 0) or 0,
-                        "kv_cache_enabled": (best_weights.get("kv_cache_weight", 0) or 0) > 0,
-                        "queue_weight": best_weights.get("queue_weight", 2.0) or 0,
-                        "active_request_weight": best_weights.get("active_request_weight", 0) or 0,
-                        "active_request_enabled": (best_weights.get("active_request_weight", 0) or 0) > 0,
-                        "lora_affinity_enabled": bool(best_weights.get("lora_affinity_weight")),
-                        "lora_affinity_weight": best_weights.get("lora_affinity_weight", 0) or 0,
-                    }
-                )
-                if spec_dict:
-                    auto_w["spec"] = spec_dict
-                    if spec.affinity_filter:
-                        auto_w["prefix_cache_affinity_enabled"] = True
-                        auto_w["peak_prefill_throughput"] = spec.affinity_filter.get("peakPrefillThroughput")
-                self.config.epp_auto_weights = auto_w
                 self.log(
                     "  💾 Tuned EPP profile persisted — subsequent tests will use "
                     "it instead of re-deriving auto weights",

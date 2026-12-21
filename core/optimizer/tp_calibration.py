@@ -79,8 +79,7 @@ class TPCalibrationMixin:
                      f"(KV-safe {safe_c} clamped to {role} admission {admission})", 'info')
         return streams
 
-    @staticmethod
-    def _apply_calibration_workload(config, streams: int, duration: int):
+    def _apply_calibration_workload(self, config, streams: int, duration: int):
         """Set duration-based calibration workload on a test config."""
         config.num_users = streams
         config.request_rate = streams
@@ -88,7 +87,15 @@ class TPCalibrationMixin:
         config.test_duration = duration
         config.max_requests = None
         config.parallel_workloads = None
-        config.request_type = 'concurrent'
+        if getattr(self.config, 'use_blis', False):
+            config.request_type = 'concurrent'
+            config.turns = 1
+            for field in ('isl_stdev', 'osl_stdev', 'isl_min', 'isl_max', 'osl_min', 'osl_max',
+                          'first_prompt_tokens', 'first_prompt_tokens_stdev', 'first_prompt_tokens_min',
+                          'first_prompt_tokens_max', 'first_output_tokens', 'first_output_tokens_stdev',
+                          'prefix_tokens', 'prefix_count', 'turn_delay', 'turn_delay_stdev',
+                          'turn_delay_min', 'turn_delay_max'):
+                setattr(config, field, None)
 
     def _optimize_tp_combined(self):
         """

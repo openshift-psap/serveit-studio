@@ -198,12 +198,26 @@ def test_apply_calibration_workload_sets_duration_stop():
     cfg = types.SimpleNamespace(
         num_users=1, request_rate=1, stop_mode='max_requests',
         test_duration=300, max_requests=3415)
-    TPCalibrationMixin._apply_calibration_workload(cfg, 80, 180)
+    _StubOptimizer()._apply_calibration_workload(cfg, 80, 180)
     assert cfg.num_users == 80
     assert cfg.request_rate == 80
     assert cfg.stop_mode == 'duration'
     assert cfg.test_duration == 180
     assert cfg.max_requests is None
+
+
+def test_calibration_resets_blis_shape_but_preserves_real_arrival_type():
+    opt = _StubOptimizer()
+    cfg = types.SimpleNamespace(request_type='poisson', isl_min=100, isl_stdev=50,
+                                prefix_tokens=10, turns=3)
+    opt._apply_calibration_workload(cfg, 8, 30)
+    assert cfg.request_type == 'poisson'
+    assert cfg.isl_min == 100
+    opt.config.use_blis = True
+    opt._apply_calibration_workload(cfg, 8, 30)
+    assert cfg.request_type == 'concurrent'
+    assert cfg.isl_min is None and cfg.isl_stdev is None and cfg.prefix_tokens is None
+    assert cfg.turns == 1
 
 
 def test_durations_are_sane():

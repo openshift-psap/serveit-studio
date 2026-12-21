@@ -105,6 +105,7 @@ def test_per_test_load_and_duration_reach_blis(tmp_path):
     config.isl, config.osl = 1, 32
     config.request_type, config.request_rate = 'concurrent', 7
     config.test_duration, config.parallel_workloads = 90, None
+    config.max_requests = 2  # stale value must not constrain duration mode
     path = runner.generate_scenario(config, 'calibration', str(tmp_path))
     runner.available = lambda: True
     captured = []
@@ -118,6 +119,7 @@ def test_per_test_load_and_duration_reach_blis(tmp_path):
     assert captured[captured.index('--concurrency') + 1] == '7'
     assert captured[captured.index('--horizon') + 1] == '90000000'
     assert captured[captured.index('--prompt-tokens-min') + 1] == '1'
+    assert int(captured[captured.index('--num-requests') + 1]) > 2
 
 
 def test_failed_router_transfer_stops_run(tmp_path):

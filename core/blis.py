@@ -827,7 +827,12 @@ pools:
             return None
         # Duration-based closed-loop runs may complete many requests per
         # user; a low cap would stop before the requested horizon.
-        num_requests = max_requests or max(1000, int(qps * duration * 5))
+        if getattr(cfg, 'stop_mode', 'duration') == 'max_requests':
+            if max_requests <= 0:
+                raise ValueError('BLIS max-request stopping requires a positive request count')
+            num_requests = max_requests
+        else:
+            num_requests = max(1000, int(qps * duration * 5))
         prefix_tokens = int(getattr(cfg, "prefix_tokens", 0) or 0)
 
         out_file = os.path.splitext(scenario_path)[0] + ".result.json"
@@ -1036,6 +1041,28 @@ pools:
         except Exception as e:
             self._log(f"   BLIS: traces fetch failed: {e}", "warn")
         return None
+
+    @staticmethod
+    def duration_reached(result, duration_s):
+        """Check horizon evidence, independently of last-completion window length."""
+        if not isinstance(result, dict) or duration_s <= 0:
+            return False
+        fate = result.get('requests') or {}
+        stop = ((result.get('frame') or {}).get('stop') or {})
+        try:
+            requested = int(stop.get('requests') or 0)
+            generated = int(fate.get('generated') or 0)
+            horizon = float(stop.get('horizon_s') or 0)
+        except (TypeError, ValueError):
+            return False
+        # A finite request cap that was exhausted can terminate early. The
+        # measured window ends at the last completion even at a full horizon.
+        if horizon != float(duration_s) or requested <= 0 or generated >= requested:
+            return False
+        horizon_us = int(duration_s * 1_000_000)
+        rows = result.get('request_rows') or []
+        return any(row.get('fate') in ('in_flight_at_horizon', 'queued_at_horizon')
+                   and int(row.get('ended_us') or 0) >= horizon_us for row in rows)
 
     @staticmethod
     def build_workload_spec(shapes, duration_s: int = 300, out_dir: str = "/tmp",
