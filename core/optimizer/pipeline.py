@@ -2120,8 +2120,8 @@ class RecipeOptimizer(
                               deployment_start_time=datetime.datetime.now().isoformat(), error_message=str(exc))
         requested_fabric = getattr(self.config, 'blis_fabric', None)
         if requested_fabric:
-            if cluster_nodes == 1:
-                msg = 'BLIS: a fabric override is only valid for multi-node simulations'
+            if cluster_nodes == 1 or cluster_nodes is None:
+                msg = 'BLIS: a fabric override requires an explicit multi-node simulation (nodes must be verified)'
                 return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
                                   deployment_success=False, deployment_ready=False,
                                   guidellm_success=False, metrics_collected=False,

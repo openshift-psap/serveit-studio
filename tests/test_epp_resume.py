@@ -133,15 +133,19 @@ def test_full_duration_evidence_requires_requested_horizon_and_zero_errors():
     from core.orchestrator.parser import full_duration_evidence
     config = {'stop_mode': 'duration', 'test_duration': 60}
     metrics = {'success': True, 'request_errored': 0, 'duration_exceeded': True,
-               'configured_duration_s': 60}
+               'configured_duration_s': 60, 'request_incomplete': 0}
     assert full_duration_evidence(metrics, config)
     assert not full_duration_evidence({**metrics, 'request_errored': 1}, config)
     assert not full_duration_evidence({**metrics, 'configured_duration_s': 30}, config)
+    assert not full_duration_evidence({**metrics, 'request_incomplete': 2}, config)
+    assert not full_duration_evidence({k: v for k, v in metrics.items() if k != 'request_incomplete'}, config)
     capped = {'stop_mode': 'max_requests', 'max_requests': 10}
     assert full_duration_evidence({'success': True, 'request_errored': 0,
-                                   'requests_exhausted': True, 'created_requests': 10}, capped)
+                                   'requests_exhausted': True, 'created_requests': 10,
+                                   'request_incomplete': 0}, capped)
     assert not full_duration_evidence({'success': True, 'request_errored': 0,
-                                       'requests_exhausted': True, 'created_requests': 9}, capped)
+                                       'requests_exhausted': True, 'created_requests': 9,
+                                       'request_incomplete': 0}, capped)
 
 
 def test_screening_result_is_not_applied_without_final_validation():

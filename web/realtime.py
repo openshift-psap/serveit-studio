@@ -2788,7 +2788,9 @@ def handle_setup_storage(data):
                 scc_yaml = json.dumps({
                     "apiVersion": "security.openshift.io/v1",
                     "kind": "SecurityContextConstraints",
-                    "metadata": {"name": scc_name},
+                    "metadata": {"name": scc_name,
+                                 "labels": {"component": "serveit-prereq",
+                                            "serveit.io/workload-namespace": namespace}},
                     "allowHostDirVolumePlugin": True,
                     "allowPrivilegedContainer": True,
                     "allowedCapabilities": ["IPC_LOCK", "SYS_RAWIO", "SYS_RESOURCE"],

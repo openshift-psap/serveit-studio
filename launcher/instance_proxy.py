@@ -4,6 +4,7 @@ import base64
 import os
 import re
 import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote
 from urllib.parse import unquote
@@ -109,13 +110,18 @@ def request_instance(instance, method, path, *, headers=None, data=None, files=N
                                timeout=timeout, allow_redirects=False, stream=to_path is not None)
         if to_path:
             import hashlib
+            from launcher.instance_manager import BACKUP_ROOT
+            root = BACKUP_ROOT.resolve()
+            dest_resolved = Path(to_path).resolve()
+            if root not in dest_resolved.parents and root != dest_resolved:
+                raise RuntimeError('to_path must stay under the backup root')
             if response.status_code != 200:
                 response.close()
                 return SimpleNamespace(status_code=response.status_code,
                                        headers={k.lower(): v for k, v in response.headers.items()},
                                        md5=None)
             md5 = hashlib.md5()
-            fd = os.open(to_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            fd = os.open(to_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             try:
                 with os.fdopen(fd, 'wb') as f:
                     for chunk in response.iter_content(chunk_size=256 * 1024):

@@ -188,6 +188,7 @@ def test_pd_final_epp_candidate_can_run_calibrated_retest():
     final = SimpleNamespace(ttft_p90=50, throughput_p90=2, guidellm_success=True,
                                 success=True, request_errored=0, duration_exceeded=True,
                                 configured_duration_s=60, requests_exhausted=False, created_requests=2,
+                                request_incomplete=0,
                                 epp_test_config=SimpleNamespace(test_duration=60, stop_mode='duration', max_requests=None))
     class Optimizer(LatencySearchMixin):
         def __init__(self):

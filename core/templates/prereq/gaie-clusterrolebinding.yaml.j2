@@ -4,6 +4,7 @@ metadata:
   name: {{ gaie_name | default('gaie-pd') }}-{{ namespace }}-epp
   labels:
     component: serveit-prereq
+    serveit.io/workload-namespace: {{ namespace }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole

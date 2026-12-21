@@ -43,6 +43,9 @@ def full_duration_evidence(result, config):
         errored = metrics.get('request_errored')
         if errored is None or int(errored) != 0:
             return False
+        incomplete = metrics.get('request_incomplete')
+        if incomplete is None or int(incomplete) != 0:
+            return False
         if cfg.get('stop_mode', 'duration') == 'max_requests':
             created = metrics.get('created_requests')
             requested = cfg.get('max_requests')

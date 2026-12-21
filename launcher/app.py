@@ -513,6 +513,11 @@ def create_app():
         if not isinstance(raw_name, str) or len(raw_name) > 100:
             return jsonify({'error': 'Invalid instance name'}), 400
         name = raw_name.strip()
+        if '/' in name or '\\' in name or '..' in name:
+            return jsonify({'error': 'Invalid instance name'}), 400
+        # Never allow path-like or absolute names; backups write under BACKUP_ROOT.
+        if not __import__('re').fullmatch(r'[A-Za-z0-9._-]{1,100}', name):
+            return jsonify({'error': 'Instance name may contain letters, digits, dots, hyphens and underscores only'}), 400
         cluster_id = data.get('cluster_id')
         if not name:
             return jsonify({'error': 'Name is required'}), 400
