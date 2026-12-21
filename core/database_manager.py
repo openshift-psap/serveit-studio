@@ -710,50 +710,59 @@ class DatabaseManager:
             _keep_old = False
             _prev_cols = None
             _prev_row = None
-            try:
+            # Align history schema with the live table, adding any missed columns
+            cursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_configurations_history'"
+            )
+            if not cursor.fetchone():
                 cursor.execute(
                     """
-                    CREATE TABLE IF NOT EXISTS test_configurations_history AS
+                    CREATE TABLE test_configurations_history AS
                     SELECT datetime('now') AS archived_at, * FROM test_configurations WHERE 0
                     """
                 )
-                _prev_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations)")]
-                _prev = cursor.execute(
-                    "SELECT * FROM test_configurations WHERE run_id = ? AND config_name = ?",
-                    (run_id, test_config.test_id),
-                ).fetchone()
-                if _prev is not None:
-                    _prev_row = dict(zip(_prev_cols, _prev))
-                    if _prev_row.get("status") == "completed":
-                        if status == "completed":
-                            try:
-                                prev_tps = json.loads(_prev_row.get("metrics_json") or "{}").get("tokens_per_second")
-                            except Exception:
-                                prev_tps = None
-                            try:
-                                new_tps = json.loads(metrics_json).get("tokens_per_second")
-                            except Exception:
-                                new_tps = None
-                            _keep_old = _attempt_is_better(
-                                _prev_row.get("ttft_p99"), prev_tps, test_result.ttft_p99, new_tps
-                            )
-                        else:
-                            # Never overwrite a trusted completed row with a failed attempt.
-                            _keep_old = True
-                    if not _keep_old:
-                        # this attempt supersedes the previous one — preserve it
-                        cursor.execute(
-                            """
-                            INSERT INTO test_configurations_history
-                            SELECT datetime('now'), * FROM test_configurations
-                            WHERE run_id = ? AND config_name = ?
-                            """,
-                            (run_id, test_config.test_id),
+            else:
+                history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
+                for col in cursor.execute("PRAGMA table_info(test_configurations)").fetchall():
+                    if col[1] not in history_cols:
+                        declared = col[2] if col[2] else 'TEXT'
+                        cursor.execute(f"ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}")
+            _prev_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations)")]
+            _history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
+            _shared = [c for c in _prev_cols if c in _history_cols]
+            _col_list = ', '.join(_shared)
+            _prev = cursor.execute(
+                "SELECT * FROM test_configurations WHERE run_id = ? AND config_name = ?",
+                (run_id, test_config.test_id),
+            ).fetchone()
+            if _prev is not None:
+                _prev_row = dict(zip(_prev_cols, _prev))
+                if _prev_row.get("status") == "completed":
+                    if status == "completed":
+                        try:
+                            prev_tps = json.loads(_prev_row.get("metrics_json") or "{}").get("tokens_per_second")
+                        except Exception:
+                            prev_tps = None
+                        try:
+                            new_tps = json.loads(metrics_json).get("tokens_per_second")
+                        except Exception:
+                            new_tps = None
+                        _keep_old = _attempt_is_better(
+                            _prev_row.get("ttft_p99"), prev_tps, test_result.ttft_p99, new_tps
                         )
-            except Exception as e:
-                import logging
-
-                logging.getLogger(__name__).warning(f"Failed to archive previous result: {e}")
+                    else:
+                        # Never overwrite a trusted completed row with a failed attempt.
+                        _keep_old = True
+                if not _keep_old:
+                    # this attempt supersedes the previous one — preserve it
+                    cursor.execute(
+                        f"""
+                        INSERT INTO test_configurations_history (archived_at, {_col_list})
+                        SELECT datetime('now'), {_col_list} FROM test_configurations
+                        WHERE run_id = ? AND config_name = ?
+                        """,
+                        (run_id, test_config.test_id),
+                    )
             cursor.execute('''
                 INSERT OR REPLACE INTO test_configurations
                 (run_id, config_name, prefill_pods, decode_pods, tensor_parallelism,
@@ -800,25 +809,21 @@ class DatabaseManager:
             if _keep_old and _prev_row is not None and _prev_cols:
                 # The previous attempt was better: preserve this new attempt
                 # in history and restore the winner to the main table.
-                try:
-                    cursor.execute(
-                        """
-                        INSERT INTO test_configurations_history
-                        SELECT datetime('now'), * FROM test_configurations
-                        WHERE run_id = ? AND config_name = ?
-                        """,
-                        (run_id, test_config.test_id),
-                    )
-                    collist = ", ".join(_prev_cols)
-                    placeholders = ", ".join("?" * len(_prev_cols))
-                    cursor.execute(
-                        f"INSERT OR REPLACE INTO test_configurations ({collist}) VALUES ({placeholders})",
-                        tuple(_prev_row[c] for c in _prev_cols),
-                    )
-                except Exception as e:
-                    import logging
-
-                    logging.getLogger(__name__).warning(f"Failed to restore best attempt: {e}")
+                cursor.execute(
+                    f"""
+                    INSERT INTO test_configurations_history (archived_at, {_col_list})
+                    SELECT datetime('now'), {_col_list} FROM test_configurations
+                    WHERE run_id = ? AND config_name = ?
+                    """,
+                    (run_id, test_config.test_id),
+                )
+                collist = ", ".join(_prev_cols)
+                placeholders = ", ".join("?" * len(_prev_cols))
+                cursor.execute(
+                    f"INSERT OR REPLACE INTO test_configurations ({collist}) VALUES ({placeholders})",
+                    tuple(_prev_row[c] for c in _prev_cols),
+                )
+            return {'kept_existing': _keep_old}
 
     def insert_optuna_trial(
         self,

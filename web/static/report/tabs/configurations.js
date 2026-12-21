@@ -576,9 +576,10 @@
             var itlVals = sorted.map(function(r) { return r[pctl.itlField] != null ? r[pctl.itlField] : null; });
             var hasItl = itlVals.some(function(v) { return v != null; });
             var validTtft = ttftVals.filter(function(v) { return v != null; });
-            if (!validTtft.length) return;
+            var validTput = tputVals.filter(function(v) { return v != null && v > 0; });
+            if (!validTtft.length || !validTput.length) return;
             var bestTtftIdx = ttftVals.indexOf(Math.min.apply(null, validTtft));
-            var bestTputIdx = tputVals.indexOf(Math.max.apply(null, tputVals));
+            var bestTputIdx = tputVals.indexOf(Math.max.apply(null, validTput));
             var pLabel = pctl.key.toUpperCase();
 
             var el = document.getElementById(ctx.chartId(pctl.chartId));
@@ -589,7 +590,7 @@
                   line: { color: pctl.color, width: 3, shape: 'spline' },
                   marker: { color: pctl.color, size: 12, symbol: 'circle', line: { width: 2, color: 'white' } },
                   fill: 'tozeroy', fillcolor: pctl.color + '14' },
-                { x: [labels[bestTtftIdx]], y: [validTtft[0]], type: 'scatter', mode: 'markers', name: 'Best TTFT',
+                { x: [labels[bestTtftIdx]], y: [ttftVals[bestTtftIdx]], type: 'scatter', mode: 'markers', name: 'Best TTFT',
                   marker: { color: '#10b981', size: 22, symbol: 'circle', line: { width: 3, color: 'white' } }, showlegend: true },
                 { x: labels, y: tputVals, type: 'scatter', mode: 'lines+markers', name: 'Throughput Mean', yaxis: 'y2',
                   line: { color: '#f59e0b', width: 3, shape: 'spline' },
@@ -614,7 +615,7 @@
                 traces.push(
                     { x: labels, y: itlVals, type: 'scatter', mode: 'lines+markers', name: 'ITL ' + pLabel, yaxis: 'y3',
                       line: { color: '#ef4444', width: 2, shape: 'spline' },
-                      marker: { color: '#ef4444', size: 8, symbol: 'square', line: { width: 1, color: 'white' } }, connectgaps: true },
+                      marker: { color: '#ef4444', size: 8, symbol: 'square', line: { width: 1, color: 'white' } }, connectgaps: false },
                     { x: [labels[bestItlIdx]], y: [itlVals[bestItlIdx]], type: 'scatter', mode: 'markers', name: 'Best ITL', yaxis: 'y3',
                       marker: { color: '#10b981', size: 16, symbol: 'square', line: { width: 2, color: 'white' } }, showlegend: true }
                 );
@@ -672,7 +673,7 @@
                             name: 'ITL ' + p.toUpperCase(), type: 'scatter', mode: 'lines', yaxis: 'y3',
                             line: { color: '#ef4444', width: 1.5, dash: itlDash[p] },
                             hovertemplate: 'Cycle %{x}<br>ITL ' + p.toUpperCase() + ': %{y:.2f} ms<extra></extra>',
-                            connectgaps: true
+                            connectgaps: false
                         });
                     });
                 }
@@ -726,7 +727,7 @@
                         line: { color: '#ef4444', width: 2, dash: itlDashes[p] },
                         marker: { color: '#ef4444', size: 7, symbol: itlSymbols[p] },
                         hovertemplate: 'ITL ' + p.toUpperCase() + ': %{y:.2f} ms<extra></extra>',
-                        connectgaps: true,
+                        connectgaps: false,
                     });
                 });
             }

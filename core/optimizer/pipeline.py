@@ -822,10 +822,11 @@ class RecipeOptimizer(
         if self.db_manager and self.run_id:
             try:
                 manifests_yaml = getattr(test_config, "_epp_manifests", None)
-                self.db_manager.insert_test_result(
+                save_result = self.db_manager.insert_test_result(
                     run_id=self.run_id, test_config=test_config, test_result=test_result, manifests_yaml=manifests_yaml,
                     metrics=dict(getattr(test_result, 'blis_metrics', None) or {})
                 )
+                self._last_save_kept_existing = bool(save_result and save_result.get('kept_existing'))
                 self.log(f"  💾 Saved to database (test_id={test_config.test_id})", "info")
             except Exception as e:
                 self.log(f"  ⚠️  Database save failed: {e}", "warning")
@@ -844,10 +845,11 @@ class RecipeOptimizer(
                 # BLIS runs carry simulator telemetry (routing, per-request
                 # latencies, fate) — persist it alongside the standard metrics
                 _blis_extra = getattr(test_result, "blis_metrics", None)
-                self.db_manager.insert_test_result(
+                save_result = self.db_manager.insert_test_result(
                     run_id=self.run_id, test_config=test_config, test_result=test_result,
                     manifests_yaml=manifests_yaml, metrics=dict(_blis_extra or {})
                 )
+                self._last_save_kept_existing = bool(save_result and save_result.get('kept_existing'))
                 self.log(f"  💾 Saved to database (test_id={test_config.test_id})", "info")
             except Exception as e:
                 self.log(f"  ⚠️  Database save failed: {e}", "warning")
@@ -926,7 +928,9 @@ class RecipeOptimizer(
                     "warning",
                 )
 
-            if self.db_manager and self.run_id and total > 0:
+            if self.db_manager and self.run_id and total > 0 and not getattr(self, '_last_save_kept_existing', False):
+                # If the save restored the previous trusted row, the row in the
+                # table is not this attempt; do not stamp its verdict onto it.
                 try:
                     with self.db_manager.get_connection() as conn:
                         conn.execute(
@@ -969,6 +973,9 @@ class RecipeOptimizer(
         are unreliable for comparison, so the run stops with guidance to either
         lower concurrency or enable Auto-Scale Concurrency.
         """
+        if getattr(self, '_last_save_kept_existing', False):
+            # The save already restored the better prior row; do not overwrite it.
+            return
         total = test_result.request_total or 0
         errored = test_result.request_errored or 0
         if total == 0 or errored == 0:
