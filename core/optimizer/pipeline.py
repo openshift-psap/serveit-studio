@@ -1093,6 +1093,9 @@ class RecipeOptimizer(
                 for row in rows:
                     row_dict = dict(row)
                     name = row_dict['config_name']
+                    if (row_dict.get('quality') or 'ok') == 'discard':
+                        self.log(f"   ⚠️ Skipping resumed {name}: flagged quality=discard", 'warning')
+                        continue
                     if getattr(self.config, 'use_blis', False):
                         from core.blis import blis_evidence_trusted
                         try:

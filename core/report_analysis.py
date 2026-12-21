@@ -177,17 +177,28 @@ class ReportAnalyzer:
                     'best_throughput': max((r.throughput_mean or r.throughput_p90) for r in arch_results),
                 }
 
-        best_ttft_config = min(all_valid, key=lambda r: r.ttft_p90)
+        best_ttft_config = min(all_valid, key=lambda r: r.ttft_p90, default=None)
         best_itl_valid = [r for r in all_valid if r.itl_p90 and r.itl_p90 > 0]
         best_itl_config = min(best_itl_valid, key=lambda r: r.itl_p90) if best_itl_valid else None
-        best_throughput_config = max(all_valid, key=lambda r: r.throughput_mean or r.throughput_p90 or 0)
-        best_efficiency_config = max(all_valid, key=lambda r: (r.throughput_mean or r.throughput_p90 or 0) / max(r.total_gpus, 1))
+        best_throughput_config = max(all_valid, key=lambda r: r.throughput_mean or r.throughput_p90 or 0, default=None)
+        best_efficiency_config = max(all_valid, key=lambda r: (r.throughput_mean or r.throughput_p90 or 0) / max(r.total_gpus, 1), default=None)
+        if best_ttft_config is None:
+            return {
+                'total_tests': len(results),
+                'successful_tests': len(completed),
+                'failed_tests': len([r for r in results if r.status == 'failed']),
+                'discarded_tests': len({id(r) for r in results if r.quality == 'discard' or r.status == 'failed' or r.status == 'skipped'}),
+                'broken_tests': len(broken),
+                'by_architecture': {},
+                'best_configs': {},
+                'discarded_only': True,
+            }
 
         return {
             'total_tests': len(results),
             'successful_tests': len(completed),
             'failed_tests': len([r for r in results if r.status == 'failed']),
-            'discarded_tests': len([r for r in results if r.quality == 'discard']) + len([r for r in results if r.status == 'failed']),
+            'discarded_tests': len({id(r) for r in results if r.quality == 'discard' or r.status == 'failed' or r.status == 'skipped'}),
             'broken_tests': len(broken),
             'by_architecture': by_arch,
             'best_configs': {
@@ -1054,7 +1065,7 @@ class ReportAnalyzer:
     def build_chart_data(self, results, pareto, stats,
                          calibration_results=None):
         """Build chart data dicts for the frontend (no Plotly dependency)."""
-        successful = [r for r in results if r.is_successful]
+        successful = [r for r in results if _report_ranking_ok(r)]
         arch_colors = {
             'aggregated': '#1f77b4',
             'pd': '#ff7f0e',
