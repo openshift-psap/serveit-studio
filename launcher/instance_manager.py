@@ -907,14 +907,15 @@ def _backup_auth_headers(instance: dict) -> dict:
 def _finish_inflight_delete(instance_id: int, owner_id: int) -> bool:
     """Complete a pending delete instead of racing it back to running."""
     with get_db() as conn:
-        row = conn.execute('SELECT * FROM instances WHERE id = ? AND status = ?',
-                           (instance_id, 'deleting')).fetchone()
+        row = conn.execute('SELECT * FROM instances WHERE id = ? AND delete_requested = ?',
+                           (instance_id, 1)).fetchone()
     if not row:
         return False
     row = dict(row)
     row['_affected_users'] = [owner_id]
-    _start_delete_worker(row, False)
-    return True
+    if instance_id in _deletion_inflight:
+        return True
+    return _start_delete_worker(row, bool(row.get('delete_backup_requested', 1)))
 
 
 def _create_target_instance(owner_id, username, name, cluster_id, management_namespace,
@@ -1625,8 +1626,10 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                 if 'dest' in locals():
                     dest.unlink(missing_ok=True)
                 continue
-        if label == 'Artifacts' and http_codes and all(code == 404 for code in http_codes):
-            return 'absent'
+        if label == 'Artifacts':
+            artifact_errors = [error for error in errors if error.startswith('Artifacts:')]
+            if http_codes and all(code == 404 for code in http_codes) and not artifact_errors:
+                return 'absent'
         errors.append(f'{label}: download failed from all URLs')
         return 'fail'
     outcomes['Database'] = _download('/api/backup/database', 'serveit.db.gz', 'Database')
@@ -1872,7 +1875,7 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
         now = datetime.now().isoformat()
         claimed = conn.execute(
             "UPDATE instances SET status = 'deleting', delete_started_at = ?, "
-            "delete_backup_requested = ? "
+            "delete_backup_requested = ?, delete_requested = 1 "
             "WHERE id = ? AND owner_id = ? AND status != 'deleting'",
             (now, int(bool(backup)), instance_id, owner_id)).rowcount
         if claimed:

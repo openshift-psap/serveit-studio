@@ -1059,6 +1059,10 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                         status.textContent = ps;
                         status.className = 'status status-'+cls;
                     }
+                    if(inst.status === 'error' && !card.querySelector('.delete-error-banner')) {
+                        loadInstances(currentClusterId);
+                        return;
+                    }
                 }
             });
             return;
@@ -1117,7 +1121,7 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                 status: ps
             });
             var errorBanner = inst.status === 'error'
-                ? '<div style="margin:0 0 10px;padding:8px 10px;border-radius:6px;background:#fef2f2;color:#991b1b;font-size:0.78em;line-height:1.4;">'+escapeHtml(inst.creation_error || 'Deletion or cleanup failed; open logs for details.')+'</div>'
+                ? '<div class="delete-error-banner" style="margin:0 0 10px;padding:8px 10px;border-radius:6px;background:#fef2f2;color:#991b1b;font-size:0.78em;line-height:1.4;">'+escapeHtml(inst.creation_error || 'Deletion or cleanup failed; open logs for details.')+'</div>'
                 : '';
             card.innerHTML = '<div class="card-body">' + errorBanner +
                 '<button onclick="showInstanceInfo(this)" data-info="'+escapeHtml(infoData)+'" title="Instance properties" style="position:absolute;top:8px;right:8px;background:none;border:none;cursor:pointer;font-size:16px;color:#94a3b8;padding:4px;border-radius:4px;line-height:1;z-index:1;" onmouseover="this.style.color=\'#2A7B88\';this.style.background=\'#f0fdfa\'" onmouseout="this.style.color=\'#94a3b8\';this.style.background=\'none\'">&#9432;</button>' +
