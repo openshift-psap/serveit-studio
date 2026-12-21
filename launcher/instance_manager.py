@@ -1019,12 +1019,38 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
                 conn.execute('UPDATE instances SET preprovisioned_namespace=0 WHERE id=?', (instance_id,))
 
         auth = {'token':secrets.token_urlsafe(32), 'backup':secrets.token_urlsafe(32), 'mcp':secrets.token_urlsafe(32)}
+        mirror_meta = {
+            'name': deployment + '-auth',
+            'namespace': management_namespace,
+            'labels': {
+                'app.kubernetes.io/part-of': 'serveit-launcher',
+                'serveit.io/mirror-of': safe_name,
+                'serveit.io/cluster': _sanitize(str(cluster['name'])),
+                'serveit.io/owner': str(owner_id),
+                'serveit.io/workload-namespace': ns,
+            },
+        }
+        # Adopt an existing mirror only when it belongs to this same dedicated
+        # workload namespace; otherwise refuse — never silently overwrite
+        # another instance's mirror.
+        existing = _kubectl(['get', 'secret', deployment + '-auth', '-n', management_namespace,
+                             '-o', 'jsonpath={.metadata.labels.serveit\\.io/workload-namespace}'])
+        if existing.returncode == 0 and existing.stdout.strip() == ns:
+            _kubectl(['delete', 'secret', deployment + '-auth', '-n', management_namespace,
+                      '--ignore-not-found=true'])
+        elif existing.returncode == 0 and existing.stdout.strip():
+            raise RuntimeError('An instance authentication Secret with this name is already in use')
         token_secret = {'apiVersion':'v1','kind':'Secret','type':'Opaque',
-                        'metadata':{'name':deployment+'-auth','namespace':ns},'stringData':auth}
-        mirror = dict(token_secret, metadata={'name':deployment+'-auth','namespace':management_namespace})
-        result = _kubectl(['apply','-f','-','-n',management_namespace], input_data=json.dumps(mirror))
+                        'metadata':{'name':deployment+'-auth','namespace':ns,
+                                    'labels':{'serveit.io/mirror-of': safe_name,
+                                              'serveit.io/instance': safe_name}},
+                        'stringData':auth}
+        mirror = dict(token_secret, metadata=dict(mirror_meta))
+        mirror_created = False
+        mirror_input = json.dumps(mirror)
+        result = _kubectl(['create','-f','-','-n',management_namespace], input_data=mirror_input)
         if result.returncode:
-            raise RuntimeError('Failed to create instance authentication Secret')
+            raise RuntimeError(f'Failed to create instance authentication Secret: {result.stderr[:200]}')
         mirror_created = True
         create_resource('serviceaccount', deployment, json.dumps({'apiVersion':'v1','kind':'ServiceAccount',
                         'metadata':{'name':deployment,'namespace':ns}}))
@@ -1809,8 +1835,9 @@ def _sweep_serveit_workloads(_run, wl_ns):
         if ('the server doesn\'t have a resource type' in out
                 or 'no matches for kind' in out
                 or 'could not find the requested resource' in out
-                or 'not found' in out):
-            # CRD absent or no matching object — nothing to sweep, not an error.
+                or 'notfound' in out
+                or 'no match for kind' in out):
+            # Missing CRD / no matching object — nothing to sweep, not an error.
             continue
         logger.warning('ServeIt sweep delete failed in %s: %s', wl_ns, result.stderr)
         ok = False
@@ -2078,12 +2105,6 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 backup = False
             else:
                 logger.error('Backup failed for instance %s: %s', instance_id, result.get('error'))
-                if row.get('status') == 'creating':
-                    now = datetime.now().isoformat()
-                    with get_db() as conn:
-                        conn.execute("UPDATE instances SET delete_started_at = ? WHERE id = ?",
-                                     (now, instance_id))
-                    return
                 _mark_delete_error(instance_id, f'Backup failed: {result.get("error") or "backup could not be verified"}')
                 return
         if row.get('hosted_on') == 'target':
@@ -2206,23 +2227,18 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                 cfg = _cluster_config(cluster, ns)
                             except Exception as cfg_err:
                                 logger.error('Unable to read kubeconfig for sweep in %s: %s', scoped_ns, cfg_err)
-                                with get_db() as conn:
-                                    _mark_delete_error(instance_id,
-                                                       'Deletion refused: remote credentials unavailable for sweep',
-                                                       terminal=False)
-                                return
                         if not cfg:
                             _mark_delete_error(instance_id,
                                                'Deletion refused: remote credentials unavailable for sweep',
                                                terminal=False)
                             return
-                            proxy = cluster.get('proxy')
-                            if not _sweep_serveit_workloads(
-                                    lambda args: _remote_kubectl(cfg, args, proxy), scoped_ns):
-                                _mark_delete_error(instance_id,
-                                                   'Deletion refused: pre-provisioned namespace workloads could not be cleaned',
-                                                   terminal=False)
-                                return
+                        proxy = cluster.get('proxy')
+                        if not _sweep_serveit_workloads(
+                                lambda args: _remote_kubectl(cfg, args, proxy), scoped_ns):
+                            _mark_delete_error(instance_id,
+                                               'Deletion refused: pre-provisioned namespace workloads could not be cleaned',
+                                               terminal=False)
+                            return
             except Exception:
                 logger.exception('Remote cleanup failed for instance %s', instance_id)
                 raise
