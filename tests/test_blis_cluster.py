@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from core.blis_cluster import resolve_cluster_profile, resolve_simulation_nodes
+from core.blis_cluster import resolve_cluster_profile, resolve_simulation_nodes, validate_gpu_resource_selection
 from core.system_scanner import SystemScanner, ClusterResources
 from tests.test_blis_latest_compatibility import _config, _runner
 
@@ -100,6 +100,19 @@ def test_selected_nodes_limit_both_pd_and_aggregated_capacity(tmp_path):
     pd = _config('pd')
     pd.prefill_replicas, pd.decode_replicas = 4, 5
     assert runner.generate_scenario(pd, 'too-many-pd', str(tmp_path), cluster_nodes=1) is None
+
+
+def test_dra_gpu_class_must_match_verified_composite_inventory():
+    resources = {'nodes': [{'name': 'gpu', 'gpus': 8, 'labels': {'nvidia.com/gpu.count': '8',
+                                                                   'nvidia.com/mig.strategy': 'single'}}]}
+    validate_gpu_resource_selection(resources, ['gpu'], 'dra', 'composite.dra.io/gpu-nic-pair',
+                                    ['composite-gpu-nic-pair'])
+    with pytest.raises(ValueError, match='cannot verify'):
+        validate_gpu_resource_selection(resources, ['gpu'], 'dra', 'other/class', ['other-class'])
+    resources['nodes'][0]['labels']['nvidia.com/mig.count'] = '7'
+    with pytest.raises(ValueError, match='cannot verify'):
+        validate_gpu_resource_selection(resources, ['gpu'], 'dra', 'composite.dra.io/gpu-nic-pair',
+                                        ['composite-gpu-nic-pair'])
 
 
 def test_scan_port_rates_from_running_agents():

@@ -168,7 +168,7 @@ def test_failed_workload_copy_stops_before_running_stale_spec(tmp_path):
     path = runner.generate_scenario(config, 'case', str(tmp_path))
     config.parallel_workloads = [{'name': 'chat', 'isl': 128, 'osl': 32, 'concurrency': 2}]
     runner.kubectl = SimpleNamespace(run=lambda args, **kwargs: SimpleNamespace(
-        returncode=1 if args[0] == 'cp' and 'serveit-workload-spec.yaml' in args[1] else 0))
+        returncode=1 if args[0] == 'cp' and 'serveit-workload-spec-' in args[1] else 0))
     runner.pod_name, runner.namespace = 'pod', 'test'
     runner._exec_result_file = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('must not execute'))
     assert runner.run(path, 'case', config) is None

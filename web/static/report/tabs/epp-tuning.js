@@ -35,8 +35,9 @@
 
             // Summary cards
             // Best VARIANT — the as-run baseline is the reference row, not a candidate
-            const _variants = trials.filter(t => !t.is_baseline);
-            const bestTrial = (_variants.length ? _variants : trials).reduce((a, b) => (a.ttft_p90 || Infinity) < (b.ttft_p90 || Infinity) ? a : b);
+            const _variants = trials.filter(t => !t.is_baseline && t.phase === 'final' && t.ttft_p90 != null);
+            const bestTrial = _variants.length ? _variants.reduce((a, b) => a.ttft_p90 < b.ttft_p90 ? a : b) : null;
+            if (bestTrial) {
             s += '<div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; padding:12px 20px;">';
             s += `<div style="background:#f0fdf4; border-radius:10px; padding:16px; text-align:center; border:1px solid #bbf7d0;"><div style="font-size:1.5em; font-weight:800; color:#059669;">${bestTrial.name}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Best Strategy</div></div>`;
             s += `<div style="background:#f8fafc; border-radius:10px; padding:16px; text-align:center; border:1px solid #e2e8f0;"><div style="font-size:1.5em; font-weight:800; color:#1e293b;">${bestTrial.ttft_p90 || 'N/A'} <span style="font-size:0.5em; color:#64748b;">ms</span></div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">TTFT P90</div></div>`;
@@ -53,6 +54,9 @@
             bestComp += ` · ${(bStruct.picker || 'max-score-picker').replace('-picker', ' pick')}`;
             s += `<div style="background:#f8fafc; border-radius:10px; padding:16px; text-align:center; border:1px solid #e2e8f0;"><div style="font-size:1.2em; font-weight:800; color:#1e293b;">${bestComp}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Best Routing Composition</div></div>`;
             s += '</div>';
+            } else {
+                s += '<div style="padding:12px 20px;color:#92400e;">No successful full-duration EPP validation is available.</div>';
+            }
 
             // Charts P90, P95, P99 with per-percentile summary
             const baselineTrial = trials.find(t => t.is_baseline);
@@ -170,7 +174,7 @@ const deltaTag = (t.delta_vs_baseline && !t.is_baseline) ? ` <span style="color:
                     const xLabels = trials.map(t => t.name);
                     const latencies = trials.map(t => t[`ttft_${pctl.key}`]);
                     const throughputs = trials.map(t => (t.structure && t.structure.tokens_per_second) || t.throughput_mean || t.throughput_p90);
-                    const bestIdx = latencies.indexOf(Math.min(...latencies.filter(v => v != null)));
+                    const bestIdx = bestTrial ? trials.indexOf(bestTrial) : -1;
                     const markerColors = latencies.map((v, i) => {
                         if (eppTargetMs && v != null) return v <= eppTargetMs ? '#10b981' : '#ef4444';
                         return i === bestIdx ? '#10b981' : pctl.color;

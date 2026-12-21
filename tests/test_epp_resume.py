@@ -18,8 +18,9 @@ def test_resume_restores_ep_final_and_reapplies_its_exact_picker(tmp_path, monke
                      'architecture TEXT, ttft_p90 REAL, test_config_json TEXT, metrics_json TEXT)')
         conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
                      (1, 'completed', 'step11-epp-ep-final-weighted', 'ep', 80,
-                      json.dumps({'epp_config': spec.to_epp_config(), 'enable_dbo': False}),
-                      json.dumps({'additional_metrics': {'fate': {'timed_out': 0, 'length_capped': 0}, 'blis_measured_failed_requests': 0}})))
+                      json.dumps({'epp_config': spec.to_epp_config(), 'enable_dbo': False, 'test_duration': 60}),
+                      json.dumps({'duration_exceeded': True, 'configured_duration_s': 60,
+                                  'additional_metrics': {'fate': {'timed_out': 0, 'length_capped': 0}, 'blis_measured_failed_requests': 0}})))
         conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
                      (1, 'completed', 'step7-ep-invalid', 'ep', 10,
                       json.dumps({'enable_dbo': True}), '{}'))
@@ -29,6 +30,11 @@ def test_resume_restores_ep_final_and_reapplies_its_exact_picker(tmp_path, monke
         conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
                      (1, 'completed', 'step11-epp-aggregated-legacy', 'aggregated', 5,
                       json.dumps({'epp_config': spec.to_epp_config(), 'enable_dbo': False}), '{}'))
+        conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
+                     (1, 'completed', 'step11-epp-aggregated-final-short', 'aggregated', 5,
+                      json.dumps({'enable_dbo': False, 'test_duration': 60}),
+                      json.dumps({'configured_duration_s': 60, 'duration_exceeded': False,
+                                  'additional_metrics': {'fate': {'timed_out': 0, 'length_capped': 0}, 'blis_measured_failed_requests': 0}})))
         conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
                      (1, 'completed', 'step6-agg-failed', 'aggregated', 1,
                       json.dumps({'enable_dbo': False}),
@@ -50,6 +56,7 @@ def test_resume_restores_ep_final_and_reapplies_its_exact_picker(tmp_path, monke
     assert 'step7-ep-invalid' not in optimizer.completed_tests
     assert 'step11-epp-ep-legacy' not in optimizer.completed_tests
     assert 'step11-epp-aggregated-legacy' not in optimizer.completed_tests
+    assert 'step11-epp-aggregated-final-short' not in optimizer.completed_tests
     assert 'step6-agg-failed' not in optimizer.completed_tests
     assert 'ep' in optimizer.epp_benchmark_results, logs
     name, weights, result = optimizer.epp_benchmark_results['ep'][0]
@@ -128,6 +135,20 @@ def test_tuned_epp_does_not_change_other_architecture_auto_weights():
     assert optimizer.config.epp_auto_weights == original
     assert 'aggregated' in optimizer._tuned_epp_by_arch
     assert 'pd' not in optimizer._tuned_epp_by_arch
+
+
+def test_validated_epp_winner_is_retained_with_default_sweep_setting():
+    optimizer = object.__new__(RecipeOptimizer)
+    optimizer.config = SimpleNamespace(use_blis=True, concurrency_sweep_use_epp_tuned=False,
+                                       lora_enabled=False, latency_constraint_enabled=False)
+    optimizer.log_callback = lambda *args: None
+    optimizer.aggregated_result = SimpleNamespace(ttft_p90=100)
+    optimizer.pareto_results = []
+    spec = EPPSpec(name='final', arch='aggregated', phase='final', scorers={'queue': 1})
+    optimizer.epp_benchmark_results = {'aggregated': [('final', spec.legacy_weights(),
+                                                       SimpleNamespace(ttft_p90=50))]}
+    optimizer._apply_best_epp_config()
+    assert optimizer._tuned_epp_by_arch['aggregated']['spec'] == spec.to_dict()
 
 
 def test_single_pod_epp_skip_serializes_without_metrics():

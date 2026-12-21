@@ -284,6 +284,7 @@ class TestConfig:
     # EPP configuration (passed to prereq_manager for configmap generation)
     epp_calibrate_affinity: bool = False
     epp_config: Optional[Dict] = None
+    epp_baseline_test_id: Optional[str] = None  # EPP evaluation's exact baseline test
     # Exact handoffs retain the producer's router bytes, including newlines.
     exact_router_content: Optional[str] = None
     exact_backend_version: Optional[str] = None

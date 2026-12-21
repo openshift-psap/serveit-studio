@@ -1114,6 +1114,11 @@ class RecipeOptimizer(
                             if failed:
                                 self.log(f"   ⚠️ Skipping resumed {name}: BLIS reported {failed} failed requests", 'warning')
                                 continue
+                            if (name.startswith('step11-epp-') and '-final-' in name and
+                                    (metadata.get('duration_exceeded') is not True
+                                     or metadata.get('configured_duration_s') != cfg.get('test_duration'))):
+                                self.log(f"   ⚠️ Skipping resumed {name}: full-duration BLIS validation is unverified", 'warning')
+                                continue
                             uncertain_ep_epp = (name.startswith('step11-epp-ep-')
                                                 and 'enable_dbo' not in cfg)
                             if cfg.get('enable_dbo') or uncertain_ep_epp:
@@ -2069,12 +2074,16 @@ class RecipeOptimizer(
                               guidellm_success=False, metrics_collected=False,
                               deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
 
-        from core.blis_cluster import resolve_cluster_profile, resolve_simulation_nodes
+        from core.blis_cluster import resolve_cluster_profile, resolve_simulation_nodes, validate_gpu_resource_selection
         resources = getattr(self, 'cluster_resources', None) or getattr(self.config, 'cluster_resources', None)
         selected_nodes = (getattr(test_config, 'selected_nodes', None)
                           or getattr(self.config, 'selected_nodes', None))
         try:
             network = getattr(test_config, 'network_type', None) or getattr(self.config, 'network_type', None)
+            validate_gpu_resource_selection(
+                resources, selected_nodes, network,
+                getattr(test_config, 'dra_gpu_resource_key', None) or getattr(self.config, 'dra_gpu_resource_key', None),
+                getattr(test_config, 'selected_dra_classes', None) or getattr(self.config, 'selected_dra_classes', None))
             shared = getattr(self.config, 'selected_shared_device', None)
             selected_rdma = [shared] if network == 'shared_device' and shared else None
             profile = resolve_cluster_profile(resources, selected_nodes,

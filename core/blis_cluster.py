@@ -38,6 +38,32 @@ def resolve_simulation_nodes(resources, selected_nodes=None, override=None):
     return requested or len(nodes)
 
 
+def validate_gpu_resource_selection(resources, selected_nodes, network_type, resource_key, device_classes):
+    """Reject GPU class selections not verified against the scanned inventory."""
+    if network_type != 'dra':
+        return
+    classes = set(device_classes or [])
+    # The composite webhook's fixed GPU/NIC class is backed by the node's
+    # homogeneous GPU inventory. Other classes need per-device model mapping.
+    if classes == {'composite-gpu-nic-pair'} and resource_key == 'composite.dra.io/gpu-nic-pair':
+        nodes = [n for n in (_get(resources, 'nodes', []) or [])
+                 if _get(n, 'gpus', 0) and (not selected_nodes or _get(n, 'name') in selected_nodes)]
+        for node in nodes:
+            labels = _get(node, 'labels', {}) or {}
+            try:
+                physical = int(labels.get('nvidia.com/gpu.count') or 0)
+                mig_devices = int(labels.get('nvidia.com/mig.count') or 0)
+            except (TypeError, ValueError):
+                physical = 0
+                mig_devices = 1
+            if physical != int(_get(node, 'gpus', 0)) or mig_devices:
+                break
+        else:
+            if nodes:
+                return
+    raise ValueError('BLIS cannot verify selected DRA GPU class against node hardware')
+
+
 def resolve_cluster_profile(resources, selected_nodes=None, network_type=None, selected_rdma_resources=None):
     """Return catalog identities and warnings; never invent a NIC link rate.
 

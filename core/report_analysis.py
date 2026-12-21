@@ -2078,6 +2078,7 @@ class ReportAnalyzer:
                         entry['concurrency'] = _tc.get('num_users')
                         entry['duration'] = _tc.get('test_duration')
                         entry['epp_config'] = _tc.get('epp_config')
+                        entry['baseline_test_id'] = _tc.get('epp_baseline_test_id')
                         entry['tp'] = _tc.get('tensor_parallelism')
                         entry['prefill_tp'] = _tc.get('prefill_tp')
                         entry['decode_tp'] = _tc.get('decode_tp')
@@ -2119,12 +2120,14 @@ class ReportAnalyzer:
                                                          'step12', 'step13', 'step14'))
                        and r.is_successful]
             for arch_key in by_arch:
-                if arch_key == 'pd':
-                    candidates = [r for r in non_epp if r.architecture == 'pd']
-                else:
-                    candidates = [r for r in non_epp if r.architecture == 'aggregated']
+                candidates = [r for r in non_epp if r.architecture == arch_key]
+                baseline_ids = {e['baseline_test_id'] for e in by_arch[arch_key] if e.get('baseline_test_id')}
+                if baseline_ids:
+                    candidates = [r for r in candidates if r.config_name in baseline_ids]
                 if candidates:
-                    best = min(candidates, key=lambda r: r.ttft_p99 or r.ttft_p90 or float('inf'))
+                    best = (max(candidates, key=lambda r: r.throughput_p90 or 0)
+                            if arch_key == 'ep' or (arch_key == 'aggregated' and _run_goal == 'throughput')
+                            else min(candidates, key=lambda r: r.ttft_p90 or float('inf')))
                     baselines[arch_key] = {
                         'config_name': best.display_label,
                         'ttft_p50': round(best.ttft_p50, 2) if best.ttft_p50 else None,

@@ -46,6 +46,7 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
         deployment_manager=SimpleNamespace(kubectl=object()), _guidellm_pod_name='workload')
     config = Config(test_id='t', architecture='aggregated', model_name='model/test', namespace='test',
                     isl=128, osl=32, num_users=2, tensor_parallelism=1, replicas=1, request_type='concurrent')
+    config.network_type = 'eth0'
     config.test_duration = 3
     Runner.result.update(frame={'stop': {'horizon_s': 3, 'requests': 100}},
                          requests={'generated': 3, 'completed': 2})

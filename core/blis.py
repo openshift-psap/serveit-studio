@@ -135,7 +135,7 @@ def _quantization_of(model_name: str) -> str:
 # get_batch_defaults): the deployment passes neither flag, so these are the
 # values it EFFECTIVELY runs with and the scenario must mirror.
 _VLLM_DEVICE_GB = {
-    "b200": 192, "b300": 192, "gb200": 192, "h200": 141, "h100": 80,
+    "b200": 192, "b300": 192, "gb200": 192, "gb200-nvl72": 192, "h200": 141, "h100": 80,
     "h800": 80, "a100": 80, "l40s": 48, "l4": 24, "mi300x": 192,
 }
 
@@ -220,6 +220,10 @@ def _not_modelled(cfg):
         out.append("lora (--enable-lora/--lora-modules)")
     if getattr(cfg, "enable_dbo", False):
         out.append("dbo thresholds")
+    if (getattr(cfg, 'architecture', '').lower() == 'pd'
+            and any(getattr(cfg, key, False) for key in
+                    ('enable_expert_parallel', 'prefill_expert_parallel', 'decode_expert_parallel'))):
+        out.append('expert-parallel PD placement')
     if getattr(cfg, 'architecture', '').lower() == 'ep':
         if getattr(cfg, 'enable_eplb', False):
             out.append('expert load balancing')
@@ -926,7 +930,8 @@ pools:
                 cfg.parallel_workloads,
                 duration_s=duration,
                 out_dir=os.path.dirname(scenario_path),
-                max_model_len=int(getattr(cfg, "max_model_len", 0) or 0) or None)
+                max_model_len=int(getattr(cfg, "max_model_len", 0) or 0) or None,
+                filename=f'serveit-workload-spec-{uuid.uuid4().hex}.yaml')
             if spec_path:
                 try:
                     with open(spec_path) as _f:
@@ -1090,7 +1095,7 @@ pools:
 
     @staticmethod
     def build_workload_spec(shapes, duration_s: int = 300, out_dir: str = "/tmp",
-                            max_model_len: int = None):
+                            max_model_len: int = None, filename: str = "serveit-workload-spec.yaml"):
         """Convert ServeIt parallel-workload shapes to a BLIS workload spec.
 
         Each shape becomes a closed-loop ClientSpec with its own
@@ -1183,7 +1188,7 @@ pools:
         num_requests = max(1000, total_conc * duration_s * 5)
         spec = {"version": "2", "num_requests": num_requests, "clients": clients}
         os.makedirs(out_dir, exist_ok=True)
-        spec_path = os.path.join(out_dir, "serveit-workload-spec.yaml")
+        spec_path = os.path.join(out_dir, filename)
         with open(spec_path, "w") as f:
             _yaml.safe_dump(spec, f, sort_keys=False)
         return spec_path

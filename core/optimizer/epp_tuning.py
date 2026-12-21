@@ -692,6 +692,7 @@ class EPPTuningMixin:
             epp_test_config.test_duration = duration
             epp_test_config.stop_mode = 'duration'
             epp_test_config.max_requests = None
+        epp_test_config.epp_baseline_test_id = base_cfg.test_id
 
         # Only skip deployment if model pods are actually running — after a
         # resume (previous EPP tuning cleaned up), the pods are gone and the
@@ -1322,6 +1323,7 @@ class EPPTuningMixin:
                 prefill_pct=0,
             )
             pd_cfg = self._create_pd_config(split)
+            pd_cfg.test_id = pd_row[0]
             configs_to_test.append(("pd", pd_cfg, default_concurrency))
             self.log(
                 f"  PD: {split.prefill_pods}P×TP{split.prefill_tp} + {split.decode_pods}D×TP{split.decode_tp} at c={default_concurrency}",
@@ -1351,7 +1353,7 @@ class EPPTuningMixin:
                 num_gpus=agg_num_gpus,
                 isl=self.config.isl,
                 osl=self.config.osl,
-                test_id="step11-epp-aggregated",
+                test_id=agg_row[0],
                 use_concurrency=True,
                 pipeline_parallel_size=agg_pp or 1,
             )
@@ -1380,6 +1382,7 @@ class EPPTuningMixin:
             if getattr(self, 'best_ep_config', None):
                 ep_split = self.best_ep_config
             ep_cfg = self._create_ep_config(ep_split)
+            ep_cfg.test_id = ep_row[0]
             configs_to_test.append(("ep", ep_cfg, default_concurrency))
             self.log(
                 f"  EP: {ep_split.prefill_pods}P+{ep_split.decode_pods}D "
@@ -1614,7 +1617,7 @@ class EPPTuningMixin:
             # config. Without this, the next test's deploy_prereqs
             # re-derives auto weights from scratch and overwrites the
             # EPP tuning result. User can disable via epp_apply_tuned.
-            if getattr(self.config, "epp_apply_tuned", getattr(self.config, "concurrency_sweep_use_epp_tuned", True)):
+            if getattr(self.config, "epp_apply_tuned", True):
                 if not hasattr(self, '_tuned_epp_by_arch'):
                     self._tuned_epp_by_arch = {}
                 self._tuned_epp_by_arch[arch] = epp_config
