@@ -461,7 +461,17 @@ class EPPTuningMixin:
         return -value if getattr(self.config, "objective", None) == "throughput" else value
 
     def _result_quality_ok(self, result) -> bool:
-        """A result flagged quality='discard' in the database is never trusted."""
+        """A result flagged quality='discard' is never trusted."""
+        # Prefer the in-memory attempt — this is what _save_*_test_to_database
+        # restores or archives. If the attempt is degraded (>3% NIXL or HTTP
+        # errors) it is not usable as a winner, independently of what the
+        # main-table row ended up holding after the keep-best restore.
+        total = getattr(result, 'request_total', None) or 0
+        nixl = getattr(result, 'nixl_errors', 0) or 0
+        errored = getattr(result, 'request_errored', 0) or 0
+        if total and (nixl / total > 0.03 or errored / total > 0.03):
+            self.log(f"  ⚠️ EPP candidate rejected: degraded request/NIXL errors ({nixl}/{total}, {errored}/{total})", "warning")
+            return False
         test_id = getattr(result, 'test_id', None)
         if not test_id or not getattr(self, 'db_manager', None) or not getattr(self, 'run_id', None):
             return True
@@ -471,7 +481,6 @@ class EPPTuningMixin:
                     "SELECT 1 FROM pragma_table_info('test_configurations') WHERE name='quality'"
                 ).fetchone() is not None
                 if not has_quality:
-                    # Schema predates the quality column — cannot be 'discard'.
                     return True
                 row = conn.execute(
                     "SELECT quality FROM test_configurations WHERE run_id = ? AND config_name = ?",

@@ -3511,6 +3511,8 @@ def upload_database():
                 src_conn.close()
                 return jsonify({'success': False, 'error': 'Not a valid ServeIt Studio database (missing required tables)'}), 400
 
+            has_history = 'test_configurations_history' in src_tables
+
             src_runs = src_conn.execute('SELECT * FROM optimization_runs ORDER BY id').fetchall()
             if not src_runs:
                 src_conn.close()
@@ -3573,6 +3575,28 @@ def upload_database():
                             test_values
                         )
                         imported_tests += 1
+
+                    if has_history:
+                        history_src_cols = [r['name'] for r in src_conn.execute(
+                            'PRAGMA table_info(test_configurations_history)').fetchall()]
+                        history_dst_cols = [r[1] for r in dst_conn.execute(
+                            'PRAGMA table_info(test_configurations_history)').fetchall()]
+                        common_hist_cols = [c for c in history_src_cols
+                                            if c in history_dst_cols and c not in ('id', 'run_id')]
+                        src_history = src_conn.execute(
+                            'SELECT * FROM test_configurations_history WHERE run_id = ? ORDER BY id',
+                            (old_run_id,)
+                        ).fetchall()
+                        for src_hist in src_history:
+                            src_hist_dict = dict(src_hist)
+                            hist_values = [new_run_id] + [src_hist_dict.get(c) for c in common_hist_cols]
+                            hist_col_str = 'run_id, ' + ', '.join(common_hist_cols)
+                            hist_placeholders = ', '.join(['?'] * (len(common_hist_cols) + 1))
+                            dst_conn.execute(
+                                f'INSERT INTO test_configurations_history ({hist_col_str}) VALUES ({hist_placeholders})',
+                                hist_values
+                            )
+                        imported_tests += len(src_history)
 
             src_conn.close()
             return jsonify({

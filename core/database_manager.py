@@ -23,8 +23,8 @@ def _attempt_is_better(p99_a, tps_a, p99_b, tps_b):
     Criterion: lower TTFT p99 wins; exact tie broken by higher
     window-exact tokens_per_second. A missing p99 never wins.
     """
-    if p99_a is None:
-        return p99_b is None and (tps_a or 0) > (tps_b or 0)
+    if p99_a is None or p99_a <= 0:
+        return False  # missing or phantom measurement never wins
     if p99_b is None:
         return True
     if abs(p99_a - p99_b) > 1e-9:
@@ -140,6 +140,12 @@ class DatabaseManager:
                     architecture TEXT,
                     decode_tp INTEGER,
                     guidellm_raw_json TEXT,
+                    guidellm_command TEXT,
+                    test_config_json TEXT,
+                    lora_num_adapters INTEGER,
+                    lora_max_loras INTEGER,
+                    profiles_blob TEXT,
+                    quality TEXT DEFAULT 'ok',
                     FOREIGN KEY (run_id) REFERENCES optimization_runs (id),
                     UNIQUE(run_id, config_name)
                 )
@@ -173,6 +179,10 @@ class DatabaseManager:
                 ('test_configurations', 'guidellm_raw_json', 'TEXT'),
                 ('test_configurations', 'guidellm_command', 'TEXT'),
                 ('test_configurations', 'test_config_json', 'TEXT'),
+                ('test_configurations', 'lora_num_adapters', 'INTEGER'),
+                ('test_configurations', 'lora_max_loras', 'INTEGER'),
+                ('test_configurations', 'profiles_blob', 'TEXT'),
+                ('test_configurations', 'quality', "TEXT DEFAULT 'ok'"),
             ]
             for table, col, col_type in _migrations:
                 try:
@@ -710,27 +720,34 @@ class DatabaseManager:
             _keep_old = False
             _prev_cols = None
             _prev_row = None
-            # Align history schema with the live table, adding any missed columns
-            cursor.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_configurations_history'"
-            )
-            if not cursor.fetchone():
+            # Align history schema with the live table, adding any missed columns.
+            # History accounting is diagnostic: failures there must not lose the run row.
+            try:
                 cursor.execute(
-                    """
-                    CREATE TABLE test_configurations_history AS
-                    SELECT datetime('now') AS archived_at, * FROM test_configurations WHERE 0
-                    """
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_configurations_history'"
                 )
-            else:
-                history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
-                for col in cursor.execute("PRAGMA table_info(test_configurations)").fetchall():
-                    if col[1] not in history_cols:
-                        declared = col[2] if col[2] else 'TEXT'
-                        cursor.execute(f"ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}")
+                if not cursor.fetchone():
+                    cursor.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS test_configurations_history AS
+                        SELECT datetime('now') AS archived_at, * FROM test_configurations WHERE 0
+                        """
+                    )
+                else:
+                    history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
+                    for col in cursor.execute("PRAGMA table_info(test_configurations)").fetchall():
+                        if col[1] not in history_cols:
+                            declared = col[2] if col[2] else 'TEXT'
+                            cursor.execute(f"ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}")
+                _history_alignment_ok = True
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).warning(f"History schema alignment failed; proceeding unaudited: {e}")
+                _history_alignment_ok = False
             _prev_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations)")]
-            _history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
-            _shared = [c for c in _prev_cols if c in _history_cols]
-            _col_list = ', '.join(_shared)
+            _history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")] if _history_alignment_ok else []
+            _shared = [c for c in _prev_cols if c in _history_cols] if _history_alignment_ok else []
+            _col_list = ', '.join(_shared) if _shared else None
             _prev = cursor.execute(
                 "SELECT * FROM test_configurations WHERE run_id = ? AND config_name = ?",
                 (run_id, test_config.test_id),
@@ -753,7 +770,7 @@ class DatabaseManager:
                     else:
                         # Never overwrite a trusted completed row with a failed attempt.
                         _keep_old = True
-                if not _keep_old:
+                if not _keep_old and _col_list:
                     # this attempt supersedes the previous one — preserve it
                     cursor.execute(
                         f"""
@@ -806,7 +823,7 @@ class DatabaseManager:
                 getattr(test_config, 'lora_max_loras', None),
                 profiles_blob,
             ))
-            if _keep_old and _prev_row is not None and _prev_cols:
+            if _keep_old and _prev_row is not None and _col_list:
                 # The previous attempt was better: preserve this new attempt
                 # in history and restore the winner to the main table.
                 cursor.execute(
