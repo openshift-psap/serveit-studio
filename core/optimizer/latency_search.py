@@ -862,6 +862,7 @@ class LatencySearchMixin:
                     return (getattr(result, 'guidellm_success', False)
                             and epp_test_config is not None
                             and blis_evidence_trusted(candidate, epp_test_config)
+                            and callable(getattr(self, '_epp_objective', None))
                             and self._epp_objective(result) != float('inf'))
                 epp_test_config = getattr(result, 'epp_test_config', None)
                 return (epp_test_config is not None
@@ -882,8 +883,8 @@ class LatencySearchMixin:
                         [r for s, r in self.pareto_results], key=_objective_key, default=None)
                 elif arch == 'ep' and getattr(self, 'best_ep_result', None):
                     baseline_result = self.best_ep_result
-                baseline_ttft = _objective_key(baseline_result) if baseline_result else None
-                if baseline_ttft is not None and best_epp_ttft < baseline_ttft:
+                baseline_ttft = _objective_key(baseline_result) if baseline_result else float('inf')
+                if baseline_ttft != float('inf') and best_epp_ttft < baseline_ttft:
                     has_improvement = True
                     break
 

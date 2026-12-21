@@ -1035,6 +1035,9 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
         if row:
             row = dict(row)
             row['_affected_users'] = [owner_id]
+            with get_db() as conn:
+                conn.execute("UPDATE instances SET delete_backup_requested = 0 WHERE id = ?",
+                             (instance_id,))
             row['delete_backup_requested'] = 0
             _start_delete_worker(row, False)
         _invalidate_user_instances_cache(owner_id)
@@ -1338,6 +1341,9 @@ def create_instance(owner_id: int, username: str, name: str,
         if row:
             row = dict(row)
             row['_affected_users'] = [owner_id]
+            with get_db() as conn:
+                conn.execute("UPDATE instances SET delete_backup_requested = 0 WHERE id = ?",
+                             (instance_id,))
             row['delete_backup_requested'] = 0
             _start_delete_worker(row, False)
         if sa_created:
@@ -1887,6 +1893,8 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
         ).fetchone()
         if not row:
             return False
+        if row['status'] == 'creating':
+            backup = False
         row = dict(row)
         if row['status'] == 'deleting':
             if instance_id in _deletion_inflight:

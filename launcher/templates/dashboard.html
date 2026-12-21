@@ -290,7 +290,7 @@
         <div class="cluster-viz-header">
             <h3>Instances</h3>
             <div style="display:flex;gap:8px;align-items:center">
-                <button onclick="if(currentClusterId) loadInstances(currentClusterId, false, null, true);">Instance Rescan</button>
+                <button onclick="if(currentClusterId) loadInstances(currentClusterId, false, viewingUserId, true);">Instance Rescan</button>
                 <button class="btn btn-primary" id="new-instance-btn" onclick="showCreateModal()" {% if not clusters %}style="display:none"{% endif %} style="font-size:0.85em;padding:6px 14px;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                     New Instance
@@ -1060,7 +1060,7 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                         status.className = 'status status-'+cls;
                     }
                     if(inst.status === 'error' && !card.querySelector('.delete-error-banner')) {
-                        loadInstances(currentClusterId, true, viewingUserId, true);
+                        loadInstances(currentClusterId, false, userId, true);
                         return;
                     }
                     if(inst.status !== 'error') {
@@ -1402,7 +1402,7 @@ function createInstance(e){
                         clearInterval(pollInterval);
                         overlay.remove();
                         hideCreateModal();
-                        if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, null, true);
+                        if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, viewingUserId, true);
                         loadClusters();
                     } else if(ps === 'Error' || ps === 'CrashLoopBackOff' || ps === 'Failed' || inst.status === 'error'){
                         clearInterval(pollInterval);
@@ -1416,14 +1416,14 @@ function createInstance(e){
                     clearInterval(pollInterval);
                     overlay.remove();
                     hideCreateModal();
-                    if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, null, true);
+                    if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, viewingUserId, true);
                     loadClusters();
                 }
                 if(pollCount > 120){
                     clearInterval(pollInterval);
                     overlay.remove();
                     hideCreateModal();
-                    if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, null, true);
+                    if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, viewingUserId, true);
                     loadClusters();
                 }
             }).catch(function(){
@@ -1431,7 +1431,7 @@ function createInstance(e){
                     clearInterval(pollInterval);
                     overlay.remove();
                     hideCreateModal();
-                    if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, null, true);
+                    if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, viewingUserId, true);
                 }
             });
         }, 3000);
@@ -1524,7 +1524,7 @@ function _doDeleteInstance(id, name, backup){
         card.style.pointerEvents='none';
     }
     fetch('/api/instances/'+id+'?backup='+(backup?'1':'0'),{method:'DELETE'}).then(function(r){return r.json()}).then(function(data){
-        if(data.ok){showInfoAlert?.('Deletion requested — progress will appear after the cleanup finishes.', 'info'); if(currentClusterId)loadInstances(currentClusterId);}
+        if(data.ok){showInfoAlert?.('Deletion requested — progress will appear after the cleanup finishes.', 'info'); if(currentClusterId)loadInstances(currentClusterId, false, viewingUserId, true);}
         else{var o=card&&card.querySelector('.delete-overlay');if(o)o.remove();if(card){card.style.opacity='1';card.style.pointerEvents='auto';}showCreateError(data.error||'Failed');}
     }).catch(function(e){var o=card&&card.querySelector('.delete-overlay');if(o)o.remove();if(card){card.style.opacity='1';card.style.pointerEvents='auto';}showCreateError(e.message||'Deletion request failed');});
 }
