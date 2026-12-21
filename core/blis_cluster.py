@@ -155,7 +155,9 @@ def resolve_cluster_profile(resources, selected_nodes=None, network_type=None, s
         fabric = candidates.get((kind, speed))
     if not fabric:
         warnings.append('network fabric or link speed is unknown, heterogeneous, or not in the BLIS catalog')
+    fabric_type = next(iter(types)) if len(types) == 1 else None
     return {'hardware': next(iter(models)), 'gpus_per_node': next(iter(counts)),
+            'fabric_type': fabric_type,
             'gpu_memory_per_gpu_mb': next(iter(gpu_memories)) if gpu_memories else None,
             'host_memory_gib': min(memories) if memories else None,
             'fabric': fabric, 'warnings': warnings}

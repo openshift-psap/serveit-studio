@@ -1388,6 +1388,8 @@ def create_instance(owner_id: int, username: str, name: str,
                              (instance_id,))
             row['delete_backup_requested'] = 0
             _start_delete_worker(row, False)
+        if _is_oc():
+            _kubectl(['delete', 'route', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])
         if sa_created:
             _kubectl(['delete', 'deployment', deployment_name, '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'svc', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])
@@ -1817,6 +1819,13 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
             env['https_proxy'] = cluster_proxy
         return subprocess.run(cmd + args, capture_output=True, text=True, timeout=60, env=env)
 
+    ownership = _run(['get', 'namespace', wl_ns, '-o',
+                      'jsonpath={.metadata.labels.serveit\\.io/managed}'])
+    if not inst.get('preprovisioned_namespace'):
+        if ownership.returncode != 0 or ownership.stdout.strip() != 'true':
+            return {'ok': False,
+                    'error': 'Refusing to clean an unverified namespace; ownership could not be established'}
+
     deleted = []
     errors = []
 
@@ -2142,7 +2151,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
                 if result.returncode:
                     with get_db() as conn:
-                        _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified', terminal=True)
+                        _mark_delete_error(instance_id, 'Deletion failed: namespace deletion failed', terminal=False)
                     return
     except Exception as e:
         logger.error(f"Error during async deletion of instance {instance_id}: {e}")
@@ -2164,12 +2173,12 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
                   '-o', 'jsonpath={.data.kubeconfig}'])
     if r.returncode != 0 or not r.stdout.strip():
         logger.warning('Cannot read remote cleanup credential; leaving remote namespace %s intact', workload_namespace)
-        return 'unmanaged'
+        return 'error'
     try:
         kubeconfig_data = base64.b64decode(r.stdout.strip()).decode()
     except Exception:
         logger.warning('Remote cleanup credential is invalid; leaving remote namespace %s intact', workload_namespace)
-        return 'unmanaged'
+        return 'error'
     with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig', delete=False) as tmp:
         tmp.write(kubeconfig_data)
         tmp_path = tmp.name

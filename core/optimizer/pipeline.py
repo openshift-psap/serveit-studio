@@ -2120,6 +2120,12 @@ class RecipeOptimizer(
                               deployment_start_time=datetime.datetime.now().isoformat(), error_message=str(exc))
         requested_fabric = getattr(self.config, 'blis_fabric', None)
         if requested_fabric:
+            if cluster_nodes == 1:
+                msg = 'BLIS: a fabric override is only valid for multi-node simulations'
+                return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                                  deployment_success=False, deployment_ready=False,
+                                  guidellm_success=False, metrics_collected=False,
+                                  deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
             known_fabrics = {'roce-200g', 'roce-400g', 'roce-800g', 'ib-400g', 'ib-800g', 'ethernet-100gbe'}
             if requested_fabric not in known_fabrics:
                 msg = f'BLIS: unknown fabric override {requested_fabric!r}'
@@ -2129,6 +2135,18 @@ class RecipeOptimizer(
                                   deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
             if network == 'eth0' and not requested_fabric.startswith('ethernet-'):
                 msg = f'BLIS: fabric {requested_fabric} is incompatible with selected pod network eth0'
+                return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                                  deployment_success=False, deployment_ready=False,
+                                  guidellm_success=False, metrics_collected=False,
+                                  deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
+            fabric_type = profile.get('fabric_type')
+            incompatible = (
+                (fabric_type == 'roce' and not requested_fabric.startswith('roce-'))
+                or (fabric_type == 'infiniband' and not requested_fabric.startswith('ib-'))
+                or (fabric_type == 'ethernet' and not requested_fabric.startswith('ethernet-'))
+            )
+            if incompatible:
+                msg = f'BLIS: fabric {requested_fabric} is incompatible with detected {fabric_type} interfaces'
                 return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
                                   deployment_success=False, deployment_ready=False,
                                   guidellm_success=False, metrics_collected=False,

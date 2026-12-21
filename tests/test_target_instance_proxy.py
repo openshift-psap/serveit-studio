@@ -22,8 +22,8 @@ def target_app(monkeypatch, tmp_path):
         conn.execute("INSERT INTO users (id,username,password_hash,created_at) VALUES (1,'alice','x','now'),(2,'bob','x','now')")
         conn.execute("INSERT INTO clusters (id,name,owner_id,target_cluster,created_at) VALUES (1,'remote',1,'https://cluster.example','now')")
         conn.execute("""INSERT INTO instances (id,name,owner_id,cluster_id,namespace,workload_namespace,
-                     deployment_name,pvc_name,service_name,hosted_on,created_at)
-                     VALUES (7,'test',1,1,'management','dedicated','deployment','pvc','service','target','now')""")
+                     deployment_name,pvc_name,service_name,hosted_on,created_at,preprovisioned_namespace)
+                     VALUES (7,'test',1,1,'management','dedicated','deployment','pvc','service','target','now',0)""")
     monkeypatch.setattr(instance_manager, '_instance_token',
                         lambda instance, scope='token': 'mcp-secret' if scope == 'mcp' else 'proxy-secret')
     app = create_app()
@@ -193,7 +193,8 @@ def test_target_cleanup_excludes_instance_resources(target_app, monkeypatch):
         subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode(), ''))
     def run(args, **kwargs):
         calls.append(args)
-        return subprocess.CompletedProcess(args, 0, '', '')
+        output = 'true' if 'namespace' in args else ''
+        return subprocess.CompletedProcess(args, 0, output, '')
     monkeypatch.setattr(instance_manager.subprocess, 'run', run)
     with database.get_db() as conn:
         conn.execute("UPDATE clusters SET kubeconfig_secret='credential' WHERE id=1")
