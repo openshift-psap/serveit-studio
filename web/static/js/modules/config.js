@@ -1799,6 +1799,7 @@ function applyReportConfig(recId) {
 }
 
 function selectSingleTestArch(arch) {
+    arch = arch || 'aggregated';
     document.querySelectorAll('#single-test-arch-cards > div').forEach(function(c) {
         c.classList.remove('selected');
         c.style.borderColor = '#e2e8f0';

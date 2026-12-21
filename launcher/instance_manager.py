@@ -72,12 +72,15 @@ class _CreationCancelled(RuntimeError):
 
 
 def _cancel_requested(instance_id):
+    # Fail closed: on DB failure or missing row, treat cancel as requested so a
+    # pending-delete instance is never marked running by mistake.
     try:
         with get_db() as conn:
             row = conn.execute('SELECT delete_requested FROM instances WHERE id = ?', (instance_id,)).fetchone()
         return not row or bool(row[0])
     except Exception:
-        return False
+        logger.warning('Unable to check deletion state for instance %s — treating as cancelled', instance_id)
+        return True
 
 
 def _is_namespace_notfound(result, namespace: str) -> bool:
@@ -952,7 +955,7 @@ def _finish_inflight_delete(instance_id: int, owner_id: int) -> bool:
     with get_db() as conn:
         users = [entry['user_id'] for entry in conn.execute(
             'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
-    row['_affected_users'] = list({owner_id, *(u['user_id'] for u in users)})
+    row['_affected_users'] = list({owner_id, *users})
     if instance_id in _deletion_inflight:
         # The worker is mid-flight; but if it already finished and removed the
         # row, there is nothing to wait for — signal so the caller cleans up.
@@ -1043,8 +1046,22 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
         token_secret = {'apiVersion':'v1','kind':'Secret','type':'Opaque',
                         'metadata':{'name':deployment+'-auth','namespace':ns,
                                     'labels':{'serveit.io/mirror-of': safe_name,
+                                              'serveit.io/workload-namespace': ns,
+                                              'serveit.io/owner': str(owner_id),
                                               'serveit.io/instance': safe_name}},
                         'stringData':auth}
+        # Fence adoption of the in-namespace auth secret: only ours (same
+        # dedicated namespace + owner) may be replaced after a failed create.
+        existing_auth = _remote_kubectl(config, ['get', 'secret', deployment + '-auth', '-n', ns,
+                                                 '-o', 'jsonpath={.metadata.labels.serveit\\.io/owner}:{.metadata.labels.serveit\\.io/workload-namespace}'],
+                                        proxy)
+        if existing_auth.returncode == 0 and existing_auth.stdout.strip():
+            marker = existing_auth.stdout.strip()
+            owner_field, ns_field = (marker.split(':', 1) + ['', ''])[:2] if ':' in marker else ('', marker)
+            if owner_field == str(owner_id) and ns_field == ns:
+                remote(['delete', 'secret', deployment + '-auth', '-n', ns, '--ignore-not-found=true'])
+            else:
+                raise RuntimeError('An authentication Secret already exists for this instance')
         mirror = dict(token_secret, metadata=dict(mirror_meta))
         mirror_created = False
         mirror_input = json.dumps(mirror)
@@ -1817,30 +1834,32 @@ def _sweep_serveit_workloads(_run, wl_ns):
     objects are never removed. Returns True if nothing remains unswept.
     Treats missing/unknown CRDs and 'no such resource' as success."""
     selector = 'component in (serveit-test,serveit-prereq,serveit-benchmark,pd-disaggregation)'
+    resources = (
+        'leaderworkersets.leaderworkerset.x-k8s.io',
+        'deployments',
+        'services',
+        'inferencepools.inference.networking.k8s.io',
+        'inferencepools.inference.networking.x-k8s.io',
+        'httproutes.gateway.networking.k8s.io',
+        'gateways.gateway.networking.k8s.io',
+        'destinationrules.networking.istio.io',
+    )
     ok = True
-    for r in (
-        ['delete', 'leaderworkersets.leaderworkerset.x-k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
-        ['delete', 'deployments', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
-        ['delete', 'services', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
-        ['delete', 'inferencepools.inference.networking.k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
-        ['delete', 'inferencepools.inference.networking.x-k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
-        ['delete', 'httproutes.gateway.networking.k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
-        ['delete', 'gateways.gateway.networking.k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
-        ['delete', 'destinationrules.networking.istio.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
-    ):
-        result = _run(r)
+    for r in resources:
+        result = _run(['delete', r, '-n', wl_ns, '-l', selector, '--ignore-not-found=true'])
         if result.returncode == 0:
             continue
         out = ((result.stdout or '') + (result.stderr or '')).lower()
-        if ('the server doesn\'t have a resource type' in out
-                or 'no matches for kind' in out
-                or 'could not find the requested resource' in out
-                or 'notfound' in out
-                or 'no match for kind' in out):
-            # Missing CRD / no matching object — nothing to sweep, not an error.
+        if re.search(r'(doesn\'t have a resource type|no matches for kind|could not find the requested resource|404)', out):
             continue
         logger.warning('ServeIt sweep delete failed in %s: %s', wl_ns, result.stderr)
         ok = False
+    # Verify the namespace is actually clean of our labeled objects
+    for r in resources:
+        result = _run(['get', r, '-n', wl_ns, '-l', selector, '-o', 'name'])
+        if result.returncode == 0 and result.stdout.strip():
+            logger.warning('ServeIt workloads remain after sweep in %s: %s', wl_ns, result.stdout.strip())
+            ok = False
     return ok
 
 
@@ -1913,50 +1932,14 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
             return {'ok': False,
                     'error': 'Refusing to clean an unverified namespace; ownership could not be established'}
 
-    deleted = []
-    errors = []
-
-    resource_types = [
-        ('leaderworkersets.leaderworkerset.x-k8s.io', 'LWS'),
-        ('deployments', 'Deployments'),
-        ('services', 'Services'),
-        ('inferencepools.inference.networking.k8s.io', 'InferencePools'),
-        ('inferencepools.inference.networking.x-k8s.io', 'InferencePools (legacy)'),
-        ('httproutes.gateway.networking.k8s.io', 'HTTPRoutes'),
-        ('gateways.gateway.networking.k8s.io', 'Gateways'),
-        ('destinationrules.networking.istio.io', 'DestinationRules'),
-    ]
-
-    try:
-        for resource, label in resource_types:
-            try:
-                # Never delete objects ServeIt did not create — only objects
-                # carrying ServeIt's component labels are in scope, and the
-                # instance's own `serveit-instance` pod stays untouched.
-                selector = ['-l', 'component in (serveit-test,serveit-prereq,serveit-benchmark,pd-disaggregation)']
-                r = _run(['delete', resource, '-n', wl_ns, '--ignore-not-found=true'] + selector)
-                if r.returncode == 0:
-                    output = r.stdout.strip()
-                    if output and 'deleted' in output:
-                        count = output.count('deleted')
-                        deleted.append(f"{count} {label}")
-                else:
-                    errors.append(f'{label}: deletion failed')
-            except Exception as e:
-                errors.append(f"{label}: {str(e)[:100]}")
-    finally:
-        if kubeconfig_path:
-            os.unlink(kubeconfig_path)
-
-    msg_parts = []
-    if deleted:
-        msg_parts.append('Deleted: ' + ', '.join(deleted))
-    else:
-        msg_parts.append('No workload resources found')
-    if errors:
-        msg_parts.append('Errors: ' + '; '.join(errors))
-
-    return {'ok': not errors, 'message': '. '.join(msg_parts), 'namespace': wl_ns}
+    # Use the same sweep semantics as the delete path — missing CRDs are not
+    # errors, and objects vanishing after delete is success.
+    sweep_ok = _sweep_serveit_workloads(_run, wl_ns)
+    if kubeconfig_path:
+        os.unlink(kubeconfig_path)
+    if sweep_ok:
+        return {'ok': True, 'message': 'Deleted: ServeIt workloads', 'namespace': wl_ns}
+    return {'ok': False, 'error': 'Some ServeIt workloads could not be deleted (see log)', 'namespace': wl_ns}
 
 
 _deletion_inflight = set()
