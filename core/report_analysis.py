@@ -35,6 +35,14 @@ def _report_row_usable(row):
     if getattr(row, 'quality', 'ok') == 'discard':
         return False
     try:
+        cfg = json.loads(row.test_config_json) if isinstance(row.test_config_json, str) else row.test_config_json
+    except (ValueError, TypeError):
+        cfg = {}
+    if isinstance(cfg, dict) and cfg.get('use_blis'):
+        from core.blis import blis_evidence_trusted
+        return blis_evidence_trusted(
+            row.metrics_json, row.test_config_json)
+    try:
         metrics = json.loads(row.metrics_json) if isinstance(row.metrics_json, str) else row.metrics_json
     except (ValueError, TypeError, AttributeError):
         return False
@@ -43,12 +51,11 @@ def _report_row_usable(row):
     extra = metrics.get('additional_metrics') or {}
     if not isinstance(extra, dict):
         return False
-    if not extra.get('blis') and 'fate' not in extra:
-        # Non-BLIS rows appear in diagnostic reports; deploy/winner gates use
-        # full_duration_evidence separately (_validated_epp_winner, EPP apply).
-        return True
-    from core.blis import blis_evidence_trusted
-    return blis_evidence_trusted(metrics, row.test_config_json)
+    # Mixed BLIS/tracker rows may carry fate without blis=true
+    if 'fate' in extra:
+        from core.blis import blis_evidence_trusted
+        return blis_evidence_trusted(metrics, row.test_config_json)
+    return True
 
 
 def _validated_epp_winner(entry, manifest, current, percentile='p90'):
@@ -1655,6 +1662,7 @@ class ReportAnalyzer:
                 'nixl_degraded': False,
                 'cache_hit_pct': None,
                 'quality': getattr(r, 'quality', 'ok') or 'ok',
+                'usable': _report_ranking_ok(r),
                 'deploy_timing': None,
             })
             if r.metrics_json:
@@ -1738,7 +1746,7 @@ class ReportAnalyzer:
         step10_results = [
             r for r in results
             if (r.config_name.startswith('step9-') or r.config_name.startswith('step10') or r.config_name.startswith('step11-epp-'))
-            and r.is_successful
+            and _report_ranking_ok(r)
         ]
 
         pareto = self.calculate_pareto_frontier(test_results)

@@ -55,21 +55,25 @@ def full_duration_evidence(result, config):
                     and incomplete == 0)
         # Closed-loop duration workloads deterministically end with the
         # configured concurrency still in flight at the horizon — not an error.
-        allowance = 0
-        for w in cfg.get('parallel_workloads') or []:
-            try:
-                rate_type = (w or {}).get('rate_type', 'concurrent')
-                if rate_type and rate_type not in ('concurrent', 'closed-loop'):
-                    # Open-loop shapes are unbounded; contribute no credit.
-                    continue
-                conc = int((w or {}).get('concurrency') or 0)
-                if conc <= 0:
-                    # Shape inherits the global stream count
-                    conc = int(cfg.get('num_users') or 0)
-                allowance += conc
-            except (TypeError, ValueError):
-                pass
-        if allowance == 0:
+        parallel = cfg.get('parallel_workloads') or []
+        if parallel:
+            # Only explicitly configured closed-loop shapes earn credit;
+            # nothing may fall back to the global stream count.
+            allowance = 0
+            for w in parallel:
+                try:
+                    rate_type = str((w or {}).get('rate_type') or '').strip().lower()
+                    if rate_type not in ('concurrent', 'closed-loop'):
+                        # Open-loop shapes are unbounded; contribute no credit.
+                        continue
+                    conc = int((w or {}).get('concurrency') or 0)
+                    if conc <= 0:
+                        # Shape inherits the global stream count
+                        conc = int(cfg.get('num_users') or 0)
+                    allowance += conc
+                except (TypeError, ValueError):
+                    pass
+        else:
             try:
                 allowance = int(cfg.get('num_users') or 0)
             except (TypeError, ValueError):

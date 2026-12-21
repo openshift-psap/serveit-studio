@@ -113,7 +113,7 @@
         var itlPctl = sc.el('est-itl-pctl').value || 'p90';
 
         var valid = allResults.filter(function(r) {
-            return r.quality !== 'discard' && r.gpus > 0 && (r.throughput_mean > 0 || r.throughput_p90 > 0);
+            return r.quality !== 'discard' && r.usable !== false && r.gpus > 0 && (r.throughput_mean > 0 || r.throughput_p90 > 0);
         });
         var bestByConfig = {};
         valid.forEach(function(r) {

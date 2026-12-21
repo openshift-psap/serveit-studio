@@ -23,7 +23,7 @@
         var charts = data.charts || {};
         var rec = data.recommendation || {};
         var coreResults = (data.all_results || []).filter(function(r) {
-            if (r.quality === 'discard') return false;
+            if (r.quality === 'discard' || r.usable === false) return false;
             var tid = r.test_id || r.config_name || '';
             return tid.indexOf('step2-') !== 0 && tid.indexOf('step3-') !== 0;
         });
@@ -376,7 +376,7 @@
 
     // --- vLLM Engine Metrics for configuration tests ---
     var cfgEngineRes = (data.all_results || []).filter(function(r) {
-        if (r.quality === 'discard') return false;
+        if (r.quality === 'discard' || r.usable === false) return false;
         var tid = r.test_id || '';
         return tid.indexOf('step2-') !== 0 && tid.indexOf('step3-') !== 0 &&
                tid.indexOf('step11-') !== 0 && tid.indexOf('step12-') !== 0 && tid.indexOf('step13-') !== 0;
@@ -520,7 +520,7 @@
         var ttEl = document.getElementById('chart-token-tput' + ctx.chartId(''));
         if (ttEl) {
             var coreResults = (data.all_results || []).filter(function(r) {
-                return r.quality !== 'discard';
+                return r.quality !== 'discard' && r.usable !== false;
             });
             var tokenResults = coreResults.filter(function(r) {
                 var m = r.metrics_json ? (typeof r.metrics_json === 'string' ? JSON.parse(r.metrics_json) : r.metrics_json) : {};
@@ -559,7 +559,7 @@
 
         // PD configurations TTFT charts (one per percentile) — ported from charts.js
         var coreResults = (data.all_results || []).filter(function(r) {
-            if (r.quality === 'discard') return false;
+            if (r.quality === 'discard' || r.usable === false) return false;
             var tid = r.test_id || r.config_name || '';
             return tid.indexOf('step2-') !== 0 && tid.indexOf('step3-') !== 0;
         });

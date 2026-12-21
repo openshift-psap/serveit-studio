@@ -467,13 +467,22 @@ class EPPTuningMixin:
             return True
         try:
             with self.db_manager.get_connection() as conn:
+                has_quality = conn.execute(
+                    "SELECT 1 FROM pragma_table_info('test_configurations') WHERE name='quality'"
+                ).fetchone() is not None
+                if not has_quality:
+                    # Schema predates the quality column — cannot be 'discard'.
+                    return True
                 row = conn.execute(
                     "SELECT quality FROM test_configurations WHERE run_id = ? AND config_name = ?",
                     (self.run_id, test_id)).fetchone()
         except Exception:
-            return True
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.warning('Unable to verify quality for %s — treating as untrusted', test_id)
+            return False
         if not row:
-            return True
+            return False
         quality = row[0] if isinstance(row, (tuple, list)) else (row.get('quality') if hasattr(row, 'get') else None)
         return (quality or 'ok') != 'discard'
 

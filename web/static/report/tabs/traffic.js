@@ -3,7 +3,7 @@
 
     function coreResults(data) {
         return (data.all_results || []).filter(function(r) {
-            if (r.quality === 'discard') return false;
+            if (r.quality === 'discard' || r.usable === false) return false;
             var tid = r.test_id || r.config_name || '';
             return tid.indexOf('step2-') !== 0 && tid.indexOf('step3-') !== 0;
         });

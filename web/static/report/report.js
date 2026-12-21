@@ -212,7 +212,7 @@ function runEstimator(suffix) {
     var itlPctl = document.getElementById('est-itl-pctl' + suffix).value || 'p90';
 
     var allResults = (data.all_results || []).filter(function(r) {
-        return r.quality !== 'discard' && r.gpus > 0 && (r.throughput_mean > 0 || r.throughput_p90 > 0);
+        return r.quality !== 'discard' && r.usable !== false && r.gpus > 0 && (r.throughput_mean > 0 || r.throughput_p90 > 0);
     });
 
     var bestByConfig = {};

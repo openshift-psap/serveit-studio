@@ -152,7 +152,7 @@ function _renderChartsImpl(data, runId, content) {
 
     // Filter out calibration, sweep tests, and discarded tests from configuration charts
     var coreResults = (data.all_results || []).filter(function(r) {
-        if (r.quality === 'discard') return false;
+        if (r.quality === 'discard' || r.usable === false) return false;
         var tid = r.test_id || r.config_name || '';
         return tid.indexOf('step2-') !== 0 && tid.indexOf('step3-') !== 0 &&
                tid.indexOf('step11-') !== 0 && tid.indexOf('step12-') !== 0 && tid.indexOf('step13-') !== 0;
@@ -435,7 +435,7 @@ function _renderChartsImpl(data, runId, content) {
     // Token Throughput charts (Configurations tab)
     if (document.getElementById(cid('chart-token-tput'))) {
         var tkRes = (data.all_results || []).filter(function(r) {
-            if (r.quality === 'discard') return false;
+            if (r.quality === 'discard' || r.usable === false) return false;
             var tid = r.test_id || '';
             if (tid.indexOf('step2-') === 0 || tid.indexOf('step3-') === 0 ||
                 tid.indexOf('step11-') === 0 || tid.indexOf('step12-') === 0 || tid.indexOf('step13-') === 0) return false;
@@ -478,7 +478,7 @@ function _renderChartsImpl(data, runId, content) {
         // Build set of discarded test_ids to filter from sweep charts
         var discardedIds = {};
         (data.all_results || []).forEach(function(r) {
-            if (r.quality === 'discard') discardedIds[r.test_id || r.config_name] = true;
+            if (r.quality === 'discard' || r.usable === false) discardedIds[r.test_id || r.config_name] = true;
         });
         // Filter sweep data — remove points whose test_id matches a discarded test
         var csw = {};

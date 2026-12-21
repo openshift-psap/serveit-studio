@@ -188,7 +188,7 @@
     if (data.concurrency_sweep) {
         // Filter discarded tests from sweep charts
         var _discIds = {};
-        (data.all_results || []).forEach(function(r) { if (r.quality === 'discard') _discIds[r.test_id || r.config_name] = true; });
+        (data.all_results || []).forEach(function(r) { if (r.quality === 'discard' || r.usable === false) _discIds[r.test_id || r.config_name] = true; });
         var sweep = {};
         Object.keys(data.concurrency_sweep).forEach(function(k) {
             var pts = data.concurrency_sweep[k];
@@ -371,7 +371,7 @@
 
         // --- Token Throughput: GPU Computed vs Server Total vs Client (sweep tests only) ---
         var sweepTkRes = (data.all_results || []).filter(function(r) {
-            if (r.quality === 'discard') return false;
+            if (r.quality === 'discard' || r.usable === false) return false;
             var tid = r.test_id || '';
             if (tid.indexOf('step11-') !== 0 && tid.indexOf('step12-') !== 0) return false;
             var m = r.metrics_json ? (typeof r.metrics_json === 'string' ? JSON.parse(r.metrics_json) : r.metrics_json) : {};
