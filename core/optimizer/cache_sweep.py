@@ -22,14 +22,18 @@ class CacheSweepMixin:
             )
             user_epp = dict(self.config.epp_config or {})
             user_epp['preset'] = user_preset
+            arches_ok = 0
             for arch in ('aggregated', 'pd', 'ep'):
                 ok = prereq.update_epp_config(
                     arch, user_epp,
                     log_callback=lambda msg: self.log(msg, 'info')
                 )
-                if not ok:
+                if ok:
+                    arches_ok += 1
+                else:
                     self.log(f"  ⚠️  Failed to restore EPP preset for {arch} — cluster may still have sweep router", 'warning')
-            self.log(f"  🔄 Restored EPP preset: {user_preset}", 'info')
+            if arches_ok:
+                self.log(f"  🔄 Restored EPP preset: {user_preset} ({arches_ok}/3 architectures)", 'info')
         except Exception as e:
             self.log(f"  ⚠️  Failed to restore EPP preset: {e}", 'warning')
 
@@ -170,6 +174,26 @@ class CacheSweepMixin:
         # All levels share the same pods — use first level's test_id for deployment
         deploy_test_id = f"step13-cache{tag}-{safe_label}-h{levels_to_run[0]}"
 
+        if self._should_stop():
+            return results
+
+        # Apply the EPP once, up-front, before any deployment exists. If this
+        # fails the whole per-arch sweep is skipped cleanly rather than
+        # benchmarked against a never-created deployment.
+        epp = self._build_epp_config() or (self.config.epp_config or {})
+        from core import PrereqManager
+        prereq = PrereqManager(
+            namespace=self.config.namespace,
+            kubectl_runner=self.orchestrator.deployment_manager.kubectl,
+        )
+        arch = (create_config_fn().architecture or 'aggregated') if create_config_fn else (self.config.architecture or 'aggregated')
+        if not prereq.update_epp_config(
+            arch, epp,
+            log_callback=lambda msg: self.log(msg, 'info')
+        ):
+            self.log('  ⚠️  Cache sweep skipped: failed to apply EPP', 'warning')
+            return results
+
         for i, hit_pct in enumerate(levels_to_run):
             if self._should_stop():
                 break
@@ -184,23 +208,6 @@ class CacheSweepMixin:
             config.request_rate = concurrency
             config.enable_prefix_caching = True
 
-            # Use the user's EPP config (or Step 9 tuned weights) — don't force cache_optimized
-            # which causes request pileup on pods with cached prefixes
-            if is_first:
-                epp = config.epp_config or self._build_epp_config() or {}
-                from core import PrereqManager
-                prereq = PrereqManager(
-                    namespace=self.config.namespace,
-                    kubectl_runner=self.orchestrator.deployment_manager.kubectl,
-                )
-                ok = prereq.update_epp_config(
-                    config.architecture, epp,
-                    log_callback=lambda msg: self.log(msg, 'info')
-                )
-                if not ok:
-                    self.log('  ⚠️  Cache sweep skipped: failed to apply EPP to this arch', 'warning')
-                    continue
-
             if dataset_path:
                 config.workload_mode = 'dataset'
                 config.dataset_source = dataset_path
@@ -208,8 +215,6 @@ class CacheSweepMixin:
                 config.dataset_max_output = self.config.osl
             else:
                 config.workload_mode = 'synthetic'
-
-            is_first = (i == 0)
 
             result = self.orchestrator.run_test(
                 config,

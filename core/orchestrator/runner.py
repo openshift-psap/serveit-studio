@@ -538,10 +538,6 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         _explore = float(((getattr(config, "epp_config", None) or {})
                           .get("explorationProbability")) or 0)
         new_yaml = inject_affinity_filter_params(raw_yaml, peak, penalty, _explore)
-        try:
-            config._epp_peak_provisional = False
-        except Exception:
-            pass
         if new_yaml == raw_yaml:
             return
         config_file = config_key
@@ -598,6 +594,10 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                     log_callback(f"   ⚠️  Failed to revert live configmap: {(rb.stderr or b'')[:150]}")
             return
         # Only expose the calibrated config to the run once the rollout is verified.
+        try:
+            config._epp_peak_provisional = False
+        except Exception:
+            pass
         epp_cfg = getattr(config, "epp_config", None) or {}
         if (epp_cfg.get("raw_yaml") or "").strip():
             epp_cfg["raw_yaml"] = new_yaml
