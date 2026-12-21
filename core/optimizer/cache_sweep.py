@@ -66,6 +66,12 @@ class CacheSweepMixin:
                                    gpus: int, concurrency_tag: str = '',
                                    sweep_key: str = '') -> List[Dict]:
         """Run cache hit sweep for one architecture, return list of results."""
+        results = []
+        if getattr(self.config, 'use_blis', False):
+            self.log('BLIS: cache sweep is unsupported and skipped', 'warning')
+            if not hasattr(self, 'cache_sweep_results'):
+                self.cache_sweep_results = {}
+            return results
         if not hasattr(self, 'cache_sweep_results'):
             self.cache_sweep_results = {}
         if sweep_key and sweep_key not in self.cache_sweep_results:
@@ -460,6 +466,9 @@ class CacheSweepMixin:
                         r['config_label'] = config_label
 
         # --- Restore user's EPP preset ---
+        if getattr(self.config, 'use_blis', False):
+            self.log('  🔄 BLIS: cache sweep skipped; EPP preset unchanged', 'info')
+            return
         try:
             user_preset = (self.config.epp_config or {}).get('preset', 'balanced')
             if user_preset != 'cache_optimized':
