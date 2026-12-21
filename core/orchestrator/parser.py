@@ -21,6 +21,16 @@ def _plain_dict(value):
     return vars(value)
 
 
+def objective_percentile(config):
+    """Return the latency percentile used for EPP objective comparisons."""
+    cfg = _plain_dict(config)
+    if cfg.get('lora_enabled', False):
+        return 'p99'
+    if cfg.get('latency_constraint_enabled', False):
+        pct = cfg.get('latency_constraint_percentile') or 'p90'
+        return pct if pct in ('p50', 'p90', 'p95', 'p99') else 'p90'
+    return 'p90'
+
 def full_duration_evidence(result, config):
     """Return whether a GuideLLM final ran the requested full load with no errors."""
     try:

@@ -164,8 +164,14 @@ def test_tuned_epp_does_not_change_other_architecture_auto_weights():
     optimizer.aggregated_result = SimpleNamespace(ttft_p90=100)
     optimizer.pareto_results = []
     spec = EPPSpec(name='final', arch='aggregated', phase='final', scorers={'queue': 1})
+    epp_cfg = SimpleNamespace(test_duration=60, stop_mode='duration', max_requests=None)
     optimizer.epp_benchmark_results = {'aggregated': [('final', spec.legacy_weights(),
-                                                       SimpleNamespace(ttft_p90=50, guidellm_success=True))]}
+                                                       SimpleNamespace(ttft_p90=50, guidellm_success=True,
+                                                                       epp_test_config=epp_cfg,
+                                                                       duration_exceeded=True,
+                                                                       configured_duration_s=60,
+                                                                       blis_metrics={'fate': {'timed_out': 0, 'length_capped': 0},
+                                                                                     'blis_measured_failed_requests': 0}))]}
     optimizer._apply_best_epp_config()
     assert optimizer.config.epp_auto_weights == original
     assert 'aggregated' in optimizer._tuned_epp_by_arch
@@ -180,8 +186,14 @@ def test_validated_epp_winner_is_retained_with_default_sweep_setting():
     optimizer.aggregated_result = SimpleNamespace(ttft_p90=100)
     optimizer.pareto_results = []
     spec = EPPSpec(name='final', arch='aggregated', phase='final', scorers={'queue': 1})
+    epp_cfg = SimpleNamespace(test_duration=60, stop_mode='duration', max_requests=None)
     optimizer.epp_benchmark_results = {'aggregated': [('final', spec.legacy_weights(),
-                                                       SimpleNamespace(ttft_p90=50, guidellm_success=True))]}
+                                                       SimpleNamespace(ttft_p90=50, guidellm_success=True,
+                                                                       epp_test_config=epp_cfg,
+                                                                       duration_exceeded=True,
+                                                                       configured_duration_s=60,
+                                                                       blis_metrics={'fate': {'timed_out': 0, 'length_capped': 0},
+                                                                                     'blis_measured_failed_requests': 0}))]}
     optimizer._apply_best_epp_config()
     assert optimizer._tuned_epp_by_arch['aggregated']['spec'] == spec.to_dict()
 
@@ -194,9 +206,15 @@ def test_epp_winner_compares_same_selected_percentile():
     optimizer.aggregated_result = SimpleNamespace(ttft_p90=100, ttft_p99=200)
     optimizer.pareto_results = []
     spec = EPPSpec(name='winner', arch='aggregated', phase='final', scorers={'queue': 1})
+    epp_cfg = SimpleNamespace(test_duration=60, stop_mode='duration', max_requests=None)
     optimizer.epp_benchmark_results = {'aggregated': [('winner', spec.legacy_weights(),
                                                        SimpleNamespace(ttft_p90=90, ttft_p99=150,
-                                                                       guidellm_success=True))]}
+                                                                       guidellm_success=True,
+                                                                       epp_test_config=epp_cfg,
+                                                                       duration_exceeded=True,
+                                                                       configured_duration_s=60,
+                                                                       blis_metrics={'fate': {'timed_out': 0, 'length_capped': 0},
+                                                                                     'blis_measured_failed_requests': 0}))]}
     optimizer._apply_best_epp_config()
     assert optimizer._tuned_epp_by_arch['aggregated']['spec'] == spec.to_dict()
     optimizer._building_baseline_sweep = True

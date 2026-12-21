@@ -230,7 +230,13 @@ def blis_evidence_trusted(metrics_json, config=None):
         failed = max(failed, int(extra.get('blis_measured_failed_requests', 0) or 0))
         if failed:
             return False
-        cfg = json.loads(config) if isinstance(config, str) else (config or {})
+        if isinstance(config, str):
+            cfg = json.loads(config)
+        elif isinstance(config, dict) or config is None:
+            cfg = config or {}
+        else:
+            from dataclasses import asdict, is_dataclass
+            cfg = asdict(config) if is_dataclass(config) else vars(config)
         if cfg.get('stop_mode', 'duration') == 'max_requests':
             requested = cfg.get('max_requests')
             generated = fate.get('generated')

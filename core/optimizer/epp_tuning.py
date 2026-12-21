@@ -720,6 +720,7 @@ class EPPTuningMixin:
         if not (result and result.guidellm_success):
             self.log(f"  ❌ {spec.name}: benchmark failed", "error")
             return None
+        result.epp_test_config = epp_test_config
 
         obj = self._epp_objective(result)
         obj_label = "p99" if getattr(self.config, "lora_enabled", False) else "p90"
@@ -1567,12 +1568,23 @@ class EPPTuningMixin:
 
         for arch, results in self.epp_benchmark_results.items():
             from core.orchestrator.parser import full_duration_evidence
+            from core.blis import blis_evidence_trusted
             valid = []
             for result in results:
                 if result[2] is None or (result[1] or {}).get('phase') != 'final':
                     continue
-                if ((getattr(self.config, 'use_blis', False) and getattr(result[2], 'guidellm_success', False))
-                        or full_duration_evidence(result[2], self.config)):
+                epp_test_config = getattr(result[2], 'epp_test_config', None)
+                if epp_test_config is None:
+                    continue
+                candidate = {
+                    'duration_exceeded': getattr(result[2], 'duration_exceeded', None),
+                    'configured_duration_s': getattr(result[2], 'configured_duration_s', None),
+                    'additional_metrics': getattr(result[2], 'blis_metrics', None) or {},
+                }
+                if (getattr(self.config, 'use_blis', False) and getattr(result[2], 'guidellm_success', False)
+                        and blis_evidence_trusted(candidate, epp_test_config)):
+                    valid.append(result)
+                elif full_duration_evidence(result[2], epp_test_config):
                     valid.append(result)
             if not valid:
                 self.log(f'  ⚠️ Keeping original EPP config for {arch}: no successful full-duration validation', 'warning')
@@ -1584,7 +1596,7 @@ class EPPTuningMixin:
             if arch == "aggregated" and self.aggregated_result:
                 baseline_result = self.aggregated_result
             elif arch == "pd" and self.pareto_results:
-                best_pd = min(self.pareto_results, key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1e9)
+                best_pd = min(self.pareto_results, key=lambda x: self._epp_objective(x[1]))
                 baseline_result = best_pd[1]
             elif arch == "ep" and getattr(self, "best_ep_result", None):
                 baseline_result = self.best_ep_result

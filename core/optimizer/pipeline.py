@@ -1274,9 +1274,12 @@ class RecipeOptimizer(
                             weights = {}
                             spec_dict = None
                             tc_raw = row_data.get("test_config_json")
+                            tc_config = None
                             if tc_raw:
                                 try:
-                                    tc = json.loads(tc_raw)
+                                    tc_config = json.loads(tc_raw)
+                                    tc = tc_config
+                                    result.epp_test_config = tc_config
                                     ec = tc.get("epp_config", {})
                                     spec_dict = ec.get("spec")
                                     plugins = ec.get("plugins", {})
@@ -1420,7 +1423,9 @@ class RecipeOptimizer(
                 if self.config.objective == "throughput":
                     best_name, best_row = max(step6, key=lambda x: x[1].get("throughput_p90") or 0)
                 else:
-                    best_name, best_row = min(step6, key=lambda x: x[1].get("ttft_p90") or 1e9)
+                    from core.orchestrator.parser import objective_percentile
+                    _pct = objective_percentile(self.config)
+                    best_name, best_row = min(step6, key=lambda x: x[1].get(f"ttft_{_pct}") or 1e9)
                 self.aggregated_result = self._make_test_result_from_db(best_row)
                 self.aggregated_tp = best_row.get("tensor_parallelism", 8)
                 self.aggregated_gpus = self.config.total_gpus
@@ -1521,7 +1526,7 @@ class RecipeOptimizer(
             except Exception:
                 pass
 
-        return TestResult(
+        restored = TestResult(
             test_id=row.get("config_name", "unknown"),
             architecture=row.get("architecture", "unknown"),
             metrics_collected=True,
@@ -1582,7 +1587,14 @@ class RecipeOptimizer(
             request_errored=mj.get("request_errored"),
             benchmark_duration_s=mj.get("benchmark_duration_s"),
             warmup_duration_s=mj.get("warmup_duration_s"),
+            configured_duration_s=mj.get("configured_duration_s"),
+            requests_exhausted=mj.get("requests_exhausted"),
+            duration_exceeded=mj.get("duration_exceeded"),
+            created_requests=mj.get("created_requests"),
+            measurement_end_reason=mj.get("measurement_end_reason"),
         )
+        restored.blis_metrics = mj.get('additional_metrics') or {}
+        return restored
 
     def _estimate_safe_concurrency(self, tp: int, isl: int = None, osl: int = None) -> int:
         """Estimate max safe concurrent requests for a single TP-group pod.

@@ -31,7 +31,7 @@ def _validated_epp_winner(entry, manifest, current, percentile='p90'):
             return current
         if current is None or objective < current[0]:
             return (objective, body, entry['name'])
-    except (ValueError, TypeError, StopIteration, yaml.YAMLError):
+    except (ValueError, TypeError, StopIteration, yaml.YAMLError, AttributeError):
         pass
     return current
 
@@ -1923,9 +1923,8 @@ class ReportAnalyzer:
 
         # Step 11: EPP tuning results (grouped by architecture)
         epp_tuning_data = None
-        _winner_percentile = ('p99' if _run_cfg.get('lora_enabled')
-                              else _run_cfg.get('latency_constraint_percentile') or 'p90') \
-            if _run_cfg.get('latency_constraint_enabled') or _run_cfg.get('lora_enabled') else 'p90'
+        from core.orchestrator.parser import objective_percentile
+        _winner_percentile = objective_percentile(_run_cfg)
         has_post_step9 = any(r.config_name.startswith(('step10', 'step11', 'step12', 'step13')) for r in results)
         epp_results = [r for r in results if r.config_name.startswith('step11-epp-') and r.is_successful]
         def _prom_tokens_per_second(prom_dict):
@@ -2142,7 +2141,7 @@ class ReportAnalyzer:
                 if candidates:
                     best = (max(candidates, key=lambda r: r.throughput_p90 or 0)
                             if arch_key == 'ep' or (arch_key == 'aggregated' and _run_goal == 'throughput')
-                            else min(candidates, key=lambda r: r.ttft_p90 or float('inf')))
+                            else min(candidates, key=lambda r: getattr(r, f'ttft_{_winner_percentile}', None) or float('inf')))
                     baselines[arch_key] = {
                         'config_name': best.display_label,
                         'ttft_p50': round(best.ttft_p50, 2) if best.ttft_p50 else None,

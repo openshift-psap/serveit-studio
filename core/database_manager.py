@@ -451,9 +451,8 @@ class DatabaseManager:
             prefill_pods = test_config.replicas or 0
             decode_pods = 0
 
-        # Default metrics if not provided
-        if metrics is None:
-            metrics = {}
+        # Default metrics if not provided; never consume a caller's live object
+        metrics = dict(metrics or {})
 
         # Extract metrics from test_result if available
         status = 'completed' if test_result.guidellm_success else 'failed'
