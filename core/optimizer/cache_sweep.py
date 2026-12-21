@@ -7,33 +7,30 @@ class CacheSweepMixin:
     """Mixin providing cache hit sweep methods for RecipeOptimizer."""
 
     def _restore_user_epp_preset(self):
-        """Best-effort restore of the user's EPP preset after the sweep."""
+        """Restore the tuned (Step 9) profile if one exists, else the user preset."""
         if getattr(self.config, 'use_blis', False):
             self.log('  🔄 BLIS: cache sweep skipped; EPP preset unchanged', 'info')
             return
         try:
-            user_preset = (self.config.epp_config or {}).get('preset', 'balanced')
-            if user_preset == 'cache_optimized':
-                return
             from core import PrereqManager
             prereq = PrereqManager(
                 namespace=self.config.namespace,
                 kubectl_runner=self.orchestrator.deployment_manager.kubectl,
             )
-            user_epp = dict(self.config.epp_config or {})
-            user_epp['preset'] = user_preset
-            arches_ok = 0
+            tuned = getattr(self, '_tuned_epp_by_arch', {})
+            user_preset = (self.config.epp_config or {}).get('preset', 'balanced')
             for arch in ('aggregated', 'pd', 'ep'):
+                arch_config = tuned.get(arch) or {
+                    **dict(self.config.epp_config or {}),
+                    'preset': user_preset,
+                }
                 ok = prereq.update_epp_config(
-                    arch, user_epp,
+                    arch, arch_config,
                     log_callback=lambda msg: self.log(msg, 'info')
                 )
-                if ok:
-                    arches_ok += 1
-                else:
-                    self.log(f"  ⚠️  Failed to restore EPP preset for {arch} — cluster may still have sweep router", 'warning')
-            if arches_ok:
-                self.log(f"  🔄 Restored EPP preset: {user_preset} ({arches_ok}/3 architectures)", 'info')
+                if not ok:
+                    self.log(f"  ⚠️  Failed to restore EPP for {arch} — cluster may still have sweep router", 'warning')
+            self.log("  🔄 Restored tuned EPP profile (or user preset) for aggregated/pd/ep", 'info')
         except Exception as e:
             self.log(f"  ⚠️  Failed to restore EPP preset: {e}", 'warning')
 
@@ -180,13 +177,13 @@ class CacheSweepMixin:
         # Apply the EPP once, up-front, before any deployment exists. If this
         # fails the whole per-arch sweep is skipped cleanly rather than
         # benchmarked against a never-created deployment.
-        epp = self._build_epp_config() or (self.config.epp_config or {})
+        arch = (create_config_fn().architecture or 'aggregated') if create_config_fn else (self.config.architecture or 'aggregated')
+        epp = self._build_epp_config(arch) or (self.config.epp_config or {})
         from core import PrereqManager
         prereq = PrereqManager(
             namespace=self.config.namespace,
             kubectl_runner=self.orchestrator.deployment_manager.kubectl,
         )
-        arch = (create_config_fn().architecture or 'aggregated') if create_config_fn else (self.config.architecture or 'aggregated')
         if not prereq.update_epp_config(
             arch, epp,
             log_callback=lambda msg: self.log(msg, 'info')
@@ -194,128 +191,129 @@ class CacheSweepMixin:
             self.log('  ⚠️  Cache sweep skipped: failed to apply EPP', 'warning')
             return results
 
-        for i, hit_pct in enumerate(levels_to_run):
-            if self._should_stop():
-                break
+        try:
+            for i, hit_pct in enumerate(levels_to_run):
+                if self._should_stop():
+                    break
 
-            is_first = (i == 0)
-            test_id = f"step13-cache{tag}-{safe_label}-h{hit_pct}"
-            dataset_path = self._generate_cache_dataset_for_level(hit_pct)
+                is_first = (i == 0)
+                test_id = f"step13-cache{tag}-{safe_label}-h{hit_pct}"
+                dataset_path = self._generate_cache_dataset_for_level(hit_pct)
 
-            config = create_config_fn()
-            config.test_id = deploy_test_id
-            config.num_users = concurrency
-            config.request_rate = concurrency
-            config.enable_prefix_caching = True
+                config = create_config_fn()
+                config.test_id = deploy_test_id
+                config.num_users = concurrency
+                config.request_rate = concurrency
+                config.enable_prefix_caching = True
 
-            if dataset_path:
-                config.workload_mode = 'dataset'
-                config.dataset_source = dataset_path
-                config.dataset_column = 'prompt'
-                config.dataset_max_output = self.config.osl
-            else:
-                config.workload_mode = 'synthetic'
+                if dataset_path:
+                    config.workload_mode = 'dataset'
+                    config.dataset_source = dataset_path
+                    config.dataset_column = 'prompt'
+                    config.dataset_max_output = self.config.osl
+                else:
+                    config.workload_mode = 'synthetic'
 
-            result = self.orchestrator.run_test(
-                config,
-                cleanup=False,
-                skip_deploy=not is_first,
-                log_callback=lambda msg: self.log(msg, 'info'),
-                stop_check=self._should_stop
-            )
+                result = self.orchestrator.run_test(
+                    config,
+                    cleanup=False,
+                    skip_deploy=not is_first,
+                    log_callback=lambda msg: self.log(msg, 'info'),
+                    stop_check=self._should_stop
+                )
 
-            # Save with the actual test_id (not the deploy_test_id)
-            config.test_id = test_id
+                # Save with the actual test_id (not the deploy_test_id)
+                config.test_id = test_id
 
-            self.all_test_results.append((config, result))
-            self._save_test_to_database(config, result)
-            self._check_pod_errors(config, result)
-            self._check_request_errors(config, result)
+                self.all_test_results.append((config, result))
+                self._save_test_to_database(config, result)
+                self._check_pod_errors(config, result)
+                self._check_request_errors(config, result)
 
-            if not result or not result.guidellm_success:
-                self.log(f"  ❌ h={hit_pct}%: test failed, skipping", 'warning')
-                continue
+                if not result or not result.guidellm_success:
+                    self.log(f"  ❌ h={hit_pct}%: test failed, skipping", 'warning')
+                    continue
 
-            tput = result.throughput_mean or result.throughput_p90 or 0
-            output_tps = result.output_tps_mean or 0
-            ttft = result.ttft_p90 or 0
+                tput = result.throughput_mean or result.throughput_p90 or 0
+                output_tps = result.output_tps_mean or 0
+                ttft = result.ttft_p90 or 0
 
-            # Extract actual prefix cache hit rate from Prometheus metrics
-            actual_hit_rate = None
-            cache_hits_rate = None
-            cache_queries_rate = None
-            if self.db_manager and self.run_id:
-                try:
-                    import json as _json
-                    with self.db_manager.get_connection() as conn:
-                        row = conn.execute(
-                            'SELECT metrics_json FROM test_configurations WHERE run_id=? AND config_name=?',
-                            (self.run_id, test_id)).fetchone()
-                        if row and row[0]:
-                            mj = _json.loads(row[0])
-                            pm = mj.get('prometheus_metrics', {})
-                            hits = pm.get('vllm_prefix_cache_hits_rate', {}).get('avg', 0)
-                            queries = pm.get('vllm_prefix_cache_queries_rate', {}).get('avg', 0)
-                            if queries > 0:
-                                actual_hit_rate = round(hits / queries * 100, 1)
-                            else:
-                                actual_hit_rate = 0.0
-                            cache_hits_rate = round(hits, 1)
-                            cache_queries_rate = round(queries, 1)
-                except Exception:
-                    pass
+                # Extract actual prefix cache hit rate from Prometheus metrics
+                actual_hit_rate = None
+                cache_hits_rate = None
+                cache_queries_rate = None
+                if self.db_manager and self.run_id:
+                    try:
+                        import json as _json
+                        with self.db_manager.get_connection() as conn:
+                            row = conn.execute(
+                                'SELECT metrics_json FROM test_configurations WHERE run_id=? AND config_name=?',
+                                (self.run_id, test_id)).fetchone()
+                            if row and row[0]:
+                                mj = _json.loads(row[0])
+                                pm = mj.get('prometheus_metrics', {})
+                                hits = pm.get('vllm_prefix_cache_hits_rate', {}).get('avg', 0)
+                                queries = pm.get('vllm_prefix_cache_queries_rate', {}).get('avg', 0)
+                                if queries > 0:
+                                    actual_hit_rate = round(hits / queries * 100, 1)
+                                else:
+                                    actual_hit_rate = 0.0
+                                cache_hits_rate = round(hits, 1)
+                                cache_queries_rate = round(queries, 1)
+                    except Exception:
+                        pass
 
-            # Compute server total tok/s from DB (prometheus data is added during save)
-            vllm_tps = None
-            if self.db_manager and self.run_id:
-                try:
-                    import json as _j2
-                    with self.db_manager.get_connection() as _conn2:
-                        _row2 = _conn2.execute(
-                            'SELECT metrics_json FROM test_configurations WHERE run_id=? AND config_name=?',
-                            (self.run_id, test_id)).fetchone()
-                        if _row2 and _row2[0]:
-                            _m2 = _j2.loads(_row2[0])
-                            _pm2 = _m2.get('prometheus_metrics', {})
-                            _ptps = (_pm2.get('vllm_prompt_tokens_rate') or {}).get('avg', 0)
-                            _gtps = (_pm2.get('vllm_generation_tokens_rate') or {}).get('avg', 0)
-                            if _ptps + _gtps > 0:
-                                vllm_tps = round(_ptps + _gtps)
-                except Exception:
-                    pass
+                # Compute server total tok/s from DB (prometheus data is added during save)
+                vllm_tps = None
+                if self.db_manager and self.run_id:
+                    try:
+                        import json as _j2
+                        with self.db_manager.get_connection() as _conn2:
+                            _row2 = _conn2.execute(
+                                'SELECT metrics_json FROM test_configurations WHERE run_id=? AND config_name=?',
+                                (self.run_id, test_id)).fetchone()
+                            if _row2 and _row2[0]:
+                                _m2 = _j2.loads(_row2[0])
+                                _pm2 = _m2.get('prometheus_metrics', {})
+                                _ptps = (_pm2.get('vllm_prompt_tokens_rate') or {}).get('avg', 0)
+                                _gtps = (_pm2.get('vllm_generation_tokens_rate') or {}).get('avg', 0)
+                                if _ptps + _gtps > 0:
+                                    vllm_tps = round(_ptps + _gtps)
+                    except Exception:
+                        pass
 
-            results.append({
-                'hit_pct': hit_pct,
-                'actual_hit_rate': actual_hit_rate,
-                'cache_hits_rate': cache_hits_rate,
-                'cache_queries_rate': cache_queries_rate,
-                'throughput_mean': round(tput, 2),
-                'output_tps_mean': round(output_tps, 2),
-                'vllm_tps': vllm_tps,
-                'ttft_p50': round(result.ttft_p50 or 0, 1),
-                'ttft_p90': round(ttft, 1),
-                'ttft_p95': round(result.ttft_p95 or 0, 1),
-                'ttft_p99': round(result.ttft_p99 or 0, 1),
-                'itl_p90': round(result.itl_p90 or 0, 1),
-                'itl_p95': round(result.itl_p95 or 0, 1),
-                'itl_p99': round(result.itl_p99 or 0, 1),
-                'gpus': gpus,
-                'concurrency': concurrency,
-                'test_id': test_id,
-            })
+                results.append({
+                    'hit_pct': hit_pct,
+                    'actual_hit_rate': actual_hit_rate,
+                    'cache_hits_rate': cache_hits_rate,
+                    'cache_queries_rate': cache_queries_rate,
+                    'throughput_mean': round(tput, 2),
+                    'output_tps_mean': round(output_tps, 2),
+                    'vllm_tps': vllm_tps,
+                    'ttft_p50': round(result.ttft_p50 or 0, 1),
+                    'ttft_p90': round(ttft, 1),
+                    'ttft_p95': round(result.ttft_p95 or 0, 1),
+                    'ttft_p99': round(result.ttft_p99 or 0, 1),
+                    'itl_p90': round(result.itl_p90 or 0, 1),
+                    'itl_p95': round(result.itl_p95 or 0, 1),
+                    'itl_p99': round(result.itl_p99 or 0, 1),
+                    'gpus': gpus,
+                    'concurrency': concurrency,
+                    'test_id': test_id,
+                })
 
-            self.log(f"  ✅ h={hit_pct}%: TTFT={ttft:.0f}ms, "
-                     f"tput={tput:.1f} req/s, "
-                     f"output={output_tps:.1f} tok/s", 'info')
+                self.log(f"  ✅ h={hit_pct}%: TTFT={ttft:.0f}ms, "
+                         f"tput={tput:.1f} req/s, "
+                         f"output={output_tps:.1f} tok/s", 'info')
 
-            self._save_sweep_progress()
+                self._save_sweep_progress()
 
-        # Cleanup after all levels are done
-        if deploy_test_id:
-            self.log(f"  🧹 Cleaning up {arch_label} cache sweep deployment...", 'info')
-            cleanup_config = create_config_fn()
-            cleanup_config.test_id = deploy_test_id
-            self.orchestrator.cleanup_deployment(cleanup_config, log_callback=lambda msg: self.log(msg, 'info'))
+        finally:
+            if deploy_test_id:
+                self.log(f"  🧹 Cleaning up {arch_label} cache sweep deployment...", 'info')
+                cleanup_config = create_config_fn()
+                cleanup_config.test_id = deploy_test_id
+                self.orchestrator.cleanup_deployment(cleanup_config, log_callback=lambda msg: self.log(msg, 'info'))
 
         return results
 

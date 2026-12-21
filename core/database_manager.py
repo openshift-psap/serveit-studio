@@ -25,8 +25,8 @@ def _attempt_is_better(p99_a, tps_a, p99_b, tps_b):
     """
     if p99_a is None or p99_a <= 0:
         return False  # missing or phantom measurement never wins
-    if p99_b is None:
-        return True
+    if p99_b is None or p99_b <= 0:
+        return True  # a real measurement beats an empty/phantom incumbent
     if abs(p99_a - p99_b) > 1e-9:
         return p99_a < p99_b
     return (tps_a or 0) > (tps_b or 0)
@@ -741,11 +741,12 @@ class DatabaseManager:
                     if col[1] not in history_cols:
                         declared = col[2] if col[2] else 'TEXT'
                         cursor.execute(f"ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}")
-            _history_alignment_ok = True
             _prev_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations)")]
-            _history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")] if _history_alignment_ok else []
-            _shared = [c for c in _prev_cols if c in _history_cols] if _history_alignment_ok else []
+            _history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
+            _shared = [c for c in _prev_cols if c in _history_cols]
             _col_list = ', '.join(_shared) if _shared else None
+            if not _col_list:
+                raise RuntimeError('test_configurations_history is missing shared columns')
             _prev = cursor.execute(
                 "SELECT * FROM test_configurations WHERE run_id = ? AND config_name = ?",
                 (run_id, test_config.test_id),

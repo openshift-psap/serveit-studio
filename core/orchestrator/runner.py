@@ -587,11 +587,22 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             })
             rb = kubectl.run(["apply", "-f", "-"], input_data=rollback_cm,
                              check=False, timeout=30)
+            if rb.returncode != 0:
+                if log_callback:
+                    log_callback(f"   ⚠️  Failed to revert live configmap: {(rb.stderr or b'')[:150]}")
+                    log_callback("   ⚠️  Router may be serving the calibrated config — aborting this test")
+                raise RuntimeError('EPP calibration rollback failed')
+            rb_restart = kubectl.run(["rollout", "restart", "deployment", gaie_name, "-n", self.namespace],
+                                     check=False, timeout=60)
+            rb_status = kubectl.run(["rollout", "status", "deployment", gaie_name, "-n", self.namespace,
+                                     "--timeout=120s"], check=False, timeout=140)
+            if rb_restart.returncode != 0 or rb_status.returncode != 0:
+                if log_callback:
+                    log_callback("   ⚠️  Router did not recover cleanly after revert — aborting this test")
+                raise RuntimeError('EPP calibration rollback did not recover')
             if log_callback:
                 log_callback("   ⚠️  EPP calibration router rollout did not complete cleanly — "
-                             "reverted the live config; continuing with the previous router")
-                if rb.returncode != 0:
-                    log_callback(f"   ⚠️  Failed to revert live configmap: {(rb.stderr or b'')[:150]}")
+                             "reverted the live config; the previous router is serving")
             return
         # Only expose the calibrated config to the run once the rollout is verified.
         try:
