@@ -1005,12 +1005,18 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
         create_resource('deployment', deployment, deploy)
         create_resource('service', service, _render('service.yaml.j2', name=deployment, namespace=ns,
                                                        is_openshift=False, target_only=True))
+        with get_db() as conn:
+            conn.execute("UPDATE instances SET service_url = ? WHERE id = ?",
+                         (f'/instances/{instance_id}/', instance_id))
         if _finish_inflight_delete(instance_id, owner_id):
             return {'id': instance_id, 'name': name, 'deployment': deployment,
                     'service_url': '', 'target_cluster': cluster['target_cluster'], 'status': 'deleting'}
         with get_db() as conn:
-            conn.execute("UPDATE instances SET status='running',service_url=? WHERE id=?",
-                         (f'/instances/{instance_id}/',instance_id))
+            updated = conn.execute("UPDATE instances SET status='running',service_url=? WHERE id=? AND status!='deleting'",
+                         (f'/instances/{instance_id}/',instance_id)).rowcount
+        if not updated:
+            return {'id': instance_id, 'name': name, 'deployment': deployment,
+                    'service_url': '', 'target_cluster': cluster['target_cluster'], 'status': 'deleting'}
         _invalidate_user_instances_cache(owner_id)
         return {'id':instance_id,'name':name,'deployment':deployment,'service_url':f'/instances/{instance_id}/',
                 'target_cluster':cluster['target_cluster'],'status':'running'}
@@ -1289,6 +1295,9 @@ def create_instance(owner_id: int, username: str, name: str,
         if password_hash:
             _seed_instance_user(deployment_name, namespace, username, password_hash)
 
+        with get_db() as conn:
+            conn.execute("UPDATE instances SET service_url = ? WHERE id = ?",
+                         (service_url, instance_id))
         if _finish_inflight_delete(instance_id, owner_id):
             return {
                 'id': instance_id, 'name': name, 'deployment': deployment_name,
@@ -1296,8 +1305,14 @@ def create_instance(owner_id: int, username: str, name: str,
                 'status': 'deleting',
             }
         with get_db() as conn:
-            conn.execute('UPDATE instances SET status = ?, service_url = ? WHERE id = ? AND status != ?',
-                         ('running', service_url, instance_id, 'deleting'))
+            updated = conn.execute('UPDATE instances SET status = ?, service_url = ? WHERE id = ? AND status != ?',
+                         ('running', service_url, instance_id, 'deleting')).rowcount
+        if not updated:
+            return {
+                'id': instance_id, 'name': name, 'deployment': deployment_name,
+                'service_url': '', 'target_cluster': target_cluster,
+                'status': 'deleting',
+            }
 
         return {
             'id': instance_id, 'name': name, 'deployment': deployment_name,
@@ -1622,9 +1637,10 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                     dest.unlink(missing_ok=True)
                 else:
                     return 'ok'
-            except Exception:
+            except Exception as exc:
                 if 'dest' in locals():
                     dest.unlink(missing_ok=True)
+                errors.append(f'{label}: download error: {exc}')
                 continue
         if label == 'Artifacts':
             artifact_errors = [error for error in errors if error.startswith('Artifacts:')]
