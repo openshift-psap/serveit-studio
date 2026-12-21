@@ -831,6 +831,9 @@ class RecipeOptimizer(
                 self.log(f"  💾 Saved to database (test_id={test_config.test_id})", "info")
             except Exception as e:
                 self.log(f"  ⚠️  Database save failed: {e}", "warning")
+                # Be conservative: a failed save cannot confirm the target row
+                # belongs to this attempt, so do not stamp a verdict on it.
+                self._last_save_kept_existing = True
 
     def _save_test_to_database(self, test_config: TestConfig, test_result: TestResult):
         """
@@ -855,6 +858,9 @@ class RecipeOptimizer(
                 self.log(f"  💾 Saved to database (test_id={test_config.test_id})", "info")
             except Exception as e:
                 self.log(f"  ⚠️  Database save failed: {e}", "warning")
+                # Be conservative: a failed save cannot confirm the target row
+                # belongs to this attempt, so do not stamp a verdict on it.
+                self._last_save_kept_existing = True
 
     def _save_sweep_progress(self):
         """Incrementally save concurrency_sweep and cache_sweep to optimal_config."""

@@ -544,17 +544,6 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             pass
         if new_yaml == raw_yaml:
             return
-        # Custom raw_yaml configs: carry the parameters forward in the
-        # config object. Default-template configs: the stored calibration
-        # handles future renders via the pipeline hook.
-        epp_cfg = getattr(config, "epp_config", None) or {}
-        if (epp_cfg.get("raw_yaml") or "").strip():
-            epp_cfg["raw_yaml"] = new_yaml
-            try:
-                config.epp_config = epp_cfg
-            except Exception:
-                pass
-
         config_file = config_key
         configmap = json.dumps({
             "apiVersion": "v1",
@@ -570,6 +559,8 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             },
             "data": {config_file: new_yaml},
         })
+        # Save the pre-calibration config so a failed rollout can revert the live bundle cleanly
+        previous_yaml = raw_yaml
         r = kubectl.run(["apply", "-f", "-"], input_data=configmap,
                         check=False, timeout=30)
         if r.returncode != 0:
@@ -582,9 +573,38 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         rs = kubectl.run(["rollout", "status", "deployment", gaie_name, "-n", self.namespace,
                           "--timeout=120s"], check=False, timeout=140)
         if rr.returncode != 0 or rs.returncode != 0:
+            # Revert the live bundle: the router still runs the old config and future pod
+            # starts should not silently pick up a half-applied calibration.
+            rollback_cm = json.dumps({
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": {
+                    "name": gaie_name,
+                    "namespace": self.namespace,
+                    "labels": {
+                        "app.kubernetes.io/name": gaie_name,
+                        "component": "serveit-prereq",
+                        "architecture": config.architecture,
+                    },
+                },
+                "data": {config_file: previous_yaml},
+            })
+            rb = kubectl.run(["apply", "-f", "-"], input_data=rollback_cm,
+                             check=False, timeout=30)
             if log_callback:
-                log_callback("   ⚠️  EPP calibration router did not restart cleanly — continuing with the previous router")
+                log_callback("   ⚠️  EPP calibration router rollout did not complete cleanly — "
+                             "reverted the live config; continuing with the previous router")
+                if rb.returncode != 0:
+                    log_callback(f"   ⚠️  Failed to revert live configmap: {(rb.stderr or b'')[:150]}")
             return
+        # Only expose the calibrated config to the run once the rollout is verified.
+        epp_cfg = getattr(config, "epp_config", None) or {}
+        if (epp_cfg.get("raw_yaml") or "").strip():
+            epp_cfg["raw_yaml"] = new_yaml
+            try:
+                config.epp_config = epp_cfg
+            except Exception:
+                pass
         if log_callback:
             log_callback("   ✅ EPP config updated with calibrated parameters")
 

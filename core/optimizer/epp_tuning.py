@@ -1659,6 +1659,24 @@ class EPPTuningMixin:
                 scorers[key] = w
         return EPPSpec(name="tuned", arch=arch, phase="final", scorers=scorers).to_epp_config()
 
+    def _persist_tuned_epp(self, arch: str, epp_config: dict):
+        """Persist the winning profile on the run config for subsequent tests."""
+        if not getattr(self.config, "epp_apply_tuned", True):
+            self.log(
+                "  ⏩ Tuned profile NOT persisted (disabled by user) — "
+                "subsequent tests will re-derive auto weights",
+                "info",
+            )
+            return
+        if not hasattr(self, '_tuned_epp_by_arch'):
+            self._tuned_epp_by_arch = {}
+        self._tuned_epp_by_arch[arch] = epp_config
+        self.log(
+            "  💾 Tuned EPP profile persisted — subsequent tests will use "
+            "it instead of re-deriving auto weights",
+            "success",
+        )
+
     def _apply_best_epp_config(self):
         """After EPP tuning, deploy the best-performing EPP config for subsequent steps.
         Only applies if the best EPP result beats the Step 6/7 baseline."""
@@ -1754,30 +1772,10 @@ class EPPTuningMixin:
                 "success",
             )
 
-            # PERSIST the winning profile on the run config so all
-            # subsequent tests (sweeps, calibrated load) use the tuned
-            # config. Without this, the next test's deploy_prereqs
-            # re-derives auto weights from scratch and overwrites the
-            # EPP tuning result. User can disable via epp_apply_tuned.
-            if getattr(self.config, "epp_apply_tuned", True):
-                if not hasattr(self, '_tuned_epp_by_arch'):
-                    self._tuned_epp_by_arch = {}
-                self._tuned_epp_by_arch[arch] = epp_config
-                self.log(
-                    "  💾 Tuned EPP profile persisted — subsequent tests will use "
-                    "it instead of re-deriving auto weights",
-                    "success",
-                )
-            else:
-                self.log(
-                    "  ⏩ Tuned profile NOT persisted (disabled by user) — "
-                    "subsequent tests will re-derive auto weights",
-                    "info",
-                )
-
             if getattr(self.config, 'use_blis', False):
                 self._blis_epp_docs = {}
                 self._blis_epp_doc = None
+                self._persist_tuned_epp(arch, epp_config)
             else:
                 from core import PrereqManager
                 mgr = PrereqManager(
@@ -1786,14 +1784,22 @@ class EPPTuningMixin:
                     scheduler_image=getattr(self.config, "scheduler_image", None),
                 )
                 apply_ok = mgr.update_epp_config(arch, epp_config, log_callback=self.log)
-                if not apply_ok:
-                    self.log(
-                        "  ⚠️ Live EPP apply failed — subsequent tests will use the "
-                        "tuned profile but the existing router remains unchanged",
-                        "warning",
-                    )
-                else:
+                if apply_ok:
+                    self._persist_tuned_epp(arch, epp_config)
                     self.log(
                         "  ✓ Live EPP router updated to the tuned profile",
                         "success",
+                    )
+                else:
+                    self.log(
+                        "  ⚠️ Live EPP apply failed — the ConfigMap holds the tuned profile but "
+                        "existing router pods were not reloaded; subsequent tests and the next "
+                        "prereq deploy will see the tuned config",
+                        "warning",
+                    )
+                    # Still persist for subsequent sweeps, but flag that live state is unverified.
+                    self._persist_tuned_epp(arch, epp_config)
+                    self.log(
+                        "  ⚠️  Tuned profile persisted for subsequent tests; live router state unverified",
+                        "warning",
                     )

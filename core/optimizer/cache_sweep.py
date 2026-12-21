@@ -198,9 +198,8 @@ class CacheSweepMixin:
                     log_callback=lambda msg: self.log(msg, 'info')
                 )
                 if not ok:
-                    raise RuntimeError(
-                        f'Cache sweep aborted: failed to update EPP for {config.architecture}'
-                    )
+                    self.log('  ⚠️  Cache sweep skipped: failed to apply EPP to this arch', 'warning')
+                    continue
 
             if dataset_path:
                 config.workload_mode = 'dataset'
