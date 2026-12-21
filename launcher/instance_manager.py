@@ -1813,7 +1813,10 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 result = _remote_kubectl(config, ['get','namespace',target_ns,'-o',
                     r'jsonpath={.metadata.labels.serveit\.io/managed}'], cluster.get('proxy'))
                 if result.returncode == 0 and result.stdout.strip() == 'true':
-                    _cleanup_remote_cluster(row['kubeconfig_secret'], ns, target_ns, cluster.get('proxy'))
+                    if not _cleanup_remote_cluster(row['kubeconfig_secret'], ns, target_ns, cluster.get('proxy')):
+                        with get_db() as conn:
+                            conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                        return
                 else:
                     logger.warning('Leaving remote namespace %s intact: ownership is unknown or unmanaged', target_ns)
             result = _kubectl(['delete','secret',row['deployment_name']+'-auth','-n',ns,'--ignore-not-found=true'])
@@ -1857,7 +1860,10 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                                (row['cluster_id'],)).fetchone()
                         scoped = scoped or bool(cluster and cluster['workload_namespace'])
                 if not scoped:
-                    _cleanup_remote_cluster(row['kubeconfig_secret'], ns, row.get('workload_namespace', ''))
+                    if not _cleanup_remote_cluster(row['kubeconfig_secret'], ns, row.get('workload_namespace', '')):
+                        with get_db() as conn:
+                            conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                        return
             except Exception:
                 logger.exception('Remote cleanup failed for instance %s', instance_id)
                 raise

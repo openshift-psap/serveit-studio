@@ -85,6 +85,8 @@ def _run_stoppable(cmd, input_data, check, timeout, env, stop_check):
     stderr = b''.join(stderr_parts).decode('utf-8', 'replace')
     if stopped:
         stderr += '\nStopped by user' if not stop_failed else '\nStop check failed'
+        if check:
+            raise subprocess.CalledProcessError(125 if stop_failed else 130, cmd, stdout, stderr)
         return subprocess.CompletedProcess(cmd, 125 if stop_failed else 130, stdout, stderr)
     if timed_out:
         logger.error(f"kubectl command timed out: {' '.join(cmd)}")

@@ -36,14 +36,17 @@
             // Summary cards
             // Best VARIANT — the as-run baseline is the reference row, not a candidate
             const _winnerPct = eppData.winner_percentile || eppData.target_percentile || 'p90';
-            const _objectiveKey = `ttft_${_winnerPct}`;
+            const _isThroughput = _winnerPct === 'throughput';
+            const _objectiveKey = _isThroughput ? 'throughput_p90' : `ttft_${_winnerPct}`;
             const _objectiveOf = t => (t[_objectiveKey] > 0 ? t[_objectiveKey] : null);
             const _variants = trials.filter(t => !t.is_baseline && t.phase === 'final' && t.validated === true && _objectiveOf(t) != null);
-            const bestTrial = _variants.length ? _variants.reduce((a, b) => _objectiveOf(a) < _objectiveOf(b) ? a : b) : null;
+            const bestTrial = _variants.length ? _variants.reduce((a, b) => _isThroughput
+                ? (_objectiveOf(a) > _objectiveOf(b) ? a : b)
+                : (_objectiveOf(a) < _objectiveOf(b) ? a : b)) : null;
             if (bestTrial) {
             s += '<div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; padding:12px 20px;">';
             s += `<div style="background:#f0fdf4; border-radius:10px; padding:16px; text-align:center; border:1px solid #bbf7d0;"><div style="font-size:1.5em; font-weight:800; color:#059669;">${bestTrial.name}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Best Strategy</div></div>`;
-            s += `<div style="background:#f8fafc; border-radius:10px; padding:16px; text-align:center; border:1px solid #e2e8f0;"><div style="font-size:1.5em; font-weight:800; color:#1e293b;">${_objectiveOf(bestTrial) || 'N/A'} <span style="font-size:0.5em; color:#64748b;">ms</span></div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">TTFT ${_winnerPct.toUpperCase()}</div></div>`;
+            s += `<div style="background:#f8fafc; border-radius:10px; padding:16px; text-align:center; border:1px solid #e2e8f0;"><div style="font-size:1.5em; font-weight:800; color:#1e293b;">${_objectiveOf(bestTrial) || 'N/A'} <span style="font-size:0.5em; color:#64748b;">${_isThroughput ? 'req/s' : 'ms'}</span></div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">${_isThroughput ? 'Throughput P90' : 'TTFT ' + _winnerPct.toUpperCase()}</div></div>`;
             s += `<div style="background:#f8fafc; border-radius:10px; padding:16px; text-align:center; border:1px solid #e2e8f0;"><div style="font-size:1.5em; font-weight:800; color:#1e293b;">${(bestTrial.structure && bestTrial.structure.tokens_per_second) ? Math.round(bestTrial.structure.tokens_per_second) + ' tok/s' : (bestTrial.throughput_p90 || 'N/A')}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Tokens/s</div></div>`;
             const bw = bestTrial.weights || {};
             const bStruct = bestTrial.structure || {};

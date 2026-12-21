@@ -16,7 +16,11 @@ logger = logging.getLogger(__name__)
 
 def _validated_epp_winner(entry, manifest, current, percentile='p90'):
     """Only full-duration final evaluations may expose a deployable router."""
-    objective = entry.get(f'ttft_{percentile}')
+    if percentile == 'throughput':
+        throughput = entry.get('throughput_p90') or entry.get('throughput_mean')
+        objective = -float(throughput) if throughput and throughput > 0 else None
+    else:
+        objective = entry.get(f'ttft_{percentile}')
     if (entry.get('phase') != 'final' or not entry.get('validated')
             or objective is None or not manifest):
         return current
@@ -2045,6 +2049,7 @@ class ReportAnalyzer:
                 # vllm_ttft_p90 (seconds→ms) when the guidellm value is 0.
                 _prom_ttft = {}
                 try:
+                    import json as _prj
                     _prom_ttft = _prj.loads(r.metrics_json).get('prometheus_metrics', {}) if r.metrics_json else {}
                 except Exception:
                     pass

@@ -24,6 +24,8 @@ def _plain_dict(value):
 def objective_percentile(config):
     """Return the latency percentile used for EPP objective comparisons."""
     cfg = _plain_dict(config)
+    if cfg.get('objective') == 'throughput':
+        return 'throughput'
     if cfg.get('lora_enabled', False):
         return 'p99'
     if cfg.get('latency_constraint_enabled', False):
