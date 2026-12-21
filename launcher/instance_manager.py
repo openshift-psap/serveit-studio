@@ -1948,7 +1948,7 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
         now = datetime.now().isoformat()
         claimed = conn.execute(
             "UPDATE instances SET status = 'deleting', delete_started_at = ?, "
-            "delete_backup_requested = ?, delete_requested = 1, delete_attempts = 0 "
+            "delete_backup_requested = CASE WHEN delete_backup_requested = 0 THEN 0 ELSE ? END, delete_requested = 1, delete_attempts = 0 "
             "WHERE id = ? AND owner_id = ? AND status != 'deleting'",
             (now, int(bool(backup)), instance_id, owner_id)).rowcount
         if claimed:
@@ -1965,10 +1965,14 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
     return True
 
 
-def _mark_delete_error(instance_id: int, reason: str):
+def _mark_delete_error(instance_id: int, reason: str, terminal: bool = False):
     with get_db() as conn:
-        conn.execute("UPDATE instances SET status = 'error', creation_error = ? WHERE id = ?",
-                     (reason, instance_id))
+        if terminal:
+            conn.execute("UPDATE instances SET status = 'error', delete_requested = 0, creation_error = ? WHERE id = ?",
+                         (reason, instance_id))
+        else:
+            conn.execute("UPDATE instances SET status = 'error', creation_error = ? WHERE id = ?",
+                         (reason, instance_id))
 
 
 def _delete_instance_async(instance_id: int, row: dict, backup: bool):
@@ -2017,7 +2021,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                     logger.error('Refusing to delete remote instance %s: namespace %s is not verified as managed',
                                  instance_id, target_ns)
                     with get_db() as conn:
-                        _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified')
+                        _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified', terminal=True)
                     return
             for kind, name in [('deployment',row['deployment_name']),('service',row['service_name']),
                                ('pvc',row['pvc_name']),('serviceaccount',row['deployment_name']),
@@ -2031,7 +2035,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 if result.returncode == 0 and result.stdout.strip() == 'true':
                     if not _cleanup_remote_cluster(row['kubeconfig_secret'], ns, target_ns, cluster.get('proxy')):
                         with get_db() as conn:
-                            _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified')
+                            _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified', terminal=True)
                         return
                 elif 'NotFound' in (result.stdout or '') + (result.stderr or ''):
                     pass
@@ -2039,7 +2043,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                     logger.error('Refusing to finish deletion of instance %s: namespace %s is no longer verified as managed',
                                  instance_id, target_ns)
                     with get_db() as conn:
-                        _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified')
+                        _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified', terminal=True)
                     return
             result = _kubectl(['delete','secret',row['deployment_name']+'-auth','-n',ns,'--ignore-not-found=true'])
             if result.returncode:
@@ -2079,7 +2083,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 if not scoped:
                     if not _cleanup_remote_cluster(row['kubeconfig_secret'], ns, row.get('workload_namespace', '')):
                         with get_db() as conn:
-                            _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified')
+                            _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified', terminal=True)
                         return
             except Exception:
                 logger.exception('Remote cleanup failed for instance %s', instance_id)
@@ -2103,16 +2107,18 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                 r'jsonpath={.metadata.labels.serveit\.io/managed}'])
             if row.get('preprovisioned_namespace'):
                 logger.info('Leaving administrator-preprovisioned local namespace %s intact', wl_ns)
+            elif managed.returncode != 0 and 'NotFound' in (managed.stdout or '') + (managed.stderr or ''):
+                logger.info('Namespace %s is already absent; continuing deletion', wl_ns)
             elif managed.returncode != 0 or managed.stdout.strip() != 'true':
                 logger.error('Refusing to delete unmanaged local namespace %s', wl_ns)
                 with get_db() as conn:
-                    _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified')
+                    _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified', terminal=True)
                 return
             else:
                 result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
                 if result.returncode:
                     with get_db() as conn:
-                        _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified')
+                        _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified', terminal=True)
                     return
     except Exception as e:
         logger.error(f"Error during async deletion of instance {instance_id}: {e}")
@@ -2136,7 +2142,7 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
         return False
     try:
         kubeconfig_data = base64.b64decode(r.stdout.strip()).decode()
-    except Exception as exc:
+    except Exception:
         logger.warning('Remote cleanup credential is invalid; leaving remote namespace %s intact', workload_namespace)
         return False
     with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig', delete=False) as tmp:
@@ -2155,16 +2161,9 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
         if ownership.returncode != 0 or ownership.stdout.strip() != 'true':
             logger.warning('Leaving remote namespace %s intact: ownership is unknown or unmanaged', workload_namespace)
             return False
-        safe_name = workload_namespace.removeprefix('serveit-')
-        for kind, name in (
-            ('clusterrolebinding', f'serveit-prometheus-{safe_name}'),
-            ('scc', f'llm-d-modelserver-scc-{workload_namespace}'),
-        ):
-            result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', kind,
-                            name, '--ignore-not-found=true', '--request-timeout=15s'],
-                           capture_output=True, text=True, timeout=20, env=env)
-            if result.returncode:
-                raise RuntimeError(f'Failed to delete remote {kind}')
+        # Cluster-scoped cleanup requires resource-level labels/owner references.
+        # Namespace labels alone cannot prove these objects belong to this instance,
+        # so leave them intact rather than risk deleting another workload's RBAC/SCC.
         namespace_result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
                               workload_namespace, '--ignore-not-found=true', '--request-timeout=30s'],
                              capture_output=True, text=True, timeout=60, env=env)
