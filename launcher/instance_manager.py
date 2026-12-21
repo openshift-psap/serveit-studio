@@ -2580,13 +2580,12 @@ def _load_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
             future.cancel()
             # Workers may still mutate inst concurrently; copy via a fixed key
             # list instead of iterating the dict to avoid RuntimeError.
-            safe_inst = {k: v for k in ('id', 'name', 'display_name', 'owner_id', 'cluster_id',
+            safe_inst = dict((k, inst[k]) for k in ('id', 'name', 'display_name', 'owner_id', 'cluster_id',
                                         'namespace', 'workload_namespace', 'deployment_name',
                                         'pvc_name', 'service_name', 'service_url', 'status',
                                         'created_at', 'cluster_name', 'storage_class', 'is_owner',
                                         'target_cluster', 'hosted_on', 'api_key_available')
-                         if k in inst}
-            safe_inst['service_url'] = inst.get('service_url')
+                         if k in inst)
             safe_inst['pod_status'] = 'Unknown'
             instances.append(safe_inst)
     finally:

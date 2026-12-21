@@ -139,9 +139,6 @@ def resolve_cluster_profile(resources, selected_nodes=None, network_type=None, s
     speeds = set()
     for interface in interfaces:
         kind = str(_get(interface, 'type', '')).lower()
-        if kind == 'rdma':
-            # Native (non-RoCE) RDMA is InfiniBand
-            kind = 'infiniband'
         if kind in ('roce', 'infiniband', 'ethernet'):
             types.add(kind)
         speed = float(_get(interface, 'speed_gbps', 0) or 0)
