@@ -859,16 +859,20 @@ class LatencySearchMixin:
                         'additional_metrics': getattr(result, 'blis_metrics', None) or {},
                     }
                     epp_test_config = getattr(result, 'epp_test_config', None)
+                    quality_ok = getattr(self, '_result_quality_ok', lambda r: True)(result)
                     return (getattr(result, 'guidellm_success', False)
                             and epp_test_config is not None
                             and blis_evidence_trusted(candidate, epp_test_config)
                             and callable(getattr(self, '_epp_objective', None))
-                            and self._epp_objective(result) != float('inf'))
+                            and self._epp_objective(result) != float('inf')
+                            and quality_ok)
                 epp_test_config = getattr(result, 'epp_test_config', None)
+                quality_ok = getattr(self, '_result_quality_ok', lambda r: True)(result)
                 return (epp_test_config is not None
                         and full_duration_evidence(result, epp_test_config)
                         and callable(getattr(self, '_epp_objective', None))
-                        and self._epp_objective(result) != float('inf'))
+                        and self._epp_objective(result) != float('inf')
+                        and quality_ok)
             for arch, results in self.epp_benchmark_results.items():
                 valid_epp = [r for r in results if _validated_final(r)]
                 if not valid_epp:

@@ -39,7 +39,7 @@
             const _isThroughput = _winnerPct === 'throughput';
             const _objectiveKey = _isThroughput ? 'throughput_p90' : `ttft_${_winnerPct}`;
             const _objectiveOf = t => (t[_objectiveKey] > 0 ? t[_objectiveKey] : null);
-            const _variants = trials.filter(t => !t.is_baseline && t.phase === 'final' && t.validated === true && _objectiveOf(t) != null);
+            const _variants = trials.filter(t => !t.is_baseline && t.phase === 'final' && t.validated === true && _objectiveOf(t) != null && Array.isArray(t.manifest_types) && t.manifest_types.length > 0);
             const bestTrial = _variants.length ? _variants.reduce((a, b) => _isThroughput
                 ? (_objectiveOf(a) >= _objectiveOf(b) ? a : b)
                 : (_objectiveOf(a) <= _objectiveOf(b) ? a : b)) : null;

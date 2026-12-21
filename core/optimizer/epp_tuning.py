@@ -460,6 +460,23 @@ class EPPTuningMixin:
     def _objective_display(self, value: float) -> float:
         return -value if getattr(self.config, "objective", None) == "throughput" else value
 
+    def _result_quality_ok(self, result) -> bool:
+        """A result flagged quality='discard' in the database is never trusted."""
+        test_id = getattr(result, 'test_id', None)
+        if not test_id or not getattr(self, 'db_manager', None) or not getattr(self, 'run_id', None):
+            return True
+        try:
+            with self.db_manager.get_connection() as conn:
+                row = conn.execute(
+                    "SELECT quality FROM test_configurations WHERE run_id = ? AND config_name = ?",
+                    (self.run_id, test_id)).fetchone()
+        except Exception:
+            return True
+        if not row:
+            return True
+        quality = row[0] if isinstance(row, (tuple, list)) else (row.get('quality') if hasattr(row, 'get') else None)
+        return (quality or 'ok') != 'discard'
+
     def _epp_objective(self, test_result) -> float:
         """Objective for comparing EPP variants.
 
@@ -1303,14 +1320,18 @@ class EPPTuningMixin:
                 return None
             try:
                 with self.db_manager.get_connection() as conn:
-                    rows = conn.execute(
-                        """
+                    has_quality = conn.execute(
+                        "SELECT 1 FROM pragma_table_info('test_configurations') WHERE name='quality'"
+                    ).fetchone() is not None
+                    quality_clause = "AND (quality IS NULL OR quality != 'discard')" if has_quality else ""
+                    rows = conn.execute(f"""
                         SELECT config_name, tensor_parallelism, decode_tp, prefill_pods, decode_pods,
                                ttft_p90, ttft_p99, throughput_p90, test_config_json, metrics_json,
                                ttft_p50, ttft_p95
                         FROM test_configurations
                         WHERE run_id = ? AND architecture = ? AND status = 'completed'
                           AND config_name LIKE ?
+                          {quality_clause}
                           AND (? = 0 OR (json_valid(test_config_json) AND
                                COALESCE(json_extract(test_config_json, '$.enable_dbo'), 0) = 0))
                     """,
@@ -1639,9 +1660,12 @@ class EPPTuningMixin:
                     }
                     if (getattr(result[2], 'guidellm_success', False)
                             and blis_evidence_trusted(candidate, epp_test_config)
-                            and self._epp_objective(result[2]) != float('inf')):
+                            and self._epp_objective(result[2]) != float('inf')
+                            and self._result_quality_ok(result[2])):
                         valid.append(result)
-                elif full_duration_evidence(result[2], epp_test_config) and self._epp_objective(result[2]) != float('inf'):
+                elif (full_duration_evidence(result[2], epp_test_config)
+                      and self._epp_objective(result[2]) != float('inf')
+                      and self._result_quality_ok(result[2])):
                     valid.append(result)
             if not valid:
                 self.log(f'  ⚠️ Keeping original EPP config for {arch}: no successful full-duration validation', 'warning')
