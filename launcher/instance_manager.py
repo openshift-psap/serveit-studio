@@ -1553,7 +1553,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                     dest.unlink(missing_ok=True)
                     raise
                 if resp.status_code == 200:
-                    expected = resp.headers.get('X-MD5')
+                    expected = resp.headers.get('x-md5')
                     if not expected or resp.md5 == expected:
                         os.chmod(dest, 0o600)
                         return True
@@ -1578,7 +1578,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                     for chunk in resp.iter_content(chunk_size=256 * 1024):
                         f.write(chunk)
                         md5.update(chunk)
-                expected_md5 = resp.headers.get('X-MD5')
+                expected_md5 = resp.headers.get('X-MD5') or resp.headers.get('x-md5')
                 if expected_md5 and md5.hexdigest() != expected_md5:
                     errors.append(f'{label}: MD5 mismatch (expected {expected_md5}, got {md5.hexdigest()})')
                     dest.unlink(missing_ok=True)

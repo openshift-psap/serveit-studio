@@ -1320,7 +1320,7 @@ class EPPTuningMixin:
                            'decode_pods', 'ttft_p90', 'ttft_p99', 'throughput_p90',
                            'test_config_json', 'metrics_json', 'ttft_p50', 'ttft_p95')
                 rows = [dict(zip(columns, row)) for row in rows]
-                if arch == 'ep':
+                if arch == 'ep' and getattr(self.config, 'use_blis', False):
                     rows = [row for row in rows
                             if isinstance(_json.loads(row['test_config_json'] or '{}'), dict)
                             and _json.loads(row['test_config_json'] or '{}').get('enable_dbo') is False]

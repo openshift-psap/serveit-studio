@@ -1492,10 +1492,17 @@ function deleteInstance(id,name){
 }
 function _doDeleteInstance(id, name, backup){
     var card=document.getElementById('instance-'+id);
-    if(card){card.style.transition='opacity 0.3s';card.style.opacity='0';setTimeout(function(){card.remove()},300);}
+    if(card){
+        var overlay=document.createElement('div');
+        overlay.className='delete-overlay';
+        overlay.textContent='Deleting…';
+        card.appendChild(overlay);
+        card.style.opacity='0.55';
+        card.style.pointerEvents='none';
+    }
     fetch('/api/instances/'+id+'?backup='+(backup?'1':'0'),{method:'DELETE'}).then(function(r){return r.json()}).then(function(data){
-        if(data.ok){loadClusters();if(currentClusterId)loadInstances(currentClusterId);}
-        else{showCreateError(data.error||'Failed');}
+        if(data.ok){showInfoAlert?.('Deletion requested — progress will appear after the cleanup finishes.', 'info'); if(currentClusterId)loadInstances(currentClusterId);}
+        else{var o=card&&card.querySelector('.delete-overlay');if(o)o.remove();if(card){card.style.opacity='1';card.style.pointerEvents='auto';}showCreateError(data.error||'Failed');}
     });
 }
 
