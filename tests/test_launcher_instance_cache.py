@@ -74,6 +74,8 @@ def test_access_invalidation_discards_inflight_results(monkeypatch):
         instance_manager._invalidate_user_instances_cache(key[0])
         release.set()
         assert pending.result(timeout=5) == []
+    assert len(calls) == 1
+    assert instance_manager.list_instances(*key) == []
     assert len(calls) == 2
     instance_manager.invalidate_instances_cache(*key)
 

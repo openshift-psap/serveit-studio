@@ -1294,7 +1294,7 @@ class EPPTuningMixin:
                 winner = (getattr(self, 'aggregated_result', None) if arch == 'aggregated'
                           else getattr(self, 'best_ep_result', None) if arch == 'ep'
                           else min(getattr(self, 'pareto_results', []) or [],
-                                   key=self._epp_objective,
+                                   key=lambda item: self._epp_objective(item[1]),
                                    default=(None, None))[1])
                 if getattr(self.config, 'use_blis', False):
                     from core.blis import blis_evidence_trusted

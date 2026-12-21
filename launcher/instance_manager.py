@@ -2114,10 +2114,14 @@ def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = 
             with _instances_cache_lock:
                 current = _authorized_instance_snapshot(owner_id, cluster_id)
                 visible = {row['id']: bool(row.get('is_owner')) for row in instances}
-                if not active['invalidated'] and visible == current:
-                    _instances_cache[cache_key] = {'ts': time.time(), 'data': instances, 'event': active['event']}
-                    return instances
-                authorized = current
+                if active['invalidated'] or visible != current:
+                    # A change landed while the snapshot was loading. Serve
+                    # only entries still authorized now; never blindly retry,
+                    # and do not cache an unverified intermediate snapshot.
+                    return [row for row in instances
+                            if row['id'] in current and bool(row.get('is_owner')) == current[row['id']]]
+                _instances_cache[cache_key] = {'ts': time.time(), 'data': instances, 'event': active['event']}
+                return instances
         finally:
             with _instances_cache_lock:
                 _instances_inflight.pop(cache_key, None)

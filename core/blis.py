@@ -365,6 +365,16 @@ class BlisRunner:
             return True  # workload pod guarantees the binary (image or NFS)
         return os.path.isfile(self.binary) and os.access(self.binary, os.X_OK)
 
+    def _cleanup_remote_files(self, paths):
+        """Best-effort removal of attempt-owned files from the workload pod."""
+        if not self.remote or not paths:
+            return
+        try:
+            self.kubectl.run(["exec", self.pod_name, "-n", self.namespace, "--",
+                              "rm", "-f", *paths], check=False, timeout=30)
+        except Exception as exc:
+            self._log(f"BLIS: could not remove remote result files: {exc}", "warn")
+
     def _exec_result_file(self, args, out_file, timeout=600):
         """Execute writing the Result to a file, then copy it back.
 
@@ -384,6 +394,8 @@ class BlisRunner:
         attempt = uuid.uuid4().hex
         remote_out = f"/tmp/{_base}.{attempt}.pod.json"
         remote_err = f"/tmp/{_base}.{attempt}.pod.stderr"
+        remote_files = [remote_out, remote_err, remote_out + '.gz']
+        self._last_remote_result_files = remote_files
         cmd_str = (
             'B=$(command -v blis || echo ' + shlex.quote(self.REMOTE_BINARY_FALLBACK) + '); '
             '"$B" ' + " ".join(shlex.quote(a) for a in args) +
@@ -1068,11 +1080,16 @@ pools:
 
         self._record_scenario_epp(scenario_path)
         self.last_command = " ".join(str(a) for a in args)
+        self._last_remote_result_files = []
         try:
-            r = self._exec_result_file(args, out_file, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            self._log(f"BLIS: simulation timed out after {timeout}s", "warn")
-            return None
+            try:
+                r = self._exec_result_file(args, out_file, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self._log(f"BLIS: simulation timed out after {timeout}s", "warn")
+                return None
+        finally:
+            self._cleanup_remote_files(getattr(self, '_last_remote_result_files', []))
+            self._last_remote_result_files = []
 
         if r.returncode != 0:
             _err = r.stderr or r.stdout or ""
