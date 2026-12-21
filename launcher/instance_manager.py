@@ -1754,6 +1754,27 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
     return {'ok': not errors, 'message': '. '.join(msg_parts), 'namespace': wl_ns}
 
 
+def _resume_stalled_deletions(owner_id: int):
+    """Re-queue deletions whose worker disappeared before finishing."""
+    try:
+        with get_db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM instances WHERE owner_id = ? AND status = 'deleting' "
+                "AND delete_started_at IS NOT NULL "
+                "AND datetime(delete_started_at) < datetime('now', '-15 minutes')",
+                (owner_id,)).fetchall()
+    except Exception as exc:
+        logger.debug('Could not inspect stale instance deletions: %s', exc)
+        return
+    for row in rows:
+        row = dict(row)
+        row['_affected_users'] = [owner_id]
+        with get_db() as conn:
+            conn.execute("UPDATE instances SET delete_started_at = ? WHERE id = ?",
+                         (datetime.now().isoformat(), row['id']))
+        threading.Thread(target=_delete_instance_async, args=(row['id'], row, False), daemon=True).start()
+
+
 def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> bool:
     with get_db() as conn:
         row = conn.execute(
@@ -1764,8 +1785,19 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
             return False
         row = dict(row)
         if row['status'] == 'deleting':
+            try:
+                age = datetime.fromisoformat(row.get('delete_started_at') or row['created_at'])
+            except (TypeError, ValueError):
+                age = datetime.now()
+            if (datetime.now() - age).total_seconds() > 900:
+                row['_affected_users'] = [owner_id]
+                with get_db() as conn:
+                    conn.execute("UPDATE instances SET delete_started_at = ? WHERE id = ?",
+                                 (datetime.now().isoformat(), instance_id))
+                threading.Thread(target=_delete_instance_async, args=(instance_id, row, False), daemon=True).start()
             return True
-        conn.execute("UPDATE instances SET status = 'deleting' WHERE id = ?", (instance_id,))
+        conn.execute("UPDATE instances SET status = 'deleting', delete_started_at = ? WHERE id = ?",
+                     (datetime.now().isoformat(), instance_id))
         affected_users = [entry['user_id'] for entry in conn.execute(
             'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
 
@@ -1818,7 +1850,11 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                             conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
                         return
                 else:
-                    logger.warning('Leaving remote namespace %s intact: ownership is unknown or unmanaged', target_ns)
+                    logger.error('Refusing to finish deletion of instance %s: namespace %s is no longer verified as managed',
+                                 instance_id, target_ns)
+                    with get_db() as conn:
+                        conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                    return
             result = _kubectl(['delete','secret',row['deployment_name']+'-auth','-n',ns,'--ignore-not-found=true'])
             if result.returncode:
                 raise RuntimeError('Failed to delete instance authentication Secret')
@@ -2133,6 +2169,7 @@ def _degraded_instance_cache(owner_id: int, cluster_id: int = None, cache_key=No
 
 
 def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = False) -> List[Dict]:
+    _resume_stalled_deletions(owner_id)
     cache_key = (owner_id, cluster_id)
     # A forced caller waits out any snapshot that was already underway when
     # it arrived, then joins or starts a newer load. Existing readers are not

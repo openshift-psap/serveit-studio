@@ -1119,11 +1119,18 @@ class PDSearchMixin:
             self.log("⚠️  No aggregated results to compare — skipping Step 8", 'warning')
             return
 
-        # Best PD by TTFT
-        best_split, best_pd_result = min(
-            self.pareto_results,
-            key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1000000.0
-        )
+        # Best PD by the selected objective
+        from core.orchestrator.parser import objective_percentile
+        if objective_percentile(self.config) == 'throughput':
+            best_split, best_pd_result = max(
+                self.pareto_results,
+                key=lambda x: x[1].throughput_mean or x[1].throughput_p90 or 0
+            )
+        else:
+            best_split, best_pd_result = min(
+                self.pareto_results,
+                key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1000000.0
+            )
 
         best_pd_ttft = best_pd_result.ttft_p90 or best_pd_result.ttft_p50 or 0
         best_pd_tput = best_pd_result.throughput_mean or best_pd_result.throughput_p90 or 0

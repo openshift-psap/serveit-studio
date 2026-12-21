@@ -77,10 +77,17 @@ class LatencySearchMixin:
         # --- Search PD ---
         best_split = None
         if self.pareto_results:
-            best_split, best_pd_result = min(
-                self.pareto_results,
-                key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1e9
-            )
+            from core.orchestrator.parser import objective_percentile
+            if objective_percentile(self.config) == 'throughput':
+                best_split, best_pd_result = max(
+                    self.pareto_results,
+                    key=lambda x: x[1].throughput_mean or x[1].throughput_p90 or 0
+                )
+            else:
+                best_split, best_pd_result = min(
+                    self.pareto_results,
+                    key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1e9
+                )
             self.log(f"📊 PD config: {best_split.prefill_pods}P×TP{best_split.prefill_tp} + "
                      f"{best_split.decode_pods}D×TP{best_split.decode_tp}", 'info')
 

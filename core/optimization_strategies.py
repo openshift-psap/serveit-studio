@@ -741,13 +741,20 @@ class BalancedStrategy(OptimizationStrategy):
             self.opt.log("⚠️  No aggregated results — skipping Step 8", 'warning')
             return
 
-        # Get best PD config
+        # Get best PD config for the selected objective
         best_pd_split = None
         if has_pd:
-            best_pd_split, best_pd_result = min(
-                self.opt.pareto_results,
-                key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1000000.0
-            )
+            from core.orchestrator.parser import objective_percentile
+            if objective_percentile(self.opt.config) == 'throughput':
+                best_pd_split, best_pd_result = max(
+                    self.opt.pareto_results,
+                    key=lambda x: x[1].throughput_mean or x[1].throughput_p90 or 0
+                )
+            else:
+                best_pd_split, best_pd_result = min(
+                    self.opt.pareto_results,
+                    key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1000000.0
+                )
             pd_ttft = best_pd_result.ttft_p90 or best_pd_result.ttft_p50 or 0
             pd_tput = best_pd_result.throughput_mean or best_pd_result.throughput_p90 or 0
             self.opt.log(f"Best PD: {best_pd_split.prefill_pods}P×TP{best_pd_split.prefill_tp} + "

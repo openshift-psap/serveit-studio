@@ -2366,6 +2366,7 @@ class RecipeOptimizer(
                     (_r0.get("prompt_tokens") or 0) + (_r0.get("output_tokens") or 0))
             blis_metrics = {
                 "blis": True,
+                "blis_measured_failed_requests": int(engine_failures.get('measured_failed_requests', 0) or 0),
                 "fate": sim.get("requests"),
                 "instances": _inst,
                 "instance_tokens": _inst_tokens,
