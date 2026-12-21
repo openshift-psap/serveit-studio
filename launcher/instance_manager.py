@@ -64,7 +64,27 @@ def _validated_backup_path(value: str) -> Path:
     return resolved
 
 
+_creation_state = threading.local()
+
+
+class _CreationCancelled(RuntimeError):
+    pass
+
+
+def _cancel_requested(instance_id):
+    try:
+        with get_db() as conn:
+            row = conn.execute('SELECT delete_requested FROM instances WHERE id = ?', (instance_id,)).fetchone()
+        return not row or bool(row[0])
+    except Exception:
+        return False
+
+
 def _kubectl(args: list, input_data: str = None, proxy: str = None, timeout: int = 60) -> subprocess.CompletedProcess:
+    instance_id = getattr(_creation_state, 'id', None)
+    if instance_id is not None and not getattr(_creation_state, 'cleanup', False):
+        if _cancel_requested(instance_id):
+            raise _CreationCancelled(f'Instance {instance_id} creation was cancelled')
     env = None
     if proxy:
         env = os.environ.copy()
@@ -945,6 +965,8 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
         instance_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
 
     created_namespace = False
+    _creation_state.id = instance_id
+    _creation_state.cleanup = False
     created = []
     mirror_created = False
     def remote(args, data=None):
@@ -1009,18 +1031,24 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
             conn.execute("UPDATE instances SET service_url = ? WHERE id = ?",
                          (f'/instances/{instance_id}/', instance_id))
         if _finish_inflight_delete(instance_id, owner_id):
+            _creation_state.id = None
+            _creation_state.cleanup = True
             return {'id': instance_id, 'name': name, 'deployment': deployment,
                     'service_url': '', 'target_cluster': cluster['target_cluster'], 'status': 'deleting'}
         with get_db() as conn:
             updated = conn.execute("UPDATE instances SET status='running',service_url=? WHERE id=? AND status!='deleting'",
                          (f'/instances/{instance_id}/',instance_id)).rowcount
         if not updated:
+            _creation_state.id = None
+            _creation_state.cleanup = True
             return {'id': instance_id, 'name': name, 'deployment': deployment,
                     'service_url': '', 'target_cluster': cluster['target_cluster'], 'status': 'deleting'}
+        _creation_state.id = None
         _invalidate_user_instances_cache(owner_id)
         return {'id':instance_id,'name':name,'deployment':deployment,'service_url':f'/instances/{instance_id}/',
                 'target_cluster':cluster['target_cluster'],'status':'running'}
     except Exception as exc:
+        _creation_state.cleanup = True
         for kind, resource_name in reversed(created):
             remote(['delete',kind,resource_name,'-n',ns,'--ignore-not-found=true'])
         # Keep a namespace created by this attempt until explicit deletion; a
@@ -1163,6 +1191,8 @@ def create_instance(owner_id: int, username: str, name: str,
         instance_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
 
     sa_created = False
+    _creation_state.id = instance_id
+    _creation_state.cleanup = False
     try:
         sa = json.dumps({'apiVersion': 'v1', 'kind': 'ServiceAccount',
                          'metadata': {'name': instance_sa, 'namespace': namespace}})
@@ -1310,6 +1340,8 @@ def create_instance(owner_id: int, username: str, name: str,
             conn.execute("UPDATE instances SET service_url = ? WHERE id = ?",
                          (service_url, instance_id))
         if _finish_inflight_delete(instance_id, owner_id):
+            _creation_state.id = None
+            _creation_state.cleanup = True
             return {
                 'id': instance_id, 'name': name, 'deployment': deployment_name,
                 'service_url': '', 'target_cluster': target_cluster,
@@ -1319,12 +1351,15 @@ def create_instance(owner_id: int, username: str, name: str,
             updated = conn.execute('UPDATE instances SET status = ?, service_url = ? WHERE id = ? AND status != ?',
                          ('running', service_url, instance_id, 'deleting')).rowcount
         if not updated:
+            _creation_state.id = None
+            _creation_state.cleanup = True
             return {
                 'id': instance_id, 'name': name, 'deployment': deployment_name,
                 'service_url': '', 'target_cluster': target_cluster,
                 'status': 'deleting',
             }
 
+        _creation_state.id = None
         return {
             'id': instance_id, 'name': name, 'deployment': deployment_name,
             'service_url': service_url, 'target_cluster': target_cluster,
@@ -1332,6 +1367,7 @@ def create_instance(owner_id: int, username: str, name: str,
         }
 
     except Exception as exc:
+        _creation_state.cleanup = True
         with get_db() as conn:
             conn.execute("UPDATE instances SET status='error', creation_error=? WHERE id=?",
                          (str(exc)[:1000], instance_id))
