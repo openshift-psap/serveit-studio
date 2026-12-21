@@ -1488,20 +1488,25 @@ def _backup_instance_db(deployment_name: str, namespace: str, instance_name: str
                       '-o', 'jsonpath={.items[0].metadata.name}'])
         pod_name = r.stdout.strip() if r.returncode == 0 else ''
         if not pod_name:
-            return
+            logger.error('Backup skipped for %s: workload pod is unavailable', deployment_name)
+            return False
         dest = str(backup_dir / 'serveit.db')
         cmd = 'oc' if _is_oc() else 'kubectl'
-        subprocess.run(
+        cp = subprocess.run(
             [cmd, 'cp', f'{namespace}/{pod_name}:/mnt/storage/serveit.db', dest],
             capture_output=True, timeout=60
         )
-        if os.path.exists(dest):
-            os.chmod(dest, 0o600)
+        if cp.returncode or not os.path.exists(dest):
+            logger.error('Backup failed for %s: database could not be copied', deployment_name)
+            return False
+        os.chmod(dest, 0o600)
         ts_file = backup_dir / 'backup_info.txt'
         ts_file.write_text(f"Instance: {instance_name}\nBackup: {datetime.now().isoformat()}\nPod: {pod_name}\n")
         os.chmod(ts_file, 0o600)
-    except Exception:
-        pass
+        return True
+    except Exception as exc:
+        logger.error('Backup failed for %s: %s', deployment_name, exc)
+        return False
 
 
 def backup_instance(instance_id: int, owner_id: int) -> Dict:
@@ -1776,12 +1781,18 @@ def _start_delete_worker(row: dict, backup: bool) -> bool:
     return True
 
 
-def _claim_stalled_deletion(instance_id: int, expected_started_at: str) -> bool:
+def _claim_stalled_deletion(instance_id: int, expected_started_at: Optional[str]) -> bool:
     with get_db() as conn:
-        cur = conn.execute(
-            "UPDATE instances SET delete_started_at = ? "
-            "WHERE id = ? AND status = 'deleting' AND delete_started_at = ?",
-            (datetime.now().isoformat(), instance_id, expected_started_at))
+        if expected_started_at is None:
+            cur = conn.execute(
+                "UPDATE instances SET delete_started_at = ? "
+                "WHERE id = ? AND status = 'deleting' AND delete_started_at IS NULL",
+                (datetime.now().isoformat(), instance_id))
+        else:
+            cur = conn.execute(
+                "UPDATE instances SET delete_started_at = ? "
+                "WHERE id = ? AND status = 'deleting' AND delete_started_at = ?",
+                (datetime.now().isoformat(), instance_id, expected_started_at))
         return cur.rowcount == 1
 
 
@@ -1805,7 +1816,7 @@ def _resume_stalled_deletions(owner_id: int):
         if (now - started).total_seconds() < 900:
             continue
         started_at = row.get('delete_started_at')
-        if not started_at or not _claim_stalled_deletion(row['id'], started_at):
+        if not _claim_stalled_deletion(row['id'], started_at):
             continue
         with get_db() as conn:
             users = [entry['user_id'] for entry in conn.execute(
@@ -1826,11 +1837,16 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
         if row['status'] == 'deleting':
             return True
         now = datetime.now().isoformat()
-        conn.execute("UPDATE instances SET status = 'deleting', delete_started_at = ?, "
-                     "delete_backup_requested = ? WHERE id = ?",
-                     (now, int(bool(backup)), instance_id))
-        affected_users = [entry['user_id'] for entry in conn.execute(
-            'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
+        claimed = conn.execute(
+            "UPDATE instances SET status = 'deleting', delete_started_at = ?, "
+            "delete_backup_requested = ? "
+            "WHERE id = ? AND owner_id = ? AND status != 'deleting'",
+            (now, int(bool(backup)), instance_id, owner_id)).rowcount
+        if claimed:
+            affected_users = [entry['user_id'] for entry in conn.execute(
+                'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
+        else:
+            return True
 
     for user_id in {owner_id, *affected_users}:
         _invalidate_user_instances_cache(user_id)
@@ -1892,10 +1908,10 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 conn.execute('DELETE FROM instances WHERE id=?', (instance_id,))
             return
         if backup:
-            try:
-                _backup_instance_db(row['deployment_name'], ns, row.get('name', str(instance_id)))
-            except Exception:
-                pass
+            if not _backup_instance_db(row['deployment_name'], ns, row.get('name', str(instance_id))):
+                with get_db() as conn:
+                    conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                return
 
         for resource in [
             f"deployment/{row['deployment_name']}",

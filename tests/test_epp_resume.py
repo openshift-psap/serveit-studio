@@ -20,7 +20,7 @@ def test_resume_restores_ep_final_and_reapplies_its_exact_picker(tmp_path, monke
                      (1, 'completed', 'step11-epp-ep-final-weighted', 'ep', 80,
                       json.dumps({'epp_config': spec.to_epp_config(), 'enable_dbo': False, 'test_duration': 60}),
                       json.dumps({'duration_exceeded': True, 'configured_duration_s': 60,
-                                  'additional_metrics': {'fate': {'timed_out': 0, 'length_capped': 0}, 'blis_measured_failed_requests': 0}})))
+                                  'additional_metrics': {'fate': {'timed_out': 0, 'length_capped': 0, 'failed': 0, 'errored': 0}, 'blis_measured_failed_requests': 0}})))
         conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
                      (1, 'completed', 'step7-ep-invalid', 'ep', 10,
                       json.dumps({'enable_dbo': True}), '{}'))
@@ -34,7 +34,7 @@ def test_resume_restores_ep_final_and_reapplies_its_exact_picker(tmp_path, monke
                      (1, 'completed', 'step11-epp-aggregated-final-short', 'aggregated', 5,
                       json.dumps({'enable_dbo': False, 'test_duration': 60}),
                       json.dumps({'configured_duration_s': 60, 'duration_exceeded': False,
-                                  'additional_metrics': {'fate': {'timed_out': 0, 'length_capped': 0}, 'blis_measured_failed_requests': 0}})))
+                                  'additional_metrics': {'fate': {'timed_out': 0, 'length_capped': 0, 'failed': 0, 'errored': 0}, 'blis_measured_failed_requests': 0}})))
         conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?)',
                      (1, 'completed', 'step6-agg-failed', 'aggregated', 1,
                       json.dumps({'enable_dbo': False}),
@@ -86,7 +86,7 @@ def test_epp_search_uses_selected_throughput_winner(tmp_path):
                          (1, 'completed', name, 'aggregated', tp, None, 8 // tp, 0, latency, latency,
                           throughput, json.dumps(asdict(saved)),
                           json.dumps({'duration_exceeded': True, 'configured_duration_s': saved.test_duration,
-                                      'additional_metrics': {'fate': {'timed_out': 0, 'length_capped': 0},
+                                      'additional_metrics': {'fate': {'timed_out': 0, 'length_capped': 0, 'failed': 0, 'errored': 0},
                                                              'blis_measured_failed_requests': 0}}), latency, latency))
     opt = object.__new__(RecipeOptimizer)
     opt.db_manager = SimpleNamespace(get_connection=lambda: sqlite3.connect(db))
@@ -171,7 +171,7 @@ def test_tuned_epp_does_not_change_other_architecture_auto_weights():
                                                                        epp_test_config=epp_cfg,
                                                                        duration_exceeded=True,
                                                                        configured_duration_s=60,
-                                                                       blis_metrics={'fate': {'timed_out': 0, 'length_capped': 0},
+                                                                                        blis_metrics={'fate': {'timed_out': 0, 'length_capped': 0, 'failed': 0, 'errored': 0},
                                                                                      'blis_measured_failed_requests': 0}))]}
     optimizer._apply_best_epp_config()
     assert optimizer.config.epp_auto_weights == original
@@ -193,7 +193,7 @@ def test_validated_epp_winner_is_retained_with_default_sweep_setting():
                                                                        epp_test_config=epp_cfg,
                                                                        duration_exceeded=True,
                                                                        configured_duration_s=60,
-                                                                       blis_metrics={'fate': {'timed_out': 0, 'length_capped': 0},
+                                                                                        blis_metrics={'fate': {'timed_out': 0, 'length_capped': 0, 'failed': 0, 'errored': 0},
                                                                                      'blis_measured_failed_requests': 0}))]}
     optimizer._apply_best_epp_config()
     assert optimizer._tuned_epp_by_arch['aggregated']['spec'] == spec.to_dict()
@@ -214,7 +214,7 @@ def test_epp_winner_compares_same_selected_percentile():
                                                                        epp_test_config=epp_cfg,
                                                                        duration_exceeded=True,
                                                                        configured_duration_s=60,
-                                                                       blis_metrics={'fate': {'timed_out': 0, 'length_capped': 0},
+                                                                                        blis_metrics={'fate': {'timed_out': 0, 'length_capped': 0, 'failed': 0, 'errored': 0},
                                                                                      'blis_measured_failed_requests': 0}))]}
     optimizer._apply_best_epp_config()
     assert optimizer._tuned_epp_by_arch['aggregated']['spec'] == spec.to_dict()

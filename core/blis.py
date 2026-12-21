@@ -221,13 +221,16 @@ def blis_evidence_trusted(metrics_json, config=None):
             return False
         extra = metrics.get('additional_metrics') or {}
         fate = extra.get('fate') or {}
+        required = ('timed_out', 'length_capped', 'failed', 'errored')
         if (not isinstance(fate, dict)
                 or extra.get('blis_measured_failed_requests') is None
-                or fate.get('timed_out') is None or fate.get('length_capped') is None):
+                or any(fate.get(key) is None for key in required)):
             return False
-        failed = sum(int(fate.get(key, 0) or 0) for key in
-                     ('timed_out', 'length_capped', 'failed', 'errored'))
-        failed = max(failed, int(extra.get('blis_measured_failed_requests', 0) or 0))
+        try:
+            failed = sum(int(fate.get(key, 0)) for key in required)
+            failed = max(failed, int(extra['blis_measured_failed_requests']))
+        except (TypeError, ValueError):
+            return False
         if failed:
             return False
         if isinstance(config, str):
@@ -1196,14 +1199,15 @@ pools:
             horizon = float(stop.get('horizon_s') or 0)
         except (TypeError, ValueError):
             return False
-        # A finite request cap that was exhausted can terminate early. The
-        # measured window ends at the last completion even at a full horizon.
-        if abs(horizon - float(duration_s)) > 1e-6 or requested <= 0 or generated >= requested:
-            return False
         horizon_us = int(duration_s * 1_000_000)
         rows = result.get('request_rows') or []
-        return any(row.get('fate') in ('in_flight_at_horizon', 'queued_at_horizon')
-                   and int(row.get('ended_us') or 0) >= horizon_us for row in rows)
+        reached = any(row.get('fate') in ('in_flight_at_horizon', 'queued_at_horizon')
+                      and int(row.get('ended_us') or 0) >= horizon_us for row in rows)
+        if requested <= 0:
+            return abs(horizon - float(duration_s)) <= 1e-6 and reached
+        if abs(horizon - float(duration_s)) > 1e-6 or generated >= requested:
+            return False
+        return reached
 
     @staticmethod
     def build_workload_spec(shapes, duration_s: int = 300, out_dir: str = "/tmp",
