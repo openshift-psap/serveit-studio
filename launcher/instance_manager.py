@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import uuid
 import base64
 import subprocess
 import threading
@@ -108,8 +109,13 @@ _is_oc_cache = {'value': None, 'ts': 0.0}
 
 def _is_oc() -> bool:
     now = time.time()
-    if _is_oc_cache['value'] is not None and now - _is_oc_cache['ts'] < 60:
-        return _is_oc_cache['value']
+    if _is_oc_cache['value']:
+        # Positive probe valid for 5 minutes
+        if now - _is_oc_cache['ts'] < 300:
+            return True
+    elif _is_oc_cache['value'] is not None and now - _is_oc_cache['ts'] < 30:
+        # Negative probe re-checked after 30s
+        return False
     try:
         r = subprocess.run(['kubectl', 'api-resources', '--api-group=route.openshift.io'],
                           capture_output=True, text=True, timeout=10)
@@ -595,7 +601,7 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
         if not workload_namespace:
             cluster_report = check_cluster_permissions(kubeconfig_data, proxy)
             if cluster_report['missing']:
-                discovery = discover_workload_namespaces(kubeconfig_data, proxy)
+                discovery = discover_workload_namespaces(kubeconfig_data, proxy, launcher_namespace=namespace)
                 if len(discovery['namespaces']) != 1:
                     raise NamespaceSelectionRequired(discovery)
                 workload_namespace = discovery['namespaces'][0]['name']
@@ -1723,7 +1729,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
     service_name = row.get('service_name', f"{deployment_name}-ui")
     internal_url = f"http://{service_name}.{namespace}.svc.cluster.local:5000"
 
-    timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+    timestamp = datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
     safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', instance_name or 'instance')
     backup_dir = BACKUP_ROOT / safe_name / timestamp
     resolved = backup_dir.resolve()

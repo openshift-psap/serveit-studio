@@ -114,14 +114,19 @@ class PermissionCheckError(ValueError):
 
 
 def reserved_namespace(name: str) -> bool:
-    """OpenShift / Kubernetes system namespaces users must not select."""
+    """OpenShift / Kubernetes system and shared infra namespaces users must not select."""
     if not name:
         return False
     if name == 'openshift' or name.startswith('openshift-'):
         return True
     return name in ('default', 'kube-system', 'kube-public', 'kube-node-lease',
                     'kube-dns', 'kube-proxy', 'kube-flannel', 'kube-apiserver',
-                    'kube-controller-manager', 'kube-scheduler', 'local-path-storage')
+                    'kube-controller-manager', 'kube-scheduler', 'local-path-storage',
+                    'cert-manager', 'metallb-system', 'longhorn-system', 'istio-system',
+                    'ingress-nginx', 'monitoring', 'cattle-system', 'redhat-operators',
+                    'rook-ceph', 'keda', 'operators', 'redhat-operators-managed',
+                    'kube-storage', 'tigera-operator', 'calico-system', 'flux-system',
+                    'argo', 'argo-rollouts', 'tekton-pipelines', 'velero')
 
 
 def check_cluster_permissions(kubeconfig_data: str, proxy: str = None, workload_namespace: str = None) -> dict:
@@ -191,7 +196,8 @@ def require_cluster_permissions(kubeconfig_data: str, proxy: str = None, workloa
     return report
 
 
-def discover_workload_namespaces(kubeconfig_data: str, proxy: str = None, max_candidates: int = 200) -> dict:
+def discover_workload_namespaces(kubeconfig_data: str, proxy: str = None, max_candidates: int = 200,
+                                   launcher_namespace: str = None) -> dict:
     """Discover visible projects and verify every required scoped permission.
 
     Openshift project listing is already filtered by authorization. A standard
@@ -233,7 +239,8 @@ def discover_workload_namespaces(kubeconfig_data: str, proxy: str = None, max_ca
                 continue
     candidates = sorted(n for n in candidates if isinstance(n, str) and len(n) <= 63
                         and re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', n)
-                        and not reserved_namespace(n))
+                        and not reserved_namespace(n)
+                        and (not launcher_namespace or n != launcher_namespace))
     if not candidates and not listing_succeeded:
         raise ValueError('Unable to list projects or namespaces and the kubeconfig has no current namespace. Enter a dedicated namespace manually or ask your administrator for listing access.')
     if len(candidates) > max_candidates:
