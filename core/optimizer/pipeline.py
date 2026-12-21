@@ -852,7 +852,9 @@ class RecipeOptimizer(
                 _blis_extra = getattr(test_result, "blis_metrics", None)
                 save_result = self.db_manager.insert_test_result(
                     run_id=self.run_id, test_config=test_config, test_result=test_result,
-                    manifests_yaml=manifests_yaml, metrics=dict(_blis_extra or {})
+                    manifests_yaml=manifests_yaml, metrics=dict(_blis_extra or {}),
+                    objective=getattr(self.config, 'objective', None),
+                    percentile=getattr(self.config, 'latency_constraint_percentile', None),
                 )
                 self._last_save_kept_existing = bool(save_result and save_result.get('kept_existing'))
                 self.log(f"  💾 Saved to database (test_id={test_config.test_id})", "info")
@@ -2531,6 +2533,12 @@ class RecipeOptimizer(
                 if _ec.get("cache_hit_rate") is not None:
                     # Only a ratio is available, not query counts/rates.
                     blis_metrics['blis_cache_hit_ratio'] = _ec['cache_hit_rate']
+                    # Emit the BLIS ratio in the vLLM-shaped keys consumers
+                    # already read — queries=1 unit makes h/q resolve to the
+                    # same fraction.
+                    if isinstance(_ec['cache_hit_rate'], (int, float)):
+                        _pm["vllm_prefix_cache_hits_rate"] = {"avg": _ec['cache_hit_rate']}
+                        _pm["vllm_prefix_cache_queries_rate"] = {"avg": 1.0}
                 for source, target in (('prefill_busy_share', 'vllm_prefill_time_rate'),
                                        ('decode_busy_share', 'vllm_decode_time_rate')):
                     if _ec.get(source) is not None:

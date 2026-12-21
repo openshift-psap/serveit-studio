@@ -17,19 +17,33 @@ from .metrics_analyzer import MetricsAnalyzer
 from .secret_store import encrypt, decrypt, PREFIX
 
 
-def _attempt_is_better(p99_a, tps_a, p99_b, tps_b):
-    """True if attempt A beats attempt B.
+def _attempt_is_better(new_p99, new_tps, new_tput_p90, prev_p99, prev_tps, prev_tput_p90,
+                       goal='latency', percentile='p99', new_quality=None):
+    """True if attempt A (new) beats attempt B (previous best in the main table).
 
-    Criterion: lower TTFT p99 wins; exact tie broken by higher
-    window-exact tokens_per_second. A missing p99 never wins.
+    Throughput-objective runs keep the higher throughput_p90; latency runs keep
+    the lower TTFT at the configured percentile. A quality='discard' attempt
+    never displaces a trusted row. Missing measurements never win.
     """
-    if p99_a is None or p99_a <= 0:
+    if new_quality == 'discard':
+        return False
+    if goal == 'throughput':
+        if (new_tput_p90 or 0) <= 0:
+            return False
+        if (prev_tput_p90 or 0) <= 0:
+            return True
+        if abs(new_tput_p90 - prev_tput_p90) > 1e-6:
+            return new_tput_p90 > prev_tput_p90
+        return (new_tps or 0) > (prev_tps or 0)
+    new_latency = new_p99  # column used when percentile is p99; caller passes the correct col value
+    prev_latency = prev_p99
+    if new_latency is None or new_latency <= 0:
         return False  # missing or phantom measurement never wins
-    if p99_b is None or p99_b <= 0:
+    if prev_latency is None or prev_latency <= 0:
         return True  # a real measurement beats an empty/phantom incumbent
-    if abs(p99_a - p99_b) > 1e-9:
-        return p99_a < p99_b
-    return (tps_a or 0) > (tps_b or 0)
+    if abs(new_latency - prev_latency) > 1e-9:
+        return new_latency < prev_latency
+    return (new_tps or 0) > (prev_tps or 0)
 
 
 class DatabaseManager:
@@ -437,10 +451,12 @@ class DatabaseManager:
         test_config: TestConfig,
         test_result: TestResult,
         metrics: Optional[Dict[str, Any]] = None,
-        manifests_yaml: Optional[str] = None
+        manifests_yaml: Optional[str] = None,
+        objective: Optional[str] = None,
+        percentile: Optional[str] = None,
+        quality: Optional[str] = None,
     ):
-        """
-        Insert test result immediately after test completes.
+        """Insert test result immediately after test completes.
 
         Analyzes metrics.json to fill in missing data and calculate per-GPU breakdowns.
 
@@ -449,6 +465,9 @@ class DatabaseManager:
             test_config: Test configuration
             test_result: Test result from orchestrator
             metrics: Additional metrics (guidellm + Thanos)
+            objective: 'latency' or 'throughput' — drives best-attempt selection
+            percentile: latency percentile used for latency objective (p50/p90/p95/p99)
+            quality: NIXL-derived quality flag for the attempt
         """
         # Extract architecture info
         architecture = test_config.architecture or 'aggregated'
@@ -462,6 +481,11 @@ class DatabaseManager:
             decode_pods = 0
 
         # Default metrics if not provided; never consume a caller's live object
+        quality = quality if quality is not None else ('discard' if (
+            (getattr(test_result, 'request_total', 0) or 0) > 0 and (
+                (getattr(test_result, 'nixl_errors', 0) or 0) / (getattr(test_result, 'request_total', 1) or 1) > 0.03
+                or (getattr(test_result, 'request_errored', 0) or 0) / (getattr(test_result, 'request_total', 1) or 1) > 0.03
+            )) else None)
         metrics = dict(metrics or {})
 
         # Extract metrics from test_result if available
@@ -763,9 +787,17 @@ class DatabaseManager:
                             new_tps = json.loads(metrics_json).get("tokens_per_second")
                         except Exception:
                             new_tps = None
+                        goal = objective or 'latency'
+                        pctl = percentile or 'p99'
+                        # Pick the right latency column for the configured percentile
+                        prev_pct = {'p50': _prev_row.get('ttft_p50'), 'p90': _prev_row.get('ttft_p90'),
+                                    'p95': _prev_row.get('ttft_p95'), 'p99': _prev_row.get('ttft_p99')}.get(pctl)
+                        new_pct = {'p50': test_result.ttft_p50, 'p90': test_result.ttft_p90,
+                                   'p95': test_result.ttft_p95, 'p99': test_result.ttft_p99}.get(pctl)
                         _keep_old = _attempt_is_better(
-                            _prev_row.get("ttft_p99"), prev_tps, test_result.ttft_p99, new_tps
-                        )
+                            new_pct, new_tps, test_result.throughput_p90,
+                            prev_pct, prev_tps, _prev_row.get('throughput_p90'),
+                            goal=goal, percentile=pctl, new_quality=quality)
                     else:
                         # Never overwrite a trusted completed row with a failed attempt.
                         _keep_old = True
