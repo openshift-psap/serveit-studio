@@ -4,6 +4,7 @@ import base64
 import os
 import re
 import tempfile
+from types import SimpleNamespace
 from urllib.parse import quote
 from urllib.parse import unquote
 
@@ -23,7 +24,8 @@ def _rewrite_service_proxy_html(body, namespace, service, instance_id):
 
 
 def request_instance(instance, method, path, *, headers=None, data=None, files=None,
-                     query='', stream=False, timeout=120, proxy_user=None):
+                     query='', stream=False, timeout=120, proxy_user=None,
+                     to_path=None):
     """Send an HTTP request using only the selected, embedded kubeconfig credentials."""
     with get_db() as conn:
         row = conn.execute('SELECT * FROM clusters WHERE id=?', (instance['cluster_id'],)).fetchone()
@@ -104,7 +106,19 @@ def request_instance(instance, method, path, *, headers=None, data=None, files=N
                     f.write(base64.b64decode(credential[field], validate=True))
         proxies = {'https': cluster['proxy']} if cluster.get('proxy') else None
         response = client.send(prepared, verify=verify, cert=cert, proxies=proxies,
-                               timeout=timeout, allow_redirects=False, stream=stream)
+                               timeout=timeout, allow_redirects=False, stream=to_path is not None)
+        if to_path:
+            import hashlib
+            md5 = hashlib.md5()
+            fd = os.open(to_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                with os.fdopen(fd, 'wb') as f:
+                    for chunk in response.iter_content(chunk_size=256 * 1024):
+                        f.write(chunk)
+                        md5.update(chunk)
+            finally:
+                response.close()
+            return SimpleNamespace(status_code=response.status_code, headers=dict(response.headers), md5=md5.hexdigest())
         # Read before deleting temporary TLS files and closing the session.
         body = response.content
         # The Kubernetes Service proxy rewrites root-relative href/src values

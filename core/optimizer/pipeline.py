@@ -1103,7 +1103,7 @@ class RecipeOptimizer(
                             if not blis_evidence_trusted(metadata, cfg):
                                 self.log(f"   ⚠️ Skipping resumed {name}: BLIS horizon or request-failure evidence is unavailable or invalid", 'warning')
                                 continue
-                            uncertain_ep_epp = (name.startswith('step11-epp-ep-')
+                            uncertain_ep_epp = (name.startswith(('step11-epp-ep-', 'step7-ep-'))
                                                 and 'enable_dbo' not in cfg)
                             if cfg.get('enable_dbo') or uncertain_ep_epp:
                                 self.log(f"   ⚠️ Skipping resumed {name}: BLIS DBO configuration is unsupported or unverified", 'warning')

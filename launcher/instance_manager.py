@@ -1544,14 +1544,18 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
         if row.get('hosted_on') == 'target':
             try:
                 from launcher.instance_proxy import request_instance
-                resp = request_instance(row, 'GET', endpoint, headers=headers, proxy_user='backup-service', timeout=600)
+                dest = backup_dir / dest_filename
+                try:
+                    resp = request_instance(row, 'GET', endpoint, headers=headers,
+                                            proxy_user='backup-service', timeout=600,
+                                            to_path=str(dest))
+                except Exception:
+                    dest.unlink(missing_ok=True)
+                    raise
                 if resp.status_code == 200:
-                    dest = backup_dir / dest_filename
-                    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                    with os.fdopen(fd, 'wb') as f:
-                        f.write(resp.content)
                     expected = resp.headers.get('X-MD5')
-                    if not expected or hashlib.md5(resp.content).hexdigest() == expected:
+                    if not expected or resp.md5 == expected:
+                        os.chmod(dest, 0o600)
                         return True
                     dest.unlink(missing_ok=True)
             except Exception:
@@ -1618,7 +1622,7 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
     os.chmod(backup_dir / 'metadata.json', 0o600)
 
     return {
-        'ok': len(errors) == 0 or size_mb > 0,
+        'ok': not errors and (backup_dir / 'serveit.db.gz').exists(),
         'path': str(backup_dir),
         'size_mb': round(size_mb, 1),
         'timestamp': timestamp,
@@ -1779,6 +1783,8 @@ def _resume_stalled_deletions(owner_id: int):
     now = datetime.now()
     for row in rows:
         row = dict(row)
+        if row['id'] in _deletion_inflight:
+            continue
         try:
             started = datetime.fromisoformat(row.get('delete_started_at') or row['created_at'])
         except (TypeError, ValueError):

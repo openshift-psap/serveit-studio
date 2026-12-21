@@ -1335,6 +1335,10 @@ class EPPTuningMixin:
                     from core.blis import blis_evidence_trusted
                     rows = [row for row in rows
                             if blis_evidence_trusted(row['metrics_json'], row['test_config_json'])]
+                else:
+                    from core.orchestrator.parser import full_duration_evidence
+                    rows = [row for row in rows
+                            if full_duration_evidence(row['metrics_json'], row['test_config_json'])]
                 winner_id = getattr(winner, 'test_id', None)
                 if winner_id:
                     matches = [row for row in rows if row['config_name'] == winner_id]
