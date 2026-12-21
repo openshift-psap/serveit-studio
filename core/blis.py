@@ -232,7 +232,10 @@ def blis_evidence_trusted(metrics_json, config=None):
             return False
         cfg = json.loads(config) if isinstance(config, str) else (config or {})
         if cfg.get('stop_mode', 'duration') == 'max_requests':
-            return True
+            requested = cfg.get('max_requests')
+            generated = fate.get('generated')
+            return (requested is not None and requested > 0 and generated is not None
+                    and int(generated) >= int(requested))
         duration = cfg.get('test_duration')
         return duration is not None and metrics.get('duration_exceeded') is True \
             and metrics.get('configured_duration_s') == duration

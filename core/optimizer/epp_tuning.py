@@ -465,15 +465,13 @@ class EPPTuningMixin:
             return float("inf")
 
         if getattr(self.config, "lora_enabled", False):
-            ttft = test_result.ttft_p99 or test_result.ttft_p90
-            if not ttft or ttft <= 0:
-                ttft = self._prom_ttft_fallback(test_result)
-            return ttft or float("inf")
+            ttft = getattr(test_result, "ttft_p99", None)
+            return ttft if ttft and ttft > 0 else float("inf")
         if getattr(self.config, "latency_constraint_enabled", False):
             pct = getattr(self.config, "latency_constraint_percentile", "p90") or "p90"
-            ttft = getattr(test_result, f"ttft_{pct}", None) or test_result.ttft_p90
+            ttft = getattr(test_result, f"ttft_{pct}", None)
             if not ttft or ttft <= 0:
-                ttft = self._prom_ttft_fallback(test_result)
+                ttft = self._prom_ttft_fallback(test_result) if pct == "p90" else None
             return ttft or float("inf")
         ttft = test_result.ttft_p90
         if not ttft or ttft <= 0:
@@ -1568,7 +1566,14 @@ class EPPTuningMixin:
         from core.optimizer.epp_search import EPPSpec
 
         for arch, results in self.epp_benchmark_results.items():
-            valid = [r for r in results if r[2] is not None and (r[1] or {}).get('phase') == 'final']
+            from core.orchestrator.parser import full_duration_evidence
+            valid = []
+            for result in results:
+                if result[2] is None or (result[1] or {}).get('phase') != 'final':
+                    continue
+                if ((getattr(self.config, 'use_blis', False) and getattr(result[2], 'guidellm_success', False))
+                        or full_duration_evidence(result[2], self.config)):
+                    valid.append(result)
             if not valid:
                 self.log(f'  ⚠️ Keeping original EPP config for {arch}: no successful full-duration validation', 'warning')
                 continue

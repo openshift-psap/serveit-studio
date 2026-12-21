@@ -107,9 +107,7 @@ class RecipeOptimizer(
         if self.cluster_resources and getattr(config, 'use_blis', False):
             self.scanner.enrich_rdma_port_rates(
                 self.cluster_resources.nodes, self.orchestrator.deployment_manager.kubectl,
-                allow_operator_probe=bool(
-                    getattr(config, 'allow_operator_port_rate_probe', False)
-                    or getattr(config, 'network_type', None) == 'dra'))
+                allow_operator_probe=bool(getattr(config, 'allow_operator_port_rate_probe', False)))
 
         # The EPP affinity calibration key is (model, gpu, tp). The hardware
         # label lives on the scanner's ClusterResources object, but the object
@@ -849,7 +847,7 @@ class RecipeOptimizer(
                 _blis_extra = getattr(test_result, "blis_metrics", None)
                 self.db_manager.insert_test_result(
                     run_id=self.run_id, test_config=test_config, test_result=test_result,
-                    manifests_yaml=manifests_yaml, metrics=_blis_extra
+                    manifests_yaml=manifests_yaml, metrics=dict(_blis_extra or {})
                 )
                 self.log(f"  💾 Saved to database (test_id={test_config.test_id})", "info")
             except Exception as e:

@@ -1,5 +1,6 @@
 """Guidellm result parsing and static helpers."""
 
+import json
 import logging
 import subprocess
 from typing import Optional, Callable
@@ -7,6 +8,41 @@ from typing import Optional, Callable
 from core.orchestrator.result import TestResult
 
 logger = logging.getLogger(__name__)
+
+
+def _plain_dict(value):
+    from dataclasses import asdict, is_dataclass
+    if isinstance(value, str):
+        value = json.loads(value or '{}')
+    if isinstance(value, dict):
+        return value
+    if is_dataclass(value):
+        return asdict(value)
+    return vars(value)
+
+
+def full_duration_evidence(result, config):
+    """Return whether a GuideLLM final ran the requested full load with no errors."""
+    try:
+        metrics = _plain_dict(result)
+        cfg = _plain_dict(config)
+        if metrics.get('success', metrics.get('guidellm_success')) is not True:
+            return False
+        errored = metrics.get('request_errored')
+        if errored is None or int(errored) != 0:
+            return False
+        if cfg.get('stop_mode', 'duration') == 'max_requests':
+            created = metrics.get('created_requests')
+            requested = cfg.get('max_requests')
+            return (metrics.get('requests_exhausted') is True and created is not None
+                    and requested is not None and int(created) >= int(requested))
+        duration = cfg.get('test_duration')
+        configured = metrics.get('configured_duration_s')
+        return (metrics.get('duration_exceeded') is True and duration is not None
+                and configured is not None and int(configured) == int(duration))
+    except (TypeError, ValueError, json.JSONDecodeError, AttributeError):
+        return False
+
 
 
 class ParserMixin:

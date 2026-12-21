@@ -115,6 +115,34 @@ def test_blis_epp_search_rejects_max_request_mode():
     assert any('max-request stopping' in message for message in logs)
 
 
+def test_constrained_objective_does_not_silently_use_p90_when_percentile_is_missing():
+    optimizer = object.__new__(RecipeOptimizer)
+    optimizer.config = SimpleNamespace(use_blis=True, epp_apply_tuned=True, lora_enabled=True)
+    optimizer.log_callback = lambda *args: None
+    optimizer.aggregated_result = SimpleNamespace(ttft_p90=100)
+    optimizer.pareto_results = []
+    spec = EPPSpec(name='final', arch='aggregated', phase='final', scorers={'queue': 1})
+    optimizer.epp_benchmark_results = {'aggregated': [('final', spec.legacy_weights(),
+                                                       SimpleNamespace(ttft_p90=50, guidellm_success=True))]}
+    optimizer._apply_best_epp_config()
+    assert not getattr(optimizer, '_tuned_epp_by_arch', {})
+
+
+def test_full_duration_evidence_requires_requested_horizon_and_zero_errors():
+    from core.orchestrator.parser import full_duration_evidence
+    config = {'stop_mode': 'duration', 'test_duration': 60}
+    metrics = {'success': True, 'request_errored': 0, 'duration_exceeded': True,
+               'configured_duration_s': 60}
+    assert full_duration_evidence(metrics, config)
+    assert not full_duration_evidence({**metrics, 'request_errored': 1}, config)
+    assert not full_duration_evidence({**metrics, 'configured_duration_s': 30}, config)
+    capped = {'stop_mode': 'max_requests', 'max_requests': 10}
+    assert full_duration_evidence({'success': True, 'request_errored': 0,
+                                   'requests_exhausted': True, 'created_requests': 10}, capped)
+    assert not full_duration_evidence({'success': True, 'request_errored': 0,
+                                       'requests_exhausted': True, 'created_requests': 9}, capped)
+
+
 def test_screening_result_is_not_applied_without_final_validation():
     optimizer = object.__new__(RecipeOptimizer)
     optimizer.config = SimpleNamespace(use_blis=True, epp_apply_tuned=True)
@@ -137,7 +165,7 @@ def test_tuned_epp_does_not_change_other_architecture_auto_weights():
     optimizer.pareto_results = []
     spec = EPPSpec(name='final', arch='aggregated', phase='final', scorers={'queue': 1})
     optimizer.epp_benchmark_results = {'aggregated': [('final', spec.legacy_weights(),
-                                                       SimpleNamespace(ttft_p90=50))]}
+                                                       SimpleNamespace(ttft_p90=50, guidellm_success=True))]}
     optimizer._apply_best_epp_config()
     assert optimizer.config.epp_auto_weights == original
     assert 'aggregated' in optimizer._tuned_epp_by_arch
@@ -153,7 +181,7 @@ def test_validated_epp_winner_is_retained_with_default_sweep_setting():
     optimizer.pareto_results = []
     spec = EPPSpec(name='final', arch='aggregated', phase='final', scorers={'queue': 1})
     optimizer.epp_benchmark_results = {'aggregated': [('final', spec.legacy_weights(),
-                                                       SimpleNamespace(ttft_p90=50))]}
+                                                       SimpleNamespace(ttft_p90=50, guidellm_success=True))]}
     optimizer._apply_best_epp_config()
     assert optimizer._tuned_epp_by_arch['aggregated']['spec'] == spec.to_dict()
 
@@ -167,7 +195,8 @@ def test_epp_winner_compares_same_selected_percentile():
     optimizer.pareto_results = []
     spec = EPPSpec(name='winner', arch='aggregated', phase='final', scorers={'queue': 1})
     optimizer.epp_benchmark_results = {'aggregated': [('winner', spec.legacy_weights(),
-                                                       SimpleNamespace(ttft_p90=90, ttft_p99=150))]}
+                                                       SimpleNamespace(ttft_p90=90, ttft_p99=150,
+                                                                       guidellm_success=True))]}
     optimizer._apply_best_epp_config()
     assert optimizer._tuned_epp_by_arch['aggregated']['spec'] == spec.to_dict()
     optimizer._building_baseline_sweep = True

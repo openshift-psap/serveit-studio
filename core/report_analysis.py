@@ -2053,16 +2053,18 @@ class ReportAnalyzer:
                 _prom_ttft_p90 = _pr_all.get('vllm_ttft_p90')
                 _prom_ttft_p90 = _prom_ttft_p90.get('avg') if isinstance(_prom_ttft_p90, dict) else _prom_ttft_p90
                 _prom_ttft_ms = round(_prom_ttft_p90 * 1000, 2) if _prom_ttft_p90 and _prom_ttft_p90 > 0 else None
+                def _ttft(value, percentile):
+                    return round(value, 2) if value else (_prom_ttft_ms if percentile == 'p90' else None)
                 entry = {
                     'name': name,
                     'phase': phase,
                     'structure': structure,
                     'test_id': r.config_name,
                     'config_name': r.display_label,
-                    'ttft_p50': round(r.ttft_p50, 2) if r.ttft_p50 else _prom_ttft_ms,
-                    'ttft_p90': round(r.ttft_p90, 2) if r.ttft_p90 else _prom_ttft_ms,
-                    'ttft_p95': round(r.ttft_p95, 2) if r.ttft_p95 else _prom_ttft_ms,
-                    'ttft_p99': round(r.ttft_p99, 2) if r.ttft_p99 else _prom_ttft_ms,
+                    'ttft_p50': _ttft(r.ttft_p50, 'p50'),
+                    'ttft_p90': _ttft(r.ttft_p90, 'p90'),
+                    'ttft_p95': _ttft(r.ttft_p95, 'p95'),
+                    'ttft_p99': _ttft(r.ttft_p99, 'p99'),
                     'throughput_mean': round(r.throughput_mean, 2) if r.throughput_mean else None,
                     'throughput_p50': round(r.throughput_p50, 2) if r.throughput_p50 else None,
                     'throughput_p90': round(r.throughput_p90, 2) if r.throughput_p90 else None,
@@ -2101,11 +2103,14 @@ class ReportAnalyzer:
                                 pass
                     except Exception:
                         pass
-                entry['validated'] = phase == 'final'
+                entry['validated'] = False
                 if phase == 'final' and (_run_cfg.get('use_blis') or
                                          (r.metrics_json and 'blis_simulation' in str(r.metrics_json))):
                     from core.blis import blis_evidence_trusted
                     entry['validated'] = blis_evidence_trusted(r.metrics_json, r.test_config_json)
+                elif phase == 'final':
+                    from core.orchestrator.parser import full_duration_evidence
+                    entry['validated'] = full_duration_evidence(r.metrics_json, r.test_config_json)
                 by_arch.setdefault(arch, []).append(entry)
                 # Track the winner's as-run configmap for a deployable spec
                 winner = _validated_epp_winner(entry, r.manifests_yaml, winner_specs.get(arch), _winner_percentile)
