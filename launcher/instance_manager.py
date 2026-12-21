@@ -949,12 +949,17 @@ def _finish_inflight_delete(instance_id: int, owner_id: int) -> bool:
     if not row:
         return False
     row = dict(row)
-    row['_affected_users'] = [owner_id]
     with get_db() as conn:
         users = [entry['user_id'] for entry in conn.execute(
             'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
     row['_affected_users'] = list({owner_id, *(u['user_id'] for u in users)})
     if instance_id in _deletion_inflight:
+        # The worker is mid-flight; but if it already finished and removed the
+        # row, there is nothing to wait for — signal so the caller cleans up.
+        with get_db() as conn:
+            still = conn.execute('SELECT 1 FROM instances WHERE id = ?', (instance_id,)).fetchone()
+        if not still:
+            _delete_instance_async(instance_id, row, False)
         return True
     return _start_delete_worker(row, bool(row.get('delete_backup_requested', 1)))
 
@@ -1017,7 +1022,7 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
         token_secret = {'apiVersion':'v1','kind':'Secret','type':'Opaque',
                         'metadata':{'name':deployment+'-auth','namespace':ns},'stringData':auth}
         mirror = dict(token_secret, metadata={'name':deployment+'-auth','namespace':management_namespace})
-        result = _kubectl(['create','-f','-','-n',management_namespace], input_data=json.dumps(mirror))
+        result = _kubectl(['apply','-f','-','-n',management_namespace], input_data=json.dumps(mirror))
         if result.returncode:
             raise RuntimeError('Failed to create instance authentication Secret')
         mirror_created = True
@@ -1783,7 +1788,8 @@ def _sweep_serveit_workloads(_run, wl_ns):
     """Delete ServeIt-owned test/prereq workloads in a namespace we cannot
     delete outright (e.g. a dedicated namespace pre-provisioned for an
     instance) — scoped strictly by ServeIt's component labels so foreign
-    objects are never removed. Returns True if every delete succeeded."""
+    objects are never removed. Returns True if nothing remains unswept.
+    Treats missing/unknown CRDs and 'no such resource' as success."""
     selector = 'component in (serveit-test,serveit-prereq,serveit-benchmark,pd-disaggregation)'
     ok = True
     for r in (
@@ -1791,14 +1797,23 @@ def _sweep_serveit_workloads(_run, wl_ns):
         ['delete', 'deployments', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
         ['delete', 'services', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
         ['delete', 'inferencepools.inference.networking.k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
+        ['delete', 'inferencepools.inference.networking.x-k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
         ['delete', 'httproutes.gateway.networking.k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
         ['delete', 'gateways.gateway.networking.k8s.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
         ['delete', 'destinationrules.networking.istio.io', '-n', wl_ns, '-l', selector, '--ignore-not-found=true'],
     ):
         result = _run(r)
-        if result.returncode != 0:
-            logger.warning('ServeIt sweep delete failed in %s: %s', wl_ns, result.stderr)
-            ok = False
+        if result.returncode == 0:
+            continue
+        out = ((result.stdout or '') + (result.stderr or '')).lower()
+        if ('the server doesn\'t have a resource type' in out
+                or 'no matches for kind' in out
+                or 'could not find the requested resource' in out
+                or 'not found' in out):
+            # CRD absent or no matching object — nothing to sweep, not an error.
+            continue
+        logger.warning('ServeIt sweep delete failed in %s: %s', wl_ns, result.stderr)
+        ok = False
     return ok
 
 
@@ -1821,9 +1836,11 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
         return {'error': 'Instance not found or not owned by you'}
 
     inst = dict(row)
-    wl_ns = inst.get('workload_namespace') or f"serveit-{inst['name']}"
-    if not wl_ns or wl_ns == launcher_namespace:
-        wl_ns = f"serveit-{inst['name']}"
+    wl_ns = inst.get('workload_namespace') or ''
+    if not wl_ns:
+        # Never guess a namespace name from an instance name; it may belong to
+        # another instance. Refuse to act.
+        return {'ok': False, 'error': 'Instance has no associated workload namespace'}
 
     # Get cluster info for remote kubeconfig + proxy
     cluster_proxy = None
@@ -2000,11 +2017,13 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
                 stale = False
             if stale and _claim_stalled_deletion(instance_id, row.get('delete_started_at')):
                 with get_db() as conn:
+                    fresh = conn.execute('SELECT * FROM instances WHERE id = ?', (instance_id,)).fetchone()
                     users = [entry['user_id'] for entry in conn.execute(
                         'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
+                if fresh:
+                    row = dict(fresh)
                 row['_affected_users'] = list({owner_id, *(entry['user_id'] for entry in users)})
-                row['delete_backup_requested'] = row.get('delete_backup_requested', 1)
-                _start_delete_worker(row, bool(row['delete_backup_requested']))
+                _start_delete_worker(row, bool(row.get('delete_backup_requested', 1)))
             return True
         now = datetime.now().isoformat()
         claimed = conn.execute(
@@ -2156,7 +2175,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             route_result = _kubectl(['delete', 'route', f"{row['deployment_name']}-ui", '-n', ns,
                                       '--ignore-not-found=true'])
             if route_result.returncode:
-                logger.warning('Failed to delete instance route %s-ui in namespace %s', row['deployment_name'], ns)
+                raise RuntimeError('Failed to delete instance route')
 
         if row.get('kubeconfig_secret'):
             try:
@@ -2186,8 +2205,17 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                             try:
                                 cfg = _cluster_config(cluster, ns)
                             except Exception as cfg_err:
-                                logger.warning('Unable to read kubeconfig for sweep in %s: %s', scoped_ns, cfg_err)
-                        if cfg:
+                                logger.error('Unable to read kubeconfig for sweep in %s: %s', scoped_ns, cfg_err)
+                                with get_db() as conn:
+                                    _mark_delete_error(instance_id,
+                                                       'Deletion refused: remote credentials unavailable for sweep',
+                                                       terminal=False)
+                                return
+                        if not cfg:
+                            _mark_delete_error(instance_id,
+                                               'Deletion refused: remote credentials unavailable for sweep',
+                                               terminal=False)
+                            return
                             proxy = cluster.get('proxy')
                             if not _sweep_serveit_workloads(
                                     lambda args: _remote_kubectl(cfg, args, proxy), scoped_ns):

@@ -92,7 +92,7 @@ def test_existing_service_account_is_not_deleted_on_collision(launcher_db, monke
             return subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode(), '')
         if '--kubeconfig' in args and 'get' in args and 'namespace' in args:
             return subprocess.CompletedProcess(args, 0, 'namespace/dedicated', '')
-        if args[:2] == ['create', '-f']:
+        if args[:2] in (['create', '-f'], ['apply', '-f']):
             return subprocess.CompletedProcess(args, 0, '', '')
         return subprocess.CompletedProcess(args, 1, '', 'already exists')
     monkeypatch.setattr(instance_manager, '_kubectl', kubectl)
@@ -119,7 +119,9 @@ def test_instance_deletion_removes_only_unshared_workload_credential(launcher_db
         row = dict(conn.execute('SELECT * FROM instances WHERE id=7').fetchone())
     calls = []
     monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw:
-        calls.append(args) or subprocess.CompletedProcess(args, 0, '', ''))
+        calls.append(args) or (subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode(), '')
+                               if args[:2] == ['get', 'secret'] else
+                               subprocess.CompletedProcess(args, 0, '', '')))
     monkeypatch.setattr(instance_manager, '_is_oc', lambda: True)
     instance_manager._delete_instance_async(7, row, False)
     assert any(args[:3] == ['delete', 'secret', credential] for args in calls) is deleted
