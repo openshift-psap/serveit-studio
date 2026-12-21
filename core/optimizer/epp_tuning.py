@@ -22,7 +22,6 @@ class EPPTuningMixin:
     def _get_best_result_prom(self, arch: str) -> Optional[Dict]:
         """Get Prometheus metrics dict from the best Step 6/7 result from the database."""
         import json as _json
-
         if not self.db_manager or not self.run_id:
             return None
 
@@ -1256,6 +1255,17 @@ class EPPTuningMixin:
 
         import json as _json
 
+        def _saved_blis_baseline(row):
+            """Use the benchmarked test config, not a newly derived approximation."""
+            from dataclasses import fields
+            raw = _json.loads(row[8] or '{}')
+            allowed = {field.name for field in fields(TestConfig)}
+            baseline = TestConfig(**{key: value for key, value in raw.items() if key in allowed})
+            baseline.test_id = row[0]
+            baseline.selected_nodes = list(getattr(self.config, 'selected_nodes', None) or [])
+            baseline.rdma_device_resources = list(getattr(self.config, 'rdma_device_resources', None) or [])
+            return baseline
+
         def _best_from_db(arch, step_prefix):
             """Find best config for an architecture from DB test results."""
             if not self.db_manager or not self.run_id:
@@ -1322,7 +1332,13 @@ class EPPTuningMixin:
                 total_gpus=self.config.total_gpus,
                 prefill_pct=0,
             )
-            pd_cfg = self._create_pd_config(split)
+            try:
+                pd_cfg = (_saved_blis_baseline(pd_row) if getattr(self.config, 'use_blis', False)
+                          else self._create_pd_config(split))
+            except (TypeError, ValueError, KeyError):
+                self.log('  ⚠️ PD EPP tuning skipped: saved baseline configuration is incomplete', 'warning')
+                pd_cfg = None
+        if pd_row and pd_cfg:
             pd_cfg.test_id = pd_row[0]
             configs_to_test.append(("pd", pd_cfg, default_concurrency))
             self.log(
@@ -1348,7 +1364,8 @@ class EPPTuningMixin:
                         agg_num_gpus = int(_reps) * int(agg_tp) * int(agg_pp or 1)
                 except Exception:
                     pass
-            agg_cfg = self._create_aggregated_config(
+            try:
+                agg_cfg = (_saved_blis_baseline(agg_row) if getattr(self.config, 'use_blis', False) else self._create_aggregated_config(
                 tp=agg_tp,
                 num_gpus=agg_num_gpus,
                 isl=self.config.isl,
@@ -1356,7 +1373,11 @@ class EPPTuningMixin:
                 test_id=agg_row[0],
                 use_concurrency=True,
                 pipeline_parallel_size=agg_pp or 1,
-            )
+                ))
+            except (TypeError, ValueError, KeyError):
+                self.log('  ⚠️ Aggregated EPP tuning skipped: saved baseline configuration is incomplete', 'warning')
+                agg_cfg = None
+        if agg_row and agg_cfg:
             configs_to_test.append(("aggregated", agg_cfg, default_concurrency))
             pp_str = f"xPP={agg_pp} " if agg_pp and agg_pp > 1 else ""
             self.log(
@@ -1381,7 +1402,13 @@ class EPPTuningMixin:
             )
             if getattr(self, 'best_ep_config', None):
                 ep_split = self.best_ep_config
-            ep_cfg = self._create_ep_config(ep_split)
+            try:
+                ep_cfg = (_saved_blis_baseline(ep_row) if getattr(self.config, 'use_blis', False)
+                          else self._create_ep_config(ep_split))
+            except (TypeError, ValueError, KeyError):
+                self.log('  ⚠️ EP EPP tuning skipped: saved baseline configuration is incomplete', 'warning')
+                ep_cfg = None
+        if ep_row and ep_cfg:
             ep_cfg.test_id = ep_row[0]
             configs_to_test.append(("ep", ep_cfg, default_concurrency))
             self.log(

@@ -1892,9 +1892,15 @@ class RecipeOptimizer(
         self.log("-" * 80, 'info')
 
         # The simulator runs on the workload pod (target cluster)
-        self.orchestrator._resolve_guidellm_pod_name()
+        pod_name = self.orchestrator._resolve_guidellm_pod_name(require_running=True)
         kubectl = self.orchestrator.deployment_manager.kubectl
-        pod_name = self.orchestrator._guidellm_pod_name
+        if not pod_name:
+            msg = 'BLIS requires an existing running serveit-workload pod in the target namespace'
+            self.log(msg, 'error')
+            return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                              deployment_success=False, deployment_ready=False,
+                              guidellm_success=False, metrics_collected=False,
+                              deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
         from core.blis import _not_modelled
         unsupported = _not_modelled(test_config)
         if any(getattr(test_config, field, False) for field in

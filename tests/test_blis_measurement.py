@@ -42,7 +42,7 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
     optimizer.cluster_resources = {'gpu_model': 'H200', 'max_gpus_per_node': 8}
     optimizer._blis_epp_doc = {'kind': 'EndpointPickerConfig'}
     optimizer._gpu_catalog_name = lambda: 'h200'
-    optimizer.orchestrator = SimpleNamespace(_resolve_guidellm_pod_name=lambda: 'workload',
+    optimizer.orchestrator = SimpleNamespace(_resolve_guidellm_pod_name=lambda **kwargs: 'workload',
         deployment_manager=SimpleNamespace(kubectl=object()), _guidellm_pod_name='workload')
     config = Config(test_id='t', architecture='aggregated', model_name='model/test', namespace='test',
                     isl=128, osl=32, num_users=2, tensor_parallelism=1, replicas=1, request_type='concurrent')

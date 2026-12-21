@@ -70,15 +70,20 @@ def test_resume_restores_ep_final_and_reapplies_its_exact_picker(tmp_path, monke
 
 def test_epp_search_uses_selected_throughput_winner(tmp_path):
     from core.optimizer.epp_tuning import EPPTuningMixin
+    from dataclasses import asdict
+    from core.config_generator import TestConfig
     db = tmp_path / 'topologies.db'
     with sqlite3.connect(db) as conn:
         conn.execute('CREATE TABLE test_configurations (run_id INTEGER, status TEXT, config_name TEXT, '
                      'architecture TEXT, tensor_parallelism INTEGER, decode_tp INTEGER, prefill_pods INTEGER, '
                      'decode_pods INTEGER, ttft_p90 REAL, ttft_p99 REAL, throughput_p90 REAL, test_config_json TEXT, metrics_json TEXT)')
         for name, tp, latency, throughput in [('step6-fast', 4, 100, 40), ('step6-throughput', 2, 200, 80)]:
+            saved = TestConfig(test_id=name, architecture='aggregated', model_name='test/model',
+                               namespace='test', isl=128, osl=32, num_users=8,
+                               tensor_parallelism=tp, replicas=8 // tp, max_num_seqs=77)
             conn.execute('INSERT INTO test_configurations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
                          (1, 'completed', name, 'aggregated', tp, None, 8 // tp, 0, latency, latency,
-                          throughput, json.dumps({'replicas': 8 // tp, 'enable_dbo': False}), '{}'))
+                          throughput, json.dumps(asdict(saved)), '{}'))
     opt = object.__new__(RecipeOptimizer)
     opt.db_manager = SimpleNamespace(get_connection=lambda: sqlite3.connect(db))
     opt.run_id = 1
@@ -90,13 +95,12 @@ def test_epp_search_uses_selected_throughput_winner(tmp_path):
     opt.log_callback = lambda *args: None
     opt._should_stop = lambda: False
     seen = []
-    opt._create_aggregated_config = lambda **kw: SimpleNamespace(replicas=kw['num_gpus'] // kw['tp'],
-                                                                   tensor_parallelism=kw['tp'])
+    opt._create_aggregated_config = lambda **kw: (_ for _ in ()).throw(AssertionError('baseline rebuilt'))
     opt._get_best_result_prom = lambda arch: {}
-    opt._run_epp_search = lambda manager, arch, cfg, concurrency, pods: seen.append((arch, cfg.tensor_parallelism, pods)) or []
+    opt._run_epp_search = lambda manager, arch, cfg, concurrency, pods: seen.append((arch, cfg.tensor_parallelism, pods, cfg.max_num_seqs)) or []
     opt.orchestrator = SimpleNamespace(deployment_manager=SimpleNamespace(kubectl=SimpleNamespace()))
     EPPTuningMixin._benchmark_epp_strategies(opt)
-    assert seen == [('aggregated', 2, 4)]
+    assert seen == [('aggregated', 2, 4, 77)]
 
 
 def test_blis_epp_search_rejects_max_request_mode():

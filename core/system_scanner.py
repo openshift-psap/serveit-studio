@@ -874,8 +874,6 @@ class SystemScanner:
                 for nic in discovered:
                     key = (nic['type'], nic['vendor'], nic['model'], nic['speed'])
                     groups[key] = groups.get(key, 0) + 1
-                network_interfaces = [nic for nic in network_interfaces
-                                      if nic.type not in ('RDMA', 'RoCE', 'InfiniBand')]
                 network_interfaces += [NetworkInterface(name='dra.net', type=k[0], vendor=k[1],
                                                         model=k[2], count=count, speed_gbps=k[3])
                                        for k, count in groups.items()]

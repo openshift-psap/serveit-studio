@@ -230,6 +230,15 @@ def _not_modelled(cfg):
         for field in ('moe_backend', 'all2all_backend', 'prefill_all2all_backend', 'decode_all2all_backend'):
             if getattr(cfg, field, None):
                 out.append(field)
+    for field in ('context_parallel_size', 'prefill_context_parallel_size', 'decode_context_parallel_size'):
+        if int(getattr(cfg, field, 1) or 1) > 1:
+            out.append(field)
+    for field in ('kv_cache_memory_bytes', 'prefill_kv_cache_memory_bytes'):
+        if getattr(cfg, field, None):
+            out.append(field)
+    if (getattr(cfg, 'architecture', '').lower() in ('pd', 'ep')
+            and (getattr(cfg, 'speculative_method', None) or getattr(cfg, 'speculative_num_tokens', None))):
+        out.append('per-role speculative decoding')
     if getattr(cfg, "enable_scale_out", False):
         out.append("enable_scale_out (kv scale-out)")
     for attr, label in (("cpu_offload_gb", "cpu offload"),
@@ -574,12 +583,12 @@ class BlisRunner:
             with open(run_router, "w") as f:
                 f.write(_DEFAULT_ROUTER_CONFIG)
         arch = (getattr(cfg, "architecture", "aggregated") or "aggregated").lower()
+        unsupported = _not_modelled(cfg)
+        if unsupported:
+            self._log('BLIS: unsupported deployment settings: ' + ', '.join(unsupported), 'warn')
+            return None
         router_ref = "router/default-colocated.yaml"
         if arch in ("pd", "ep"):
-            unsupported = _not_modelled(cfg)
-            if unsupported:
-                self._log('BLIS: unsupported deployment settings: ' + ', '.join(unsupported), 'warn')
-                return None
             router_ref = "router/default-pd.yaml"
             with open(os.path.join(out_dir, router_ref), "w") as f:
                 f.write(_DEFAULT_PD_ROUTER_CONFIG)

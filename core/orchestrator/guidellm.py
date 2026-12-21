@@ -129,25 +129,25 @@ class GuidellmMixin:
 
     _guidellm_pod_name = "serveit-workload"
 
-    def _resolve_guidellm_pod_name(self):
+    def _resolve_guidellm_pod_name(self, require_running=False):
         """Find the actual pod name from the workload deployment."""
         kubectl = self.deployment_manager.kubectl
-        r = kubectl.run(
-            [
+        args = [
                 "get",
                 "pods",
                 "-l",
                 "app=serveit-workload",
                 "-n",
                 self.namespace,
-                "-o",
-                "jsonpath={.items[0].metadata.name}",
-            ],
-            check=False,
-        )
+        ]
+        if require_running:
+            args += ['--field-selector=status.phase=Running']
+        args += ['-o', 'jsonpath={.items[0].metadata.name}']
+        r = kubectl.run(args, check=False)
         if r.returncode == 0 and r.stdout.strip():
             self._guidellm_pod_name = r.stdout.strip()
-        return self._guidellm_pod_name
+            return self._guidellm_pod_name
+        return None if require_running else self._guidellm_pod_name
 
     def ensure_guidellm_pod(self, config, log_callback=None):
         """Deploy the workload deployment if not already running."""

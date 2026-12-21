@@ -118,6 +118,8 @@ def resolve_cluster_profile(resources, selected_nodes=None, network_type=None, s
             selected = {str(v) for v in (selected_rdma_resources or []) if isinstance(v, str)}
             return [i for i in interfaces
                     if str(_get(i, 'type', '')).lower() in ('roce', 'infiniband', 'rdma')
+                    and (network_type != 'dra' or _get(i, 'name') == 'dra.net')
+                    and (network_type != 'shared_device' or _get(i, 'name') != 'dra.net')
                     and (not selected or _get(i, 'name') in selected)]
         rdma = [i for i in interfaces if str(_get(i, 'type', '')).lower() in ('roce', 'infiniband', 'rdma')]
         return rdma or interfaces
