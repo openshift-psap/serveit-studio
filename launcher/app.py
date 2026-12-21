@@ -307,7 +307,15 @@ def create_app():
         uid = request.args.get('user_id', type=int)
         nocache = request.args.get('nocache')
         owner = uid if (uid and is_admin()) else get_user_id()
-        return jsonify(instance_manager.list_instances(owner, cluster_id=cluster_id, force_refresh=bool(nocache)))
+        force_refresh = bool(nocache)
+        if force_refresh and not is_admin():
+            now = __import__('time').time()
+            user_id = get_user_id()
+            with _force_refresh_lock:
+                if now - _force_refresh_last.get(user_id, 0) < 60:
+                    return jsonify({'error': 'Refresh requested too frequently', 'retry_after': 60}), 429
+                _force_refresh_last[user_id] = now
+        return jsonify(instance_manager.list_instances(owner, cluster_id=cluster_id, force_refresh=force_refresh))
 
     def _authorized_instance(instance_id, owner_only=False):
         with get_db() as conn:
@@ -880,6 +888,8 @@ def create_app():
 
 
 _scan_lock = __import__('threading').Lock()
+_force_refresh_lock = __import__('threading').Lock()
+_force_refresh_last = {}
 
 def _auto_rescan_loop(app, namespace):
     """Background thread: periodically rescan all clusters."""

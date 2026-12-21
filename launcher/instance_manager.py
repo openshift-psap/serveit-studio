@@ -1861,17 +1861,8 @@ def _claim_stalled_deletion(instance_id: int, expected_started_at: Optional[str]
         return cur.rowcount == 1
 
 
-def _resume_stalled_deletions(owner_id: int):
+def _resume_rows(rows):
     """Re-queue stale deletion rows without duplicating live workers."""
-    try:
-        with get_db() as conn:
-            rows = conn.execute(
-                "SELECT * FROM instances WHERE owner_id = ? AND ((status = 'deleting' AND delete_started_at IS NOT NULL) "
-                "OR (status = 'error' AND delete_requested = 1))",
-                (owner_id,)).fetchall()
-    except Exception as exc:
-        logger.debug('Could not inspect stale instance deletions: %s', exc)
-        return
     now = datetime.now()
     for row in rows:
         row = dict(row)
@@ -1889,7 +1880,7 @@ def _resume_stalled_deletions(owner_id: int):
         with get_db() as conn:
             users = [entry['user_id'] for entry in conn.execute(
                 'SELECT user_id FROM instance_access WHERE instance_id = ?', (row['id'],)).fetchall()]
-        row['_affected_users'] = list({owner_id, *users})
+        row['_affected_users'] = list({row.get('owner_id'), *users})
         _start_delete_worker(row, bool(row.get('delete_backup_requested', 1)))
 
 
@@ -1948,6 +1939,12 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
     ns = row['namespace']
 
     try:
+        if backup and not row.get('service_url') and row.get('status') == 'creating':
+            logger.warning('Backup skipped for instance %s: it is not ready yet', instance_id)
+            with get_db() as conn:
+                conn.execute("UPDATE instances SET delete_backup_requested = 0 WHERE id = ?",
+                             (instance_id,))
+            backup = False
         if backup:
             result = backup_instance(instance_id, row['owner_id'])
             if not result.get('ok'):
@@ -2304,8 +2301,55 @@ def _degraded_instance_cache(owner_id: int, cluster_id: int = None, cache_key=No
                 if row['id'] in current and bool(row.get('is_owner')) == current[row['id']]]
 
 
+def _resume_stalled_deletions(owner_id: int):
+    try:
+        with get_db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM instances WHERE owner_id = ? AND ((status = 'deleting' AND delete_started_at IS NOT NULL) "
+                "OR (status = 'error' AND delete_requested = 1))",
+                (owner_id,)).fetchall()
+    except Exception as exc:
+        logger.debug('Could not inspect stale instance deletions: %s', exc)
+        return
+    _resume_rows(rows)
+
+
+def _resume_all_stalled_deletions():
+    try:
+        with get_db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM instances WHERE (status = 'deleting' AND delete_started_at IS NOT NULL) "
+                "OR (status = 'error' AND delete_requested = 1)").fetchall()
+    except Exception as exc:
+        logger.debug('Could not inspect stale instance deletions: %s', exc)
+        return
+    _resume_rows(rows)
+
+
+_deletion_sweeper_started = False
+
+
+def _start_deletion_sweeper():
+    global _deletion_sweeper_started
+    with _deletion_inflight_lock:
+        if _deletion_sweeper_started:
+            return
+        _deletion_sweeper_started = True
+
+    def sweep():
+        while True:
+            threading.Event().wait(15)
+            try:
+                _resume_all_stalled_deletions()
+            except Exception as exc:
+                logger.debug('Stalled deletion sweep failed: %s', exc)
+
+    threading.Thread(target=sweep, daemon=True).start()
+
+
 def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = False) -> List[Dict]:
     _resume_stalled_deletions(owner_id)
+    _start_deletion_sweeper()
     cache_key = (owner_id, cluster_id)
     # A forced caller waits out any snapshot that was already underway when
     # it arrived, then joins or starts a newer load. Existing readers are not
