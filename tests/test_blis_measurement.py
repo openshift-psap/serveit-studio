@@ -49,7 +49,9 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
     config.network_type = 'eth0'
     config.test_duration = 3
     Runner.result.update(frame={'stop': {'horizon_s': 3, 'requests': 100}},
-                         requests={'generated': 3, 'completed': 2})
+                         requests={'generated': 3, 'completed': 2, 'timed_out': 0,
+                                   'length_capped': 0, 'failed': 0, 'errored': 0},
+                         reports={'engine': {'cluster': {'measured_failed_requests': 0}}})
     Runner.result['request_rows'][-1]['ended_us'] = 3000000
     config.parallel_workloads = [{'isl': 128, 'osl': 32, 'concurrency': 2}]
     result = optimizer._run_blis_test(config)

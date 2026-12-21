@@ -2256,7 +2256,16 @@ class RecipeOptimizer(
         failed = max(row_failures, reported_failures, int(engine_failures.get('measured_failed_requests', 0) or 0))
         duration_incomplete = (getattr(test_config, 'stop_mode', 'duration') != 'max_requests'
                                and not BlisRunner.duration_reached(sim, duration))
-        if not summary or completed == 0 or failed or duration_incomplete:
+        from core.blis import blis_evidence_trusted
+        simulation_evidence = blis_evidence_trusted({
+            'duration_exceeded': (not duration_incomplete if getattr(test_config, 'stop_mode', 'duration') != 'max_requests' else None),
+            'configured_duration_s': (duration if getattr(test_config, 'stop_mode', 'duration') != 'max_requests' else None),
+            'additional_metrics': {
+                'fate': fate,
+                'blis_measured_failed_requests': engine_failures.get('measured_failed_requests'),
+            },
+        }, test_config)
+        if not summary or not completed or failed or duration_incomplete or not simulation_evidence:
             return TestResult(
                 test_id=test_config.test_id,
                 architecture=test_config.architecture,
@@ -2269,7 +2278,8 @@ class RecipeOptimizer(
                 request_successful=completed,
                 request_errored=failed,
                 error_message=(f"BLIS simulation failed, completed no requests, had {failed} failed requests, "
-                               f"or did not reach its {duration}s horizon (incomplete={duration_incomplete}): {fate}"),
+                               f"or did not reach its {duration}s horizon or provide trustworthy evidence "
+                               f"(incomplete={duration_incomplete}): {fate}"),
             )
 
         # Simulator telemetry for the report: routing distribution,

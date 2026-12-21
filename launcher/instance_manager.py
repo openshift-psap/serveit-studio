@@ -16,7 +16,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -1479,36 +1479,6 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
     return {'ok': not failures, 'results': results + failures}
 
 
-def _backup_instance_db(deployment_name: str, namespace: str, instance_name: str):
-    """Copy instance database to launcher storage before deletion."""
-    backup_dir = BACKUP_ROOT / instance_name
-    try:
-        _private_backup_dir(backup_dir)
-        r = _kubectl(['get', 'pod', '-l', f'app={deployment_name}', '-n', namespace,
-                      '-o', 'jsonpath={.items[0].metadata.name}'])
-        pod_name = r.stdout.strip() if r.returncode == 0 else ''
-        if not pod_name:
-            logger.error('Backup skipped for %s: workload pod is unavailable', deployment_name)
-            return False
-        dest = str(backup_dir / 'serveit.db')
-        cmd = 'oc' if _is_oc() else 'kubectl'
-        cp = subprocess.run(
-            [cmd, 'cp', f'{namespace}/{pod_name}:/mnt/storage/serveit.db', dest],
-            capture_output=True, timeout=60
-        )
-        if cp.returncode or not os.path.exists(dest):
-            logger.error('Backup failed for %s: database could not be copied', deployment_name)
-            return False
-        os.chmod(dest, 0o600)
-        ts_file = backup_dir / 'backup_info.txt'
-        ts_file.write_text(f"Instance: {instance_name}\nBackup: {datetime.now().isoformat()}\nPod: {pod_name}\n")
-        os.chmod(ts_file, 0o600)
-        return True
-    except Exception as exc:
-        logger.error('Backup failed for %s: %s', deployment_name, exc)
-        return False
-
-
 def backup_instance(instance_id: int, owner_id: int) -> Dict:
     """Back up instance database and artifacts using the instance's API.
 
@@ -1860,6 +1830,13 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
     ns = row['namespace']
 
     try:
+        if backup:
+            result = backup_instance(instance_id, row['owner_id'])
+            if not result.get('ok'):
+                logger.error('Backup failed for instance %s: %s', instance_id, result.get('error'))
+                with get_db() as conn:
+                    conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+                return
         if row.get('hosted_on') == 'target':
             with get_db() as conn:
                 cluster_row = conn.execute('SELECT * FROM clusters WHERE id=?', (row['cluster_id'],)).fetchone()
@@ -1867,10 +1844,6 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 raise RuntimeError('Target cluster is unavailable')
             cluster = dict(cluster_row)
             config = _cluster_config(cluster, ns)
-            if backup and row.get('service_url'):
-                result = backup_instance(instance_id, row['owner_id'])
-                if not result.get('ok'):
-                    raise RuntimeError('Backup failed; instance retained')
             target_ns = row['workload_namespace']
             if not row.get('preprovisioned_namespace'):
                 ownership = _remote_kubectl(config, ['get','namespace',target_ns,'-o',
@@ -1907,11 +1880,6 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
             with get_db() as conn:
                 conn.execute('DELETE FROM instances WHERE id=?', (instance_id,))
             return
-        if backup:
-            if not _backup_instance_db(row['deployment_name'], ns, row.get('name', str(instance_id))):
-                with get_db() as conn:
-                    conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
-                return
 
         for resource in [
             f"deployment/{row['deployment_name']}",
