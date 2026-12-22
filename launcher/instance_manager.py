@@ -2604,23 +2604,36 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                    'Deletion refused: namespace is shared with another active instance',
                                    terminal=False)
                 return
-            # Verify the namespace holds no foreign workloads before removing it.
-            foreign_check = _kubectl(['get', 'all,pvc,sa,secrets,cms,podmonitors,serviceaccounts',
-                                      '-n', wl_ns,
-                                      '-o', 'jsonpath={range .items[*]}{.metadata.labels.component}{" "}{end}'],
-                                     timeout=20)
-            if foreign_check.returncode != 0:
-                logger.error('Failed to enumerate namespace %s contents before delete: %s', wl_ns, foreign_check.stderr)
+        _serveit_component_labels = {'serveit-test', 'serveit-prereq', 'serveit-benchmark',
+                                     'pd-disaggregation', 'serveit-instance', 'storage'}
+        # 'all' works on every cluster; pull CRD-backed types separately so missing CRDs don't fail the whole call.
+        kinds = ('all', 'pvc', 'serviceaccounts', 'cm', 'secrets', 'routes', 'ingresses',
+                 'networkpolicies', 'rolebindings', 'roles', 'hpa', 'pdb', 'endpoints',
+                 'resourceclaims', 'resourceclaimtemplates', 'podmonitors', 'lws')
+        labels = []
+        for kind in kinds:
+            r = _kubectl(['get', kind, '-n', wl_ns,
+                          '-o', 'jsonpath={range .items[*]}{.metadata.labels.component}{"\\n"}{end}'],
+                         timeout=20)
+            if r.returncode != 0:
+                err = (r.stderr or '').lower()
+                if "doesn't have a resource type" in err or 'no matches for kind' in err or 'not found' in err:
+                    continue
+                logger.error('Failed to enumerate kind %s in %s: %s', kind, wl_ns, r.stderr)
                 with get_db() as conn:
                     _mark_delete_error(instance_id, 'Deletion refused: namespace contents could not be verified', terminal=False)
                 return
-            labels = (foreign_check.stdout or '').split()
-            # Empty-known labels or missing ServeIt component labels indicate foreign workloads.
-            if any(label and 'serveit' not in label for label in labels):
-                logger.error('Refusing to delete namespace %s: foreign workloads present', wl_ns)
-                with get_db() as conn:
-                    _mark_delete_error(instance_id, 'Deletion refused: namespace contains non-ServeIt workloads', terminal=False)
-                return
+            for line in (r.stdout or '').splitlines():
+                line = line.rstrip('\n')
+                # An item with no component label emits an empty line —
+                # that is a foreign-unowned object and must block deletion.
+                labels.append(line if line.strip() else '__unlabeled__')
+        foreign_bad = [l for l in labels if l not in _serveit_component_labels]
+        if foreign_bad:
+            logger.error('Refusing to delete namespace %s: foreign workloads present (%s)', wl_ns, foreign_bad)
+            with get_db() as conn:
+                _mark_delete_error(instance_id, 'Deletion refused: namespace contains non-ServeIt workloads', terminal=False)
+            return
             result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
             if result.returncode:
                 with get_db() as conn:
@@ -2688,18 +2701,28 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
         if instance_id is not None and _namespace_has_other_instances(workload_namespace, instance_id):
             logger.warning('Leaving namespace %s intact: another instance shares it', workload_namespace)
             return 'error'
-        # Verify the namespace holds no foreign workloads before removing it.
-        foreign_check = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'get',
-                                        'all,pvc,sa,secrets,cms,podmonitors,serviceaccounts',
-                                        '-n', workload_namespace,
-                                        '-o', 'jsonpath={range .items[*]}{.metadata.labels.component}{" "}{end}'],
-                                       capture_output=True, text=True, timeout=20, env=env)
-        if foreign_check.returncode != 0:
-            logger.error('Failed to enumerate namespace %s contents before delete: %s', workload_namespace, foreign_check.stderr)
-            return 'error'
-        foreign_labels = (foreign_check.stdout or '').split()
-        if any(label and 'serveit' not in label for label in foreign_labels):
-            logger.error('Refusing to delete namespace %s: foreign workloads present', workload_namespace)
+        # Verify the namespace holds no foreign workloads before removing it (remote path).
+        _serveit_component_labels = {'serveit-test', 'serveit-prereq', 'serveit-benchmark',
+                                     'pd-disaggregation', 'serveit-instance', 'storage'}
+        remote_labels = []
+        for kind in ('all', 'pvc', 'serviceaccounts', 'cm', 'secrets', 'routes', 'ingresses',
+                     'networkpolicies', 'rolebindings', 'roles', 'hpa', 'pdb', 'endpoints',
+                     'resourceclaims', 'resourceclaimtemplates', 'podmonitors', 'lws'):
+            r = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'get', kind, '-n', workload_namespace,
+                                '-o', 'jsonpath={range .items[*]}{.metadata.labels.component}{"\\n"}{end}'],
+                               capture_output=True, text=True, timeout=20, env=env)
+            if r.returncode != 0:
+                err = (r.stderr or '').lower()
+                if "doesn't have a resource type" in err or 'no matches for kind' in err or 'not found' in err:
+                    continue
+                logger.error('Failed to enumerate kind %s in %s: %s', kind, workload_namespace, r.stderr)
+                return 'error'
+            for line in (r.stdout or '').splitlines():
+                line = line.rstrip('\n')
+                remote_labels.append(line if line.strip() else '__unlabeled__')
+        remote_foreign = [l for l in remote_labels if l not in _serveit_component_labels]
+        if remote_foreign:
+            logger.error('Refusing to delete remote namespace %s: foreign workloads present (%s)', workload_namespace, remote_foreign)
             return 'error'
         namespace_result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
                               workload_namespace, '--ignore-not-found=true', '--request-timeout=30s'],
