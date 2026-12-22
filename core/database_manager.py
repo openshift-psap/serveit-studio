@@ -904,9 +904,9 @@ class DatabaseManager:
                         tuple(_prev_row[c] for c in _prev_cols),
                     )
                 except Exception as restore_exc:
-                    logging.getLogger(__name__).warning(
-                        f"Keep-best restore failed; new attempt remains in the main table: {restore_exc}"
-                    )
+                    # Fail the whole save: rolling back preserves the incumbent
+                    # measurement rather than silently promoting a worse row.
+                    raise RuntimeError(f"Keep-best restore failed: {restore_exc}") from restore_exc
             return {'kept_existing': _keep_old}
 
     def insert_optuna_trial(

@@ -84,15 +84,24 @@ def _cancel_requested(instance_id):
         return True
 
 
-def _namespace_has_other_instances(wl_ns: str, exclude_instance_id: int) -> bool:
-    """True if other ServeIt instances share the same workload namespace."""
+def _namespace_has_other_instances(wl_ns: str, exclude_instance_id: int, exclude_cluster_id: int = None) -> bool:
+    """True if another active ServeIt instance shares the same workload namespace.
+
+    Rows that are already being deleted, are in error, or have exhausted their
+    delete attempts do not block sibling cleanup; only live instances count."""
     if not wl_ns:
         return True
     try:
         with get_db() as conn:
             row = conn.execute(
-                "SELECT 1 FROM instances WHERE workload_namespace = ? AND id != ? LIMIT 1",
-                (wl_ns, exclude_instance_id),
+                """SELECT 1 FROM instances
+                   WHERE workload_namespace = ?
+                     AND id != ?
+                     AND (? IS NULL OR cluster_id = ?)
+                     AND status NOT IN ('deleting', 'error')
+                     AND (delete_requested IS NULL OR delete_requested != 0)
+                   LIMIT 1""",
+                (wl_ns, exclude_instance_id, exclude_cluster_id, exclude_cluster_id),
             ).fetchone()
     except Exception:
         return True
@@ -1993,7 +2002,9 @@ def _sweep_cluster_scoped_prereqs(_run, wl_ns, instance_id: int = None):
             ok = False
         elif r.returncode != 0:
             out = ((r.stdout or '') + (r.stderr or '')).lower()
-            if re.search(r'(no matches for kind|name not found|not found)', out):
+            if re.search(r"(doesn't have a resource type|no matches for kind|name not found|404|not found)", out):
+                # Kind absent on this cluster (e.g. plain k8s without SCCs) is
+                # indistinguishable from not-found — do not block on it.
                 continue
             logger.warning('Cluster-scoped prereq verification failed for %s %s: %s', kind, name, r.stderr)
             ok = False
@@ -2187,23 +2198,26 @@ _deletion_inflight = set()
 _deletion_inflight_lock = threading.Lock()
 
 
-def _delete_worker(instance_id: int, row: dict, backup: bool):
+def _delete_worker(instance_id: int, row: dict, backup: bool, release_restore: bool = False):
     try:
         _delete_instance_async(instance_id, row, backup)
     finally:
         with _deletion_inflight_lock:
             _deletion_inflight.discard(instance_id)
-        _release_restore(instance_id)
+        if release_restore:
+            _release_restore(instance_id)
 
 
-def _start_delete_worker(row: dict, backup: bool) -> bool:
+def _start_delete_worker(row: dict, backup: bool, release_restore: bool = False) -> bool:
     instance_id = row['id']
     with _deletion_inflight_lock:
         if instance_id in _deletion_inflight:
             return False
         _deletion_inflight.add(instance_id)
     try:
-        threading.Thread(target=_delete_worker, args=(instance_id, row, backup), daemon=True).start()
+        threading.Thread(target=_delete_worker,
+                         args=(instance_id, row, backup, release_restore),
+                         daemon=True).start()
     except Exception:
         with _deletion_inflight_lock:
             _deletion_inflight.discard(instance_id)
@@ -2324,7 +2338,7 @@ def _delete_instance_inner(instance_id: int, owner_id: int, backup: bool = True)
 
     row['_affected_users'] = list({owner_id, *affected_users})
     try:
-        _start_delete_worker(row, backup)
+        _start_delete_worker(row, backup, release_restore=True)
     except Exception as exc:
         logger.exception('Failed to start delete worker for instance %s: %s', instance_id, exc)
         _mark_delete_error(instance_id, f'Deletion could not be started: {exc}', terminal=False)
@@ -2379,8 +2393,14 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 ownership = _remote_kubectl(config, ['get','namespace',target_ns,'-o',
                     r'jsonpath={.metadata.labels.serveit\.io/managed}'], cluster.get('proxy'))
                 if ownership.returncode != 0 and _is_namespace_notfound(ownership, target_ns):
-                    # A cancelled create may never have provisioned the namespace.
-                    pass
+                    # A cancelled create may never have provisioned the namespace; sweep any
+                    # cluster-scoped prereqs that may have been applied before the crash.
+                    _cancel_run = lambda args: _remote_kubectl(config, args, cluster.get('proxy'))
+                    if not _sweep_cluster_scoped_prereqs(_cancel_run, target_ns, instance_id):
+                        _mark_delete_error(instance_id,
+                                           'Deletion refused: pre-provisioned namespace prereqs could not be cleaned',
+                                           terminal=False)
+                        return
                 elif ownership.returncode != 0:
                     logger.error('Unable to check namespace ownership for remote instance %s', instance_id)
                     with get_db() as conn:
@@ -2422,13 +2442,13 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                             _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified',
                                                terminal=(cleanup_result == 'unmanaged'))
                         return
+                elif _is_namespace_notfound(result, target_ns):
+                    pass
                 elif result.returncode != 0:
                     logger.error('Unable to re-check namespace ownership for remote instance %s', instance_id)
                     with get_db() as conn:
                         _mark_delete_error(instance_id, 'Deletion failed: ownership check failed', terminal=False)
                     return
-                elif _is_namespace_notfound(result, target_ns):
-                    pass
                 else:
                     logger.error('Refusing to finish deletion of instance %s: namespace %s is no longer verified as managed',
                                  instance_id, target_ns)
@@ -2553,7 +2573,13 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                            terminal=False)
                     return
             elif managed.returncode != 0 and _is_namespace_notfound(managed, wl_ns):
-                logger.info('Namespace %s is already absent; continuing deletion', wl_ns)
+                logger.info('Namespace %s is already absent; sweeping cluster-scoped prereqs anyway', wl_ns)
+                if not _sweep_cluster_scoped_prereqs(lambda args: _kubectl(args, timeout=60), wl_ns, instance_id):
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id,
+                                           'Deletion refused: namespace prereqs could not be cleaned',
+                                           terminal=False)
+                    return
             elif managed.returncode != 0:
                 logger.error('Failed to check ownership of local namespace %s', wl_ns)
                 with get_db() as conn:
@@ -2571,17 +2597,35 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                            'Deletion refused: namespace prereqs could not be cleaned',
                                            terminal=False)
                     return
-                if _namespace_has_other_instances(wl_ns, instance_id):
-                    logger.info('Leaving namespace %s intact: another instance shares it', wl_ns)
-                    _mark_delete_error(instance_id,
-                                       'Deletion refused: namespace is shared with another instance',
-                                       terminal=False)
-                    return
-                result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
-                if result.returncode:
-                    with get_db() as conn:
-                        _mark_delete_error(instance_id, 'Deletion failed: namespace deletion failed', terminal=False)
-                    return
+        if row.get('target_cluster') in (None, '', 'local'):
+            if _namespace_has_other_instances(wl_ns, instance_id):
+                logger.info('Leaving namespace %s intact: another active instance shares it', wl_ns)
+                _mark_delete_error(instance_id,
+                                   'Deletion refused: namespace is shared with another active instance',
+                                   terminal=False)
+                return
+            # Verify the namespace holds no foreign workloads before removing it.
+            foreign_check = _kubectl(['get', 'all,pvc,sa,secrets,cms,podmonitors,serviceaccounts',
+                                      '-n', wl_ns,
+                                      '-o', 'jsonpath={range .items[*]}{.metadata.labels.component}{" "}{end}'],
+                                     timeout=20)
+            if foreign_check.returncode != 0:
+                logger.error('Failed to enumerate namespace %s contents before delete: %s', wl_ns, foreign_check.stderr)
+                with get_db() as conn:
+                    _mark_delete_error(instance_id, 'Deletion refused: namespace contents could not be verified', terminal=False)
+                return
+            labels = (foreign_check.stdout or '').split()
+            # Empty-known labels or missing ServeIt component labels indicate foreign workloads.
+            if any(label and 'serveit' not in label for label in labels):
+                logger.error('Refusing to delete namespace %s: foreign workloads present', wl_ns)
+                with get_db() as conn:
+                    _mark_delete_error(instance_id, 'Deletion refused: namespace contains non-ServeIt workloads', terminal=False)
+                return
+            result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
+            if result.returncode:
+                with get_db() as conn:
+                    _mark_delete_error(instance_id, 'Deletion failed: namespace deletion failed', terminal=False)
+                return
     except Exception as e:
         logger.error(f"Error during async deletion of instance {instance_id}: {e}")
         _mark_delete_error(instance_id, f'Deletion failed: {e}')
@@ -2621,6 +2665,12 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
                                    'jsonpath={.metadata.labels.serveit\\.io/managed}'],
                                   capture_output=True, text=True, timeout=20, env=env)
         if _is_namespace_notfound(ownership, workload_namespace):
+            # Namespace already gone — still sweep any cluster-scoped prereqs
+            # that may have been applied before the namespace vanished.
+            remote_run = lambda args: subprocess.run(['kubectl', '--kubeconfig', tmp_path] + args,
+                                                     capture_output=True, text=True, timeout=30, env=env)
+            if not _sweep_cluster_scoped_prereqs(remote_run, workload_namespace, instance_id):
+                logger.warning('Cluster-scoped prereqs could not be cleaned for %s', workload_namespace)
             return 'absent'
         if ownership.returncode != 0:
             return 'error'
@@ -2637,6 +2687,19 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
         # Same co-tenancy guard as the managed path before removing the namespace.
         if instance_id is not None and _namespace_has_other_instances(workload_namespace, instance_id):
             logger.warning('Leaving namespace %s intact: another instance shares it', workload_namespace)
+            return 'error'
+        # Verify the namespace holds no foreign workloads before removing it.
+        foreign_check = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'get',
+                                        'all,pvc,sa,secrets,cms,podmonitors,serviceaccounts',
+                                        '-n', workload_namespace,
+                                        '-o', 'jsonpath={range .items[*]}{.metadata.labels.component}{" "}{end}'],
+                                       capture_output=True, text=True, timeout=20, env=env)
+        if foreign_check.returncode != 0:
+            logger.error('Failed to enumerate namespace %s contents before delete: %s', workload_namespace, foreign_check.stderr)
+            return 'error'
+        foreign_labels = (foreign_check.stdout or '').split()
+        if any(label and 'serveit' not in label for label in foreign_labels):
+            logger.error('Refusing to delete namespace %s: foreign workloads present', workload_namespace)
             return 'error'
         namespace_result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
                               workload_namespace, '--ignore-not-found=true', '--request-timeout=30s'],
