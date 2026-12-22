@@ -696,7 +696,7 @@ def create_app():
         data = request.get_json(silent=True) or {}
         if not isinstance(data, dict):
             return jsonify({'error': 'Invalid MCP credential parameters'}), 400
-        scope = data.get('scope', 'read')
+        scope = data.get('scope', 'configiq')
         try:
             ttl = parse_lifetime(data['ttl_seconds']) if 'ttl_seconds' in data else credential_lifetime(get_user_id())
             token = issue_mcp_credential(key, scope, ttl)

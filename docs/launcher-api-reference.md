@@ -133,7 +133,7 @@ for explicitly assessed aggregate and P/D subsets.
 | POST | `/api/instances/{id}/api-key` | Issue an owner-only scoped MCP credential |
 | POST | `/api/instances/{id}/backup` | Back up an instance (administrator) |
 
-MCP credentials default to `read` scope and use the issuing user's configured
+MCP credentials default to `configiq` scope and use the issuing user's configured
 lifetime (one day by default). Each user can update it in Settings or via
 `GET`/`POST /api/user/settings` with `{"credential_lifetime":"unlimited"}` or
 an integer number of seconds of at least 86400. The setting also applies to new
@@ -151,12 +151,14 @@ Scope summary:
 |---|---|---|
 | `read` | GET `/api/version`, `/api/status`, `/api/config`, `/api/runs`, `/api/logs`, `/api/recipes`, `/api/runs/{id}/measurements|charts`, `/api/benchmark-jobs/{id}/measurements` | `version`, `status`, `get_config`, `list_runs`, `get_logs`, `get_measurements`, `get_report`, `list_recipes`, `get_benchmark_job`, `get_benchmark_job_measurements` |
 | `benchmark` | everything in `read` plus POST/DELETE `/api/benchmark-jobs[/{id}[/start]]` and `/api/benchmark-jobs/validate` | everything in `read` plus `validate_benchmark_job`, `prepare_benchmark_job`, `start_benchmark_job`, `delete_benchmark_job` |
-| `configiq` | everything in `benchmark` plus `POST /api/scan` and `POST /api/recipe/apply` | everything in `benchmark` plus `scan_cluster`, `apply_recipe` |
+| `configiq` (default) | everything in `benchmark` plus `POST /api/scan` and `POST /api/recipe/apply` | everything in `benchmark` plus `scan_cluster`, `apply_recipe` |
 | `operate` | all `/api/*` | all tools |
 
-The `configiq` scope exists for the ConfigIQ sizing service: scan a cluster,
-execute recipe requests, and drive benchmark jobs — without delete rights
-outside benchmark jobs, and without config, cleanup, backup, or admin access.
+The `configiq` scope is the launcher's default instance key: it serves the
+ConfigIQ sizing flow — scan a cluster, execute recipe requests, and drive
+benchmark jobs — without delete rights outside benchmark jobs, and without
+config, cleanup, backup, or admin access. Pass `{"scope": "read"}` when you
+want a narrower inventory-only key for other consumers.
 
 Example creation payload: `{"cluster_id":17,"name":"validation","preset_gpus":8,"preset_nodes":["worker-name"],"storage_size":50}`.
 Creation returns `{"ok":true,"status":"creating",...}` before completion;
