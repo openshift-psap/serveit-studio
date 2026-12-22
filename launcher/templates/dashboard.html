@@ -2192,7 +2192,13 @@ if(currentClusterId) {
     if(_cachedScans[currentClusterId]) {
         renderClusterDiagram(document.getElementById('cluster-viz'), _cachedScans[currentClusterId]);
     } else {
-        scanAndRenderCluster(currentClusterId, document.getElementById('cluster-viz'), true);
+        var viz = document.getElementById('cluster-viz');
+        var _ownerMap = { {% for g in clusters %}{{ g.id }}: {{ '1' if g.is_cluster_owner else '0' }}{% if not loop.last %},{% endif %}{% endfor %} };
+        if (viz && !_ownerMap[currentClusterId]) {
+            viz.innerHTML = '<div style="padding:16px;color:#64748b;font-size:0.85em">Hardware scan available to the cluster owner.</div>';
+        } else {
+            scanAndRenderCluster(currentClusterId, viz, true);
+        }
     }
 }
 </script>

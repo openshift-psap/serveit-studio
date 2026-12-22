@@ -182,7 +182,9 @@ class ReportAnalyzer:
                     'avg_gpus': sum(r.total_gpus for r in arch_results) / len(arch_results),
                     'best_ttft': (min(r.ttft_p90 for r in arch_results if r.ttft_p90 is not None)
                                   if any(r.ttft_p90 is not None for r in arch_results) else None),
-                    'best_throughput': (max((r.throughput_mean or r.throughput_p90) for r in arch_results)),
+                    'best_throughput': (max((r.throughput_mean or r.throughput_p90 or 0) for r in arch_results)
+                                        if any((r.throughput_mean is not None or r.throughput_p90 is not None) for r in arch_results)
+                                        else None),
                 }
 
         best_ttft_config = min((r for r in all_valid if r.ttft_p90 is not None), key=lambda r: r.ttft_p90, default=None)
@@ -190,7 +192,7 @@ class ReportAnalyzer:
         best_itl_config = min(best_itl_valid, key=lambda r: r.itl_p90) if best_itl_valid else None
         best_throughput_config = max((r for r in all_valid if r.throughput_mean is not None or r.throughput_p90 is not None), key=lambda r: r.throughput_mean or r.throughput_p90 or 0, default=None)
         best_efficiency_config = max((r for r in all_valid if r.throughput_mean is not None or r.throughput_p90 is not None), key=lambda r: (r.throughput_mean or r.throughput_p90 or 0) / max(r.total_gpus, 1), default=None)
-        if best_ttft_config is None:
+        if best_ttft_config is None or best_throughput_config is None:
             return {
                 'total_tests': len(results),
                 'successful_tests': len(completed),
@@ -688,13 +690,13 @@ class ReportAnalyzer:
                 'prefill_tp': test_settings.get('prefill_tp') or r.tensor_parallelism,
                 'decode_tp': test_settings.get('decode_tp') or r.tensor_parallelism,
                 'ttft_p50': round(r.ttft_p50, 1) if r.ttft_p50 else None,
-                'ttft_p90': round(r.ttft_p90, 1),
+                'ttft_p90': round(r.ttft_p90, 1) if r.ttft_p90 is not None else None,
                 'ttft_p95': round(r.ttft_p95, 1) if r.ttft_p95 else None,
                 'ttft_p99': round(r.ttft_p99, 1) if r.ttft_p99 else None,
                 'itl_p90': round(r.itl_p90, 2) if r.itl_p90 else None,
                 'throughput_mean': round(r.throughput_mean, 2) if r.throughput_mean else None,
                 'throughput_p50': round(r.throughput_p50, 2) if r.throughput_p50 else None,
-                'throughput_p90': round(r.throughput_p90, 2),
+                'throughput_p90': round(r.throughput_p90, 2) if r.throughput_p90 is not None else None,
                 'throughput_p95': round(r.throughput_p95, 2) if r.throughput_p95 else None,
                 'throughput_p99': round(r.throughput_p99, 2) if r.throughput_p99 else None,
                 'gpus': r.total_gpus,
@@ -985,20 +987,23 @@ class ReportAnalyzer:
         # --- EP vs Aggregated comparison data ---
         ep_vs_agg = None
         if best_ep_throughput and aggregated_baseline:
-            best_ep_ttft = next((r for r in all_ep_tests if r.ttft_p90 and r.ttft_p90 > 0), None)
+            best_ep_ttft = min((r for r in all_ep_tests if r.ttft_p90 and r.ttft_p90 > 0),
+                               key=lambda r: r.ttft_p90, default=None)
             agg_ep_ttft = aggregated_throughput if aggregated_throughput else aggregated_baseline
-            ep_ttft = (best_ep_ttft.ttft_p90 if best_ep_ttft else 0)
+            ep_ttft = (best_ep_ttft.ttft_p90 if best_ep_ttft else None)
             agg_ttft_better = agg_ep_ttft['ttft_p90'] or 0
             ep_tput = best_ep_throughput['throughput_p90'] or 0
             agg_tput = agg_ep_ttft['throughput_p90'] or 0
-            ep_vs_agg = {
-                'ep': best_ep_throughput,
-                'aggregated': agg_ep_ttft,
-                'ttft_winner': 'EP' if ep_ttft <= agg_ttft_better else 'Aggregated',
-                'ttft_diff_pct': round(abs(ep_ttft - agg_ttft_better) / max(agg_ttft_better, 0.01) * 100, 1),
-                'throughput_winner': 'EP' if ep_tput >= agg_tput else 'Aggregated',
-                'throughput_diff_pct': round(abs(ep_tput - agg_tput) / max(agg_tput, 0.01) * 100, 1),
-            }
+            if best_ep_ttft:
+                diff_pct = round(abs(ep_ttft - agg_ttft_better) / max(agg_ttft_better, 0.01) * 100, 1)
+                ep_vs_agg = {
+                    'ep': best_ep_throughput,
+                    'aggregated': agg_ep_ttft,
+                    'ttft_winner': 'EP' if ep_ttft <= agg_ttft_better else 'Aggregated',
+                    'ttft_diff_pct': diff_pct,
+                    'throughput_winner': 'EP' if ep_tput >= agg_tput else 'Aggregated',
+                    'throughput_diff_pct': round(abs(ep_tput - agg_tput) / max(agg_tput, 0.01) * 100, 1),
+                }
 
         # --- Constraint notes (from DB) ---
         # Asymmetric TP / NIXL constraints only apply to PD architecture.

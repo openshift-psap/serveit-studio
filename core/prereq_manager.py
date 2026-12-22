@@ -761,6 +761,7 @@ class PrereqManager:
                                               "-o", "yaml"], check=False)
                     if _prev.returncode == 0 and _prev.stdout.strip():
                         previous_yaml = _prev.stdout
+                        self._legal_config_rollback = previous_yaml
 
                 # Apply manifest
                 result = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=manifest)
@@ -773,17 +774,25 @@ class PrereqManager:
 
                 if config_changed is not None:
                     if config_changed:
-                        r_restart = self.kubectl.run(
-                            ["rollout", "restart", "deployment", context["gaie_name"], "-n", self.namespace],
+                        # If the deployment doesn't exist yet (first install), restart is a no-op
+                        deployment_exists = self.kubectl.run(
+                            ["get", "deployment", context["gaie_name"], "-n", self.namespace],
                             check=False,
-                        )
-                        if r_restart.returncode == 0:
-                            log("   🔄 EPP config changed — restarting to load new config")
+                        ).returncode == 0
+                        if not deployment_exists:
+                            log("   ⏭️  EPP config applied — deployment will pick it up on first creation")
                         else:
-                            log(f"   ⚠️  EPP restart failed: {r_restart.stderr}")
-                            if previous_yaml:
-                                self._revert_epp_configmap(context["gaie_name"], previous_yaml, log_callback)
-                            return False
+                            r_restart = self.kubectl.run(
+                                ["rollout", "restart", "deployment", context["gaie_name"], "-n", self.namespace],
+                                check=False,
+                            )
+                            if r_restart.returncode == 0:
+                                log("   🔄 EPP config changed — restarting to load new config")
+                            else:
+                                log(f"   ⚠️  EPP restart failed: {r_restart.stderr}")
+                                if previous_yaml:
+                                    self._revert_epp_configmap(context["gaie_name"], previous_yaml, log_callback)
+                                return False
                     else:
                         log("   ✅ EPP config unchanged — skipping restart (pod recycling preserved)")
 
@@ -794,6 +803,9 @@ class PrereqManager:
             ready = self._wait_for_deployment_ready(context["gaie_name"], timeout=300, log_callback=log)
             if not ready:
                 log("❌ GAIE deployment did not become ready")
+                rollback_yaml = getattr(self, '_legal_config_rollback', None)
+                if rollback_yaml:
+                    self._revert_epp_configmap(context["gaie_name"], rollback_yaml, log_callback)
                 return False
 
             # Wait for Gateway deployment
