@@ -1245,6 +1245,8 @@ pools:
             # subtraction, W1 (ISL 6000, prefix 4800) becomes 10800 total
             # tokens and the cache hit collapses (3.5% vs the real 29.5%).
             prefix_len = int(sh.get("prefix_tokens") or 0)
+            if prefix_len and prefix_len >= isl:
+                raise ValueError(f"BLIS prefix_tokens ({prefix_len}) must be smaller than isl ({isl})")
             non_prefix = max(2, isl - prefix_len)
             stdev = sh.get('isl_stdev')
             if stdev is not None:

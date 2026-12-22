@@ -809,24 +809,31 @@ class DatabaseManager:
                                     'p95': _prev_row.get('ttft_p95'), 'p99': _prev_row.get('ttft_p99')}.get(pctl)
                         new_pct = {'p50': test_result.ttft_p50, 'p90': test_result.ttft_p90,
                                    'p95': test_result.ttft_p95, 'p99': test_result.ttft_p99}.get(pctl)
-                        _keep_old = _attempt_is_better(
+                        new_wins = _attempt_is_better(
                             new_pct, new_tps, test_result.throughput_p90,
                             prev_pct, prev_tps, _prev_row.get('throughput_p90'),
                             goal=goal, percentile=pctl, new_quality=quality,
                             prev_quality=_prev_quality)
+                        _keep_old = not new_wins
                     else:
                         # Never overwrite a trusted completed row with a failed attempt.
                         _keep_old = True
                 if not _keep_old and _col_list:
-                    # this attempt supersedes the previous one — preserve it
-                    cursor.execute(
-                        f"""
-                        INSERT INTO test_configurations_history (archived_at, {_col_list})
-                        SELECT datetime('now'), {_col_list} FROM test_configurations
-                        WHERE run_id = ? AND config_name = ?
-                        """,
-                        (run_id, test_config.test_id),
-                    )
+                    # this attempt supersedes the previous one — preserve it (best effort)
+                    try:
+                        cursor.execute(
+                            f"""
+                            INSERT INTO test_configurations_history (archived_at, {_col_list})
+                            SELECT datetime('now'), {_col_list} FROM test_configurations
+                            WHERE run_id = ? AND config_name = ?
+                            """,
+                            (run_id, test_config.test_id),
+                        )
+                    except Exception as archive_exc:
+                        import logging
+                        logging.getLogger(__name__).warning(
+                            f"History archive skipped (new supersedes previous): {archive_exc}"
+                        )
             cursor.execute('''
                 INSERT OR REPLACE INTO test_configurations
                 (run_id, config_name, prefill_pods, decode_pods, tensor_parallelism,

@@ -412,6 +412,11 @@ class ThroughputStrategy(OptimizationStrategy):
             throughput = result.throughput_mean or result.throughput_p90 or 0.0
 
             self.opt.log(f"    ✅ TTFT p90: {ttft:.1f}ms, Throughput mean: {throughput:.2f} req/s", 'success')
+            if getattr(self.opt.config, 'use_blis', False):
+                _dbo = getattr(test_config, 'enable_dbo', None)
+                if _dbo is not False:
+                    self.opt.log("    ⚠️  EP row used DBO — skipping from BLIS ranking", 'warning')
+                    continue
             self.opt.ep_results.append((split, result))
 
         if self.opt.ep_results:
