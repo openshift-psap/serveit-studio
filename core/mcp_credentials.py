@@ -9,7 +9,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 SALT = 'serveit-instance-mcp-v1'
 MIN_TTL = 86400
 DEFAULT_TTL = MIN_TTL
-SCOPES = {'read', 'benchmark', 'operate'}
+SCOPES = {'read', 'benchmark', 'operate', 'configiq'}
 
 
 def issue_mcp_credential(key, scope='read', ttl=DEFAULT_TTL, now=None):
@@ -39,17 +39,33 @@ def verify_mcp_credential(key, token, now=None):
         return None
 
 
+def _read_get_allowed(path):
+    return (path in {'/api/version', '/api/status', '/api/config', '/api/runs',
+                     '/api/logs', '/api/recipes'}
+            or bool(re.fullmatch(r'/api/runs/\d+/(?:measurements|charts)', path))
+            or bool(re.fullmatch(r'/api/benchmark-jobs/[A-Za-z0-9._:-]+(?:/measurements)?', path)))
+
+
+def _benchmark_write_allowed(method, path):
+    return (method in ('POST', 'DELETE')
+            and bool(re.fullmatch(
+                r'/api/benchmark-jobs(?:/validate|/[A-Za-z0-9._:-]+(?:/start)?)?', path)))
+
+
 def api_allowed(scope, method, path):
     if scope == 'operate':
         return path.startswith('/api/')
-    if scope in ('read', 'benchmark') and method == 'GET':
-        return path in {'/api/version', '/api/status', '/api/config', '/api/runs', '/api/logs', '/api/recipes'} or bool(
-            re.fullmatch(r'/api/runs/\d+/(?:measurements|charts)', path)) or bool(
-            re.fullmatch(r'/api/benchmark-jobs/[A-Za-z0-9._:-]+(?:/measurements)?', path))
+    if scope in ('read', 'benchmark', 'configiq') and method == 'GET':
+        return _read_get_allowed(path)
     if scope == 'benchmark':
-        return bool(re.fullmatch(
-            r'/api/benchmark-jobs(?:/validate|/[A-Za-z0-9._:-]+(?:/start)?)?', path)
-            and method in ('POST', 'DELETE'))
+        return _benchmark_write_allowed(method, path)
+    if scope == 'configiq':
+        if method == 'POST':
+            return path in ('/api/scan', '/api/recipe/apply') \
+                or _benchmark_write_allowed('POST', path)
+        if method == 'DELETE':
+            return _benchmark_write_allowed('DELETE', path)
+        return False
     return False
 
 
@@ -57,4 +73,10 @@ def mcp_tool_allowed(scope, tool):
     read = {'version', 'status', 'get_config', 'list_runs', 'get_logs', 'get_measurements',
             'get_report', 'list_recipes', 'get_benchmark_job', 'get_benchmark_job_measurements'}
     benchmark = {'validate_benchmark_job', 'prepare_benchmark_job', 'start_benchmark_job', 'delete_benchmark_job'}
-    return scope == 'operate' or tool in read or (scope == 'benchmark' and tool in benchmark)
+    if scope == 'operate':
+        return True
+    if scope in ('read', 'benchmark', 'configiq') and tool in read:
+        return True
+    if scope in ('benchmark', 'configiq') and tool in benchmark:
+        return True
+    return scope == 'configiq' and tool in {'scan_cluster', 'apply_recipe'}

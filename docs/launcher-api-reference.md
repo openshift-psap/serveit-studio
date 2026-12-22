@@ -140,9 +140,23 @@ an integer number of seconds of at least 86400. The setting also applies to new
 launcher and instance sessions; saving it updates the current launcher session.
 Issue a different scope or lifetime with, for example,
 `{"scope":"benchmark","ttl_seconds":604800}`; `"ttl_seconds":"unlimited"`
-creates a key with no expiry. Scopes are `read`, `benchmark`, and `operate`.
-Existing static instance MCP keys remain disabled by default. Keys are signed
-with the instance credential: rotating that signing key revokes all issued keys.
+creates a key with no expiry. Scopes are `read`, `benchmark`, `operate`, and
+`configiq`. Existing static instance MCP keys remain disabled by default. Keys
+are signed with the instance credential: rotating that signing key revokes all
+issued keys.
+
+Scope summary:
+
+| Scope | REST permissions | MCP tools |
+|---|---|---|
+| `read` | GET `/api/version`, `/api/status`, `/api/config`, `/api/runs`, `/api/logs`, `/api/recipes`, `/api/runs/{id}/measurements|charts`, `/api/benchmark-jobs/{id}/measurements` | `version`, `status`, `get_config`, `list_runs`, `get_logs`, `get_measurements`, `get_report`, `list_recipes`, `get_benchmark_job`, `get_benchmark_job_measurements` |
+| `benchmark` | everything in `read` plus POST/DELETE `/api/benchmark-jobs[/{id}[/start]]` and `/api/benchmark-jobs/validate` | everything in `read` plus `validate_benchmark_job`, `prepare_benchmark_job`, `start_benchmark_job`, `delete_benchmark_job` |
+| `configiq` | everything in `benchmark` plus `POST /api/scan` and `POST /api/recipe/apply` | everything in `benchmark` plus `scan_cluster`, `apply_recipe` |
+| `operate` | all `/api/*` | all tools |
+
+The `configiq` scope exists for the ConfigIQ sizing service: scan a cluster,
+execute recipe requests, and drive benchmark jobs — without delete rights
+outside benchmark jobs, and without config, cleanup, backup, or admin access.
 
 Example creation payload: `{"cluster_id":17,"name":"validation","preset_gpus":8,"preset_nodes":["worker-name"],"storage_size":50}`.
 Creation returns `{"ok":true,"status":"creating",...}` before completion;

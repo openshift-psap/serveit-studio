@@ -1428,3 +1428,14 @@ deploying. Real runs return `202` with a `run_id` — monitor with the usual
 other clusters use the launcher API. See
 [docs/configiq-recipe.md](configiq-recipe.md) and
 [examples](examples/configiq/).
+
+
+#### Instance MCP/REST scopes
+
+Launcher-issued instance MCP credentials carry a scope (`read`, `benchmark`,
+`configiq`, `operate`). For ConfigIQ integrations, use a `configiq`-scope key:
+it permits `GET` inventory endpoints, `POST /api/scan` (including
+`?format=yaml`), `POST /api/recipe/apply`, and the benchmark-jobs endpoints —
+the same rules for the hosted MCP endpoint and the regular `/api/*` surface.
+See [docs/launcher-api-reference.md](launcher-api-reference.md#mcp-credentials)
+and [docs/configiq-cluster-scan.md](configiq-cluster-scan.md).

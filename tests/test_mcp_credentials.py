@@ -35,3 +35,41 @@ def test_read_and_benchmark_scopes_block_other_operations():
     assert not mcp_tool_allowed('read', 'start_optimization')
     assert mcp_tool_allowed('benchmark', 'start_benchmark_job')
     assert not mcp_tool_allowed('benchmark', 'configure')
+
+
+def test_configiq_scope_allows_scan_recipe_and_jobs_only():
+    # allowed: exactly what the ConfigIQ flow needs
+    assert api_allowed('configiq', 'POST', '/api/scan')
+    assert api_allowed('configiq', 'POST', '/api/recipe/apply')
+    assert api_allowed('configiq', 'POST', '/api/benchmark-jobs/validate')
+    assert api_allowed('configiq', 'POST', '/api/benchmark-jobs/abc123/start')
+    assert api_allowed('configiq', 'DELETE', '/api/benchmark-jobs/abc123')
+    assert api_allowed('configiq', 'GET', '/api/runs/7/measurements')
+    assert api_allowed('configiq', 'GET', '/api/status')
+    assert api_allowed('configiq', 'GET', '/api/benchmark-jobs/abc123/measurements')
+    # MCP tools
+    assert mcp_tool_allowed('configiq', 'scan_cluster')
+    assert mcp_tool_allowed('configiq', 'apply_recipe')
+    assert mcp_tool_allowed('configiq', 'start_benchmark_job')
+    assert mcp_tool_allowed('configiq', 'status')
+    # denied: everything else
+    assert not api_allowed('configiq', 'POST', '/api/config')
+    assert not api_allowed('configiq', 'POST', '/api/set_state')
+    assert not api_allowed('configiq', 'POST', '/api/cleanup')
+    assert not api_allowed('configiq', 'DELETE', '/api/runs/7')
+    assert not api_allowed('configiq', 'GET', '/api/backup/database')
+    assert not api_allowed('configiq', 'POST', '/api/recipes/apply/serveit')
+    assert not api_allowed('configiq', 'POST', '/api/start_optimization')
+    assert not mcp_tool_allowed('configiq', 'start_optimization')
+    assert not mcp_tool_allowed('configiq', 'configure')
+    # read scope must remain inventory-only
+    assert not api_allowed('read', 'POST', '/api/scan')
+    assert not mcp_tool_allowed('read', 'scan_cluster')
+    assert mcp_tool_allowed('read', 'status')
+
+
+def test_configiq_credentials_issue_and_verify():
+    now = int(time.time())
+    token = issue_mcp_credential('configiq-key', 'configiq', 86400, now=now)
+    assert verify_mcp_credential('configiq-key', token, now=now + 86399) == 'configiq'
+    assert verify_mcp_credential('configiq-key', token, now=now + 86400) is None

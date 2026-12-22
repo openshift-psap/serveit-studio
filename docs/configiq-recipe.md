@@ -28,6 +28,9 @@ suite and are guaranteed to parse.
 Launcher-registered clusters are resolved from the launcher registry — the
 caller never handles cluster credentials. The **launcher** path is the
 recommended one; the instance path executes only on the instance's own cluster.
+For direct instance access, issue a `configiq`-scope launcher key (`read` and
+`benchmark` do not permit `POST /api/recipe/apply`; `operate` is broader than
+needed).
 
 ## The document
 

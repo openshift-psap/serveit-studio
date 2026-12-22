@@ -129,14 +129,17 @@ not overwrite `scan_data`. `POST` always refreshes `scan_data`.
 POST /api/scan?format=yaml       # or body {"format": "yaml"}
 ```
 
-Returns `application/yaml`. JSON behavior is unchanged.
+Returns `application/yaml`. JSON behavior is unchanged. The `configiq`-scope
+launcher key permits this call; a `read`-scope key does not.
 
 ### MCP — `scan_cluster`
 
 Launcher MCP: `scan_cluster(cluster_id, format="yaml")` returns YAML text.
 Instance MCP: `scan_cluster(format="yaml")` returns YAML text (validated to
 contain the contract marker); `format="json"` (default) keeps the existing
-GPU-count validation.
+GPU-count validation. `configiq` and
+`operate`-scope keys may call `scan_cluster`; `read` and `benchmark` keys may
+not.
 
 ## Errors
 
