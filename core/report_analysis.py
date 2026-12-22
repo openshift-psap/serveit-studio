@@ -173,12 +173,16 @@ class ReportAnalyzer:
             if arch_results:
                 by_arch[arch] = {
                     'count': len(arch_results),
-                    'avg_ttft_p90': sum(r.ttft_p90 for r in arch_results) / len(arch_results),
-                    'avg_throughput_p90': sum(r.throughput_p90 for r in arch_results) / len(arch_results),
-                    'avg_throughput_mean': sum((r.throughput_mean or r.throughput_p90) for r in arch_results) / len(arch_results),
+                    'avg_ttft_p90': (sum(r.ttft_p90 for r in arch_results if r.ttft_p90 is not None) /
+                                     max(1, sum(1 for r in arch_results if r.ttft_p90 is not None))),
+                    'avg_throughput_p90': (sum(r.throughput_p90 for r in arch_results if r.throughput_p90 is not None) /
+                                           max(1, sum(1 for r in arch_results if r.throughput_p90 is not None))),
+                    'avg_throughput_mean': (sum((r.throughput_mean or r.throughput_p90 or 0) for r in arch_results) /
+                                            max(1, len(arch_results))),
                     'avg_gpus': sum(r.total_gpus for r in arch_results) / len(arch_results),
-                    'best_ttft': min(r.ttft_p90 for r in arch_results),
-                    'best_throughput': max((r.throughput_mean or r.throughput_p90) for r in arch_results),
+                    'best_ttft': (min(r.ttft_p90 for r in arch_results if r.ttft_p90 is not None)
+                                  if any(r.ttft_p90 is not None for r in arch_results) else None),
+                    'best_throughput': (max((r.throughput_mean or r.throughput_p90) for r in arch_results)),
                 }
 
         best_ttft_config = min(all_valid, key=lambda r: r.ttft_p90, default=None)
@@ -243,11 +247,12 @@ class ReportAnalyzer:
                     'efficiency': (best_efficiency_config.throughput_mean or best_efficiency_config.throughput_p90 or 0) / max(best_efficiency_config.total_gpus, 1),
                 },
                 'by_architecture': {arch.upper(): {
-                    'best_ttft_p90': min(r.ttft_p90 for r in arch_rs),
-                    'best_ttft_p95': min((r.ttft_p95 or 1e9) for r in arch_rs),
-                    'best_ttft_p99': min((r.ttft_p99 or 1e9) for r in arch_rs),
+                    'best_ttft_p90': (min((r.ttft_p90 for r in arch_rs if r.ttft_p90 is not None), default=None)),
+                    'best_ttft_p95': (min((r.ttft_p95 for r in arch_rs if r.ttft_p95 is not None), default=None)),
+                    'best_ttft_p99': (min((r.ttft_p99 for r in arch_rs if r.ttft_p99 is not None), default=None)),
                     'best_throughput_mean': max((r.throughput_mean or 0) for r in arch_rs),
-                    'best_name_ttft': min(arch_rs, key=lambda r: r.ttft_p90).display_label,
+                    'best_name_ttft': (min(arch_rs, key=lambda r: r.ttft_p90 if r.ttft_p90 is not None else float('inf')).display_label
+                                       if any(r.ttft_p90 is not None for r in arch_rs) else None),
                     'best_name_tput': max(arch_rs, key=lambda r: r.throughput_mean or 0).display_label,
                 } for arch in ['aggregated', 'pd', 'ep']
                   for arch_rs in [[r for r in all_valid if r.architecture == arch]]
