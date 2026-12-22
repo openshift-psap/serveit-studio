@@ -165,3 +165,26 @@ value as `Authorization: Bearer <session-cookie-value>` to every MCP request.
 The endpoint applies the same user ownership checks as the REST API. Available
 tools include cluster listing, registration, reconnect and scanning, plus instance
 listing, creation and cleanup. See [AI assistance instructions](../AI-assistance/mcp/README.md).
+
+
+## Cluster scan (YAML)
+
+`GET /api/clusters/{id}/scan?format=yaml` performs a live scan and returns the
+full `serveit.cluster-scan` v1 document as `application/yaml` (same exposure as
+`?format=json`, which stays the default and returns the cached summary). `POST`
+accepts `{"format": "yaml"}` to get YAML back while still refreshing
+`scan_data`. See [docs/configiq-cluster-scan.md](configiq-cluster-scan.md).
+
+## Recipe request (ConfigIQ)
+
+`POST /api/clusters/{id}/apply-recipe` applies a `serveit.recipe-request` v1
+document (YAML or JSON body) to the target cluster. `?dry_run=1` returns the
+feasibility report without deploying. Real runs return `202` with a `run_id`;
+poll `GET /api/clusters/{id}/apply-recipe/{request_id}` and download results
+with `GET /api/clusters/{id}/apply-recipe/{run_id}/measurements`. Remote
+targets pass a scoped permission precheck (403 on failure). Results land in
+`$CONFIGIQ_DB_PATH` (default `/mnt/storage/configiq-runs.db`). See
+[docs/configiq-recipe.md](configiq-recipe.md).
+
+Example: `serveit apply request.yaml --dry-run` or see
+`docs/examples/configiq/`.

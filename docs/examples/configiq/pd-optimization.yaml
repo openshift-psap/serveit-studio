@@ -1,0 +1,77 @@
+# ConfigIQ recipe request — Prefill/Decode disaggregation, full optimization.
+# Runs the recipe-based search (TP calibration, feasible splits, split tests,
+# PD-vs-aggregated comparison). Expect hours on real hardware; use dry_run
+# first, then a short single_test before this.
+contract: serveit.recipe-request
+version: 1
+request_id: example-pd-optimization
+
+target:
+  cluster: fire-athena
+  namespace: serveit-configiq
+
+run:
+  mode: optimization
+  objective: pd_only                 # goal of the whole search
+  max_gpus: 32
+  cleanup: true
+  dry_run: false
+
+requires:
+  min_gpus: 16
+  gpu_memory_gb: 80
+  gpu_model: H100                    # substring match against the scanned model
+  network: [rdma]                    # PD requires NIXL KV transfer over RDMA
+
+recipe:
+  model: zai-org/GLM-5.3
+  goal: pd_only
+  # Workload
+  isl: 2500
+  osl: 300
+  isl_stdev: 500
+  osl_stdev: 300
+  num_users: 5
+  workload_mode: synthetic
+  rate_type: concurrent
+  test_duration: 300
+  stop_mode: duration
+  # Search space
+  max_gpus: 32
+  tp_pair_top_n: 2                   # top-N prefill/decode TP cross-product
+  pd_search_mode: smart              # smart (calculated candidates) | exhaustive
+  max_pd_splits: 0                   # 0 = full coverage
+  skip_tp16: false
+  # Asymmetric TP (MLA models require an asymmetry-capable vLLM build)
+  allow_asymmetric_tp: true
+  asymmetric_allow_decode_gt_prefill: true
+  asymmetric_allow_prefill_gt_decode: true
+  image: quay.io/bbenshab/vllm:llm-d-cuda-asym-mla
+  scheduler_image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v0.11.0
+  # EPP
+  epp_preset: cache_optimized        # balanced | cache_optimized | queue_balanced | latency_aware | auto
+  epp_custom_enabled: true
+  # Advanced vLLM — every vLLM knob is a {mode, value} pair ('auto' uses the
+  # upstream default; 'custom' sets the value verbatim)
+  advanced_vllm:
+    all2all_backend: {mode: custom, value: deepep_low_latency}
+    enable_prefix_caching: {mode: auto}
+    enable_chunked_prefill: {mode: auto}
+    kv_cache_dtype: {mode: auto}
+  advanced_vllm_custom_enabled: true
+  # Prefix-cache realism (shared-prefix workload)
+  prefix_cache_hit_pct: 50
+  prefix_cache_mode: shared_prefix
+  prefix_cache_groups: 10
+  prefix_tokens: 10000
+  prefix_count: 1
+  # Networking (shared-device RDMA on Ethernet NICs)
+  network_type: shared_device
+  selected_shared_device: rdma/ib
+  # Storage
+  storage_class: serveit-local
+  per_node_storage: true
+  local_disk_path: /mnt/local/serveit-model-cache
+  pvc_size: '2048'
+  # Speculative decoding (MTP for GLM-5.3)
+  speculative_preset: glm53

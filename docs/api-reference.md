@@ -1417,3 +1417,14 @@ curl -s -X POST $BASE_URL/api/config/unlock
 ```
 
 **Response:** `{"success": true, "locked": false}`
+
+
+#### `POST /api/recipe/apply`
+
+Applies a `serveit.recipe-request` v1 document (YAML or JSON body) on this
+instance's cluster. `?dry_run=1` returns a feasibility report without
+deploying. Real runs return `202` with a `run_id` — monitor with the usual
+`/api/runs` endpoints. Only this instance's own cluster is supported; for
+other clusters use the launcher API. See
+[docs/configiq-recipe.md](configiq-recipe.md) and
+[examples](examples/configiq/).

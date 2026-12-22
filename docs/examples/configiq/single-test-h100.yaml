@@ -1,0 +1,44 @@
+# ConfigIQ recipe request — single aggregated deployment, one benchmark.
+# Validates the whole path end to end before committing to a full optimization.
+contract: serveit.recipe-request
+version: 1
+request_id: example-single-h100
+
+target:
+  # Preferred: a cluster registered in the launcher (serveit cluster list).
+  cluster: fire-athena
+  # Or a kubeconfig file path readable by the caller:
+  # kubeconfig: /path/to/target-cluster.kubeconfig
+  namespace: serveit-configiq        # dedicated workload namespace; required for PD/EP
+
+run:
+  mode: single_test                  # exactly one deployment + one benchmark
+  objective: ttft
+  max_gpus: 8                        # hard ceiling for this request
+  cleanup: true                      # tear the deployment down afterwards
+  dry_run: false                     # true => validate + scan + feasibility only
+
+requires:
+  min_gpus: 8
+  gpu_memory_gb: 40                  # per-GPU VRAM required
+  network: [rdma]                    # omit for eth0-only clusters
+
+recipe:
+  model: zai-org/GLM-5.3             # HuggingFace id as deployed by vLLM
+  goal: single_test
+  single_test_architecture: aggregated
+  single_test_tp: 8
+  single_test_replicas: 1
+  isl: 2048
+  osl: 256
+  isl_stdev: 200
+  num_users: 32                      # concurrency for closed-loop workloads
+  test_duration: 300                 # seconds of steady-state benchmarking
+  stop_mode: duration                # 'duration' or 'max_requests'
+  rate_type: concurrent
+  # advanced_vllm applies on top of upstream vLLM defaults; 'auto' = upstream
+  advanced_vllm:
+    max_model_len: {mode: custom, value: 8192}
+    enable_prefix_caching: {mode: auto}
+  epp_preset: balanced               # EPP routing weights preset
+  image: vllm/vllm-openai:v0.31.0
