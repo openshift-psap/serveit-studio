@@ -7,7 +7,7 @@ Scans Kubernetes cluster for available resources (GPUs, RDMA NICs, nodes).
 import json
 import logging
 import re
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, asdict
 from core.k8s_utils import KubectlRunner
 from core.utils import next_power_of_2
@@ -18,6 +18,23 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+_STORAGE_MULT = {'Ki': 2**10, 'Mi': 2**20, 'Gi': 2**30, 'Ti': 2**40, 'Pi': 2**50, 'Ei': 2**60,
+                 'K': 1000, 'M': 1000**2, 'G': 1000**3, 'T': 1000**4, 'P': 1000**5, 'E': 1000**6}
+
+
+def _storage_gib(quantity) -> int:
+    """Parse a Kubernetes storage quantity (Ki/Mi/Gi/Ti/.../bytes) into GiB."""
+    import re as _re
+    m = _re.match(r'^([0-9]+(?:\.[0-9]+)?)([KMGTPE]i?)?$', str(quantity or '').strip())
+    if not m:
+        return 0
+    value = float(m.group(1))
+    unit = m.group(2) or ''
+    mult = _STORAGE_MULT.get(unit, 1)
+    gib = (value * mult) / (2**30)
+    return int(gib + 0.5)
+
 
 
 @dataclass
@@ -93,6 +110,7 @@ class ClusterResources:
     host_model: str = 'unknown'  # Host/instance type
     nic_models: List[str] = None  # List of NIC model names
     nic_speeds: Dict[str, float] = None  # NIC name -> speed in Gbps
+    persistent_volume_claims: Optional[Dict[str, Any]] = None  # PVCs in the scanner's namespace
 
     def get_max_tp(self) -> int:
         """Get maximum tensor parallelism value based on max GPUs per node."""
@@ -1049,6 +1067,58 @@ class SystemScanner:
             logger.warning(f"Failed to scan storage classes: {e}")
             return []
 
+    def scan_pvcs(self) -> Dict[str, Any]:
+        """Scan PVCs in the scanner's namespace.
+
+        Returns a summary dict with total counts, per-phase/per-class
+        breakdowns, aggregate capacity, and a bounded item list. Always
+        returns a dict (on error the dict carries an 'error' key) so callers
+        never have to special-case failure.
+        """
+        namespace = self.namespace or 'default'
+        logger.info(f"Scanning persistent volume claims in namespace {namespace!r}...")
+        summary: Dict[str, Any] = {'namespace': namespace, 'total': 0, 'by_phase': {},
+                                   'by_storage_class': {}, 'total_capacity_gib': 0,
+                                   'items': []}
+        try:
+            data = self.kubectl.run_json(['get', 'pvc', '-n', namespace])
+        except Exception as exc:
+            logger.warning(f"Could not scan PVCs in {namespace}: {exc}")
+            summary['error'] = str(exc)[:300]
+            return summary
+
+        total_capacity = 0
+        for item in data.get('items', []):
+            meta = item.get('metadata', {}) or {}
+            spec = item.get('spec', {}) or {}
+            status = item.get('status', {}) or {}
+            name = meta.get('name', 'unknown')
+            phase = status.get('phase') or 'Unknown'
+            sc = spec.get('storageClassName') or '(default)'
+            capacity_raw = ((status.get('capacity') or {}).get('storage')
+                            or ((spec.get('resources') or {}).get('requests') or {}).get('storage')
+                            or '0')
+            capacity_gib = _storage_gib(capacity_raw)
+            total_capacity += capacity_gib
+            summary['by_phase'][phase] = summary['by_phase'].get(phase, 0) + 1
+            summary['by_storage_class'][sc] = summary['by_storage_class'].get(sc, 0) + 1
+            summary['items'].append({
+                'name': name,
+                'phase': phase,
+                'capacity': capacity_raw,
+                'capacity_gib': capacity_gib,
+                'storage_class': sc,
+                'volume': spec.get('volumeName') or '',
+                'access_modes': spec.get('accessModes') or [],
+            })
+
+        summary['total'] = len(summary['items'])
+        summary['total_capacity_gib'] = total_capacity
+        summary['items'].sort(key=lambda item: item['name'])
+        summary['items_truncated'] = len(summary['items']) > 200
+        summary['items'] = summary['items'][:200]
+        return summary
+
     def scan_cluster(self) -> ClusterResources:
         """
         Scan entire cluster and aggregate resource information.
@@ -1062,6 +1132,7 @@ class SystemScanner:
 
         nodes = self.scan_nodes()
         storage_classes = self.scan_storage_classes()
+        persistent_volume_claims = self.scan_pvcs()
 
         if not nodes:
             logger.warning("No nodes found in cluster!")
@@ -1086,7 +1157,8 @@ class SystemScanner:
                 network_interfaces_by_vendor={},
                 storage_classes=storage_classes,
                 nodes=[],
-                cloud_provider=CloudProvider.UNKNOWN
+                cloud_provider=CloudProvider.UNKNOWN,
+                persistent_volume_claims=persistent_volume_claims
             )
 
         total_gpus = sum(node.gpus for node in nodes if node.status == 'Ready')
@@ -1194,7 +1266,8 @@ class SystemScanner:
             cpu_model=cpu_model,
             host_model=host_model,
             nic_models=nic_models,
-            nic_speeds=nic_speeds
+            nic_speeds=nic_speeds,
+            persistent_volume_claims=persistent_volume_claims
         )
 
         logger.info("=" * 60)
@@ -1283,7 +1356,25 @@ def main():
     # Output results
     if args.format == 'yaml':
         from core.cluster_scan_yaml import cluster_scan_yaml
+        from core.cluster_scan_service import (
+            count_gpus_in_use, get_infra_warnings,
+            scan_versions_safe, zero_gpu_warning)
+        envelope = {}
+        gpus_in_use = count_gpus_in_use(scanner.kubectl)
+        envelope['gpus_in_use'] = gpus_in_use
+        envelope['gpus_available'] = (max(0, resources.total_gpus - gpus_in_use)
+                                      if gpus_in_use is not None else None)
+        warnings = get_infra_warnings(scanner.kubectl)
+        if warnings:
+            envelope['infra_warnings'] = warnings
+        versions = scan_versions_safe(scanner.kubectl)
+        if versions:
+            envelope['infra_versions'] = versions
+        gpu_warning = zero_gpu_warning(resources.total_gpus, versions)
+        if gpu_warning:
+            envelope['gpu_warning'] = gpu_warning
         output = cluster_scan_yaml(resources,
+                                   envelope=envelope,
                                    target={'cluster': 'unknown', 'namespace': args.namespace},
                                    namespace=args.namespace)
     else:

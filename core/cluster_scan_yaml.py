@@ -111,14 +111,19 @@ def build_cluster_scan_document(
             'nic_speeds': _plain(getattr(resources, 'nic_speeds', None) or {}),
         },
         'storage_classes': _plain(resources.storage_classes),
+        'pvcs': _plain(getattr(resources, 'persistent_volume_claims', None)
+                       or {'namespace': namespace or target.get('namespace') or 'default',
+                           'total': 0,
+                           'by_phase': {}, 'by_storage_class': {},
+                           'total_capacity_gib': 0, 'items': []}),
         'nodes': _plain(resources.nodes),
     }
 
-    gpus_in_use = env_summary.get('gpus_in_use', None)
-    if gpus_in_use is None:
-        gpus_in_use = None
+    # Envelope may carry occupancy either nested under 'summary' (launcher
+    # visualization shape) or flat at the top level — accept both.
+    gpus_in_use = env_summary.get('gpus_in_use', envelope.get('gpus_in_use'))
     doc['gpus_in_use'] = gpus_in_use
-    doc['gpus_available'] = env_summary.get('gpus_available')
+    doc['gpus_available'] = env_summary.get('gpus_available', envelope.get('gpus_available'))
 
     versions = envelope.get('infra_versions') or {}
     if versions:
@@ -126,7 +131,7 @@ def build_cluster_scan_document(
     warnings = envelope.get('infra_warnings') or []
     if warnings:
         doc['infra_warnings'] = _plain(warnings)
-    gpu_warning = env_summary.get('gpu_warning')
+    gpu_warning = env_summary.get('gpu_warning', envelope.get('gpu_warning'))
     if gpu_warning:
         doc['gpu_warning'] = gpu_warning
     if envelope.get('scan_warning'):

@@ -37,7 +37,7 @@ def count_gpus_in_use(kubectl) -> Optional[int]:
         import json
 
         # Device plugin: count nvidia.com/gpu requests on running pods
-        r = kubectl.run(["get", "pods", "--all-namespaces", "-o", "json"], check=False)
+        r = kubectl.run(["get", "pods", "--all-namespaces", "-o", "json"], check=False, timeout=240)
         if r.returncode != 0:
             raise RuntimeError('cannot list pods for GPU allocation')
         pods = json.loads(r.stdout)

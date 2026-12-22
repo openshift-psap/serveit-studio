@@ -48,10 +48,19 @@ fabric:
   nic_speeds: {mlx5_0: 200.0}
 storage_classes:
   - {name: fast-nvme, provisioner: kubernetes.io/no-provisioner, is_local: true, ...}
-infra_versions: {ocp: 4.18.1, gpu_operator: 24.6.0, ...}   # launcher/instance paths only
+infra_versions: {ocp: 4.18.1, gpu_operator: 24.6.0, ...}   # CLI and launcher/instance paths
 infra_warnings: [...]                                     # present only when missing CRDs found
-gpus_in_use: 4                                            # null when unreadable
-gpus_available: 12
+gpus_in_use: 0                                            # 0 when none allocated; null when unreadable
+gpus_available: 16
+pvcs:                                                   # PVCs in the scanned namespace
+  namespace: serveit-admin-...
+  total: 3
+  by_phase: {Bound: 3}
+  by_storage_class: {nfs-rwx: 2, lvms-vg-gpu-node: 1}
+  total_capacity_gib: 6144
+  items:
+    - {name: serveit-cache, phase: Bound, capacity: 4Ti, capacity_gib: 4096,
+       storage_class: lvms-vg-gpu-node, volume: pvc-..., access_modes: [ReadWriteOnce]}
 nodes:
   - {name: gpu-001, gpus: 8, gpu_model: H100-80GB-HBM3, gpu_memory_mb: 655360,
      cpu_cores: 96, memory_gb: 1024, has_rdma: true,
@@ -68,8 +77,15 @@ Semantics:
   span nodes only with RDMA; both are feasibility hints, not a scheduling guarantee.
 - `storage_classes` includes every scanned class; `gpu_nodes_covered` and
   `is_local` indicate GPU-node PV availability and hostPath local disks.
-- `infra_versions` is present on the launcher/instance surfaces (it requires
-  CRD/CSV reads); the bare CLI marks it absent by design.
+- `infra_versions` is emitted by the CLI and the launcher/instance surfaces
+  (it requires CSV reads).
+- `pvcs` lists PVCs in the scanned namespace (the CLI/instance path scans
+  `--namespace`; the launcher path scans the cluster's target namespace).
+  `items` is capped at 200 entries; counts in `by_phase`/`by_storage_class`
+  are exact. This answers "can I stage the model cache here" questions —
+  it is not a cluster-wide PVC inventory.
+- `gpus_in_use`/`gpus_available` are `null` when pods or ResourceClaims
+  cannot be listed; 0 when nothing is allocated.
 - `scan_warning` appears only when the scan degraded (limited permissions);
   treat a document carrying `scan_warning` as incomplete.
 - The document contains node names, labels, NIC models and internal addresses.

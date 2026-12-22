@@ -11,7 +11,7 @@ class Kubectl:
         self.pods = pods
         self.claims = claims
 
-    def run(self, args, check=False):
+    def run(self, args, check=False, timeout=None):
         response = self.pods if args[1] == 'pods' else self.claims
         if isinstance(response, str):
             return subprocess.CompletedProcess(args, 1, '', response)

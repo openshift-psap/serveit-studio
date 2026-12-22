@@ -78,8 +78,41 @@ def test_document_roundtrip_yaml():
     assert doc['nodes'][0]['network_interfaces'][0]['speed_gbps'] == 200.0
     assert doc['storage_classes'][0]['name'] == 'fast-nvme'
     assert doc['storage_classes'][0]['is_local'] is True
+    assert doc['pvcs']['namespace'] == 'serveit'
+    assert doc['pvcs']['total'] == 0
     assert doc['rdma']['network_interfaces_by_type'] == {'roce': 2}
     assert doc['provider']['cloud'] == 'coreweave'
+
+
+def test_flat_and_nested_envelope_shapes_both_work():
+    env_flat = {'gpus_in_use': 4, 'gpus_available': 12, 'gpu_warning': 'w'}
+    doc = build_cluster_scan_document(_resources(), envelope=env_flat,
+                                      target={'cluster': 'prod', 'namespace': 'serveit'})
+    assert doc['gpus_in_use'] == 4
+    assert doc['gpus_available'] == 12
+    assert doc['gpu_warning'] == 'w'
+    env_nested = {'summary': {'gpus_in_use': 4, 'gpus_available': 12, 'gpu_warning': 'w'}}
+    doc2 = build_cluster_scan_document(_resources(), envelope=env_nested,
+                                       target={'cluster': 'prod', 'namespace': 'serveit'})
+    assert doc2['gpus_in_use'] == 4
+    assert doc2['gpus_available'] == 12
+    assert doc2['gpu_warning'] == 'w'
+
+
+def test_pvcs_from_resources():
+    resources = _resources()
+    resources.persistent_volume_claims = {
+        'namespace': 'serveit', 'total': 1, 'by_phase': {'Bound': 1},
+        'by_storage_class': {'local': 1}, 'total_capacity_gib': 256,
+        'items': [{'name': 'model-cache', 'phase': 'Bound', 'capacity': '256Gi',
+                   'capacity_gib': 256, 'storage_class': 'local',
+                   'volume': 'pvc-abc', 'access_modes': ['ReadWriteMany']}],
+    }
+    doc = build_cluster_scan_document(resources,
+                                      target={'cluster': 'prod', 'namespace': 'serveit'})
+    assert doc['pvcs']['total'] == 1
+    assert doc['pvcs']['total_capacity_gib'] == 256
+    assert doc['pvcs']['items'][0]['name'] == 'model-cache'
 
 
 def test_document_json_roundtrip():
