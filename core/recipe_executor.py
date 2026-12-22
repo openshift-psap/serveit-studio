@@ -337,15 +337,30 @@ def prepare_recipe_request(request: RecipeRequest,
                                     tp_options=tp_options)
 
     db = DatabaseManager(db_path=db_path)
-    run_id = db.create_optimization_run(
-        run_name=run_name,
-        model=wizard['model'],
-        isl=int(wizard.get('isl', 3000)),
-        osl=int(wizard.get('osl', 100)),
-        num_users=num_users,
-        notes=f'ConfigIQ recipe-request {request.request_id}',
-        config_dict=config.to_dict(),
-    )
+    try:
+        run_id = db.create_optimization_run(
+            run_name=run_name,
+            model=wizard['model'],
+            isl=int(wizard.get('isl', 3000)),
+            osl=int(wizard.get('osl', 100)),
+            num_users=num_users,
+            notes=f'ConfigIQ recipe-request {request.request_id}',
+            config_dict=config.to_dict(),
+        )
+    except Exception as exc:
+        if 'UNIQUE' not in str(exc).upper():
+            raise
+        import uuid
+        run_name = f'{run_name}-{uuid.uuid4().hex[:6]}'
+        run_id = db.create_optimization_run(
+            run_name=run_name,
+            model=wizard['model'],
+            isl=int(wizard.get('isl', 3000)),
+            osl=int(wizard.get('osl', 100)),
+            num_users=num_users,
+            notes=f'ConfigIQ recipe-request {request.request_id}',
+            config_dict=config.to_dict(),
+        )
     with db.get_connection() as conn:
         conn.execute('UPDATE optimization_runs SET config_json = ? WHERE id = ?',
                      (json.dumps(config.to_dict()), run_id))
