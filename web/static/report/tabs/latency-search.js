@@ -96,7 +96,7 @@
                 var tput = sorted.map(function(t) { return t.throughput_mean || t.throughput_p90; });
                 var labels = sorted.map(function(t) { return 'c=' + t.concurrency; });
                 var target = firstTrial.target_ms;
-                var best = Math.min.apply(null, ttft.filter(function(v) { return v != null; }));
+                var best = Math.min.apply(null, ttft.filter(function(v) { return v != null && v > 0; }));
                 var traces = [
                     { x: labels, y: ttft, name: 'TTFT ' + pctl.toUpperCase(), type: 'scatter', mode: 'lines+markers',
                       line: { color: '#3b82f6', width: 3, shape: 'spline' }, fill: 'tozeroy', fillcolor: '#3b82f614',

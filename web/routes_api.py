@@ -619,8 +619,9 @@ def delete_run(run_id):
 def _cleanup_result_files(test_ids, run_id=None):
     """Remove artifact directories for deleted tests.
 
-    BLIS run dirs live under /tmp/blis-runs and are cleaned up per-attempt;
-    this only removes /mnt/storage/results/<test_id>/.
+    Removes /mnt/storage/results/<test_id>/ and, when run_id is given, the
+    local BLIS scenario/trace cache under /mnt/storage/blis/runs/<run_id>/
+    (per-attempt transfer scratch is discarded during the run itself).
     """
     results_dir = Path('/mnt/storage/results').resolve()
     for test_id in test_ids:
@@ -631,6 +632,14 @@ def _cleanup_result_files(test_ids, run_id=None):
             continue
         if artifact_dir.is_dir():
             shutil.rmtree(artifact_dir, ignore_errors=True)
+    if run_id is not None:
+        try:
+            blis_root = Path('/mnt/storage/blis/runs').resolve()
+            blis_dir = (blis_root / str(int(run_id))).resolve()
+            if blis_dir != blis_root and blis_root in blis_dir.parents and blis_dir.is_dir():
+                shutil.rmtree(blis_dir, ignore_errors=True)
+        except (ValueError, TypeError, OSError):
+            pass
 
 
 @app.route('/api/delete_runs_bulk', methods=['POST'])
@@ -714,7 +723,7 @@ def restart_run(run_id):
                     last_deployed_config = NULL, deployment_status = NULL, pods_deployed = NULL
                 WHERE id = ?
             ''', (run_id,))
-        _cleanup_result_files(test_ids)
+        _cleanup_result_files(test_ids, run_id=run_id)
         return jsonify({'success': True, 'deleted_tests': deleted_tests})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500

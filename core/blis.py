@@ -384,6 +384,30 @@ class BlisRunner:
         except Exception as exc:
             self._log(f"BLIS: could not clean remote attempt directory: {exc}", "warn")
 
+    def _cleanup_local_artifacts(self, out_file):
+        """Best-effort removal of local transfer artifacts next to out_file.
+
+        The result document and the gz/raw/retry copies are scratch: the
+        parsed metrics are what the run keeps (DB + report), and nothing
+        re-reads these files. They can be tens of MB per attempt. The
+        scenario yaml and .stderr.log are kept for MLflow provenance and
+        failure diagnosis.
+        """
+        directory = os.path.dirname(out_file)
+        base = os.path.basename(out_file)
+        if not directory or not base:
+            return
+        try:
+            for entry in os.listdir(directory):
+                if entry == base or (entry.startswith(base + ".")
+                                     and entry != base + ".stderr.log"):
+                    try:
+                        os.unlink(os.path.join(directory, entry))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
     def _cleanup_remote_files(self, paths):
         """Best-effort removal of attempt-owned files from the workload pod."""
         if not self.remote or not paths:
@@ -1149,15 +1173,20 @@ pools:
                 f"BLIS: run failed (exit {r.returncode}"
                 f"{', full stderr: ' + _err_path if _err_path else ''}): "
                 f"{_tail[:400]}", "warn")
+            self._cleanup_local_artifacts(out_file)
             return None
         try:
             if self.remote:
-                return json.loads(r.stdout)
-            with open(out_file) as f:
-                return json.load(f)
+                result = json.loads(r.stdout)
+            else:
+                with open(out_file) as f:
+                    result = json.load(f)
         except (OSError, json.JSONDecodeError) as e:
             self._log(f"BLIS: result parse failed: {e}", "warn")
+            self._cleanup_local_artifacts(out_file)
             return None
+        self._cleanup_local_artifacts(out_file)
+        return result
 
     def fetch_traces(self, traces_path: str) -> Optional[str]:
         """Return a server-readable path for the traces file.

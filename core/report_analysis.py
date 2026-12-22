@@ -111,7 +111,7 @@ class ReportAnalyzer:
             throughput = getattr(config, throughput_metric)
             cost = config.total_gpus
 
-            if ttft is None or throughput is None or cost == 0:
+            if ttft is None or throughput is None or cost == 0 or ttft <= 0:
                 continue
 
             efficiency = throughput / cost
@@ -178,21 +178,21 @@ class ReportAnalyzer:
             if arch_results:
                 by_arch[arch] = {
                     'count': len(arch_results),
-                    'avg_ttft_p90': (sum(r.ttft_p90 for r in arch_results if r.ttft_p90 is not None) /
-                                     max(1, sum(1 for r in arch_results if r.ttft_p90 is not None))),
+                    'avg_ttft_p90': (sum(r.ttft_p90 for r in arch_results if r.ttft_p90 and r.ttft_p90 > 0) /
+                                     max(1, sum(1 for r in arch_results if r.ttft_p90 and r.ttft_p90 > 0))),
                     'avg_throughput_p90': (sum(r.throughput_p90 for r in arch_results if r.throughput_p90 is not None) /
                                            max(1, sum(1 for r in arch_results if r.throughput_p90 is not None))),
                     'avg_throughput_mean': (sum((r.throughput_mean or r.throughput_p90 or 0) for r in arch_results) /
                                             max(1, len(arch_results))),
                     'avg_gpus': sum(r.total_gpus for r in arch_results) / len(arch_results),
-                    'best_ttft': (min(r.ttft_p90 for r in arch_results if r.ttft_p90 is not None)
-                                  if any(r.ttft_p90 is not None for r in arch_results) else None),
+                    'best_ttft': (min(r.ttft_p90 for r in arch_results if r.ttft_p90 and r.ttft_p90 > 0)
+                                  if any(r.ttft_p90 and r.ttft_p90 > 0 for r in arch_results) else None),
                     'best_throughput': (max((r.throughput_mean or r.throughput_p90 or 0) for r in arch_results)
                                         if any((r.throughput_mean is not None or r.throughput_p90 is not None) for r in arch_results)
                                         else None),
                 }
 
-        best_ttft_config = min((r for r in all_valid if r.ttft_p90 is not None), key=lambda r: r.ttft_p90, default=None)
+        best_ttft_config = min((r for r in all_valid if r.ttft_p90 and r.ttft_p90 > 0), key=lambda r: r.ttft_p90, default=None)
         best_itl_valid = [r for r in all_valid if r.itl_p90 and r.itl_p90 > 0]
         best_itl_config = min(best_itl_valid, key=lambda r: r.itl_p90) if best_itl_valid else None
         best_throughput_config = max((r for r in all_valid if r.throughput_mean is not None or r.throughput_p90 is not None), key=lambda r: r.throughput_mean or r.throughput_p90 or 0, default=None)
@@ -254,12 +254,12 @@ class ReportAnalyzer:
                     'efficiency': (best_efficiency_config.throughput_mean or best_efficiency_config.throughput_p90 or 0) / max(best_efficiency_config.total_gpus, 1),
                 },
                 'by_architecture': {arch.upper(): {
-                    'best_ttft_p90': (min((r.ttft_p90 for r in arch_rs if r.ttft_p90 is not None), default=None)),
-                    'best_ttft_p95': (min((r.ttft_p95 for r in arch_rs if r.ttft_p95 is not None), default=None)),
-                    'best_ttft_p99': (min((r.ttft_p99 for r in arch_rs if r.ttft_p99 is not None), default=None)),
+                    'best_ttft_p90': (min((r.ttft_p90 for r in arch_rs if r.ttft_p90 and r.ttft_p90 > 0), default=None)),
+                    'best_ttft_p95': (min((r.ttft_p95 for r in arch_rs if r.ttft_p95 and r.ttft_p95 > 0), default=None)),
+                    'best_ttft_p99': (min((r.ttft_p99 for r in arch_rs if r.ttft_p99 and r.ttft_p99 > 0), default=None)),
                     'best_throughput_mean': max((r.throughput_mean or 0) for r in arch_rs),
-                    'best_name_ttft': (min(arch_rs, key=lambda r: r.ttft_p90 if r.ttft_p90 is not None else float('inf')).display_label
-                                       if any(r.ttft_p90 is not None for r in arch_rs) else None),
+                    'best_name_ttft': (min(arch_rs, key=lambda r: r.ttft_p90 if r.ttft_p90 and r.ttft_p90 > 0 else float('inf')).display_label
+                                       if any(r.ttft_p90 and r.ttft_p90 > 0 for r in arch_rs) else None),
                     'best_name_tput': max(arch_rs, key=lambda r: r.throughput_mean or 0).display_label,
                 } for arch in ['aggregated', 'pd', 'ep']
                   for arch_rs in [[r for r in all_valid if r.architecture == arch]]
@@ -880,13 +880,13 @@ class ReportAnalyzer:
             tput_field = f'throughput_{pctl}'
             pctl_data = {}
             # Use comprehensive pools (all results except calibration/cache sweep)
-            valid_agg = [r for r in all_agg_tests if getattr(r, ttft_field, None)]
+            valid_agg = [r for r in all_agg_tests if (getattr(r, ttft_field, None) or 0) > 0]
             if valid_agg:
                 pctl_data['aggregated'] = _select_3(valid_agg, ttft_field, tput_field)
-            valid_pd = [r for r in all_pd_tests if getattr(r, ttft_field, None)]
+            valid_pd = [r for r in all_pd_tests if (getattr(r, ttft_field, None) or 0) > 0]
             if valid_pd:
                 pctl_data['pd'] = _select_3(valid_pd, ttft_field, tput_field)
-            valid_ep = [r for r in all_ep_tests if getattr(r, ttft_field, None)]
+            valid_ep = [r for r in all_ep_tests if (getattr(r, ttft_field, None) or 0) > 0]
             if valid_ep:
                 pctl_data['ep'] = _select_3(valid_ep, ttft_field, tput_field)
             if pctl_data:

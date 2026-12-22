@@ -160,7 +160,7 @@ class TestResult:
         return (self.status == 'completed' and
                 self.ttft_p90 is not None and
                 self.throughput_p90 is not None and
-                self.ttft_p90 >= 0 and
+                self.ttft_p90 > 0 and  # guidellm writes 0 for missing TTFT — never a valid measurement
                 self.throughput_p90 > 0 and
                 self.ttft_p90 < 1000000)  # Filter out penalty values
 

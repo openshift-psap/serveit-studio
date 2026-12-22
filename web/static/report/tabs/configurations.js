@@ -575,7 +575,7 @@
             var tputVals = sorted.map(function(r) { return r.throughput_mean || r.throughput_p90; });
             var itlVals = sorted.map(function(r) { return r[pctl.itlField] != null ? r[pctl.itlField] : null; });
             var hasItl = itlVals.some(function(v) { return v != null; });
-            var validTtft = ttftVals.filter(function(v) { return v != null; });
+            var validTtft = ttftVals.filter(function(v) { return v != null && v > 0; });
             var validTput = tputVals.filter(function(v) { return v != null && v > 0; });
             if (!validTtft.length || !validTput.length) return;
             var bestTtftIdx = ttftVals.indexOf(Math.min.apply(null, validTtft));

@@ -385,7 +385,9 @@ class ThroughputStrategy(OptimizationStrategy):
                          f"PTP={split.prefill_tp} DTP={split.decode_tp}, "
                          f"{split.prefill_pods}P+{split.decode_pods}D ({split.total_gpus} GPUs)", 'info')
 
-            if test_id in self.opt.completed_tests:
+            resumed = test_id in self.opt.completed_tests
+            row = None
+            if resumed:
                 row = self.opt.completed_tests[test_id]
                 result = self.opt._make_test_result_from_db(row)
                 self.opt.log("    ⏩ Resuming from DB (already completed)", 'info')
@@ -413,9 +415,17 @@ class ThroughputStrategy(OptimizationStrategy):
 
             self.opt.log(f"    ✅ TTFT p90: {ttft:.1f}ms, Throughput mean: {throughput:.2f} req/s", 'success')
             if getattr(self.opt.config, 'use_blis', False):
-                _dbo = getattr(test_config, 'enable_dbo', None)
-                if _dbo is not False:
-                    self.opt.log("    ⚠️  EP row used DBO — skipping from BLIS ranking", 'warning')
+                if resumed:
+                    import json as _json
+                    try:
+                        _tc = _json.loads(row.get('test_config_json') or '{}') if row else {}
+                        _dbo_ok = isinstance(_tc, dict) and _tc.get('enable_dbo') is False
+                    except Exception:
+                        _dbo_ok = False
+                else:
+                    _dbo_ok = getattr(test_config, 'enable_dbo', None) is False
+                if not _dbo_ok:
+                    self.opt.log("    ⚠️  EP row used DBO (or DBO state unverifiable) — skipping from BLIS ranking", 'warning')
                     continue
             self.opt.ep_results.append((split, result))
 

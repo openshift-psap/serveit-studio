@@ -782,7 +782,7 @@ class DatabaseManager:
             except Exception as archive_exc:
                 import logging
                 logging.getLogger(__name__).warning(
-                    f"History archive setup failed; saving row without keep-best: {archive_exc}"
+                    f"History archive setup failed; existing rows will not be overwritten: {archive_exc}"
                 )
                 _col_list = None
             _prev = cursor.execute(
@@ -834,6 +834,15 @@ class DatabaseManager:
                         logging.getLogger(__name__).warning(
                             f"History archive skipped (new supersedes previous): {archive_exc}"
                         )
+            if _col_list is None and _prev is not None:
+                # History is unavailable: either attempt of this config could
+                # be destroyed by the write below, and there is no archive to
+                # preserve it. Refuse loudly — the caller logs the failure and
+                # the incumbent measurement stays intact.
+                raise RuntimeError(
+                    'test_configurations_history is unavailable; refusing to overwrite '
+                    f'the existing measurement for config {test_config.test_id!r} without archiving it'
+                )
             cursor.execute('''
                 INSERT OR REPLACE INTO test_configurations
                 (run_id, config_name, prefill_pods, decode_pods, tensor_parallelism,
