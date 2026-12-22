@@ -47,14 +47,18 @@ class PrereqManager:
         def log(msg):
             if log_callback:
                 log_callback(msg)
-        import yaml as _yaml
-        _obj = _yaml.safe_load(previous_yaml)
-        if isinstance(_obj, dict):
-            _md = _obj.get('metadata') or {}
-            for _k in ('uid', 'resourceVersion', 'creationTimestamp', 'managedFields', 'generation'):
-                _md.pop(_k, None)
-            _obj.pop('status', None)
-            previous_yaml = _yaml.safe_dump(_obj)
+        try:
+            import yaml as _yaml
+            _obj = _yaml.safe_load(previous_yaml)
+            if isinstance(_obj, dict):
+                _md = _obj.get('metadata') or {}
+                for _k in ('uid', 'resourceVersion', 'creationTimestamp', 'managedFields', 'generation'):
+                    _md.pop(_k, None)
+                _obj.pop('status', None)
+                previous_yaml = _yaml.safe_dump(_obj)
+        except Exception as e:
+            log(f"   ⚠️  Failed to prepare rollback config; live router remains unverified: {e}")
+            return False
         result = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=previous_yaml, check=False)
         if result.returncode != 0:
             log(f"   ⚠️  Failed to revert EPP configmap: {result.stderr}")

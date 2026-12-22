@@ -2171,7 +2171,12 @@ def _start_delete_worker(row: dict, backup: bool) -> bool:
         if instance_id in _deletion_inflight:
             return False
         _deletion_inflight.add(instance_id)
-    threading.Thread(target=_delete_worker, args=(instance_id, row, backup), daemon=True).start()
+    try:
+        threading.Thread(target=_delete_worker, args=(instance_id, row, backup), daemon=True).start()
+    except Exception:
+        with _deletion_inflight_lock:
+            _deletion_inflight.discard(instance_id)
+        raise
     return True
 
 

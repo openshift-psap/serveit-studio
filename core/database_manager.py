@@ -754,30 +754,39 @@ class DatabaseManager:
             _keep_old = False
             _prev_cols = None
             _prev_row = None
-            # Align history schema with the live table, adding any missed columns.
-            # Fail closed: unaudited attempts must never destroy a known-good row.
-            cursor.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_configurations_history'"
-            )
-            if not cursor.fetchone():
+            # Align history schema with the live table; on failure, fall back
+            # to saving without keep-best rather than losing the measurement.
+            _archive_ok = False
+            try:
                 cursor.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS test_configurations_history AS
-                    SELECT datetime('now') AS archived_at, * FROM test_configurations WHERE 0
-                    """
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_configurations_history'"
                 )
-            else:
-                history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
-                for col in cursor.execute("PRAGMA table_info(test_configurations)").fetchall():
-                    if col[1] not in history_cols:
-                        declared = col[2] if col[2] else 'TEXT'
-                        cursor.execute(f"ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}")
-            _prev_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations)")]
-            _history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
-            _shared = [c for c in _prev_cols if c in _history_cols]
-            _col_list = ', '.join(_shared) if _shared else None
-            if not _col_list:
-                raise RuntimeError('test_configurations_history is missing shared columns')
+                if not cursor.fetchone():
+                    cursor.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS test_configurations_history AS
+                        SELECT datetime('now') AS archived_at, * FROM test_configurations WHERE 0
+                        """
+                    )
+                else:
+                    history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
+                    for col in cursor.execute("PRAGMA table_info(test_configurations)").fetchall():
+                        if col[1] not in history_cols:
+                            declared = col[2] if col[2] else 'TEXT'
+                            cursor.execute(f"ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}")
+                _prev_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations)")]
+                _history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
+                _shared = [c for c in _prev_cols if c in _history_cols]
+                _col_list = ', '.join(_shared) if _shared else None
+                if not _col_list:
+                    raise RuntimeError('test_configurations_history is missing shared columns')
+                _archive_ok = True
+            except Exception as archive_exc:
+                import logging
+                logging.getLogger(__name__).warning(
+                    f"History archive setup failed; saving row without keep-best: {archive_exc}"
+                )
+                _col_list = None
             _prev = cursor.execute(
                 "SELECT * FROM test_configurations WHERE run_id = ? AND config_name = ?",
                 (run_id, test_config.test_id),
