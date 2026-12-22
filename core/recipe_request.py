@@ -298,6 +298,18 @@ def _validate_recipe(recipe):
                                code='credential_in_request')
     _reject_sensitive(recipe, 'recipe')
 
+    # Simulator at the recipe top level: same semantics as engine.simulator.
+    sim_top = recipe.pop('simulator', None)
+    top_sim_warning = None
+    if sim_top is not None:
+        sim_norm = str(sim_top).strip().lower()
+        if sim_norm in ('aisim', 'blis', 'simulation', 'sim'):
+            recipe['use_blis'] = True
+        elif sim_norm in ('real', 'gpu', 'live'):
+            recipe['use_blis'] = False
+        else:
+            top_sim_warning = f'recipe.simulator: unrecognized {sim_top!r} (expected aisim|blis|real); ignored'
+
     # Structured engine block: expand onto advanced_vllm + wizard normalization.
     engine_raw = recipe.get('engine')
     engine_warnings: List[str] = []
@@ -328,6 +340,8 @@ def _validate_recipe(recipe):
     if not isinstance(normalized['model'], str) or len(normalized['model']) > 256:
         raise RequestError('recipe.model must be a string of at most 256 characters',
                            code='invalid_recipe')
+    if top_sim_warning:
+        engine_warnings = list(engine_warnings) + [top_sim_warning]
     normalized['_warnings'] = engine_warnings
     return normalized
 

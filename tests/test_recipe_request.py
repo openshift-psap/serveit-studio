@@ -278,3 +278,25 @@ def test_engine_manifest_endpoint_lists_options():
                      'prefill_gpu_memory_utilization', 'context_parallel_entries',
                      'speculative_extra_config'):
         assert required in keys
+
+
+def test_top_level_simulator_selects_blis():
+    from core.recipe_executor import build_optimizer_config
+    doc = _doc()
+    doc['recipe'] = {'model': 'zai-org/GLM-5.3', 'goal': 'full_coverage',
+                     'isl': 2048, 'osl': 256, 'simulator': 'aisim'}
+    req = parse_request(doc)
+    assert req.wizard.get('use_blis') is True
+    cfg = build_optimizer_config(req, tp_options=[1, 2, 4, 8])
+    assert cfg.use_blis is True
+
+
+def test_top_level_simulator_real_and_unknown():
+    from core.recipe_executor import build_optimizer_config
+    doc = _doc()
+    doc['recipe'] = {'model': 'zai-org/GLM-5.3', 'simulator': 'real'}
+    req = parse_request(doc)
+    assert req.wizard.get('use_blis') is False
+    doc['recipe'] = {'model': 'zai-org/GLM-5.3', 'simulator': 'quantum'}
+    req = parse_request(doc)
+    assert any('simulator' in w for w in req.warnings)
