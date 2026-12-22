@@ -838,6 +838,9 @@ class PrereqManager:
                 ready = self._wait_for_deployment_ready(gateway_deployment, timeout=300, log_callback=log)
                 if not ready:
                     log("❌ Gateway deployment did not become ready")
+                    rollback_yaml = getattr(self, '_config_rollback_yaml', None)
+                    if rollback_yaml:
+                        self._revert_epp_configmap(context["gaie_name"], rollback_yaml, log_callback)
                     return False
             else:
                 log("✅ Gateway deployment not found in namespace — managed externally")
@@ -861,6 +864,9 @@ class PrereqManager:
                         log_callback=log,
                     ):
                     log("❌ EPP spec-mode configmap update failed")
+                    rollback_yaml = getattr(self, '_config_rollback_yaml', None)
+                    if rollback_yaml:
+                        self._revert_epp_configmap(context["gaie_name"], rollback_yaml, log_callback)
                     return False
 
             self._config_rollback_yaml = None

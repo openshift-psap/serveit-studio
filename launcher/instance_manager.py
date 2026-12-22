@@ -1623,9 +1623,8 @@ def _restore_backup_inner(backup_path: str, target_instance_id: int, owner_id: i
     if row.get('hosted_on') == 'target':
         from launcher.instance_proxy import request_instance
         failures, results = [], []
-        # Restore artifacts first: artifacts are additive (files are replaced in place),
-        # so a partially-failed restore leaves the previous consistent state rather
-        # than a new DB with stale artifacts. Do not touch the DB if artifacts fail.
+        # Restore artifacts first so we never pair a new DB with stale artifacts.
+        # A missing backup file (old archives may lack artifacts) does not block the DB restore.
         artifacts_failed = False
         for enabled, filename, endpoint, field in (
             (restore_artifacts, 'serveit-artifacts.tar.gz', '/api/restore/artifacts', 'artifacts'),
@@ -1638,7 +1637,6 @@ def _restore_backup_inner(backup_path: str, target_instance_id: int, owner_id: i
             file_path = backup_dir / filename
             if not file_path.is_file():
                 failures.append(f'{filename}: backup file missing')
-                artifacts_failed = artifacts_failed or (field == 'artifacts')
                 continue
             try:
                 with file_path.open('rb') as source:
@@ -1709,8 +1707,7 @@ def _restore_backup_inner(backup_path: str, target_instance_id: int, owner_id: i
                 failures.append(f"Artifacts restore error: {e}")
                 artifacts_failed = True
         else:
-            failures.append("No artifacts backup found (serveit-artifacts.tar.gz)")
-            artifacts_failed = True
+            failures.append("No artifacts backup found (serveit-artifacts.tar.gz); continuing with DB restore only")
 
     if restore_db:
         if artifacts_failed:
@@ -1938,7 +1935,9 @@ def _sweep_cluster_scoped_prereqs(_run, wl_ns, instance_id: int = None):
     never deleted. Skips deletion when other ServeIt instances share the namespace."""
     if instance_id is not None and _namespace_has_other_instances(wl_ns, instance_id):
         logger.warning('Skipping cluster-scoped prereq sweep in %s: other instances share this namespace', wl_ns)
-        return True
+        # Return False so the delete path refuses to remove the row / report success;
+        # the sweep is retried once the other instance is deleted.
+        return False
     selector = f'serveit.io/workload-namespace={wl_ns},component=serveit-prereq'
     ok = True
     for kind in ('clusterrolebindings', 'clusterroles', 'scc'):
@@ -1982,7 +1981,7 @@ def _sweep_cluster_scoped_prereqs(_run, wl_ns, instance_id: int = None):
             ok = False
         elif r.returncode != 0:
             out = ((r.stdout or '') + (r.stderr or '')).lower()
-            if re.search(r'(doesn\'t have a resource type|no matches for kind|404)', out):
+            if re.search(r"(doesn't have a resource type|no matches for kind|404|not found)", out):
                 continue
             logger.warning('Cluster-scoped prereq verification failed in %s: %s', wl_ns, r.stderr)
             ok = False
@@ -2009,7 +2008,9 @@ def _sweep_serveit_workloads(_run, wl_ns, instance_id: int = None):
     Skips deletion when other ServeIt instances share the namespace."""
     if instance_id is not None and _namespace_has_other_instances(wl_ns, instance_id):
         logger.warning('Skipping ServeIt workload sweep in %s: other instances share this namespace', wl_ns)
-        return True
+        # Return False so the delete path refuses to remove the row / report success;
+        # the sweep is retried once the other instance is deleted.
+        return False
     selector = 'component in (serveit-test,serveit-prereq,serveit-benchmark,pd-disaggregation)'
     resources = (
         'leaderworkersets.leaderworkerset.x-k8s.io',
@@ -2141,6 +2142,15 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
             env['HTTPS_PROXY'] = cluster_proxy
             env['https_proxy'] = cluster_proxy
         return subprocess.run(cmd + args, capture_output=True, text=True, timeout=60, env=env)
+
+    if _namespace_has_other_instances(wl_ns, instance_id):
+        if kubeconfig_path:
+            try:
+                os.unlink(kubeconfig_path)
+            except OSError:
+                pass
+        return {'ok': False, 'skipped': True,
+                'error': 'Cleanup refused: another instance shares this dedicated namespace. Delete that instance first.'}
 
     ownership = _run(['get', 'namespace', wl_ns, '-o',
                       'jsonpath={.metadata.labels.serveit\\.io/managed}'])
@@ -2561,6 +2571,12 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                            'Deletion refused: namespace prereqs could not be cleaned',
                                            terminal=False)
                     return
+                if _namespace_has_other_instances(wl_ns, instance_id):
+                    logger.info('Leaving namespace %s intact: another instance shares it', wl_ns)
+                    _mark_delete_error(instance_id,
+                                       'Deletion refused: namespace is shared with another instance',
+                                       terminal=False)
+                    return
                 result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
                 if result.returncode:
                     with get_db() as conn:
@@ -2578,7 +2594,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
 
 
 def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_namespace: str, proxy: str = None, instance_id: int = None) -> str:
-    """'deleted'/'absent' on success; 'unmanaged' terminal; 'error' transient failure."""
+    """'deleted'/'absent' on success; 'unmanaged' terminal/shared; 'error' transient failure."""
     if not workload_namespace:
         return 'absent'
     import tempfile, base64
@@ -2617,6 +2633,10 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
                                                  capture_output=True, text=True, timeout=30, env=env)
         if not _sweep_cluster_scoped_prereqs(remote_run, workload_namespace, instance_id):
             logger.warning('Cluster-scoped prereqs could not be verified for %s', workload_namespace)
+            return 'error'
+        # Same co-tenancy guard as the managed path before removing the namespace.
+        if instance_id is not None and _namespace_has_other_instances(workload_namespace, instance_id):
+            logger.warning('Leaving namespace %s intact: another instance shares it', workload_namespace)
             return 'error'
         namespace_result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
                               workload_namespace, '--ignore-not-found=true', '--request-timeout=30s'],

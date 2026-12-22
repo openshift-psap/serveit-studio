@@ -881,26 +881,32 @@ class DatabaseManager:
             if _keep_old and _prev_row is not None and _prev_cols:
                 # The previous attempt was better: restore the winner to the main table.
                 # (Archiving the new attempt is optional and best effort.)
-                if _col_list:
-                    try:
-                        cursor.execute(
-                            f"""
-                            INSERT INTO test_configurations_history (archived_at, {_col_list})
-                            SELECT datetime('now'), {_col_list} FROM test_configurations
-                            WHERE run_id = ? AND config_name = ?
-                            """,
-                            (run_id, test_config.test_id),
-                        )
-                    except Exception as archive_exc:
-                        logging.getLogger(__name__).warning(
-                            f"History archive skipped during keep-best restore: {archive_exc}"
-                        )
-                collist = ", ".join(_prev_cols)
-                placeholders = ", ".join("?" * len(_prev_cols))
-                cursor.execute(
-                    f"INSERT OR REPLACE INTO test_configurations ({collist}) VALUES ({placeholders})",
-                    tuple(_prev_row[c] for c in _prev_cols),
-                )
+                # On failure, keep the new row rather than losing the measurement.
+                try:
+                    if _col_list:
+                        try:
+                            cursor.execute(
+                                f"""
+                                INSERT INTO test_configurations_history (archived_at, {_col_list})
+                                SELECT datetime('now'), {_col_list} FROM test_configurations
+                                WHERE run_id = ? AND config_name = ?
+                                """,
+                                (run_id, test_config.test_id),
+                            )
+                        except Exception as archive_exc:
+                            logging.getLogger(__name__).warning(
+                                f"History archive skipped during keep-best restore: {archive_exc}"
+                            )
+                    collist = ", ".join(_prev_cols)
+                    placeholders = ", ".join("?" * len(_prev_cols))
+                    cursor.execute(
+                        f"INSERT OR REPLACE INTO test_configurations ({collist}) VALUES ({placeholders})",
+                        tuple(_prev_row[c] for c in _prev_cols),
+                    )
+                except Exception as restore_exc:
+                    logging.getLogger(__name__).warning(
+                        f"Keep-best restore failed; new attempt remains in the main table: {restore_exc}"
+                    )
             return {'kept_existing': _keep_old}
 
     def insert_optuna_trial(
