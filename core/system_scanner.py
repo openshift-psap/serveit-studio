@@ -66,7 +66,7 @@ class NodeResources:
     labels: Dict[str, str]
     status: str = 'Unknown'  # Ready, NotReady, Unknown
     numa_nodes: int = 1  # Number of NUMA nodes
-    gpu_memory_source: str = 'unknown'  # nvidia-label, coreweave-label, or estimated
+    gpu_memory_source: str = 'unknown'  # nvidia-label, coreweave-label, estimated, or no-gpu
 
 
 @dataclass
@@ -862,15 +862,16 @@ class SystemScanner:
             cpu_cores, memory_gb = self._get_cpu_memory(node_data)
             cpu_model = self._get_cpu_model(node_data)
             gpu_memory_mb = self._estimate_gpu_memory(gpu_type, gpu_count, labels)
-            memory_source = 'estimated'
-            for key, source in (('nvidia.com/gpu.memory', 'nvidia-label'),
-                                ('gpu.nvidia.com/vram', 'coreweave-label')):
-                try:
-                    if int(labels.get(key, 0)) > 0:
-                        memory_source = source
-                        break
-                except (ValueError, TypeError):
-                    pass
+            memory_source = 'no-gpu' if gpu_count == 0 else 'estimated'
+            if gpu_count > 0:
+                for key, source in (('nvidia.com/gpu.memory', 'nvidia-label'),
+                                    ('gpu.nvidia.com/vram', 'coreweave-label')):
+                    try:
+                        if int(labels.get(key, 0)) > 0:
+                            memory_source = source
+                            break
+                    except (ValueError, TypeError):
+                        pass
             has_rdma, rdma_devices = self._check_rdma_support(node_data)
             network_interfaces = self._detect_network_interfaces(node_data)
             numa_nodes = 1

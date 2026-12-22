@@ -71,8 +71,10 @@ nodes:
 Semantics:
 
 - `totals.gpu_memory_per_gpu_mb` is the fleet average used for sizing estimates;
-  `nodes[].gpu_memory_source` distinguishes `nvidia-label` / `coreweave-label`
-  (verified) from `estimated` — do not treat estimated rows as authoritative.
+  `nodes[].gpu_memory_source` is `nvidia-label` / `coreweave-label` (verified),
+  `estimated` (GPU node, label missing, model-map fallback), or `no-gpu`
+  (GPU-less node) — do not treat `estimated` rows as authoritative; `no-gpu`
+  means the field is meaningless for that node.
 - `tp_options` are powers of two up to `max_gpus_per_node`; `multi_node_tp_options`
   span nodes only with RDMA; both are feasibility hints, not a scheduling guarantee.
 - `storage_classes` includes every scanned class; `gpu_nodes_covered` and
@@ -158,5 +160,6 @@ not.
    document is not produced by these surfaces).
 3. No `scan_warning`, or treat the document as partial.
 4. `nodes[].gpu_memory_source` is `nvidia-label`/`coreweave-label` before using
-   VRAM-dependent math; `estimated` means the scanner could not verify it.
+   VRAM-dependent math; `estimated` means the scanner could not verify it
+   (model-map fallback); `no-gpu` means the node has no GPUs.
 5. `totals.gpu_node_count > 0` and `totals.total_gpus > 0` before sizing anything.
