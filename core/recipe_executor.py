@@ -258,6 +258,20 @@ def build_optimizer_config(request: RecipeRequest,
     )
 
 
+def _attach_gpu_occupancy(resources, target, kubeconfig=None):
+    """Best-effort: attach in-use GPU count onto a ClusterResources for reporting."""
+    try:
+        from core.k8s_utils import KubectlRunner
+        from core.cluster_scan_service import count_gpus_in_use
+        ns = target.get('namespace') or 'default'
+        kc = KubectlRunner(kubeconfig=kubeconfig or target.get('kubeconfig'), namespace=ns)
+        used = count_gpus_in_use(kc)
+        if used is not None:
+            resources.gpus_in_use = used
+    except Exception:
+        pass
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -267,6 +281,7 @@ def _dry_run_report(request: RecipeRequest, kubeconfig: Optional[str]) -> Dict[s
     if error:
         return {'status': 'failed', 'request_id': request.request_id,
                 'stage': 'scan', 'error': error}
+    _attach_gpu_occupancy(resources, request.target, kubeconfig)
     blockers = check_feasibility(request, resources)
     return {
         'status': 'ok' if not blockers else 'blocked',
@@ -296,6 +311,7 @@ def prepare_recipe_request(request: RecipeRequest,
         return {'status': 'failed', 'request_id': request.request_id,
                 'stage': 'scan', 'error': error}
 
+    _attach_gpu_occupancy(resources, request.target, kubeconfig)
     blockers = check_feasibility(request, resources)
     if blockers:
         return {'status': 'blocked', 'request_id': request.request_id,
