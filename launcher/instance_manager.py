@@ -1556,7 +1556,34 @@ def delete_backup(backup_path: str) -> Dict:
         return {'ok': False, 'error': str(e)}
 
 
+_restore_lock = threading.Lock()
+_restore_inflight: set = set()
+_restore_lock_guard = threading.Lock()
+
+
+def _claim_restore(instance_id: int) -> bool:
+    with _restore_lock_guard:
+        if instance_id in _restore_inflight:
+            return False
+        _restore_inflight.add(instance_id)
+        return True
+
+
+def _release_restore(instance_id: int):
+    with _restore_lock_guard:
+        _restore_inflight.discard(instance_id)
+
+
 def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, restore_db: bool = True, restore_artifacts: bool = True) -> Dict:
+    if not _claim_restore(target_instance_id):
+        return {'ok': False, 'error': 'A restore is already in progress for this instance'}
+    try:
+        return _restore_backup_inner(backup_path, target_instance_id, owner_id, restore_db, restore_artifacts)
+    finally:
+        _release_restore(target_instance_id)
+
+
+def _restore_backup_inner(backup_path: str, target_instance_id: int, owner_id: int, restore_db: bool = True, restore_artifacts: bool = True) -> Dict:
     """Restore a backup to a target instance via its API."""
     import requests as _req
 
@@ -1678,6 +1705,15 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
 
 
 def backup_instance(instance_id: int, owner_id: int) -> Dict:
+    if not _claim_restore(instance_id):
+        return {'ok': False, 'error': 'A restore is already in progress for this instance'}
+    try:
+        return _backup_instance_inner(instance_id, owner_id)
+    finally:
+        _release_restore(instance_id)
+
+
+def _backup_instance_inner(instance_id: int, owner_id: int) -> Dict:
     """Back up instance database and artifacts using the instance's API.
 
     Calls /api/backup/database and /api/backup/artifacts on the instance,
@@ -2166,6 +2202,15 @@ def _resume_rows(rows):
 
 
 def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> bool:
+    if not _claim_restore(instance_id):
+        return False
+    try:
+        return _delete_instance_inner(instance_id, owner_id, backup)
+    finally:
+        _release_restore(instance_id)
+
+
+def _delete_instance_inner(instance_id: int, owner_id: int, backup: bool = True) -> bool:
     with get_db() as conn:
         row = conn.execute(
             'SELECT * FROM instances WHERE id = ? AND owner_id = ?',
@@ -2237,7 +2282,7 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                              (instance_id,))
             backup = False
         if backup:
-            result = backup_instance(instance_id, row['owner_id'])
+            result = _backup_instance_inner(instance_id, row['owner_id'])
             if result.get('ok'):
                 with get_db() as conn:
                     conn.execute("UPDATE instances SET delete_backup_requested = 0 WHERE id = ?",

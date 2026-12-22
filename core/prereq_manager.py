@@ -709,12 +709,18 @@ class PrereqManager:
                 # the runner falls back to a full redeploy even though
                 # the vLLM pods were up and serving.
                 config_changed = None
+                previous_yaml = None
                 if resource_type == "ConfigMap" and "gaie" in template_path:
                     # Capture the actually-rendered configmap so tests archive
                     # what was deployed (not a legacy stub) and the report can
                     # show real deployed weights.
                     self.last_epp_configmap_yaml = manifest
                     config_changed = self._epp_configmap_changed(context["gaie_name"], manifest)
+                    # Save the pre-apply configmap so a failed restart can revert.
+                    _prev = self.kubectl.run(["get", "configmap", context["gaie_name"], "-n", self.namespace,
+                                              "-o", "yaml"], check=False, capture_output=True)
+                    if _prev.returncode == 0 and _prev.stdout.strip():
+                        previous_yaml = _prev.stdout
 
                 # Apply manifest
                 result = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=manifest)
@@ -735,6 +741,16 @@ class PrereqManager:
                             log("   🔄 EPP config changed — restarting to load new config")
                         else:
                             log(f"   ⚠️  EPP restart failed: {r_restart.stderr}")
+                            if previous_yaml:
+                                _restore = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=previous_yaml)
+                                if _restore.returncode == 0:
+                                    self.kubectl.run(
+                                        ["rollout", "restart", "deployment", context["gaie_name"], "-n", self.namespace],
+                                        check=False,
+                                    )
+                                    log("   ↩️  Reverted configmap to previous EPP config and restarted the router")
+                                else:
+                                    log("   ⚠️  Failed to revert EPP configmap — live router may hold an unverified config")
                             return False
                     else:
                         log("   ✅ EPP config unchanged — skipping restart (pod recycling preserved)")
@@ -1085,6 +1101,8 @@ class PrereqManager:
                                 ["rollout", "restart", f"deployment/{config['gaie_name']}", "-n", self.namespace], check=False
                             )
                             log("   ↩️  Reverted configmap to previous EPP config and restarted the router")
+                        else:
+                            log("   ⚠️  Failed to revert EPP configmap — live router may hold an unverified config")
                     return False
                 log("✅ EPP config changed — pod restarting...")
 
@@ -1102,6 +1120,8 @@ class PrereqManager:
                                 ["rollout", "restart", f"deployment/{config['gaie_name']}", "-n", self.namespace], check=False
                             )
                             log("   ↩️  Reverted configmap to previous EPP config and restarted the router")
+                        else:
+                            log("   ⚠️  Failed to revert EPP configmap — live router may hold an unverified config")
                     return False
                 log("✅ EPP pod ready")
             else:

@@ -3741,7 +3741,13 @@ spec:
             # calibration, go straight to strategy
             if self.config.objective in ("single_test", "long_run", "config_gen"):
                 strategy = self._get_strategy()
-                strategy.execute()
+                try:
+                    strategy.execute()
+                finally:
+                    try:
+                        self._restore_user_epp_preset()
+                    except Exception:
+                        pass
                 return self._build_results()
 
             # Steps 2-3: Combined TP sweep (decode + prefill, single deploy per TP).
@@ -3767,7 +3773,13 @@ spec:
 
             # Steps 4-11: Dispatch to goal-specific strategy
             strategy = self._get_strategy()
-            strategy.execute()
+            try:
+                strategy.execute()
+            finally:
+                try:
+                    self._restore_user_epp_preset()
+                except Exception:
+                    pass
 
             # Return results
             return self._build_results()
