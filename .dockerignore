@@ -1,13 +1,49 @@
-# macOS AppleDouble junk — prevents it leaking into images built on macOS
-._*
-.DS_Store
+# Git files
+.git
+.gitignore
 
-# VCS and local caches
-.git/
-node_modules/
-__pycache__/
+# macOS AppleDouble junk (leaks into images built on macOS)
+._*
+
+# Python cache
+__pycache__
 *.pyc
-.pytest_cache/
+*.pyo
+*.pyd
+.Python
+*.so
+
+# Claude files
+.claude
+
+# Development files
+.DS_Store
 .ruff_cache/
 *.swp
+*.swo
 *~
+
+# Build artifacts
+*.egg-info
+dist
+build
+
+# IDE files
+.vscode
+.idea
+*.sublime-*
+
+# Test files
+.pytest_cache
+.coverage
+htmlcov
+
+# Documentation
+*.md
+!README.md
+
+# Temporary files
+*.log
+*.tmp
+tmp/
+temp/
