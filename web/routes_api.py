@@ -561,10 +561,15 @@ def get_runs_for_resume():
                         CASE
                             WHEN config_name LIKE 'step2-%' THEN 2
                             WHEN config_name LIKE 'step3-%' THEN 3
-                            WHEN config_name LIKE 'step7-%' THEN 7
                             WHEN config_name LIKE 'step6-%' THEN 6
+                            WHEN config_name LIKE 'step7-%' THEN 7
                             WHEN config_name LIKE 'step8-%' THEN 8
                             WHEN config_name LIKE 'step9-%' THEN 9
+                            WHEN config_name LIKE 'step10-%' OR config_name LIKE 'step10b-%' OR config_name LIKE 'step10c-%' THEN 10
+                            WHEN config_name LIKE 'step11-%' THEN 11
+                            WHEN config_name LIKE 'step12-%' THEN 12
+                            WHEN config_name LIKE 'step13-%' THEN 13
+                            WHEN config_name LIKE 'step14-%' THEN 14
                             ELSE 0
                         END as step_num
                     FROM test_configurations

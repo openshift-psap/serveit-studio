@@ -120,8 +120,8 @@
                     { x: pcts, y: pcts.map(function(p) { return ap.ttft[p]; }), name: 'Aggregated TTFT', type: 'bar', marker: { color: '#f59e0b' } }
                 ];
                 var tputTraces = [
-                    { x: pcts, y: pcts.map(function(p) { return pp.throughput[p]; }), name: 'Winner Throughput', type: 'bar', marker: { color: '#06b6d4', xaxis: 'x2', yaxis: 'y2' } },
-                    { x: pcts, y: pcts.map(function(p) { return ap.throughput[p]; }), name: 'Aggregated Throughput', type: 'bar', marker: { color: '#8b5cf6', xaxis: 'x2', yaxis: 'y2' } }
+                    { x: pcts, y: pcts.map(function(p) { return pp.throughput[p]; }), name: 'Winner Throughput', type: 'bar', marker: { color: '#06b6d4' }, xaxis: 'x2', yaxis: 'y2' },
+                    { x: pcts, y: pcts.map(function(p) { return ap.throughput[p]; }), name: 'Aggregated Throughput', type: 'bar', marker: { color: '#8b5cf6' }, xaxis: 'x2', yaxis: 'y2' }
                 ];
                 Plotly.newPlot(pEl, ttftTraces.concat(tputTraces), {
                     barmode: 'group',

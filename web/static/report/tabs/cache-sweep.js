@@ -21,7 +21,10 @@
         const csPctColors = { ttft_p90: '#3b82f6', ttft_p95: '#f59e0b', ttft_p99: '#ef4444' };
 
         Object.keys(csweep).forEach(function(arch) {
-            var pts = csweep[arch];
+            var pts = (csweep[arch] || []).filter(function(p) {
+                if (p.quality === 'discard' || p.usable === false) return false;
+                return true;
+            });
             if (!pts || !pts.length) return;
             var csArchKey = arch.startsWith('pd') ? 'pd' : arch.startsWith('agg') ? 'aggregated' : arch.startsWith('ep') ? 'ep' : arch;
             var csLabel = csArchLabels[csArchKey] || arch;

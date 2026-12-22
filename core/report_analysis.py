@@ -185,11 +185,11 @@ class ReportAnalyzer:
                     'best_throughput': (max((r.throughput_mean or r.throughput_p90) for r in arch_results)),
                 }
 
-        best_ttft_config = min(all_valid, key=lambda r: r.ttft_p90, default=None)
+        best_ttft_config = min((r for r in all_valid if r.ttft_p90 is not None), key=lambda r: r.ttft_p90, default=None)
         best_itl_valid = [r for r in all_valid if r.itl_p90 and r.itl_p90 > 0]
         best_itl_config = min(best_itl_valid, key=lambda r: r.itl_p90) if best_itl_valid else None
-        best_throughput_config = max(all_valid, key=lambda r: r.throughput_mean or r.throughput_p90 or 0, default=None)
-        best_efficiency_config = max(all_valid, key=lambda r: (r.throughput_mean or r.throughput_p90 or 0) / max(r.total_gpus, 1), default=None)
+        best_throughput_config = max((r for r in all_valid if r.throughput_mean is not None or r.throughput_p90 is not None), key=lambda r: r.throughput_mean or r.throughput_p90 or 0, default=None)
+        best_efficiency_config = max((r for r in all_valid if r.throughput_mean is not None or r.throughput_p90 is not None), key=lambda r: (r.throughput_mean or r.throughput_p90 or 0) / max(r.total_gpus, 1), default=None)
         if best_ttft_config is None:
             return {
                 'total_tests': len(results),
@@ -985,15 +985,17 @@ class ReportAnalyzer:
         # --- EP vs Aggregated comparison data ---
         ep_vs_agg = None
         if best_ep_throughput and aggregated_baseline:
-            ep_ttft = best_ep_throughput['ttft_p90'] or 0
-            agg_ttft = aggregated_baseline['ttft_p90'] or 0
+            best_ep_ttft = next((r for r in all_ep_tests if r.ttft_p90 and r.ttft_p90 > 0), None)
+            agg_ep_ttft = aggregated_throughput if aggregated_throughput else aggregated_baseline
+            ep_ttft = (best_ep_ttft.ttft_p90 if best_ep_ttft else 0)
+            agg_ttft_better = agg_ep_ttft['ttft_p90'] or 0
             ep_tput = best_ep_throughput['throughput_p90'] or 0
-            agg_tput = aggregated_baseline['throughput_p90'] or 0
+            agg_tput = agg_ep_ttft['throughput_p90'] or 0
             ep_vs_agg = {
                 'ep': best_ep_throughput,
-                'aggregated': aggregated_baseline,
-                'ttft_winner': 'EP' if ep_ttft <= agg_ttft else 'Aggregated',
-                'ttft_diff_pct': round(abs(ep_ttft - agg_ttft) / max(agg_ttft, 0.01) * 100, 1),
+                'aggregated': agg_ep_ttft,
+                'ttft_winner': 'EP' if ep_ttft <= agg_ttft_better else 'Aggregated',
+                'ttft_diff_pct': round(abs(ep_ttft - agg_ttft_better) / max(agg_ttft_better, 0.01) * 100, 1),
                 'throughput_winner': 'EP' if ep_tput >= agg_tput else 'Aggregated',
                 'throughput_diff_pct': round(abs(ep_tput - agg_tput) / max(agg_tput, 0.01) * 100, 1),
             }

@@ -318,6 +318,7 @@ class CacheSweepMixin:
                     'gpus': gpus,
                     'concurrency': concurrency,
                     'test_id': test_id,
+                    'usable': bool(result.guidellm_success),
                 })
 
                 self.log(f"  ✅ h={hit_pct}%: TTFT={ttft:.0f}ms, "
