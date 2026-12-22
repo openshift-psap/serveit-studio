@@ -184,10 +184,17 @@ class DPEPSearchMixin:
         # Select best DPEP config (by throughput) — downstream Step 11 /
         # sweep / reporting all read best_ep_config + ep_results splits
         if self.ep_results:
-            best_split, best_result = max(
-                self.ep_results,
-                key=lambda x: x[1].throughput_p90 if x[1].throughput_p90 else 0.0
-            )
+            from core.orchestrator.parser import objective_percentile
+            _dp_pctl = objective_percentile(self.config)
+            if _dp_pctl == 'throughput':
+                best_split, best_result = max(
+                    self.ep_results, key=lambda x: x[1].throughput_p90 if x[1].throughput_p90 else 0.0
+                )
+            else:
+                best_split, best_result = min(
+                    self.ep_results,
+                    key=lambda x: getattr(x[1], f"ttft_{_dp_pctl}", None) or 1000000.0
+                )
             self.best_ep_config = best_split
             self.best_ep_result = best_result
             best_dp = best_split.dpep_dp_size
