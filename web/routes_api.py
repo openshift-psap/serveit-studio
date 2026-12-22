@@ -619,8 +619,8 @@ def delete_run(run_id):
 def _cleanup_result_files(test_ids, run_id=None):
     """Remove artifact directories for deleted tests.
 
-    Also removes the BLIS simulation run dir (scenarios + Results) when
-    the whole run is being deleted — those accumulate per run_id.
+    BLIS run dirs live under /tmp/blis-runs and are cleaned up per-attempt;
+    this only removes /mnt/storage/results/<test_id>/.
     """
     results_dir = Path('/mnt/storage/results').resolve()
     for test_id in test_ids:

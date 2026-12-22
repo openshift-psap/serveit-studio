@@ -38,7 +38,6 @@ class PrereqManager:
         self.namespace = namespace
         self.kubectl = kubectl_runner or KubectlRunner(kubeconfig=kubeconfig, namespace=namespace)
         self.template_mgr = TemplateManager()
-        self._legal_config_rollback = None
         self.scheduler_image = scheduler_image
         self.gateway_class = gateway_class or self._detect_gateway_class()
         self.last_epp_configmap_yaml = None
@@ -751,6 +750,7 @@ class PrereqManager:
                 # the vLLM pods were up and serving.
                 config_changed = None
                 previous_yaml = None
+                self._config_rollback_yaml = None
                 if resource_type == "ConfigMap" and "gaie" in template_path:
                     # Capture the actually-rendered configmap so tests archive
                     # what was deployed (not a legacy stub) and the report can
@@ -765,7 +765,7 @@ class PrereqManager:
                         # Only allow rollback when the config actually changed —
                         # an unrelated GAIE readiness failure should not revert a valid config.
                         if config_changed:
-                            self._legal_config_rollback = previous_yaml
+                            self._config_rollback_yaml = previous_yaml
 
                 # Apply manifest
                 result = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=manifest)
@@ -781,20 +781,16 @@ class PrereqManager:
                         # If the deployment doesn't exist yet (first install), restart is a no-op.
                         # Distinguish NotFound (legit skip) from any other kubectl failure (fail closed).
                         _deploy_check = self.kubectl.run(
-                            ["get", "deployment", context["gaie_name"], "-n", self.namespace, "-o", "name"],
+                            ["get", "deployment", context["gaie_name"], "-n", self.namespace,
+                             "-o", "name", "--ignore-not-found=true"],
                             check=False,
                         )
-                        _err = (_deploy_check.stderr or '').lower().replace(' ', '')
                         if _deploy_check.returncode != 0:
-                            if 'notfound' in _err:
-                                deployment_exists = False
-                            else:
-                                log(f"   ⚠️  Could not verify GAIE deployment existence: {_deploy_check.stderr}")
-                                if previous_yaml:
-                                    self._revert_epp_configmap(context["gaie_name"], previous_yaml, log_callback)
-                                return False
-                        else:
-                            deployment_exists = True
+                            log(f"   ⚠️  Could not verify GAIE deployment existence: {_deploy_check.stderr}")
+                            if previous_yaml:
+                                self._revert_epp_configmap(context["gaie_name"], previous_yaml, log_callback)
+                            return False
+                        deployment_exists = bool((_deploy_check.stdout or '').strip())
                         if not deployment_exists:
                             log("   ⏭️  EPP config applied — deployment will pick it up on first creation")
                         else:
@@ -819,7 +815,7 @@ class PrereqManager:
             ready = self._wait_for_deployment_ready(context["gaie_name"], timeout=300, log_callback=log)
             if not ready:
                 log("❌ GAIE deployment did not become ready")
-                rollback_yaml = getattr(self, '_legal_config_rollback', None)
+                rollback_yaml = getattr(self, '_config_rollback_yaml', None)
                 if rollback_yaml:
                     self._revert_epp_configmap(context["gaie_name"], rollback_yaml, log_callback)
                 return False
@@ -867,7 +863,7 @@ class PrereqManager:
                     log("❌ EPP spec-mode configmap update failed")
                     return False
 
-            self._legal_config_rollback = None
+            self._config_rollback_yaml = None
             log("✅ All prerequisite infrastructure deployed and ready")
             return True
 
@@ -878,7 +874,10 @@ class PrereqManager:
             log(f"❌ Failed to deploy prerequisites: {str(e)}")
             for line in tb.strip().splitlines():
                 log(f"   {line}")
+            self._config_rollback_yaml = None
             return False
+        finally:
+            self._config_rollback_yaml = None
 
     @staticmethod
     def build_epp_template_context(
