@@ -622,15 +622,15 @@ def _cleanup_result_files(test_ids, run_id=None):
     Also removes the BLIS simulation run dir (scenarios + Results) when
     the whole run is being deleted — those accumulate per run_id.
     """
-    results_dir = Path('/mnt/storage/results')
+    results_dir = Path('/mnt/storage/results').resolve()
     for test_id in test_ids:
-        artifact_dir = results_dir / test_id
+        if not test_id or '/' in test_id or test_id in ('.', '..'):
+            continue
+        artifact_dir = (results_dir / test_id).resolve()
+        if artifact_dir == results_dir or results_dir not in artifact_dir.parents:
+            continue
         if artifact_dir.is_dir():
             shutil.rmtree(artifact_dir, ignore_errors=True)
-    if run_id is not None:
-        blis_dir = Path(f'/mnt/storage/blis/runs/{run_id}')
-        if blis_dir.is_dir():
-            shutil.rmtree(blis_dir, ignore_errors=True)
 
 
 @app.route('/api/delete_runs_bulk', methods=['POST'])
