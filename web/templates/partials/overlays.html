@@ -74,22 +74,34 @@
     <!-- Benchmark job handoff -->
     <div class="resume-overlay" id="benchmark-job-overlay">
         <div class="resume-container">
-            <div class="resume-header">
-                <div><h2>Benchmark job</h2><p>Load a job, review compatibility, and run it on this instance.</p></div>
+            <div class="resume-header benchmark-job-header">
+                <div><h2>&#128229; Benchmark job</h2><p>Load a job, review compatibility, and run it on this instance.</p></div>
                 <button class="charts-close" id="benchmark-job-close">✕ Close</button>
             </div>
-            <div style="padding:20px;display:flex;flex-direction:column;gap:12px;overflow:auto;">
-                <label for="benchmark-job-file">Benchmark job JSON (maximum 1 MiB)</label>
-                <input type="file" id="benchmark-job-file" accept=".json,application/json">
-                <div id="benchmark-job-summary" role="status" aria-live="polite">Choose a job file to validate it.</div>
-                <p style="margin:0;color:#475569;">Compatibility does not reserve GPUs. The model must already be cached, and unknown engine settings use the pinned backend defaults.</p>
-                <ul id="benchmark-job-blockers"></ul>
-                <ul id="benchmark-job-warnings"></ul>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button type="button" id="benchmark-job-prepare" disabled>Prepare job</button>
-                    <button type="button" id="benchmark-job-start" disabled>Start benchmark</button>
-                    <button type="button" id="benchmark-job-refresh" disabled>Refresh status</button>
-                    <button type="button" id="benchmark-job-download" disabled>Download measurements</button>
+            <div class="resume-table-wrap benchmark-job-body">
+                <label class="benchmark-job-drop" for="benchmark-job-file" id="benchmark-job-drop-label">
+                    <span class="benchmark-job-drop-icon">📄</span>
+                    <span class="benchmark-job-drop-title">Choose a benchmark job file</span>
+                    <span class="benchmark-job-drop-sub">JSON — maximum 1 MiB</span>
+                </label>
+                <input type="file" id="benchmark-job-file" accept=".json,application/json" class="visually-hidden">
+                <div id="benchmark-job-summary" class="benchmark-job-status benchmark-job-status--idle" role="status" aria-live="polite">Choose a job file to validate it.</div>
+                <p class="benchmark-job-note">Compatibility does not reserve GPUs. The model must already be cached; unknown engine settings use the pinned backend defaults.</p>
+                <div class="benchmark-job-cols">
+                    <div class="benchmark-job-col benchmark-job-col--blockers">
+                        <h3>Blockers <span id="benchmark-job-blocker-count">0</span></h3>
+                        <ul id="benchmark-job-blockers"></ul>
+                    </div>
+                    <div class="benchmark-job-col benchmark-job-col--warnings">
+                        <h3>Warnings <span id="benchmark-job-warning-count">0</span></h3>
+                        <ul id="benchmark-job-warnings"></ul>
+                    </div>
+                </div>
+                <div class="benchmark-job-actions">
+                    <button type="button" id="benchmark-job-prepare" class="bj-btn bj-btn-primary" disabled>&#129517; Prepare job</button>
+                    <button type="button" id="benchmark-job-start" class="bj-btn bj-btn-go" disabled>&#9654; Start benchmark</button>
+                    <button type="button" id="benchmark-job-refresh" class="bj-btn" disabled>&#8635; Refresh status</button>
+                    <button type="button" id="benchmark-job-download" class="bj-btn" disabled>&#10515; Download measurements</button>
                 </div>
             </div>
         </div>

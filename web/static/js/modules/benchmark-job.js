@@ -8,17 +8,28 @@
     const start = document.getElementById('benchmark-job-start');
     const refresh = document.getElementById('benchmark-job-refresh');
     const download = document.getElementById('benchmark-job-download');
+    const dropLabel = document.getElementById('benchmark-job-drop-label');
+    const dropTitle = dropLabel ? dropLabel.querySelector('.benchmark-job-drop-title') : null;
+    const blockerCount = document.getElementById('benchmark-job-blocker-count');
+    const warningCount = document.getElementById('benchmark-job-warning-count');
+
+    function setStatus(text, kind) {
+        summary.textContent = text;
+        summary.className = 'benchmark-job-status' + (kind ? ' benchmark-job-status--' + kind : ' benchmark-job-status--idle');
+    }
+
     let job = null;
     let preparedId = null;
     let generation = 0;
 
-    function showItems(node, label, items) {
+    function showItems(node, label, items, counter) {
         node.replaceChildren();
         (items || []).forEach(function (item) {
             const li = document.createElement('li');
             li.textContent = label + ': ' + item.field + ' — ' + item.detail;
             node.appendChild(li);
         });
+        if (counter) counter.textContent = String((items || []).length);
     }
     async function request(path, options) {
         const response = await fetch(path, options);
@@ -31,12 +42,16 @@
         return body;
     }
     function displayAssessment(assessment) {
-        showItems(blockers, 'Blocker', assessment.blockers);
-        showItems(warnings, 'Warning', assessment.warnings);
-        summary.textContent = assessment.ready_to_execute
-            ? 'Job is compatible. Prepare it before starting.'
-            : 'Job cannot start until the listed blockers are resolved.';
-        prepare.disabled = !assessment.ready_to_execute;
+        showItems(blockers, 'Blocker', assessment.blockers, blockerCount);
+        showItems(warnings, 'Warning', assessment.warnings, warningCount);
+        const ready = !!(assessment && assessment.ready_to_execute);
+        setStatus(
+            ready
+                ? 'Job is compatible. Prepare it before starting.'
+                : 'Job cannot start until the listed blockers are resolved.',
+            ready ? 'ok' : 'bad'
+        );
+        prepare.disabled = !ready;
     }
     function reset() {
         generation++;
@@ -45,6 +60,10 @@
         prepare.disabled = start.disabled = refresh.disabled = download.disabled = true;
         blockers.replaceChildren();
         warnings.replaceChildren();
+        if (blockerCount) blockerCount.textContent = '0';
+        if (warningCount) warningCount.textContent = '0';
+        if (dropTitle) dropTitle.textContent = 'Choose a benchmark job file';
+        setStatus('Choose a job file to validate it.', 'idle');
     }
     document.getElementById('benchmark-job-indicator').addEventListener('click', function () {
         overlay.classList.add('active');
@@ -57,6 +76,7 @@
         const current = generation;
         const file = fileInput.files && fileInput.files[0];
         if (!file) return;
+        if (dropTitle) dropTitle.textContent = file.name;
         try {
             if (file.size > 1024 * 1024) throw new Error('Job exceeds 1 MiB.');
             const parsed = JSON.parse(await file.text());
@@ -67,7 +87,7 @@
             job = parsed;
             displayAssessment(assessment);
         } catch (error) {
-            if (current === generation) summary.textContent = 'Validation failed: ' + error.message;
+            if (current === generation) setStatus('Validation failed: ' + error.message, 'bad');
         }
     });
     prepare.addEventListener('click', async function () {
@@ -85,11 +105,11 @@
             prepare.disabled = true;
             start.disabled = !result.assessment.ready_to_execute || result.status !== 'prepared';
             refresh.disabled = false;
-            summary.textContent = 'Job ' + preparedId + ': ' + result.status;
+            setStatus('Job ' + preparedId + ': ' + result.status, result.status === 'prepared' ? 'ok' : 'pending');
         } catch (error) {
             if (current !== generation) return;
             if (error.assessment) displayAssessment(error.assessment);
-            summary.textContent = 'Preparation failed: ' + error.message;
+            setStatus('Preparation failed: ' + error.message, 'bad');
             prepare.disabled = Boolean(error.assessment && !error.assessment.ready_to_execute);
         }
     });
@@ -99,7 +119,7 @@
         const requestId = preparedId;
         const result = await request('/api/benchmark-jobs/' + encodeURIComponent(requestId));
         if (current !== generation) return;
-        summary.textContent = 'Job ' + requestId + ': ' + result.status + (result.run_id ? ' (run ' + result.run_id + ')' : '') + (result.error ? ' — ' + result.error : '');
+        setStatus('Job ' + requestId + ': ' + result.status + (result.run_id ? ' (run ' + result.run_id + ')' : '') + (result.error ? ' — ' + result.error : ''), ['completed'].includes(result.status) ? 'ok' : (['failed', 'stopped', 'interrupted'].includes(result.status) ? 'bad' : 'pending'));
         start.disabled = result.status !== 'prepared' || !result.assessment.ready_to_execute;
         download.disabled = !result.run_id || !['completed', 'failed', 'stopped', 'interrupted'].includes(result.status);
     }
@@ -118,12 +138,12 @@
             if (current === generation) {
                 if (error.assessment) displayAssessment(error.assessment);
                 prepare.disabled = true;
-                summary.textContent = 'Start failed: ' + error.message + '. Refresh status before retrying.';
+                setStatus('Start failed: ' + error.message + '. Refresh status before retrying.', 'bad');
             }
         } finally { fileInput.disabled = false; }
     });
     refresh.addEventListener('click', async function () {
-        try { await updateStatus(); } catch (error) { summary.textContent = 'Status failed: ' + error.message; }
+        try { await updateStatus(); } catch (error) { setStatus('Status failed: ' + error.message, 'bad'); }
     });
     download.addEventListener('click', async function () {
         if (!preparedId) return;

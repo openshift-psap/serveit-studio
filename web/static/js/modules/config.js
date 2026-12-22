@@ -39,8 +39,6 @@ window.updateCalibrateCopy = function() {
 
 // Update UI from current config state
 function updateUIFromConfig() {
-    var gpuWait = document.getElementById('gpu-wait-interval');
-    if (gpuWait) gpuWait.value = Math.max(1, Math.ceil((config.gpu_wait_interval_seconds || 300) / 60));
     // Restore UI selections
     if (config.goal) {
         document.querySelectorAll('[data-goal]').forEach(card => {
@@ -1178,18 +1176,6 @@ document.getElementById('enable-node-select').addEventListener('change', functio
 document.getElementById('max-gpu-select').addEventListener('change', function() {
     config.max_gpus = parseInt(this.value) || null;
     validateNodeSelection();
-});
-
-document.getElementById('gpu-wait-interval').addEventListener('change', function() {
-    var minutes = Number(this.value);
-    if (!Number.isSafeInteger(minutes) || minutes < 1) {
-        this.setCustomValidity('Enter a whole number of minutes, at least 1.');
-        this.reportValidity();
-        return;
-    }
-    this.setCustomValidity('');
-    config.gpu_wait_interval_seconds = minutes * 60;
-    saveConfig();
 });
 
 function validateNodeSelection() {

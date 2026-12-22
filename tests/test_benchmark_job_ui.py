@@ -12,9 +12,11 @@ const vm = require('vm');
 const assert = require('assert');
 const nodes = {};
 function node(id) {
-  return nodes[id] ||= {id, disabled: false, textContent: '', children: [], listeners: {},
+  const n = {id, disabled: false, textContent: '', children: [], listeners: {},
     classList: {add(){}, remove(){}}, addEventListener(name, cb){this.listeners[name] = cb},
     replaceChildren(){this.children = []}, appendChild(child){this.children.push(child)}};
+  if (id === 'benchmark-job-drop-label') n.querySelector = () => node('benchmark-job-drop-title');
+  return nodes[id] ||= n;
 }
 let calls = [], blocked = true, status = 'completed';
 const assessment = () => ({ready_to_execute: !blocked,
