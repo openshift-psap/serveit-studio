@@ -562,7 +562,16 @@ tests/
 └── __init__.py
 
 docs/
-└── api-reference.md               #   REST + Socket.IO + CLI API reference
+├── api-reference.md               #   instance REST API reference (detail)
+├── launcher-api-reference.md      #   launcher REST API reference (detail)
+├── api-and-mcp-reference.md       #   cross-surface index: scopes, routes, MCP tools
+├── recipe-request.md              #   serveit.recipe-request contract (any caller)
+├── engine-options.md              #   engine option catalog (generated)
+├── cluster-scan.md                #   cluster-scan YAML contract
+├── benchmark-job-contract.md      #   benchmark-job handoff contract
+├── measurement-export.md          #   measurement bundle schema (draft v1)
+├── examples/recipe/               #   runnable recipe-request examples
+└── security/                      #   scoped RBAC, SCC examples, public-deploy notes
 
 .github/workflows/ci.yml           # CI: ruff lint + pytest on push/PR
 ruff.toml                          # Ruff linter configuration
