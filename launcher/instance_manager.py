@@ -2273,36 +2273,34 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
     if not _claim_restore(instance_id):
         return False
     try:
-        result = _delete_instance_inner(instance_id, owner_id, backup)
+        result, worker_queued = _delete_instance_inner(instance_id, owner_id, backup)
     except Exception:
         _release_restore(instance_id)
         raise
-    if result:
-        # The inner path only returns True once a worker has been queued to
-        # actually perform the delete (or when there is nothing to do).
-        # If no worker was queued, release the claim; if one was queued the
-        # worker releases it.
-        with _deletion_inflight_lock:
-            inflight = instance_id in _deletion_inflight
-        if not inflight:
-            _release_restore(instance_id)
-    else:
+    # Only a worker carrying release_restore=True may keep this claim;
+    # anything else (no worker, or a foreign worker that does not hold
+    # the claim) must release it here or the instance is pinned forever.
+    if not worker_queued:
         _release_restore(instance_id)
     return result
 
 
-def _delete_instance_inner(instance_id: int, owner_id: int, backup: bool = True) -> bool:
+def _delete_instance_inner(instance_id: int, owner_id: int, backup: bool = True):
+    """Returns (accepted, worker_queued)."""
     with get_db() as conn:
         row = conn.execute(
             'SELECT * FROM instances WHERE id = ? AND owner_id = ?',
             (instance_id, owner_id)
         ).fetchone()
         if not row:
-            return False
+            return False, False
         row = dict(row)
         if row['status'] == 'deleting':
             if instance_id in _deletion_inflight:
-                return True
+                # A foreign worker (sweeper/cancellation) is running the
+                # delete; it does not hold this claim, so the caller must
+                # release it — reporting "queued" would pin the instance.
+                return True, False
             try:
                 started = datetime.fromisoformat(row.get('delete_started_at') or row['created_at'])
                 stale = (datetime.now() - started).total_seconds() >= 900
@@ -2316,8 +2314,18 @@ def _delete_instance_inner(instance_id: int, owner_id: int, backup: bool = True)
                 if fresh:
                     row = dict(fresh)
                 row['_affected_users'] = list({owner_id, *(entry['user_id'] for entry in users)})
-                _start_delete_worker(row, bool(row.get('delete_backup_requested', 1)))
-            return True
+                queued = False
+                try:
+                    queued = _start_delete_worker(row, bool(row.get('delete_backup_requested', 1)),
+                                                  release_restore=True)
+                except Exception as exc:
+                    logger.exception('Failed to restart stalled delete for instance %s', instance_id)
+                    _mark_delete_error(instance_id,
+                                       f'Deletion could not be restarted: {exc}',
+                                       terminal=False)
+                    raise RuntimeError('Deletion could not be restarted') from exc
+                return True, queued
+            return True, False
         now = datetime.now().isoformat()
         claimed = conn.execute(
             "UPDATE instances SET status = 'deleting', delete_started_at = ?, "
@@ -2328,7 +2336,8 @@ def _delete_instance_inner(instance_id: int, owner_id: int, backup: bool = True)
             affected_users = [entry['user_id'] for entry in conn.execute(
                 'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
         else:
-            return True
+            # Concurrent transition took it; no worker queued by us.
+            return True, False
 
     for user_id in {owner_id, *affected_users}:
         try:
@@ -2338,12 +2347,15 @@ def _delete_instance_inner(instance_id: int, owner_id: int, backup: bool = True)
 
     row['_affected_users'] = list({owner_id, *affected_users})
     try:
-        _start_delete_worker(row, backup, release_restore=True)
+        queued = _start_delete_worker(row, backup, release_restore=True)
     except Exception as exc:
         logger.exception('Failed to start delete worker for instance %s: %s', instance_id, exc)
         _mark_delete_error(instance_id, f'Deletion could not be started: {exc}', terminal=False)
         raise RuntimeError('Deletion could not be started') from exc
-    return True
+    if not queued:
+        # A foreign worker registered first and does not hold this claim.
+        return True, False
+    return True, True
 
 
 def _mark_delete_error(instance_id: int, reason: str, terminal: bool = False):

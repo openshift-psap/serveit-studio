@@ -819,21 +819,17 @@ class DatabaseManager:
                         # Never overwrite a trusted completed row with a failed attempt.
                         _keep_old = True
                 if not _keep_old and _col_list:
-                    # this attempt supersedes the previous one — preserve it (best effort)
-                    try:
-                        cursor.execute(
-                            f"""
-                            INSERT INTO test_configurations_history (archived_at, {_col_list})
-                            SELECT datetime('now'), {_col_list} FROM test_configurations
-                            WHERE run_id = ? AND config_name = ?
-                            """,
-                            (run_id, test_config.test_id),
-                        )
-                    except Exception as archive_exc:
-                        import logging
-                        logging.getLogger(__name__).warning(
-                            f"History archive skipped (new supersedes previous): {archive_exc}"
-                        )
+                    # this attempt supersedes the previous one — archive it
+                    # first, otherwise the INSERT OR REPLACE below destroys
+                    # it with no trace. On failure, roll back the whole save.
+                    cursor.execute(
+                        f"""
+                        INSERT INTO test_configurations_history (archived_at, {_col_list})
+                        SELECT datetime('now'), {_col_list} FROM test_configurations
+                        WHERE run_id = ? AND config_name = ?
+                        """,
+                        (run_id, test_config.test_id),
+                    )
             if _col_list is None and _prev is not None:
                 # History is unavailable: either attempt of this config could
                 # be destroyed by the write below, and there is no archive to
@@ -888,24 +884,22 @@ class DatabaseManager:
                 quality or 'ok',
             ))
             if _keep_old and _prev_row is not None and _prev_cols:
-                # The previous attempt was better: restore the winner to the main table.
-                # (Archiving the new attempt is optional and best effort.)
-                # On failure, keep the new row rather than losing the measurement.
+                # The previous attempt was better: the new attempt must be
+                # archived BEFORE the incumbent is restored, otherwise it is
+                # silently destroyed. On any failure the transaction rolls
+                # back, leaving the incumbent intact — the error propagates
+                # to the caller instead of vanishing with the measurement.
                 try:
-                    if _col_list:
-                        try:
-                            cursor.execute(
-                                f"""
-                                INSERT INTO test_configurations_history (archived_at, {_col_list})
-                                SELECT datetime('now'), {_col_list} FROM test_configurations
-                                WHERE run_id = ? AND config_name = ?
-                                """,
-                                (run_id, test_config.test_id),
-                            )
-                        except Exception as archive_exc:
-                            logging.getLogger(__name__).warning(
-                                f"History archive skipped during keep-best restore: {archive_exc}"
-                            )
+                    if not _col_list:
+                        raise RuntimeError('history archive is unavailable')
+                    cursor.execute(
+                        f"""
+                        INSERT INTO test_configurations_history (archived_at, {_col_list})
+                        SELECT datetime('now'), {_col_list} FROM test_configurations
+                        WHERE run_id = ? AND config_name = ?
+                        """,
+                        (run_id, test_config.test_id),
+                    )
                     collist = ", ".join(_prev_cols)
                     placeholders = ", ".join("?" * len(_prev_cols))
                     cursor.execute(
