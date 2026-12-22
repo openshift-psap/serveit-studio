@@ -13,7 +13,10 @@ For the scan-only capability (cluster inventory as YAML, no deployment), see
 `docs/configiq-cluster-scan.md`. Executable, annotated examples live in
 `docs/examples/configiq/` (`single-test-h100.yaml`, `pd-optimization.yaml`,
 `dpep-optimization.yaml`, `skeleton.yaml`). The examples are part of the test
-suite and are guaranteed to parse.
+suite and are guaranteed to parse. Every engine option accepted in a
+`recipe.engine:` block is listed in [engine-options.md](engine-options.md)
+(generated from the same registry the API and MCP expose:
+`GET /api/engine-options`, `list_engine_options`).
 
 ## Surfaces
 

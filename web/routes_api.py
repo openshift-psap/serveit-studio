@@ -89,6 +89,19 @@ def api_version():
                       'benchmark_job': {'version': 1, 'status': 'draft', 'execution_supported': True}},
     })
 
+@app.route('/api/engine-options')
+def api_engine_options():
+    """Manifest of every engine option ServeIt accepts in a recipe request.
+
+    Generated from core/engine_options.py — the single source of truth shared
+    with the UI's Advanced vLLM settings, the recipe validator, and the MCP
+    list_engine_options tool. Adding a new option spec makes it appear here
+    automatically.
+    """
+    from core.engine_options import manifest
+    return jsonify(manifest())
+
+
 @app.route('/api/presets')
 def api_presets():
     """Current launcher GPU/node allocation (PRESET_* env vars).

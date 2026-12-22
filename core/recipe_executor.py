@@ -289,6 +289,7 @@ def _dry_run_report(request: RecipeRequest, kubeconfig: Optional[str]) -> Dict[s
         'dry_run': True,
         'blockers': [b.to_dict() for b in blockers],
         'hardware': _hw_summary(resources),
+        'warnings': list(request.warnings),
     }
 
 
@@ -316,7 +317,8 @@ def prepare_recipe_request(request: RecipeRequest,
     if blockers:
         return {'status': 'blocked', 'request_id': request.request_id,
                 'blockers': [b.to_dict() for b in blockers],
-                'hardware': _hw_summary(resources)}
+                'hardware': _hw_summary(resources),
+                'warnings': list(request.warnings)}
 
     wizard = request.wizard
     run_name = run_name or f'configiq-{request.request_id}'
@@ -351,6 +353,7 @@ def prepare_recipe_request(request: RecipeRequest,
     log(f'ServeIt: starting {request.mode} run #{run_id} for {wizard["model"]}')
     return {
         'status': 'prepared',
+        'warnings': list(getattr(request, 'warnings', []) or []),
         'request_id': request.request_id,
         'run_id': run_id,
         'run_name': run_name,
@@ -400,6 +403,7 @@ def run_prepared(prepared: Dict[str, Any],
         'status': 'ok',
         'request_id': request_id,
         'run_id': run_id,
+        'warnings': list(prepared.get('warnings') or []),
         'run_name': prepared.get('run_name'),
         'mode': prepared.get('mode'),
         'objective': prepared.get('objective'),

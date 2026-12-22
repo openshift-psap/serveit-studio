@@ -225,3 +225,56 @@ def test_scan_summary_dataclass_like():
     summary = scan_summary(res)
     assert summary['total_gpus'] == 16
     assert summary['has_rdma'] is True
+
+
+def test_engine_block_expands_known_and_reports_unknown():
+    doc = _doc()
+    doc['recipe'] = {
+        'model': 'zai-org/GLM-5.3',
+        'goal': 'pd_only',
+        'isl': 4096, 'osl': 512, 'num_users': 32,
+        'engine': {
+            'max-model-len': 16384,
+            'gpu-memory-utilization': 0.92,
+            'enable-prefix-caching': True,
+            'prefill-gpu-memory-utilization': 0.88,
+            'totally-not-a-knob': 123,
+            'simulator': 'aisim',
+            'context-parallel-entries': [{'flag': '--prefill-context-parallel-size', 'value': 2}],
+        },
+    }
+    req = parse_request(doc)
+    adv = req.wizard['advanced_vllm']
+    assert adv['max_model_len']['mode'] == 'custom'
+    assert adv['max_model_len']['value'] == 16384
+    assert adv['gpu_memory_utilization']['value'] == 0.92
+    assert adv['prefill_gpu_memory_utilization']['value'] == 0.88
+    assert adv['enable_prefix_caching']['mode'] == 'on'
+    assert adv['context_parallel_entries'] == [{'flag': '--prefill-context-parallel-size', 'value': 2}]
+    assert req.wizard.get('use_blis') is True
+    assert any('totally_not_a_knob' in w for w in req.warnings)
+    # the engine block itself is consumed, not persisted as a bogus wizard key
+    assert 'engine' not in req.wizard
+
+
+def test_engine_block_type_errors_are_rejected():
+    doc = _doc()
+    doc['recipe'] = {
+        'model': 'zai-org/GLM-5.3',
+        'engine': {'max-model-len': 'not-a-number'},
+    }
+    with pytest.raises(RequestError) as exc:
+        parse_request(doc)
+    assert exc.value.code == 'invalid_engine'
+
+
+def test_engine_manifest_endpoint_lists_options():
+    from core.engine_options import manifest, REGISTRY
+    m = manifest()
+    assert m['contract'] == 'serveit.engine-options'
+    assert m['counts']['options'] == len(REGISTRY)
+    keys = {o['key'] for o in m['options']}
+    for required in ('max_model_len', 'gpu_memory_utilization', 'enable_prefix_caching',
+                     'prefill_gpu_memory_utilization', 'context_parallel_entries',
+                     'speculative_extra_config'):
+        assert required in keys

@@ -60,6 +60,19 @@ def list_instances(cluster_id: int | None = None) -> list[dict[str, Any]]:
 
 
 @mcp.tool()
+def list_engine_options() -> dict:
+    """List every engine option ServeIt accepts in a recipe-request `engine:` block.
+
+    The manifest is generated from the same registry the API exposes at
+    GET /api/engine-options and the UI renders its Advanced settings from.
+    Adding a new option to core/engine_options.py makes it appear here
+    automatically.
+    """
+    from core.engine_options import manifest
+    return manifest()
+
+
+@mcp.tool()
 def scan_cluster(cluster_id: int, format: str = 'json') -> Any:
     """Run a fresh scan of an owned cluster, including available GPU counts.
 

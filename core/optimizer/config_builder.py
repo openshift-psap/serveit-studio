@@ -753,6 +753,12 @@ class ConfigBuilderMixin:
 
         # Raw text mode: parse flags from text, set known ones on TestConfig,
         # put unknown ones in extra_vllm_args. Skip form fields entirely.
+        _raw_flags = adv.get("_raw_flags") or []
+        if _raw_flags:
+            _joiner = ' \\\n                  '
+            joined = _joiner.join(str(f).strip() for f in _raw_flags if str(f).strip())
+            cfg.extra_vllm_args = ((cfg.extra_vllm_args + _joiner + joined) if getattr(cfg, 'extra_vllm_args', None) else joined)
+
         if adv.get("_mode") == "raw" and adv.get("_raw_text"):
             return self._apply_raw_vllm_args(cfg, adv["_raw_text"])
 

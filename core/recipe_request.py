@@ -82,6 +82,7 @@ class RecipeRequest:
     requires: Dict[str, Any]
     wizard: Dict[str, Any]
     raw: Dict[str, Any]
+    warnings: List[str] = field(default_factory=list)
 
     @property
     def mode(self) -> str:
@@ -104,6 +105,7 @@ class RecipeRequest:
             'run': dict(self.run),
             'requires': dict(self.requires),
             'recipe': dict(self.wizard),
+            'warnings': list(self.warnings),
         }
 
 
@@ -295,6 +297,25 @@ def _validate_recipe(recipe):
             raise RequestError(f'recipe.{k} looks like a credential; recipes must not carry secrets',
                                code='credential_in_request')
     _reject_sensitive(recipe, 'recipe')
+
+    # Structured engine block: expand onto advanced_vllm + wizard normalization.
+    engine_raw = recipe.get('engine')
+    engine_warnings: List[str] = []
+    if engine_raw is not None:
+        from core import engine_options
+        try:
+            expanded = engine_options.normalize_engine_map(engine_raw)
+        except ValueError as exc:
+            raise RequestError(str(exc), code='invalid_engine') from exc
+        engine_warnings = expanded['warnings']
+        recipe = dict(recipe)
+        recipe.pop('engine', None)
+        adv = dict(recipe.get('advanced_vllm') or {}) if isinstance(recipe.get('advanced_vllm'), dict) else {}
+        adv.update(expanded['advanced_vllm'])
+        recipe['advanced_vllm'] = adv
+        for key, value in expanded['wizard'].items():
+            recipe.setdefault(key, value)
+
     normalized = normalize_config_payload(recipe)
     # normalize renames qps -> users (concurrent mode semantics); for constant/
     # poisson rates the rate must survive, so restore it.
@@ -307,6 +328,7 @@ def _validate_recipe(recipe):
     if not isinstance(normalized['model'], str) or len(normalized['model']) > 256:
         raise RequestError('recipe.model must be a string of at most 256 characters',
                            code='invalid_recipe')
+    normalized['_warnings'] = engine_warnings
     return normalized
 
 
@@ -335,9 +357,11 @@ def parse_request(raw: Any) -> RecipeRequest:
     run = _validate_run(doc.get('run'))
     requires = _validate_requires(doc.get('requires'))
     wizard = _validate_recipe(doc.get('recipe'))
+    warnings = wizard.pop('_warnings', [])
 
     return RecipeRequest(request_id=request_id, target=target, run=run,
-                         requires=requires, wizard=wizard, raw=dict(doc))
+                         requires=requires, wizard=wizard, raw=dict(doc),
+                         warnings=warnings)
 
 
 def load_request(source) -> RecipeRequest:

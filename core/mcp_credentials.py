@@ -41,7 +41,7 @@ def verify_mcp_credential(key, token, now=None):
 
 def _read_get_allowed(path):
     return (path in {'/api/version', '/api/status', '/api/config', '/api/runs',
-                     '/api/logs', '/api/recipes'}
+                     '/api/logs', '/api/recipes', '/api/engine-options'}
             or bool(re.fullmatch(r'/api/runs/\d+/(?:measurements|charts)', path))
             or bool(re.fullmatch(r'/api/benchmark-jobs/[A-Za-z0-9._:-]+(?:/measurements)?', path)))
 
@@ -71,7 +71,8 @@ def api_allowed(scope, method, path):
 
 def mcp_tool_allowed(scope, tool):
     read = {'version', 'status', 'get_config', 'list_runs', 'get_logs', 'get_measurements',
-            'get_report', 'list_recipes', 'get_benchmark_job', 'get_benchmark_job_measurements'}
+            'get_report', 'list_recipes', 'get_benchmark_job', 'get_benchmark_job_measurements',
+            'list_engine_options'}
     benchmark = {'validate_benchmark_job', 'prepare_benchmark_job', 'start_benchmark_job', 'delete_benchmark_job'}
     if scope == 'operate':
         return True
