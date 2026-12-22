@@ -21,6 +21,24 @@ def _plain_dict(value):
     return vars(value)
 
 
+def result_objective_value(result, config):
+    """Return the scalar the run objective optimizes. Lower is better for latency,
+    higher is better for throughput — report in raw units so callers compare
+    by checking objective_percentile(config)."""
+    pct = objective_percentile(config)
+    if pct == 'throughput':
+        return getattr(result, 'throughput_p90', None) or 0.0
+    return getattr(result, f'ttft_{pct}', None) or float('inf')
+
+
+def is_improvement(candidate, incumbent, config):
+    """True if candidate is strictly better than incumbent for this run's objective."""
+    pct = objective_percentile(config)
+    if pct == 'throughput':
+        return (candidate or 0) > (incumbent or 0)
+    return (candidate or float('inf')) < (incumbent or float('inf'))
+
+
 def objective_percentile(config):
     """Return the latency percentile used for EPP objective comparisons."""
     cfg = _plain_dict(config)

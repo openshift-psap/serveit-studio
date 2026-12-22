@@ -415,10 +415,17 @@ class ThroughputStrategy(OptimizationStrategy):
             self.opt.ep_results.append((split, result))
 
         if self.opt.ep_results:
-            best_split, best_result = max(
-                self.opt.ep_results,
-                key=lambda x: x[1].throughput_p90 if x[1].throughput_p90 else 0.0
-            )
+            from core.orchestrator.parser import objective_percentile
+            _ep_pctl = objective_percentile(self.opt.config)
+            if _ep_pctl == 'throughput':
+                best_split, best_result = max(
+                    self.opt.ep_results, key=lambda x: x[1].throughput_p90 if x[1].throughput_p90 else 0.0
+                )
+            else:
+                best_split, best_result = min(
+                    self.opt.ep_results,
+                    key=lambda x: getattr(x[1], f"ttft_{_ep_pctl}", None) or 1000000.0
+                )
             self.opt.best_ep_config = best_split
             self.opt.best_ep_result = best_result
 

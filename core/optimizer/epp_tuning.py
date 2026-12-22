@@ -1792,14 +1792,8 @@ class EPPTuningMixin:
                     )
                 else:
                     self.log(
-                        "  ⚠️ Live EPP apply failed — the ConfigMap holds the tuned profile but "
-                        "existing router pods were not reloaded; subsequent tests and the next "
-                        "prereq deploy will see the tuned config",
-                        "warning",
-                    )
-                    # Still persist for subsequent sweeps, but flag that live state is unverified.
-                    self._persist_tuned_epp(arch, epp_config)
-                    self.log(
-                        "  ⚠️  Tuned profile persisted for subsequent tests; live router state unverified",
+                        "  ⚠️ Live EPP apply failed — the ConfigMap was not updated or "
+                        "existing router pods were not reloaded; subsequent tests will NOT use "
+                        "the tuned profile until the live apply succeeds",
                         "warning",
                     )

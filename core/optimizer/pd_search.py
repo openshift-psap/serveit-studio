@@ -713,7 +713,9 @@ class PDSearchMixin:
             return
 
         # Select best based on optimization objective
-        if self.config.objective == 'throughput':
+        from core.orchestrator.parser import objective_percentile
+        _pctl = objective_percentile(self.config)
+        if _pctl == 'throughput':
             best_tp, best_pp, best_result = max(
                 self.aggregated_search_results,
                 key=lambda x: x[2].throughput_p90 if x[2].throughput_p90 else 0.0
@@ -722,9 +724,9 @@ class PDSearchMixin:
         else:
             best_tp, best_pp, best_result = min(
                 self.aggregated_search_results,
-                key=lambda x: x[2].ttft_p90 if x[2].ttft_p90 else 1000000.0
+                key=lambda x: getattr(x[2], f"ttft_{_pctl}", None) or 1000000.0
             )
-            criterion = "lowest TTFT"
+            criterion = f"lowest TTFT {_pctl}"
 
         self.aggregated_result = best_result
         self.aggregated_tp = best_tp
@@ -1127,9 +1129,10 @@ class PDSearchMixin:
                 key=lambda x: x[1].throughput_mean or x[1].throughput_p90 or 0
             )
         else:
+            _pctl = objective_percentile(self.config)
             best_split, best_pd_result = min(
                 self.pareto_results,
-                key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1000000.0
+                key=lambda x: getattr(x[1], f"ttft_{_pctl}", None) or 1000000.0
             )
 
         best_pd_ttft = best_pd_result.ttft_p90 or best_pd_result.ttft_p50 or 0
