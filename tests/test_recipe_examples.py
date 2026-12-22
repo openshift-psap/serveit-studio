@@ -1,4 +1,4 @@
-"""The ConfigIQ example request documents must stay valid."""
+"""The example request documents must stay valid."""
 
 import pathlib
 
@@ -8,7 +8,7 @@ import yaml
 from core.recipe_request import load_request, parse_request
 
 EXAMPLES = sorted(pathlib.Path(__file__).parent.parent.joinpath(
-    'docs/examples/configiq').glob('*.yaml'))
+    'docs/examples/recipe').glob('*.yaml'))
 
 
 def test_examples_exist():
@@ -31,7 +31,7 @@ def test_example_parses(path):
 @pytest.mark.parametrize('name', ['single-test-h100.yaml', 'pd-optimization.yaml',
                                   'dpep-optimization.yaml'])
 def test_example_round_trip(name):
-    text = (pathlib.Path(__file__).parent.parent / 'docs/examples/configiq' / name).read_text()
+    text = (pathlib.Path(__file__).parent.parent / 'docs/examples/recipe' / name).read_text()
     req = load_request(text)
     again = parse_request(yaml.safe_load(req.to_dict() and text))
     assert again.mode == req.mode

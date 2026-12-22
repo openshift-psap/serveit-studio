@@ -37,8 +37,8 @@ def test_read_and_benchmark_scopes_block_other_operations():
     assert not mcp_tool_allowed('benchmark', 'configure')
 
 
-def test_configiq_scope_allows_scan_recipe_and_jobs_only():
-    # allowed: exactly what the ConfigIQ flow needs
+def test_default_scope_allows_scan_recipe_apply_and_jobs():
+    # allowed: exactly what a sizing/benchmarking caller needs
     assert api_allowed('configiq', 'POST', '/api/scan')
     assert api_allowed('configiq', 'POST', '/api/recipe/apply')
     assert api_allowed('configiq', 'POST', '/api/benchmark-jobs/validate')
@@ -68,8 +68,8 @@ def test_configiq_scope_allows_scan_recipe_and_jobs_only():
     assert mcp_tool_allowed('read', 'status')
 
 
-def test_configiq_credentials_issue_and_verify():
+def test_default_scope_credentials_issue_and_verify():
     now = int(time.time())
-    token = issue_mcp_credential('configiq-key', 'configiq', 86400, now=now)
-    assert verify_mcp_credential('configiq-key', token, now=now + 86399) == 'configiq'
-    assert verify_mcp_credential('configiq-key', token, now=now + 86400) is None
+    token = issue_mcp_credential('default-key', 'configiq', 86400, now=now)
+    assert verify_mcp_credential('default-key', token, now=now + 86399) == 'configiq'
+    assert verify_mcp_credential('default-key', token, now=now + 86400) is None

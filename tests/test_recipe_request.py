@@ -292,7 +292,6 @@ def test_top_level_simulator_selects_blis():
 
 
 def test_top_level_simulator_real_and_unknown():
-    from core.recipe_executor import build_optimizer_config
     doc = _doc()
     doc['recipe'] = {'model': 'zai-org/GLM-5.3', 'simulator': 'real'}
     req = parse_request(doc)

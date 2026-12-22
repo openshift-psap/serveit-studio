@@ -1,4 +1,4 @@
-# ConfigIQ recipe request — DPEP (Data Parallel + Expert Parallel) optimization.
+# Recipe request — DPEP (Data Parallel + Expert Parallel) optimization.
 # GLM-5.3-class MLA MoE on an RDMA cluster. TP=1, DP per node, EP across nodes.
 contract: serveit.recipe-request
 version: 1
@@ -6,7 +6,7 @@ request_id: example-dpep-optimization
 
 target:
   cluster: fire-athena
-  namespace: serveit-configiq
+  namespace: serveit-recipe
 
 run:
   mode: optimization

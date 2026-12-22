@@ -1181,7 +1181,7 @@ def main():
     apply_p.add_argument('--db', type=str, default='/mnt/storage/serveit.db',
                          help='SQLite DB for the run record (default: /mnt/storage/serveit.db)')
     apply_p.add_argument('--name', type=str, default=None,
-                         help='Run name (default: configiq-<request_id>)')
+                         help='Run name (default: recipe-<request_id>)')
     apply_p.add_argument('--kubeconfig', type=str, default=None,
                          help='Kubeconfig path (overrides the document target)')
     apply_p.add_argument('--dry-run', action='store_true',

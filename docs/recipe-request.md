@@ -1,6 +1,6 @@
-# ConfigIQ recipe requests (`serveit.recipe-request` v1)
+# Recipe requests (`serveit.recipe-request` v1)
 
-ConfigIQ (and any external caller) sends ServeIt Studio a **recipe request** —
+An external caller sends ServeIt Studio a **recipe request** —
 a YAML or JSON document — and ServeIt applies it to a specific target cluster:
 
 1. validate the document,
@@ -10,8 +10,8 @@ a YAML or JSON document — and ServeIt applies it to a specific target cluster:
 5. persist the run and expose measurements via the existing run API/CLI.
 
 For the scan-only capability (cluster inventory as YAML, no deployment), see
-`docs/configiq-cluster-scan.md`. Executable, annotated examples live in
-`docs/examples/configiq/` (`single-test-h100.yaml`, `pd-optimization.yaml`,
+`docs/cluster-scan.md`. Executable, annotated examples live in
+`docs/examples/recipe/` (`single-test-h100.yaml`, `pd-optimization.yaml`,
 `dpep-optimization.yaml`, `skeleton.yaml`). The examples are part of the test
 suite and are guaranteed to parse. Every engine option accepted in a
 `recipe.engine:` block is listed in [engine-options.md](engine-options.md)
@@ -23,7 +23,7 @@ suite and are guaranteed to parse. Every engine option accepted in a
 | Surface | Call | Best for |
 |---|---|---|
 | CLI | `serveit apply <request.yaml> [--dry-run] [--output results.json]` | CI, local runs |
-| Launcher REST | `POST /api/clusters/<id>/apply-recipe` | service-to-service (ConfigIQ) |
+| Launcher REST | `POST /api/clusters/<id>/apply-recipe` | service-to-service integrations |
 | Launcher MCP | `apply_recipe(cluster_id, recipe, dry_run=false)` | MCP clients |
 | Instance REST | `POST /api/recipe/apply` | in-pod/user-password callers |
 | Instance MCP | `apply_recipe(recipe, dry_run=false)` | in-pod MCP clients |
@@ -43,7 +43,7 @@ cluster with its in-cluster credentials.
 contract: serveit.recipe-request
 version: 1
 request_id: my-request-001
-target: {cluster: fire-athena, namespace: serveit-configiq}
+target: {cluster: fire-athena, namespace: serveit-recipe}
 run: {mode: single_test, max_gpus: 8, cleanup: true, dry_run: false}
 requires: {min_gpus: 8, network: [rdma]}
 recipe: {model: zai-org/GLM-5.3, goal: single_test, ...}
@@ -101,7 +101,7 @@ Any unsatisfied requirement → `blocked` with structured `blockers`
 ### `recipe` — the workload payload
 
 `recipe` carries the same keys as the in-product wizard config (see
-`recipes/*.yaml` and `docs/examples/configiq/`). It is normalized
+`recipes/*.yaml` and `docs/examples/recipe/`). It is normalized
 (`model_name`→`model`, `objective`→`goal`, `qps`→`users` for non-constant
 rates; internal `_*` keys dropped) and then applied on top of engine defaults.
 `model` is required.
@@ -231,15 +231,15 @@ Common knobs: `max_model_len`, `block_size`, `gpu_memory_utilization`,
 - `cleanup: true` tears the deployment down after the run. GAIE prereqs and
   the model-cache PVC are shared and intentionally left in place.
 - Results are written to the SQLite DB configured by the CLI `--db` (default
-  `/mnt/storage/serveit.db`) or, for the launcher API, `$CONFIGIQ_DB_PATH`
-  (default `/mnt/storage/configiq-runs.db`).
+  `/mnt/storage/serveit.db`) or, for the launcher API, `$RECIPE_DB_PATH`
+  (default `/mnt/storage/recipe-runs.db`).
 
 ## Responses
 
 `POST .../apply-recipe` success (202):
 
 ```json
-{"run_id": 42, "run_name": "configiq-req-abc", "request_id": "req-abc",
+{"run_id": 42, "run_name": "recipe-req-abc", "request_id": "req-abc",
  "status": "running", "poll": "/api/clusters/7/apply-recipe/req-abc"}
 ```
 
@@ -281,7 +281,7 @@ Measurements: `GET /api/clusters/<id>/apply-recipe/<run_id>/measurements`
 - Full scans read nodes/pods/resourceclaims/resourceslices/storageclasses/CSVs.
   Scan credentials need read access only; the deploy needs the usual
   instance permissions (see `launcher/cluster_permissions.py`).
-- Results DB on the launcher defaults to `$CONFIGIQ_DB_PATH`
-  (`/mnt/storage/configiq-runs.db`); set it before first apply.
+- Results DB on the launcher defaults to `$RECIPE_DB_PATH`
+  (`/mnt/storage/recipe-runs.db`); set it before first apply.
 - Never put credentials in `recipe`; put them in the launcher registry or a
   kubeconfig **path**.

@@ -1,5 +1,5 @@
 # Skeleton — every commonly used key of a serveit.recipe-request document.
-# Copy and edit. Unknown keys are rejected; see docs/configiq-recipe.md.
+# Copy and edit. Unknown keys are rejected; see docs/recipe-request.md.
 contract: serveit.recipe-request
 version: 1
 request_id: my-request-001                 # unique, [A-Za-z0-9._-], <= 128 chars
@@ -7,7 +7,7 @@ request_id: my-request-001                 # unique, [A-Za-z0-9._-], <= 128 char
 target:
   cluster: my-registered-cluster           # launcher cluster id or name
   # kubeconfig: /path/to/kubeconfig        # alternative binding (path, not content)
-  namespace: serveit-configiq              # dedicated namespace
+  namespace: serveit-recipe                # dedicated namespace
 
 run:
   mode: single_test                        # single_test | optimization (required)
@@ -23,7 +23,7 @@ requires:                                  # all optional; checked before any de
   gpu_model: H100                          # substring
   network: [rdma]                          # only 'rdma' is supported
 
-recipe:                                    # wizard-payload keys (see docs/configiq-recipe.md)
+recipe:                                    # wizard-payload keys (see docs/recipe-request.md)
   model: org/model-id                      # required
   goal: single_test                        # mirrors run.objective for optimizer parity
   isl: 2048

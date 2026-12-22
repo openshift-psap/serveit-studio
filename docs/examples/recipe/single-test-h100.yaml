@@ -1,4 +1,4 @@
-# ConfigIQ recipe request — single aggregated deployment, one benchmark.
+# Recipe request — single aggregated deployment, one benchmark.
 # Validates the whole path end to end before committing to a full optimization.
 contract: serveit.recipe-request
 version: 1
@@ -9,7 +9,7 @@ target:
   cluster: fire-athena
   # Or a kubeconfig file path readable by the caller:
   # kubeconfig: /path/to/target-cluster.kubeconfig
-  namespace: serveit-configiq        # dedicated workload namespace; required for PD/EP
+  namespace: serveit-recipe           # dedicated workload namespace; required for PD/EP
 
 run:
   mode: single_test                  # exactly one deployment + one benchmark

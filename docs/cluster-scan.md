@@ -1,14 +1,14 @@
-# ConfigIQ cluster scan (`serveit.cluster-scan` v1)
+# Cluster scan (`serveit.cluster-scan` v1)
 
-ConfigIQ and other external consumers can ask ServeIt Studio to scan a target
-cluster and return the **entire cluster** as a YAML document. This is
+External consumers can ask ServeIt Studio to scan a target cluster and return
+the **entire cluster** as a YAML document. This is
 read-only inventory: no prerequisites, model downloads, pods, or claims are
 created, and nothing is deployed. The scan always runs live against the
 target; it never replays cached data.
 
 Use this when you want ServeIt's cluster understanding (GPU/TP feasibility,
 RDMA/fabric detection, storage coverage, infra versions) without running a
-benchmark. For running workloads, see `docs/configiq-recipe.md`.
+benchmark. For running workloads, see `docs/recipe-request.md`.
 
 ## Document
 
@@ -114,7 +114,7 @@ The registered cluster must be reachable with its stored scan credentials.
 The YAML path performs a live scan and also refreshes `scan_data`; the default
 `--format json` behavior is unchanged (summary table + DB cache).
 
-### Launcher REST — for service-to-service (ConfigIQ)
+### Launcher REST — service-to-service
 
 ```
 GET  /api/clusters/<id>/scan?format=yaml   # live scan, application/yaml
@@ -140,9 +140,8 @@ not.
 Launcher MCP: `scan_cluster(cluster_id, format="yaml")` returns YAML text.
 Instance MCP: `scan_cluster(format="yaml")` returns YAML text (validated to
 contain the contract marker); `format="json"` (default) keeps the existing
-GPU-count validation. the launcher's default `configiq` key and
-`operate`-scope keys may call `scan_cluster`; `read` and `benchmark` keys may
-not.
+GPU-count validation. The launcher's default key and `operate`-scope keys may
+call `scan_cluster`; `read` and `benchmark` keys may not.
 
 ## Errors
 

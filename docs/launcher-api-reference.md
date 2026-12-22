@@ -154,8 +154,8 @@ Scope summary:
 | `configiq` (default) | everything in `benchmark` plus `POST /api/scan` and `POST /api/recipe/apply` | everything in `benchmark` plus `scan_cluster`, `apply_recipe` |
 | `operate` | all `/api/*` | all tools |
 
-The `configiq` scope is the launcher's default instance key: it serves the
-ConfigIQ sizing flow — scan a cluster, execute recipe requests, and drive
+The `configiq` scope is the launcher's default instance key: it serves
+integration callers — scan a cluster, execute recipe requests, and drive
 benchmark jobs — without delete rights outside benchmark jobs, and without
 config, cleanup, backup, or admin access. Pass `{"scope": "read"}` when you
 want a narrower inventory-only key for other consumers.
@@ -189,9 +189,9 @@ listing, creation and cleanup. See [AI assistance instructions](../AI-assistance
 full `serveit.cluster-scan` v1 document as `application/yaml` (same exposure as
 `?format=json`, which stays the default and returns the cached summary). `POST`
 accepts `{"format": "yaml"}` to get YAML back while still refreshing
-`scan_data`. See [docs/configiq-cluster-scan.md](configiq-cluster-scan.md).
+`scan_data`. See [docs/cluster-scan.md](cluster-scan.md).
 
-## Recipe request (ConfigIQ)
+## Recipe request
 
 `POST /api/clusters/{id}/apply-recipe` applies a `serveit.recipe-request` v1
 document (YAML or JSON body) to the target cluster. `?dry_run=1` returns the
@@ -199,8 +199,8 @@ feasibility report without deploying. Real runs return `202` with a `run_id`;
 poll `GET /api/clusters/{id}/apply-recipe/{request_id}` and download results
 with `GET /api/clusters/{id}/apply-recipe/{run_id}/measurements`. Remote
 targets pass a scoped permission precheck (403 on failure). Results land in
-`$CONFIGIQ_DB_PATH` (default `/mnt/storage/configiq-runs.db`). See
-[docs/configiq-recipe.md](configiq-recipe.md).
+`$RECIPE_DB_PATH` (default `/mnt/storage/recipe-runs.db`). See
+[docs/recipe-request.md](recipe-request.md).
 
 Example: `serveit apply request.yaml --dry-run` or see
-`docs/examples/configiq/`.
+`docs/examples/recipe/`.

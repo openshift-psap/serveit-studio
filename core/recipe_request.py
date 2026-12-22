@@ -1,8 +1,7 @@
 """
 Recipe-request document handling.
 
-``serveit.recipe-request`` v1 is the contract ConfigIQ (and other external
-callers) use to ask ServeIt to run work on a specific target cluster. The
+``serveit.recipe-request`` v1 is the contract external callers use to ask ServeIt to run work on a specific target cluster. The
 document binds the request to a target (a launcher-registered cluster or a
 kubeconfig *path*), selects the run mode, and carries the recipe payload —
 the same wizard-config shape the in-product flow consumes (see

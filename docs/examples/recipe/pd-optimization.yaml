@@ -1,4 +1,4 @@
-# ConfigIQ recipe request — Prefill/Decode disaggregation, full optimization.
+# Recipe request — Prefill/Decode disaggregation, full optimization.
 # Runs the recipe-based search (TP calibration, feasible splits, split tests,
 # PD-vs-aggregated comparison). Expect hours on real hardware; use dry_run
 # first, then a short single_test before this.
@@ -8,7 +8,7 @@ request_id: example-pd-optimization
 
 target:
   cluster: fire-athena
-  namespace: serveit-configiq
+  namespace: serveit-recipe
 
 run:
   mode: optimization

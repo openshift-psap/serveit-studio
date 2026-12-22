@@ -321,7 +321,7 @@ def prepare_recipe_request(request: RecipeRequest,
                 'warnings': list(request.warnings)}
 
     wizard = request.wizard
-    run_name = run_name or f'configiq-{request.request_id}'
+    run_name = run_name or f'recipe-{request.request_id}'
     num_users = int(wizard.get('num_users') or wizard.get('users') or 100)
 
     from core.database_manager import DatabaseManager
@@ -344,7 +344,7 @@ def prepare_recipe_request(request: RecipeRequest,
             isl=int(wizard.get('isl', 3000)),
             osl=int(wizard.get('osl', 100)),
             num_users=num_users,
-            notes=f'ConfigIQ recipe-request {request.request_id}',
+            notes=f'Recipe request {request.request_id}',
             config_dict=config.to_dict(),
         )
     except Exception as exc:
@@ -358,7 +358,7 @@ def prepare_recipe_request(request: RecipeRequest,
             isl=int(wizard.get('isl', 3000)),
             osl=int(wizard.get('osl', 100)),
             num_users=num_users,
-            notes=f'ConfigIQ recipe-request {request.request_id}',
+            notes=f'Recipe request {request.request_id}',
             config_dict=config.to_dict(),
         )
     with db.get_connection() as conn:

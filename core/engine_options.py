@@ -8,7 +8,7 @@ The registry drives, with no other lists to keep in sync:
 - validation and normalization of the recipe-request `engine:` block
   (unknown options are reported, not silently dropped; known options are
   type-checked and normalized onto the existing advanced_vllm shape),
-- the published manifest (`GET /api/engine-options`) that ConfigIQ introspects,
+- the published manifest (`GET /api/engine-options`) callers introspect,
 - the `list_engine_options` MCP tool,
 - docs/engine-options.md (regenerate: python -m core.engine_options),
 

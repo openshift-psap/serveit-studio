@@ -285,12 +285,12 @@ def create_app():
             return jsonify(json.loads(row['scan_data']))
         return jsonify({'not_scanned': True})
 
-    # ── Recipe-request (ConfigIQ) ────────────────────────────────────────
+    # ── Recipe-request (external callers) ───────────────────────────────
     _apply_jobs = {}
     _apply_jobs_lock = __import__('threading').Lock()
 
-    def _configiq_db_path():
-        return os.environ.get('CONFIGIQ_DB_PATH', '/mnt/storage/configiq-runs.db')
+    def _recipe_runs_db_path():
+        return os.environ.get('RECIPE_DB_PATH', '/mnt/storage/recipe-runs.db')
 
     def _apply_worker(prepared, kubeconfig_path, cluster_id, request_id):
         from datetime import datetime, timezone
@@ -307,7 +307,7 @@ def create_app():
             logger.exception('apply-recipe worker crashed for %s', request_id)
             from core.database_manager import DatabaseManager
             try:
-                db = DatabaseManager(db_path=_configiq_db_path())
+                db = DatabaseManager(db_path=_recipe_runs_db_path())
                 with db.get_connection() as conn:
                     conn.execute('UPDATE optimization_runs SET status=?, completed_at=?, notes=? WHERE id=?',
                                  ('failed', datetime.now(timezone.utc).isoformat(),
@@ -411,7 +411,7 @@ def create_app():
                     os.unlink(kubeconfig_path)
             return jsonify(report)
 
-        prepared = prepare_recipe_request(recipe, db_path=_configiq_db_path(),
+        prepared = prepare_recipe_request(recipe, db_path=_recipe_runs_db_path(),
                                           kubeconfig=kubeconfig_path,
                                           log=lambda message: logger_job(cluster_id, recipe.request_id, message))
         if prepared.get('status') != 'prepared':
@@ -461,11 +461,11 @@ def create_app():
             # Fall back to the database (e.g. after a launcher restart).
             from core.database_manager import DatabaseManager
             try:
-                db = DatabaseManager(db_path=_configiq_db_path())
+                db = DatabaseManager(db_path=_recipe_runs_db_path())
                 with db.get_connection() as conn:
                     row = conn.execute(
                         "SELECT id, status, notes FROM optimization_runs WHERE notes LIKE ? ORDER BY id DESC LIMIT 1",
-                        (f'ConfigIQ recipe-request {request_id}%',)).fetchone()
+                        (f'Recipe request {request_id}%',)).fetchone()
                 if row:
                     job = {'run_id': row['id'], 'status': row['status'] or 'unknown',
                            'error': (row['notes'] or '')[:1000] if (row['status'] == 'failed') else None}
@@ -485,7 +485,7 @@ def create_app():
             return jsonify({'error': 'Cluster not found'}), 404
         from core.database_manager import DatabaseManager
         from core.measurement_exporter import export_run
-        db = DatabaseManager(db_path=_configiq_db_path())
+        db = DatabaseManager(db_path=_recipe_runs_db_path())
         with db.get_connection() as conn:
             bundle = export_run(conn, run_id,
                                 include_simulated=request.args.get('include_simulated') == 'true')
