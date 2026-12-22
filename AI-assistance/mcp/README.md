@@ -17,8 +17,10 @@ workloads already owned by this instance are included in the in-use count.
 The server starts automatically with each ServeIt instance and is reachable at
 `https://<instance-route>/mcp` using MCP streamable HTTP. Authenticate each
 request with `Authorization: Bearer <instance API key>`. Launcher-issued keys
-expire within one hour and default to `read`; request `benchmark` or `operate`
-scope through `POST /api/instances/{id}/api-key` with JSON `scope` when needed.
+expire within one hour and default to `configiq` (scan + recipe apply +
+benchmark jobs + read inventory); request `read`, `benchmark`, or `operate`
+scope through `POST /api/instances/{id}/api-key` with JSON `scope` when a
+narrower or broader key is needed.
 The listener itself binds only to loopback; Flask forwards the
 instance route to it. Set `SERVEIT_MCP_ENABLED=false` to disable the process.
 
@@ -31,6 +33,9 @@ images without that runtime automatically create an isolated environment on the
 instance PVC from the pinned MCP requirements on first startup. This requires
 package-index access; startup retries if installation is unavailable. The hosted
 instance endpoint is scoped to its ServeIt instance.
+
+**End-to-end examples, including agent self-discovery (version → options → scan →
+dry-run → apply): [EXAMPLES.md](EXAMPLES.md).**
 
 `validate_benchmark_job`, `prepare_benchmark_job`, `start_benchmark_job`,
 `get_benchmark_job`, `get_benchmark_job_measurements`, and `delete_benchmark_job`
