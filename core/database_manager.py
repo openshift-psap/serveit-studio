@@ -754,9 +754,9 @@ class DatabaseManager:
             _keep_old = False
             _prev_cols = None
             _prev_row = None
+            _prev_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations)")]
             # Align history schema with the live table; on failure, fall back
             # to saving without keep-best rather than losing the measurement.
-            _archive_ok = False
             try:
                 cursor.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_configurations_history'"
@@ -774,13 +774,11 @@ class DatabaseManager:
                         if col[1] not in history_cols:
                             declared = col[2] if col[2] else 'TEXT'
                             cursor.execute(f"ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}")
-                _prev_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations)")]
                 _history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
                 _shared = [c for c in _prev_cols if c in _history_cols]
                 _col_list = ', '.join(_shared) if _shared else None
                 if not _col_list:
                     raise RuntimeError('test_configurations_history is missing shared columns')
-                _archive_ok = True
             except Exception as archive_exc:
                 import logging
                 logging.getLogger(__name__).warning(
@@ -873,17 +871,23 @@ class DatabaseManager:
                 profiles_blob,
                 quality or 'ok',
             ))
-            if _keep_old and _prev_row is not None and _col_list:
-                # The previous attempt was better: preserve this new attempt
-                # in history and restore the winner to the main table.
-                cursor.execute(
-                    f"""
-                    INSERT INTO test_configurations_history (archived_at, {_col_list})
-                    SELECT datetime('now'), {_col_list} FROM test_configurations
-                    WHERE run_id = ? AND config_name = ?
-                    """,
-                    (run_id, test_config.test_id),
-                )
+            if _keep_old and _prev_row is not None and _prev_cols:
+                # The previous attempt was better: restore the winner to the main table.
+                # (Archiving the new attempt is optional and best effort.)
+                if _col_list:
+                    try:
+                        cursor.execute(
+                            f"""
+                            INSERT INTO test_configurations_history (archived_at, {_col_list})
+                            SELECT datetime('now'), {_col_list} FROM test_configurations
+                            WHERE run_id = ? AND config_name = ?
+                            """,
+                            (run_id, test_config.test_id),
+                        )
+                    except Exception as archive_exc:
+                        logging.getLogger(__name__).warning(
+                            f"History archive skipped during keep-best restore: {archive_exc}"
+                        )
                 collist = ", ".join(_prev_cols)
                 placeholders = ", ".join("?" * len(_prev_cols))
                 cursor.execute(
