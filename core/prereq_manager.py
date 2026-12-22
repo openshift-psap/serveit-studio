@@ -47,18 +47,26 @@ class PrereqManager:
         def log(msg):
             if log_callback:
                 log_callback(msg)
-        def _kubectl(args):
-            return self.kubectl.run(args, check=False)
+        import yaml as _yaml
+        _obj = _yaml.safe_load(previous_yaml)
+        if isinstance(_obj, dict):
+            _md = _obj.get('metadata') or {}
+            for _k in ('uid', 'resourceVersion', 'creationTimestamp', 'managedFields', 'generation'):
+                _md.pop(_k, None)
+            _obj.pop('status', None)
+            previous_yaml = _yaml.safe_dump(_obj)
         result = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=previous_yaml, check=False)
         if result.returncode != 0:
             log(f"   ⚠️  Failed to revert EPP configmap: {result.stderr}")
             return False
-        restart_result = _kubectl(["rollout", "restart", "deployment", gaie_name, "-n", self.namespace])
+        restart_result = self.kubectl.run(
+            ["rollout", "restart", "deployment", gaie_name, "-n", self.namespace], check=False,
+        )
         if restart_result.returncode != 0:
             log(f"   ⚠️  Failed to restart EPP after revert: {restart_result.stderr}")
             return False
-        status_result = _kubectl(
-            ["rollout", "status", f"deployment/{gaie_name}", "-n", self.namespace, "--timeout=60s"]
+        status_result = self.kubectl.run(
+            ["rollout", "status", f"deployment/{gaie_name}", "-n", self.namespace, "--timeout=60s"], check=False,
         )
         if status_result.returncode != 0:
             log(f"   ⚠️  EPP rollout did not complete after revert: {status_result.stderr}")
@@ -88,12 +96,15 @@ class PrereqManager:
 
             doc = _yaml.safe_load(new_manifest)
             new_data = doc.get("data", {})
-            # Normalize: compare the YAML content of each key
             for key in set(list(live_data.keys()) + list(new_data.keys())):
                 live_val = live_data.get(key, "")
                 new_val = new_data.get(key, "")
-                if str(live_val).strip() != str(new_val).strip():
-                    return True
+                try:
+                    if _yaml.safe_load(live_val) != _yaml.safe_load(new_val):
+                        return True
+                except _yaml.YAMLError:
+                    if str(live_val).strip() != str(new_val).strip():
+                        return True
             return False
         except Exception:
             return True

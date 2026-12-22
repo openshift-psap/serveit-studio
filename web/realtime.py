@@ -3577,6 +3577,14 @@ def upload_database():
                         imported_tests += 1
 
                     if has_history:
+                        import re as _re
+                        _ident = _re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+
+                        def _quote_ident(name: str) -> str:
+                            if not _ident.match(name):
+                                raise ValueError(f'unsafe column name in history table: {name!r}')
+                            return f'"{name}"'
+
                         # Ensure the destination history table exists with the
                         # live schema so migrated history rows land intact.
                         dst_conn.execute(
@@ -3591,7 +3599,7 @@ def upload_database():
                             if col[1] not in history_dst_cols:
                                 declared = col[2] if col[2] else 'TEXT'
                                 dst_conn.execute(
-                                    f'ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}'
+                                    f'ALTER TABLE test_configurations_history ADD COLUMN {_quote_ident(col[1])} {declared}'
                                 )
                         history_src_cols = [r['name'] for r in src_conn.execute(
                             'PRAGMA table_info(test_configurations_history)').fetchall()]
@@ -3606,13 +3614,12 @@ def upload_database():
                         for src_hist in src_history:
                             src_hist_dict = dict(src_hist)
                             hist_values = [new_run_id] + [src_hist_dict.get(c) for c in common_hist_cols]
-                            hist_col_str = 'run_id, ' + ', '.join(common_hist_cols)
+                            hist_col_str = ', '.join(_quote_ident(c) for c in ['run_id', *common_hist_cols])
                             hist_placeholders = ', '.join(['?'] * (len(common_hist_cols) + 1))
                             dst_conn.execute(
                                 f'INSERT INTO test_configurations_history ({hist_col_str}) VALUES ({hist_placeholders})',
                                 hist_values
                             )
-                        imported_tests += len(src_history)
 
             src_conn.close()
             return jsonify({

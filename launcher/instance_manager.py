@@ -1610,15 +1610,20 @@ def _restore_backup_inner(backup_path: str, target_instance_id: int, owner_id: i
         failures, results = [], []
         # Restore artifacts first: artifacts are additive (files are replaced in place),
         # so a partially-failed restore leaves the previous consistent state rather
-        # than a new DB with stale artifacts.
+        # than a new DB with stale artifacts. Do not touch the DB if artifacts fail.
+        artifacts_failed = False
         for enabled, filename, endpoint, field in (
             (restore_artifacts, 'serveit-artifacts.tar.gz', '/api/restore/artifacts', 'artifacts'),
             (restore_db, 'serveit.db.gz', '/api/upload_database', 'database')):
             if not enabled:
                 continue
+            if artifacts_failed:
+                failures.append(f'{filename}: skipped (artifacts restore failed)')
+                continue
             file_path = backup_dir / filename
             if not file_path.is_file():
                 failures.append(f'{filename}: backup file missing')
+                artifacts_failed = artifacts_failed or (field == 'artifacts')
                 continue
             try:
                 with file_path.open('rb') as source:
@@ -1629,8 +1634,10 @@ def _restore_backup_inner(backup_path: str, target_instance_id: int, owner_id: i
                     results.append(f'{filename}: restored')
                 else:
                     failures.append(f'{filename}: restore failed')
+                    artifacts_failed = artifacts_failed or (field == 'artifacts')
             except Exception:
                 failures.append(f'{filename}: restore unavailable')
+                artifacts_failed = artifacts_failed or (field == 'artifacts')
         return {'ok':not failures, 'results':results+failures}
     deployment_name = row['deployment_name']
     namespace = row['namespace']
@@ -1668,6 +1675,7 @@ def _restore_backup_inner(backup_path: str, target_instance_id: int, owner_id: i
     if not base_url:
         return {'ok': False, 'error': 'Cannot reach target instance — is it running?'}
 
+    artifacts_failed = False
     if restore_artifacts:
         art_file = backup_dir / 'serveit-artifacts.tar.gz'
         if art_file.exists():
@@ -1681,28 +1689,34 @@ def _restore_backup_inner(backup_path: str, target_instance_id: int, owner_id: i
                     results.append(f"Artifacts restored: {data.get('files_restored', '?')} files")
                 else:
                     failures.append(f"Artifacts restore failed: {data.get('error', 'unknown')}")
+                    artifacts_failed = True
             except Exception as e:
                 failures.append(f"Artifacts restore error: {e}")
+                artifacts_failed = True
         else:
             failures.append("No artifacts backup found (serveit-artifacts.tar.gz)")
+            artifacts_failed = True
 
     if restore_db:
-        db_file = backup_dir / 'serveit.db.gz'
-        if db_file.exists():
-            try:
-                with open(db_file, 'rb') as f:
-                    resp = _req.post(f"{base_url}/api/upload_database",
-                                     files={'database': ('serveit.db.gz', f, 'application/gzip')},
-                                     timeout=120, proxies=proxies, headers=headers)
-                data = resp.json()
-                if data.get('success'):
-                    results.append(f"DB restored: {data.get('imported_runs', '?')} runs imported")
-                else:
-                    failures.append(f"DB restore failed: {data.get('error', 'unknown')}")
-            except Exception as e:
-                failures.append(f"DB restore error: {e}")
+        if artifacts_failed:
+            failures.append("DB restore skipped (artifacts restore failed)")
         else:
-            failures.append("No database backup found (serveit.db.gz)")
+            db_file = backup_dir / 'serveit.db.gz'
+            if db_file.exists():
+                try:
+                    with open(db_file, 'rb') as f:
+                        resp = _req.post(f"{base_url}/api/upload_database",
+                                         files={'database': ('serveit.db.gz', f, 'application/gzip')},
+                                         timeout=120, proxies=proxies, headers=headers)
+                    data = resp.json()
+                    if data.get('success'):
+                        results.append(f"DB restored: {data.get('imported_runs', '?')} runs imported")
+                    else:
+                        failures.append(f"DB restore failed: {data.get('error', 'unknown')}")
+                except Exception as e:
+                    failures.append(f"DB restore error: {e}")
+            else:
+                failures.append("No database backup found (serveit.db.gz)")
 
     return {'ok': not failures, 'results': results + failures}
 
@@ -2267,10 +2281,18 @@ def _delete_instance_inner(instance_id: int, owner_id: int, backup: bool = True)
             return True
 
     for user_id in {owner_id, *affected_users}:
-        _invalidate_user_instances_cache(user_id)
+        try:
+            _invalidate_user_instances_cache(user_id)
+        except Exception:
+            logger.exception('Failed to invalidate user instances cache for user %s', user_id)
 
     row['_affected_users'] = list({owner_id, *affected_users})
-    _start_delete_worker(row, backup)
+    try:
+        _start_delete_worker(row, backup)
+    except Exception as exc:
+        logger.exception('Failed to start delete worker for instance %s: %s', instance_id, exc)
+        _mark_delete_error(instance_id, f'Deletion could not be started: {exc}', terminal=False)
+        raise RuntimeError('Deletion could not be started') from exc
     return True
 
 

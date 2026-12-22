@@ -29,8 +29,11 @@ def _attempt_is_better(new_p99, new_tps, new_tput_p90, prev_p99, prev_tps, prev_
         # A degraded attempt never displaces a trusted one.
         return False
     if prev_quality == 'discard' and new_quality != 'discard':
-        # A trusted challenger beats a discarded incumbent.
-        return True
+        # An unmeasurable challenger never displaces a discarded row either —
+        # the replacement must carry evidence of its own.
+        if goal == 'throughput':
+            return (new_tput_p90 or 0) > 0
+        return (new_p99 is not None and new_p99 > 0)
     if goal == 'throughput':
         if (new_tput_p90 or 0) <= 0:
             return False
