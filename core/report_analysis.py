@@ -34,7 +34,12 @@ def _report_row_usable(row):
         cfg = {}
     if isinstance(cfg, dict) and cfg.get('use_blis'):
         from core.blis import blis_evidence_trusted
-        if cfg.get('enable_dbo'):
+        # BLIS only ranks EP rows with explicit enable_dbo=False; anything else is untrusted.
+        arch = (cfg.get('architecture') or '').lower()
+        is_ep = arch in ('ep', 'dpep')
+        if is_ep and cfg.get('enable_dbo') is not False:
+            return False
+        if not is_ep and cfg.get('enable_dbo'):
             return False
         return blis_evidence_trusted(
             row.metrics_json, row.test_config_json)

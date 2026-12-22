@@ -98,8 +98,8 @@ def _namespace_has_other_instances(wl_ns: str, exclude_instance_id: int, exclude
                    WHERE workload_namespace = ?
                      AND id != ?
                      AND (? IS NULL OR cluster_id = ?)
-                     AND status NOT IN ('deleting', 'error')
-                     AND (delete_requested IS NULL OR delete_requested != 0)
+                     AND status != 'deleting'
+                     AND (delete_requested IS NULL OR delete_requested = 0)
                    LIMIT 1""",
                 (wl_ns, exclude_instance_id, exclude_cluster_id, exclude_cluster_id),
             ).fetchone()
@@ -2604,41 +2604,42 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                    'Deletion refused: namespace is shared with another active instance',
                                    terminal=False)
                 return
-        _serveit_component_labels = {'serveit-test', 'serveit-prereq', 'serveit-benchmark',
-                                     'pd-disaggregation', 'serveit-instance', 'storage'}
-        # 'all' works on every cluster; pull CRD-backed types separately so missing CRDs don't fail the whole call.
-        kinds = ('all', 'pvc', 'serviceaccounts', 'cm', 'secrets', 'routes', 'ingresses',
-                 'networkpolicies', 'rolebindings', 'roles', 'hpa', 'pdb', 'endpoints',
-                 'resourceclaims', 'resourceclaimtemplates', 'podmonitors', 'lws')
-        labels = []
-        for kind in kinds:
-            r = _kubectl(['get', kind, '-n', wl_ns,
-                          '-o', 'jsonpath={range .items[*]}{.metadata.labels.component}{"\\n"}{end}'],
-                         timeout=20)
-            if r.returncode != 0:
-                err = (r.stderr or '').lower()
-                if "doesn't have a resource type" in err or 'no matches for kind' in err or 'not found' in err:
-                    continue
-                logger.error('Failed to enumerate kind %s in %s: %s', kind, wl_ns, r.stderr)
+            _serveit_component_labels = {'serveit-test', 'serveit-prereq', 'serveit-benchmark',
+                                         'pd-disaggregation', 'serveit-instance', 'storage'}
+            # 'all' works on every cluster; pull CRD-backed types separately so missing CRDs don't fail the whole call.
+            kinds = ('all', 'pvc', 'serviceaccounts', 'cm', 'secrets', 'routes', 'ingresses',
+                     'networkpolicies', 'rolebindings', 'roles', 'hpa', 'pdb', 'endpoints',
+                     'resourceclaims', 'resourceclaimtemplates', 'podmonitors', 'lws')
+            labels = []
+            for kind in kinds:
+                r = _kubectl(['get', kind, '-n', wl_ns,
+                              '-o', 'jsonpath={range .items[*]}{.metadata.labels.component}{"\\n"}{end}'],
+                             timeout=20)
+                if r.returncode != 0:
+                    err = (r.stderr or '').lower()
+                    if "doesn't have a resource type" in err or 'no matches for kind' in err or 'not found' in err:
+                        continue
+                    logger.error('Failed to enumerate kind %s in %s: %s', kind, wl_ns, r.stderr)
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id, 'Deletion refused: namespace contents could not be verified', terminal=False)
+                    return
+                for line in (r.stdout or '').splitlines():
+                    line = line.rstrip('\n')
+                    # An item with no component label emits an empty line —
+                    # that is a foreign-unowned object and must block deletion.
+                    labels.append(line if line.strip() else '__unlabeled__')
+            foreign_bad = [l for l in labels if l not in _serveit_component_labels]
+            if foreign_bad:
+                logger.error('Refusing to delete namespace %s: foreign workloads present (%s)', wl_ns, foreign_bad)
                 with get_db() as conn:
-                    _mark_delete_error(instance_id, 'Deletion refused: namespace contents could not be verified', terminal=False)
+                    _mark_delete_error(instance_id, 'Deletion refused: namespace contains non-ServeIt workloads', terminal=False)
                 return
-            for line in (r.stdout or '').splitlines():
-                line = line.rstrip('\n')
-                # An item with no component label emits an empty line —
-                # that is a foreign-unowned object and must block deletion.
-                labels.append(line if line.strip() else '__unlabeled__')
-        foreign_bad = [l for l in labels if l not in _serveit_component_labels]
-        if foreign_bad:
-            logger.error('Refusing to delete namespace %s: foreign workloads present (%s)', wl_ns, foreign_bad)
-            with get_db() as conn:
-                _mark_delete_error(instance_id, 'Deletion refused: namespace contains non-ServeIt workloads', terminal=False)
-            return
             result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
             if result.returncode:
                 with get_db() as conn:
                     _mark_delete_error(instance_id, 'Deletion failed: namespace deletion failed', terminal=False)
                 return
+        # Remote instances skip the local namespace delete; the remote cleanup already handled it or failed closed.
     except Exception as e:
         logger.error(f"Error during async deletion of instance {instance_id}: {e}")
         _mark_delete_error(instance_id, f'Deletion failed: {e}')
