@@ -774,31 +774,15 @@ class SystemScanner:
             except ValueError:
                 pass
 
-        # Fall back to model-based estimation
-        gpu_model = node_labels.get('nvidia.com/gpu.product', '').lower()
+        # Fall back to the SKU catalog — exact product match, no guessing
+        from core.gpu_catalog import match_gpu
+        sku = match_gpu(node_labels.get('nvidia.com/gpu.product', ''))
+        if sku is not None:
+            logger.info(f"GPU SKU match ({sku.id}, {sku.source}): {sku.vram_mb} MB per GPU")
+            return sku.vram_mb * gpu_count
 
-        gpu_vram_map = {
-            'h200': 141000,
-            'h100': 80000,
-            'a100': 80000,
-            'a10': 24000,
-            'v100': 32000,
-            'l4': 24000,
-            'l40': 48000,
-            'l40s': 48000,
-            't4': 16000,
-            'b200': 192000,
-            'b100': 192000,
-            'mi300x': 192000,
-            'mi300': 192000,
-            'mi250': 128000,
-        }
-
-        for key, vram in gpu_vram_map.items():
-            if key in gpu_model:
-                return vram * gpu_count
-
-        logger.warning(f"Unknown GPU type {gpu_type}, assuming 80GB VRAM per GPU")
+        logger.warning(f"Unrecognized GPU product {node_labels.get('nvidia.com/gpu.product')!r}; "
+                       f"assuming 80GB per GPU")
         return 80000 * gpu_count
 
     def scan_nodes(self) -> List[NodeResources]:

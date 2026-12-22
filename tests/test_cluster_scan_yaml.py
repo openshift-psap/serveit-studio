@@ -164,3 +164,26 @@ def test_yaml_is_parseable_by_validator_shape():
                 'total_cpu_cores', 'total_memory_gb', 'gpu_memory_per_gpu_mb'):
         assert isinstance(doc['totals'][key], int), key
     assert doc['gpu']['max_tp'] == doc['totals']['max_gpus_per_node']
+
+
+def test_gpu_catalog_matches_and_rejects():
+    from core.gpu_catalog import match_gpu
+    assert match_gpu('NVIDIA H200').id == 'h200_sxm'
+    assert match_gpu('NVIDIA-H200-SXM').id == 'h200_sxm'
+    assert match_gpu('NVIDIA H100 80GB HBM3').id == 'h100_sxm'
+    assert match_gpu('NVIDIA A100-SXM4-80GB').id == 'a100_sxm'
+    assert match_gpu('NVIDIA L40S').id == 'l40s'
+    assert match_gpu('NVIDIA B200').id == 'b200_sxm'
+    assert match_gpu('NVIDIA RTX PRO 6000 Blackwell Server Edition').id == 'rtx_pro_6000_server'
+    assert match_gpu('AMD Instinct MI300X').id == 'mi300x'
+    assert match_gpu('NVIDIA H100 NVL').id == 'h100_nvl'
+    assert match_gpu('NVIDIA H100') is None        # SKU-precise: no false SXM match
+    assert match_gpu('Some Random GPU') is None
+    assert match_gpu('') is None
+
+
+def test_catalog_vram_is_derived_not_hand_typed():
+    """aisim vram_mb must equal memory_bytes // 2**20 for every catalog entry."""
+    from core.gpu_catalog import _SKUS
+    for sku in _SKUS:
+        assert sku.vram_mb == sku.memory_bytes // 2**20, sku.id
