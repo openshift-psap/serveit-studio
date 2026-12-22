@@ -2213,10 +2213,16 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
     except Exception:
         _release_restore(instance_id)
         raise
-    # The claim is held for the lifetime of the background delete worker so a
-    # concurrent restore/backup does not interleave with the delete. The
-    # worker releases the claim when it finishes.
-    if not result:
+    if result:
+        # The inner path only returns True once a worker has been queued to
+        # actually perform the delete (or when there is nothing to do).
+        # If no worker was queued, release the claim; if one was queued the
+        # worker releases it.
+        with _deletion_inflight_lock:
+            inflight = instance_id in _deletion_inflight
+        if not inflight:
+            _release_restore(instance_id)
+    else:
         _release_restore(instance_id)
     return result
 

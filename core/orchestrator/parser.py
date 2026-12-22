@@ -86,8 +86,8 @@ def full_duration_evidence(result, config):
                         continue
                     conc = int((w or {}).get('concurrency') or 0)
                     if conc <= 0:
-                        # Shape inherits the global stream count
-                        conc = int(cfg.get('num_users') or 0)
+                        # Shape lacks an explicit concurrency; contributes zero.
+                        continue
                     allowance += conc
                 except (TypeError, ValueError):
                     pass

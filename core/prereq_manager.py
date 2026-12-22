@@ -42,6 +42,30 @@ class PrereqManager:
         self.gateway_class = gateway_class or self._detect_gateway_class()
         self.last_epp_configmap_yaml = None
 
+    def _revert_epp_configmap(self, gaie_name: str, previous_yaml: str, log_callback=None) -> bool:
+        """Revert the EPP configmap and verify the router recovers."""
+        def log(msg):
+            if log_callback:
+                log_callback(msg)
+        def _kubectl(args):
+            return self.kubectl.run(args, check=False)
+        result = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=previous_yaml, check=False)
+        if result.returncode != 0:
+            log(f"   ⚠️  Failed to revert EPP configmap: {result.stderr}")
+            return False
+        restart_result = _kubectl(["rollout", "restart", "deployment", gaie_name, "-n", self.namespace])
+        if restart_result.returncode != 0:
+            log(f"   ⚠️  Failed to restart EPP after revert: {restart_result.stderr}")
+            return False
+        status_result = _kubectl(
+            ["rollout", "status", f"deployment/{gaie_name}", "-n", self.namespace, "--timeout=60s"]
+        )
+        if status_result.returncode != 0:
+            log(f"   ⚠️  EPP rollout did not complete after revert: {status_result.stderr}")
+            return False
+        log("   ↩️  Reverted configmap to previous EPP config and verified the router rolled out")
+        return True
+
     def _epp_configmap_changed(self, gaie_name: str, new_manifest: str) -> bool:
         """Check if the EPP configmap on the cluster differs from the new one.
 
@@ -51,13 +75,14 @@ class PrereqManager:
         """
         try:
             r = self.kubectl.run(
-                ["get", "configmap", gaie_name, "-n", self.namespace, "-o", "jsonpath={.data}"], check=False, timeout=15
+                ["get", "configmap", gaie_name, "-n", self.namespace, "-o", "json"], check=False, timeout=15
             )
             if r.returncode != 0 or not r.stdout.strip():
                 return True
             import json as _json
 
-            live_data = _json.loads(r.stdout)
+            live_obj = _json.loads(r.stdout)
+            live_data = (live_obj.get("data") or {}) if isinstance(live_obj, dict) else {}
             # Extract the data from the new manifest (first data key)
             import yaml as _yaml
 
@@ -742,15 +767,7 @@ class PrereqManager:
                         else:
                             log(f"   ⚠️  EPP restart failed: {r_restart.stderr}")
                             if previous_yaml:
-                                _restore = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=previous_yaml)
-                                if _restore.returncode == 0:
-                                    self.kubectl.run(
-                                        ["rollout", "restart", "deployment", context["gaie_name"], "-n", self.namespace],
-                                        check=False,
-                                    )
-                                    log("   ↩️  Reverted configmap to previous EPP config and restarted the router")
-                                else:
-                                    log("   ⚠️  Failed to revert EPP configmap — live router may hold an unverified config")
+                                self._revert_epp_configmap(context["gaie_name"], previous_yaml, log_callback)
                             return False
                     else:
                         log("   ✅ EPP config unchanged — skipping restart (pod recycling preserved)")
@@ -1095,14 +1112,7 @@ class PrereqManager:
                 if result.returncode != 0:
                     log(f"⚠️  Could not restart EPP pod: {result.stderr}")
                     if previous_yaml:
-                        _restore = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=previous_yaml)
-                        if _restore.returncode == 0:
-                            self.kubectl.run(
-                                ["rollout", "restart", f"deployment/{config['gaie_name']}", "-n", self.namespace], check=False
-                            )
-                            log("   ↩️  Reverted configmap to previous EPP config and restarted the router")
-                        else:
-                            log("   ⚠️  Failed to revert EPP configmap — live router may hold an unverified config")
+                        self._revert_epp_configmap(config["gaie_name"], previous_yaml, log_callback)
                     return False
                 log("✅ EPP config changed — pod restarting...")
 
@@ -1114,14 +1124,7 @@ class PrereqManager:
                 if rollout_result.returncode != 0:
                     log(f"⚠️  EPP rollout did not finish cleanly: {rollout_result.stderr}")
                     if previous_yaml:
-                        _restore = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=previous_yaml)
-                        if _restore.returncode == 0:
-                            self.kubectl.run(
-                                ["rollout", "restart", f"deployment/{config['gaie_name']}", "-n", self.namespace], check=False
-                            )
-                            log("   ↩️  Reverted configmap to previous EPP config and restarted the router")
-                        else:
-                            log("   ⚠️  Failed to revert EPP configmap — live router may hold an unverified config")
+                        self._revert_epp_configmap(config["gaie_name"], previous_yaml, log_callback)
                     return False
                 log("✅ EPP pod ready")
             else:
