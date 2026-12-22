@@ -168,5 +168,10 @@ def start_benchmark_job(request_id):
                          (run_id, now, request_id))
         state['optimization_running'] = True
         state['_optimization_greenlet'] = spawn(execute_benchmark_job, document, run_id)
+    try:
+        from web.app_context import socketio
+        socketio.emit('status_update', {'running': True, 'message': 'Benchmark job started'})
+    except Exception:
+        pass
     audit('instance.benchmark_job_started', request_id=request_id, run_id=run_id)
     return jsonify({'request_id': request_id, 'status': 'running', 'run_id': run_id}), 202

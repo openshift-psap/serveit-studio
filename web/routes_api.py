@@ -692,6 +692,10 @@ def api_recipe_apply():
                 pass
 
     gspawn(_worker)
+    try:
+        socketio.emit('status_update', {'running': True, 'message': 'Recipe run started'})
+    except Exception:
+        pass
     return jsonify({'run_id': run_id, 'run_name': prepared.get('run_name'),
                     'request_id': request_id, 'status': 'running'}), 202
 
