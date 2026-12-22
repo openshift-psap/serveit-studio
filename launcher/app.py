@@ -369,6 +369,17 @@ def create_app():
             recipe.run['dry_run'] = True
 
         namespace = recipe.namespace
+        # The target cluster comes from the URL; if the document also pins one,
+        # it must agree or the request is ambiguous and refused.
+        body_cluster = recipe.target.get('cluster')
+        if body_cluster is not None:
+            try:
+                pinned = int(body_cluster) if str(body_cluster).isdigit() else None
+            except ValueError:
+                pinned = None
+            if str(body_cluster) != str(cluster_id) and (pinned is None or pinned != cluster_id):
+                return jsonify({'error': 'target.cluster in the document does not match the '
+                                          'cluster in the URL path'}), 400
         kubeconfig_path = None
         try:
             kubeconfig_path = resolve_kubeconfig(dict(cluster), namespace)

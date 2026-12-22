@@ -187,9 +187,10 @@ def _validate_target(target):
     cluster = target.get('cluster')
     kubeconfig = target.get('kubeconfig')
 
-    if (cluster is None) == (kubeconfig is None):
-        raise RequestError('target must set exactly one of cluster (launcher cluster id) '
-                           'or kubeconfig (path to a kubeconfig file)',
+    if cluster is not None and kubeconfig is not None:
+        raise RequestError('target may set at most one of cluster (launcher cluster id) '
+                           'and kubeconfig (path to a kubeconfig file). Neither means '
+                           'the local/self cluster (in-cluster default auth)',
                            code='invalid_target')
 
     if cluster is not None:
@@ -203,7 +204,7 @@ def _validate_target(target):
         elif isinstance(cluster, int) and cluster < 0:
             raise RequestError('target.cluster must be non-negative',
                                code='invalid_target')
-    else:
+    elif kubeconfig is not None:
         if not isinstance(kubeconfig, str) or not kubeconfig.strip():
             raise RequestError('target.kubeconfig must be a non-empty path',
                                code='invalid_target')
@@ -214,6 +215,7 @@ def _validate_target(target):
         if kubeconfig.startswith('-') or '\x00' in kubeconfig:
             raise RequestError('target.kubeconfig is not a valid path',
                                code='invalid_target')
+    # both absent: local/self cluster with default (in-cluster) auth
 
     namespace = _validate_namespace(target.get('namespace'))
     out = dict(target)

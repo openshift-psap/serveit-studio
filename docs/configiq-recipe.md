@@ -30,7 +30,9 @@ caller never handles cluster credentials. The **launcher** path is the
 recommended one; the instance path executes only on the instance's own cluster.
 For direct instance access use the launcher's default instance key (`configiq`
 scope) — `read` and `benchmark` do not permit `POST /api/recipe/apply`, and
-`operate` is broader than needed.
+`operate` is broader than needed. For instance self-execution, omit both
+`cluster` and `kubeconfig` (namespace only) and the instance runs on its own
+cluster with its in-cluster credentials.
 
 ## The document
 
@@ -65,8 +67,9 @@ rejected.
 
 | Key | Type | Notes |
 |---|---|---|
-| `cluster` | int or string | launcher cluster id or name. Exactly one of `cluster`/`kubeconfig` |
+| `cluster` | int or string | launcher cluster id or name (launcher path only). At most one of `cluster`/`kubeconfig` |
 | `kubeconfig` | string | **path** to a kubeconfig file readable by the caller, or `SERVEIT_TARGET_KUBECONFIG`. Inline kubeconfig *content* is rejected |
+| *(neither)* | — | local/self cluster with default (in-cluster) auth — instance route |
 | `namespace` | string | DNS-label, ≤ 63 chars. Reserved namespaces (`default`, `kube-system`, `openshift-*`, `monitoring`, …) are rejected. Defaults to `serveit` |
 
 ### `run`

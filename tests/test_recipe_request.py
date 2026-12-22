@@ -74,9 +74,11 @@ def test_unknown_top_level_key_rejected():
     assert exc.value.code == 'unknown_key'
 
 
-def test_target_requires_exactly_one_binding():
-    with pytest.raises(RequestError):
-        parse_request(_doc(target={'namespace': 'serveit'}))
+def test_target_at_most_one_binding():
+    # neither binding = local/self cluster with default auth — allowed
+    req = parse_request(_doc(target={'namespace': 'serveit'}))
+    assert req.target.get('cluster') is None and req.target.get('kubeconfig') is None
+    # both bindings = ambiguous — refused
     with pytest.raises(RequestError):
         parse_request(_doc(target={'cluster': 12, 'kubeconfig': '/tmp/kc',
                                    'namespace': 'serveit'}))
