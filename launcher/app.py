@@ -251,7 +251,7 @@ def create_app():
 
     @app.route('/api/clusters/<int:cluster_id>/scan', methods=['GET'])
     def api_get_cluster_scan(cluster_id):
-        """Get cached cluster scan results."""
+        """Get cached cluster scan results, or a live YAML document with ?format=yaml."""
         with get_db() as conn:
             row = conn.execute(
                 'SELECT scan_data FROM clusters WHERE id = ? AND owner_id = ?',
@@ -259,6 +259,25 @@ def create_app():
             ).fetchone()
         if not row:
             return jsonify({'error': 'Cluster not found'}), 404
+        if request.args.get('format') == 'yaml':
+            from launcher.cluster_scanner import scan_full_resources
+            from core.cluster_scan_yaml import cluster_scan_yaml
+            with get_db() as conn:
+                cluster_row = conn.execute(
+                    'SELECT * FROM clusters WHERE id = ? AND owner_id = ?',
+                    (cluster_id, get_user_id())
+                ).fetchone()
+            if not cluster_row:
+                return jsonify({'error': 'Cluster not found'}), 404
+            cluster = dict(cluster_row)
+            resources, envelope, error = scan_full_resources(cluster, namespace)
+            if error:
+                return jsonify({'error': f'Scan failed: {error}'}), 502
+            yaml_doc = cluster_scan_yaml(
+                resources, envelope=envelope,
+                target={'cluster': cluster.get('name'), 'namespace': namespace},
+                namespace=namespace)
+            return Response(yaml_doc, mimetype='application/yaml')
         if row['scan_data']:
             return jsonify(json.loads(row['scan_data']))
         return jsonify({'not_scanned': True})
@@ -278,9 +297,12 @@ def create_app():
 
     @app.route('/api/clusters/<int:cluster_id>/scan', methods=['POST'])
     def api_scan_cluster(cluster_id):
-        """Scan cluster resources and save to DB."""
-        from launcher.cluster_scanner import scan_cluster_resources
+        """Scan cluster resources and save to DB. Accepts {"format": "yaml"} for the full YAML document."""
+        from launcher.cluster_scanner import scan_cluster_resources, scan_full_resources
+        from core.cluster_scan_yaml import cluster_scan_yaml
         from datetime import datetime
+        want_yaml = ((request.get_json(silent=True) or {}).get('format') == 'yaml'
+                     or request.args.get('format') == 'yaml')
         with get_db() as conn:
             cluster = conn.execute(
                 'SELECT * FROM clusters WHERE id = ? AND owner_id = ?',
@@ -289,7 +311,49 @@ def create_app():
         if not cluster:
             return jsonify({'error': 'Cluster not found'}), 404
         try:
-            result = scan_cluster_resources(dict(cluster), namespace)
+            cluster = dict(cluster)
+            if want_yaml:
+                resources, envelope, error = scan_full_resources(cluster, namespace)
+                if error:
+                    return jsonify({'error': f'Scan failed: {error}'}), 502
+                scan_data = {
+                    'nodes': [{'name': n.name, 'gpus': n.gpus, 'gpu_model': n.gpu_model,
+                               'gpu_memory_gb': round(n.gpu_memory_mb / 1024, 1) if n.gpu_memory_mb else 0,
+                               'cpu_cores': n.cpu_cores, 'memory_gb': n.memory_gb,
+                               'has_rdma': n.has_rdma, 'status': n.status}
+                              for n in resources.nodes],
+                    'summary': {
+                        **{k: envelope.get(k) for k in ('gpus_in_use', 'gpus_available') if k in envelope},
+                        'total_gpus': resources.total_gpus,
+                        'gpu_node_count': resources.gpu_node_count,
+                        'node_count': resources.node_count,
+                        'gpu_model': resources.gpu_model,
+                        'gpu_vendor': resources.gpu_vendor,
+                        'gpu_memory_per_gpu_mb': resources.gpu_memory_per_gpu_mb,
+                        'total_cpu_cores': resources.total_cpu_cores,
+                        'total_memory_gb': resources.total_memory_gb,
+                        'has_rdma': resources.has_rdma,
+                        'cloud_provider': resources.cloud_provider.value if resources.cloud_provider else 'unknown',
+                        'cpu_model': resources.cpu_model,
+                    },
+                }
+                if envelope.get('infra_warnings'):
+                    scan_data['infra_warnings'] = envelope['infra_warnings']
+                if envelope.get('infra_versions'):
+                    scan_data['infra_versions'] = envelope['infra_versions']
+                if envelope.get('gpu_warning'):
+                    scan_data['summary']['gpu_warning'] = envelope['gpu_warning']
+                with get_db() as conn:
+                    conn.execute(
+                        'UPDATE clusters SET scan_data = ?, scanned_at = ? WHERE id = ?',
+                        (json.dumps(scan_data), datetime.now().isoformat(), cluster_id)
+                    )
+                yaml_doc = cluster_scan_yaml(
+                    resources, envelope=envelope,
+                    target={'cluster': cluster.get('name'), 'namespace': namespace},
+                    namespace=namespace)
+                return Response(yaml_doc, mimetype='application/yaml')
+            result = scan_cluster_resources(cluster, namespace)
             with get_db() as conn:
                 conn.execute(
                     'UPDATE clusters SET scan_data = ?, scanned_at = ? WHERE id = ?',

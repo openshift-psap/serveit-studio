@@ -114,6 +114,8 @@ def api_scan_cluster():
         resources = scanner.scan_cluster()
         from core.cluster_scan_service import count_gpus_in_use
         gpus_in_use = count_gpus_in_use(scanner.kubectl)
+        _scan_fmt = (request.args.get('format')
+                     or (request.get_json(silent=True) or {}).get('format'))
 
         provider_name = 'unknown'
         network_type = 'tcp'
@@ -133,6 +135,23 @@ def api_scan_cluster():
             infra_versions = scan_versions(scanner.kubectl)
         except Exception:
             pass
+
+        if _scan_fmt == 'yaml':
+            from core.cluster_scan_yaml import cluster_scan_yaml
+            envelope = {
+                'summary': {
+                    'gpus_in_use': gpus_in_use,
+                    'gpus_available': (max(0, resources.total_gpus - gpus_in_use)
+                                       if gpus_in_use is not None else None),
+                },
+                'infra_versions': infra_versions,
+            }
+            yaml_doc = cluster_scan_yaml(
+                resources, envelope=envelope,
+                target={'cluster': os.environ.get('TARGET_CLUSTER', 'instance'),
+                        'namespace': TARGET_NAMESPACE},
+                namespace=TARGET_NAMESPACE)
+            return Response(yaml_doc, mimetype='application/yaml')
 
         nodes_detail = []
         for node in resources.nodes:

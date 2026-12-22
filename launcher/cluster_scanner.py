@@ -7,6 +7,90 @@ import tempfile
 from typing import Dict
 
 
+def _resolve_kubeconfig(cluster: Dict, namespace: str):
+    """Extract the scan kubeconfig for a remote cluster to a temp file.
+
+    Returns (path, None) to use, or (None, None) for local clusters using
+    in-cluster/default auth. Raises RuntimeError when the cluster is remote
+    but its credentials are unavailable. Caller must unlink the temp file.
+    """
+    secret_name = cluster.get('scan_kubeconfig_secret') or cluster.get('kubeconfig_secret')
+    if cluster.get('target_cluster') not in (None, '', 'local') and not secret_name:
+        raise RuntimeError('Remote cluster credentials are unavailable; reconnect the cluster')
+    if not secret_name:
+        return None
+    cmd = 'oc' if _is_oc() else 'kubectl'
+    r = subprocess.run(
+        [cmd, 'get', 'secret', secret_name, '-n', namespace,
+         '-o', 'jsonpath={.data.kubeconfig}'],
+        capture_output=True, text=True, timeout=60
+    )
+    if r.returncode != 0 or not r.stdout.strip():
+        raise RuntimeError('Could not read kubeconfig Secret')
+    kubeconfig_data = base64.b64decode(r.stdout.strip()).decode()
+    tmp = tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig', delete=False)
+    tmp.write(kubeconfig_data)
+    tmp.close()
+    return tmp.name
+
+
+def _make_scanner(cluster: Dict, namespace: str, proxy: str = None):
+    """Build a SystemScanner with the cluster's credentials and proxy."""
+    from core.system_scanner import SystemScanner
+    scanner = SystemScanner(namespace=namespace, kubeconfig=cluster['_kubeconfig_path'])
+    proxy_url = proxy or cluster.get('proxy')
+    # Inject proxy into the scanner's kubectl env (not os.environ)
+    if proxy_url and hasattr(scanner, 'kubectl') and hasattr(scanner.kubectl, '_env'):
+        scanner.kubectl._env['HTTPS_PROXY'] = proxy_url
+        scanner.kubectl._env['https_proxy'] = proxy_url
+    return scanner
+
+
+def _scan_envelope(scanner, resources) -> Dict:
+    """Shared post-scan enrichment: infra warnings, GPUs in use, versions."""
+    from core.cluster_scan_service import (
+        get_infra_warnings, count_gpus_in_use, scan_versions_safe, zero_gpu_warning)
+    envelope: Dict = {}
+    warnings = get_infra_warnings(scanner.kubectl)
+    if warnings:
+        envelope['infra_warnings'] = warnings
+    gpus_in_use = count_gpus_in_use(scanner.kubectl)
+    envelope['gpus_in_use'] = gpus_in_use
+    envelope['gpus_available'] = (max(0, resources.total_gpus - gpus_in_use)
+                                  if gpus_in_use is not None else None)
+    versions = scan_versions_safe(scanner.kubectl)
+    if versions:
+        envelope['infra_versions'] = versions
+    gpu_warning = zero_gpu_warning(resources.total_gpus, versions)
+    if gpu_warning:
+        envelope['gpu_warning'] = gpu_warning
+    return envelope
+
+
+def scan_full_resources(cluster: Dict, namespace: str = 'serveit', proxy: str = None):
+    """Full scan for the cluster-scan YAML document.
+
+    Returns (ClusterResources, envelope, error) where exactly one of
+    resources/error is set. Unlike scan_cluster_resources this keeps the raw
+    ClusterResources (storage classes, per-node NICs, labels) instead of
+    collapsing to the UI envelope.
+    """
+    kubeconfig_path = _resolve_kubeconfig(cluster, namespace)
+    try:
+        cluster = dict(cluster)
+        cluster['_kubeconfig_path'] = kubeconfig_path
+        scanner = _make_scanner(cluster, namespace, proxy)
+        try:
+            resources = scanner.scan_cluster()
+        except Exception as scan_err:
+            return None, None, str(scan_err)[:500]
+        envelope = _scan_envelope(scanner, resources)
+        return resources, envelope, None
+    finally:
+        if kubeconfig_path:
+            os.unlink(kubeconfig_path)
+
+
 def scan_cluster_resources(cluster: Dict, namespace: str = 'serveit', proxy: str = None) -> Dict:
     """Scan a cluster's resources using the system scanner.
 
@@ -17,37 +101,12 @@ def scan_cluster_resources(cluster: Dict, namespace: str = 'serveit', proxy: str
     """
     kubeconfig_path = None
 
-    secret_name = cluster.get('scan_kubeconfig_secret') or cluster.get('kubeconfig_secret')
-    if cluster.get('target_cluster') not in (None, '', 'local') and not secret_name:
-        raise RuntimeError('Remote cluster credentials are unavailable; reconnect the cluster')
-    if secret_name:
-        cmd = 'oc' if _is_oc() else 'kubectl'
-        r = subprocess.run(
-            [cmd, 'get', 'secret', secret_name, '-n', namespace,
-             '-o', 'jsonpath={.data.kubeconfig}'],
-            capture_output=True, text=True, timeout=60
-        )
-        if r.returncode != 0 or not r.stdout.strip():
-            raise RuntimeError('Could not read kubeconfig Secret')
-        kubeconfig_data = base64.b64decode(r.stdout.strip()).decode()
-        tmp = tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig', delete=False)
-        tmp.write(kubeconfig_data)
-        tmp.close()
-        kubeconfig_path = tmp.name
-
     try:
-        # Pass proxy to scanner via env — scoped to the scanner's subprocess calls only
-        proxy_url = proxy or cluster.get('proxy')
+        kubeconfig_path = _resolve_kubeconfig(cluster, namespace)
+        cluster = dict(cluster)
+        cluster['_kubeconfig_path'] = kubeconfig_path
 
-        from core.system_scanner import SystemScanner
-        scanner = SystemScanner(
-            namespace=namespace,
-            kubeconfig=kubeconfig_path
-        )
-        # Inject proxy into the scanner's kubectl env (not os.environ)
-        if proxy_url and hasattr(scanner, 'kubectl') and hasattr(scanner.kubectl, '_env'):
-            scanner.kubectl._env['HTTPS_PROXY'] = proxy_url
-            scanner.kubectl._env['https_proxy'] = proxy_url
+        scanner = _make_scanner(cluster, namespace, proxy)
 
         try:
             resources = scanner.scan_cluster()
@@ -73,13 +132,8 @@ def scan_cluster_resources(cluster: Dict, namespace: str = 'serveit', proxy: str
                 'scan_warning': f'Limited permissions: {str(scan_err)[:200]}',
             }
 
-        # Check for missing infrastructure components (using the scanner's kubectl which respects kubeconfig)
-        from core.cluster_scan_service import get_infra_warnings
-        warnings = get_infra_warnings(scanner.kubectl)
-
-        # Count GPUs in use (device plugin + DRA ResourceClaims)
-        from core.cluster_scan_service import count_gpus_in_use
-        gpus_in_use = count_gpus_in_use(scanner.kubectl)
+        envelope = _scan_envelope(scanner, resources)
+        gpus_in_use = envelope.get('gpus_in_use')
 
         nodes = []
         for n in resources.nodes:
@@ -112,19 +166,12 @@ def scan_cluster_resources(cluster: Dict, namespace: str = 'serveit', proxy: str
                 'cpu_model': resources.cpu_model,
             }
         }
-        if warnings:
-            result['infra_warnings'] = warnings
-
-        # Scan infrastructure component versions
-        from core.cluster_scan_service import scan_versions_safe, zero_gpu_warning
-        versions = scan_versions_safe(scanner.kubectl)
-        if versions:
-            result['infra_versions'] = versions
-
-        # GPU warning
-        gpu_warning = zero_gpu_warning(resources.total_gpus, versions)
-        if gpu_warning:
-            result['summary']['gpu_warning'] = gpu_warning
+        if envelope.get('infra_warnings'):
+            result['infra_warnings'] = envelope['infra_warnings']
+        if envelope.get('infra_versions'):
+            result['infra_versions'] = envelope['infra_versions']
+        if envelope.get('gpu_warning'):
+            result['summary']['gpu_warning'] = envelope['gpu_warning']
 
         return result
     finally:

@@ -40,6 +40,8 @@ def _request(method: str, path: str, **kwargs) -> Any:
         except ValueError:
             message = 'Launcher request failed'
         raise RuntimeError(str(message))
+    if 'yaml' in response.headers.get('content-type', ''):
+        return response.text
     return response.json()
 
 
@@ -58,9 +60,16 @@ def list_instances(cluster_id: int | None = None) -> list[dict[str, Any]]:
 
 
 @mcp.tool()
-def scan_cluster(cluster_id: int) -> dict:
-    """Run a fresh scan of an owned cluster, including available GPU counts."""
-    return _request('POST', f'/api/clusters/{cluster_id}/scan', json={})
+def scan_cluster(cluster_id: int, format: str = 'json') -> Any:
+    """Run a fresh scan of an owned cluster, including available GPU counts.
+
+    format='json' returns the summary; format='yaml' returns the full
+    serveit.cluster-scan v1 document (all nodes, storage classes, infra
+    versions) as YAML text.
+    """
+    if format not in ('json', 'yaml'):
+        raise RuntimeError("format must be 'json' or 'yaml'")
+    return _request('POST', f'/api/clusters/{cluster_id}/scan', json={}, params={'format': format})
 
 
 @mcp.tool()

@@ -65,7 +65,10 @@ class ServeItClient:
             self.authenticated = False
             raise RuntimeError('ServeIt session expired or access was denied')
         response.raise_for_status()
-        if 'application/json' not in response.headers.get('Content-Type', ''):
+        content_type = response.headers.get('Content-Type', '')
+        if 'yaml' in content_type:
+            return response.text
+        if 'application/json' not in content_type:
             raise RuntimeError('ServeIt returned a non-JSON response')
         return response.json()
 
@@ -115,8 +118,19 @@ def version() -> dict:
 
 
 @mcp.tool()
-def scan_cluster() -> dict:
-    """Scan the target cluster, reporting total, in-use and available GPU counts."""
+def scan_cluster(format: str = 'json'):
+    """Scan the target cluster.
+
+    format='json' reports total/in-use/available GPU counts (validated).
+    format='yaml' returns the full serveit.cluster-scan v1 document as YAML text.
+    """
+    if format not in ('json', 'yaml'):
+        raise RuntimeError("format must be 'json' or 'yaml'")
+    if format == 'yaml':
+        result = _client().request('POST', '/api/scan', json={'format': 'yaml'})
+        if not isinstance(result, str) or 'serveit.cluster-scan' not in result:
+            raise RuntimeError('Cluster rescan did not return a YAML scan document')
+        return result
     return _fresh_cluster_scan(_client())
 
 

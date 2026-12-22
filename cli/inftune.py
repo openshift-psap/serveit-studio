@@ -152,10 +152,32 @@ def cmd_cluster_scan(args):
     """Scan cluster resources."""
     _ensure_launcher_db()
     import json as _json
-    from launcher.cluster_scanner import scan_cluster_resources
+    from launcher.cluster_scanner import scan_cluster_resources, scan_full_resources
     from launcher.database import get_db
 
     cluster = _resolve_cluster(args.name)
+    fmt = getattr(args, 'format', 'json')
+    out_path = getattr(args, 'output', None)
+
+    if fmt == 'yaml':
+        from core.cluster_scan_yaml import cluster_scan_yaml
+        print(f"Scanning cluster '{args.name}' (live, full document)...")
+        resources, envelope, error = scan_full_resources(cluster, args.namespace)
+        if error:
+            print(f"Error: {error}")
+            return 1
+        output = cluster_scan_yaml(
+            resources, envelope=envelope,
+            target={'cluster': cluster.get('name') or args.name,
+                    'namespace': args.namespace},
+            namespace=args.namespace)
+        if out_path:
+            with open(out_path, 'w') as f:
+                f.write(output)
+            print(f"Wrote {out_path}")
+        else:
+            print(output)
+        return 0
 
     print(f"Scanning cluster '{args.name}'...")
     try:
@@ -1067,6 +1089,10 @@ def main():
     scan_p.add_argument('name', help='Cluster name to scan')
     scan_p.add_argument('--namespace', type=str, default='serveit',
                         help='Namespace (default: serveit)')
+    scan_p.add_argument('--format', choices=['json', 'yaml'], default='json',
+                        help='Output format: json summary (cached) or full serveit.cluster-scan v1 YAML (live)')
+    scan_p.add_argument('--output', type=str, default=None,
+                        help='Write the scan document to a file instead of stdout (yaml mode)')
 
     # ── run ──────────────────────────────────────────────────────────────
     run_parser = sub.add_parser('run', help='Run an optimization',

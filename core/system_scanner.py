@@ -1256,7 +1256,14 @@ def main():
     )
     parser.add_argument(
         '--output',
-        help='Output JSON file path (optional)'
+        help='Output file path (format follows --format; default: stdout)'
+    )
+    parser.add_argument(
+        '--format',
+        choices=['json', 'yaml'],
+        default='json',
+        help='Output format for the full cluster document (default: json). '
+             'yaml emits the serveit.cluster-scan v1 document.'
     )
     parser.add_argument(
         '--verbose',
@@ -1274,14 +1281,20 @@ def main():
     resources = scanner.scan_cluster()
 
     # Output results
-    output_json = scanner.to_json(resources)
+    if args.format == 'yaml':
+        from core.cluster_scan_yaml import cluster_scan_yaml
+        output = cluster_scan_yaml(resources,
+                                   target={'cluster': 'unknown', 'namespace': args.namespace},
+                                   namespace=args.namespace)
+    else:
+        output = scanner.to_json(resources)
 
     if args.output:
         with open(args.output, 'w') as f:
-            f.write(output_json)
+            f.write(output)
         logger.info(f"Results saved to {args.output}")
     else:
-        print(output_json)
+        print(output)
 
 
 if __name__ == '__main__':
