@@ -2002,7 +2002,10 @@ class RecipeOptimizer(
         if getattr(test_config, 'request_type', 'concurrent') not in ('concurrent', None):
             unsupported.append('non-concurrent arrival profile')
         if unsupported:
-            msg = 'BLIS integration cannot faithfully simulate ' + ', '.join(unsupported)
+            msg = ('BLIS cannot faithfully simulate this expert-parallel/MoE configuration: '
+                   + ', '.join(unsupported)
+                   + ' (these are vLLM engine features BLIS does not model — unrelated to EPP/router configuration). '
+                   'Disable them in the recipe for a faithful simulation, or run on real GPUs.')
             self.log(msg, 'warning')
             return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
                               deployment_success=False, deployment_ready=False,

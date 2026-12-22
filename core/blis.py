@@ -263,7 +263,7 @@ def _not_modelled(cfg):
     if getattr(cfg, "lora_enabled", False):
         out.append("lora (--enable-lora/--lora-modules)")
     if getattr(cfg, "enable_dbo", False):
-        out.append("dbo thresholds")
+        out.append("DBO (Dual Batch Overlap)")
     if getattr(cfg, "disable_custom_all_reduce", False):
         out.append("disabled custom all-reduce")
     if (getattr(cfg, 'architecture', '').lower() == 'pd'
@@ -272,7 +272,7 @@ def _not_modelled(cfg):
         out.append('expert-parallel PD placement')
     if getattr(cfg, 'architecture', '').lower() == 'ep':
         if getattr(cfg, 'enable_eplb', False):
-            out.append('expert load balancing')
+            out.append('EPLB (expert load balancing)')
         for field in ('moe_backend', 'all2all_backend', 'prefill_all2all_backend', 'decode_all2all_backend'):
             if getattr(cfg, field, None):
                 out.append(field)

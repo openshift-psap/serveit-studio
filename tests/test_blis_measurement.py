@@ -90,7 +90,7 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
     config.architecture, config.enable_dbo = 'ep', True
     result = optimizer._run_blis_test(config)
     assert not result.guidellm_success
-    assert 'dbo thresholds' in result.error_message
+    assert 'DBO (Dual Batch Overlap)' in result.error_message
 
     config.enable_dbo = False
     optimizer.config.dataset_source_mode = 'wekatrace'
