@@ -758,7 +758,8 @@ class BalancedStrategy(OptimizationStrategy):
         best_pd_split = None
         if has_pd:
             from core.orchestrator.parser import objective_percentile
-            if objective_percentile(self.opt.config) == 'throughput':
+            _pd_pctl = objective_percentile(self.opt.config)
+            if _pd_pctl == 'throughput':
                 best_pd_split, best_pd_result = max(
                     self.opt.pareto_results,
                     key=lambda x: x[1].throughput_mean or x[1].throughput_p90 or 0
@@ -766,7 +767,7 @@ class BalancedStrategy(OptimizationStrategy):
             else:
                 best_pd_split, best_pd_result = min(
                     self.opt.pareto_results,
-                    key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1000000.0
+                    key=lambda x: getattr(x[1], f"ttft_{_pd_pctl}", None) or 1000000.0
                 )
             pd_ttft = best_pd_result.ttft_p90 or best_pd_result.ttft_p50 or 0
             pd_tput = best_pd_result.throughput_mean or best_pd_result.throughput_p90 or 0
