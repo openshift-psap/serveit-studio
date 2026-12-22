@@ -1059,6 +1059,12 @@ class PrereqManager:
             template = f"prereq/gaie-configmap-{architecture}.yaml.j2"
             manifest = self.template_mgr.render_template(template, **context)
             config_changed = self._epp_configmap_changed(config["gaie_name"], manifest)
+            # Save the pre-apply configmap so a failed rollout can revert it.
+            previous = self.kubectl.run(["get", "configmap", config["gaie_name"], "-n", self.namespace, "-o", "yaml"],
+                                        check=False, capture_output=True)
+            previous_yaml = None
+            if previous.returncode == 0 and previous.stdout.strip():
+                previous_yaml = previous.stdout
             result = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=manifest)
             if result.returncode != 0:
                 log(f"❌ Failed to update EPP configmap: {result.stderr}")
@@ -1072,6 +1078,13 @@ class PrereqManager:
                 )
                 if result.returncode != 0:
                     log(f"⚠️  Could not restart EPP pod: {result.stderr}")
+                    if previous_yaml:
+                        _restore = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=previous_yaml)
+                        if _restore.returncode == 0:
+                            self.kubectl.run(
+                                ["rollout", "restart", f"deployment/{config['gaie_name']}", "-n", self.namespace], check=False
+                            )
+                            log("   ↩️  Reverted configmap to previous EPP config and restarted the router")
                     return False
                 log("✅ EPP config changed — pod restarting...")
 
@@ -1082,6 +1095,13 @@ class PrereqManager:
                 )
                 if rollout_result.returncode != 0:
                     log(f"⚠️  EPP rollout did not finish cleanly: {rollout_result.stderr}")
+                    if previous_yaml:
+                        _restore = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=previous_yaml)
+                        if _restore.returncode == 0:
+                            self.kubectl.run(
+                                ["rollout", "restart", f"deployment/{config['gaie_name']}", "-n", self.namespace], check=False
+                            )
+                            log("   ↩️  Reverted configmap to previous EPP config and restarted the router")
                     return False
                 log("✅ EPP pod ready")
             else:

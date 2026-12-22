@@ -383,6 +383,15 @@ class DPEPSearchMixin:
 
     def _check_completed_test(self, test_id):
         """Check if a test already completed (for resume support)."""
+        completed = getattr(self, 'completed_tests', {}) or {}
+        row = completed.get(test_id)
+        if row:
+            try:
+                result = self._make_test_result_from_db(row)
+            except Exception:
+                result = None
+            if result and getattr(result, 'guidellm_success', True):
+                return result
         for cfg, result in self.all_test_results:
             if cfg.test_id == test_id and result and result.guidellm_success:
                 return result

@@ -84,9 +84,10 @@ class LatencySearchMixin:
                     key=lambda x: x[1].throughput_mean or x[1].throughput_p90 or 0
                 )
             else:
+                _pctl = objective_percentile(self.config)
                 best_split, best_pd_result = min(
                     self.pareto_results,
-                    key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1e9
+                    key=lambda x: getattr(x[1], f"ttft_{_pctl}", None) or 1e9
                 )
             self.log(f"📊 PD config: {best_split.prefill_pods}P×TP{best_split.prefill_tp} + "
                      f"{best_split.decode_pods}D×TP{best_split.decode_tp}", 'info')

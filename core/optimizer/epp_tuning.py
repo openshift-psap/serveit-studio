@@ -356,7 +356,12 @@ class EPPTuningMixin:
         # Get pod count for damping
         num_pods = 1
         if arch == "pd" and self.pareto_results:
-            best_split = min(self.pareto_results, key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1e9)[0]
+            from core.orchestrator.parser import objective_percentile
+            _epp_pctl = objective_percentile(self.config)
+            if _epp_pctl == 'throughput':
+                best_split = max(self.pareto_results, key=lambda x: x[1].throughput_mean or x[1].throughput_p90 or 0)[0]
+            else:
+                best_split = min(self.pareto_results, key=lambda x: getattr(x[1], f"ttft_{_epp_pctl}", None) or 1e9)[0]
             num_pods = best_split.prefill_pods + best_split.decode_pods
         elif arch == "aggregated" and self.aggregated_tp:
             num_pods = self.config.total_gpus // (self.aggregated_tp * (self.aggregated_pp or 1))
