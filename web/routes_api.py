@@ -600,9 +600,87 @@ def get_runs_for_resume():
                 run_dict['last_step'] = max(completed_steps) if completed_steps else 0
                 result.append(run_dict)
 
-            return jsonify(result)
+        return jsonify(result)
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/recipe/apply', methods=['POST'])
+def api_recipe_apply():
+    """Apply a serveit.recipe-request document on this instance's cluster.
+
+    Body: the YAML or JSON recipe request. ?dry_run=1 forces report-only.
+    Real runs return 202 with a run_id; monitor via /api/runs/<id>.
+    """
+    from core.recipe_request import load_request, RequestError
+    from core.recipe_executor import prepare_recipe_request, run_prepared
+    from core import recipe_executor
+
+    body = request.get_data(as_text=True) or ''
+    if len(body) > 512 * 1024:
+        return jsonify({'error': 'request document exceeds 512KB'}), 413
+    try:
+        recipe = load_request(body)
+    except RequestError as exc:
+        return jsonify({'error': str(exc), 'code': exc.code}), 400
+    if request.args.get('dry_run') == '1':
+        recipe.run['dry_run'] = True
+
+    if recipe.target.get('cluster') is not None:
+        return jsonify({'error': "this instance executes on its own cluster only; "
+                                  "use the launcher API with a registered cluster, "
+                                  "or set target.kubeconfig to a path readable in this pod"}), 400
+
+    kubeconfig_path = recipe.target.get('kubeconfig')
+
+    if recipe.dry_run:
+        report = recipe_executor._dry_run_report(recipe, kubeconfig_path)
+        return jsonify(report)
+
+    with state_lock:
+        if state.get('optimization_running'):
+            return jsonify({'error': 'a run is already in progress on this instance'}), 409
+        state['optimization_running'] = True
+
+    prepared = prepare_recipe_request(recipe, db_path=DB_PATH, kubeconfig=kubeconfig_path,
+                                      log=lambda message: None)
+    if prepared.get('status') != 'prepared':
+        with state_lock:
+            state['optimization_running'] = False
+        if prepared.get('status') == 'blocked':
+            return jsonify(prepared), 409
+        return jsonify(prepared), 502
+
+    run_id = prepared['run_id']
+    request_id = recipe.request_id
+
+    from web.optimization import log_to_ui
+    from gevent import spawn as gspawn
+
+    def _worker():
+        with state_lock:
+            state['optimization_running'] = True
+
+        def _log(message):
+            try:
+                log_to_ui(str(message), run_id=run_id)
+            except Exception:
+                pass
+
+        try:
+            run_prepared(prepared, log=_log,
+                         stop_check=lambda: not state.get('optimization_running'))
+        finally:
+            with state_lock:
+                state['optimization_running'] = False
+            try:
+                socketio.emit('status_update', {'running': False})
+            except Exception:
+                pass
+
+    gspawn(_worker)
+    return jsonify({'run_id': run_id, 'run_name': prepared.get('run_name'),
+                    'request_id': request_id, 'status': 'running'}), 202
 
 
 @app.route('/api/delete_run/<int:run_id>', methods=['DELETE'])

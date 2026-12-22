@@ -1,0 +1,412 @@
+"""
+Recipe-request executor.
+
+Maps a validated ``serveit.recipe-request`` document onto the existing
+execution machinery: a fresh scan, the fail-closed feasibility gate, a
+``RecipeOptimizerConfig`` built from the recipe payload, and a single
+``RecipeOptimizer`` run whose results persist exactly like a UI-driven run.
+Both ``single_test`` and ``optimization`` modes go through this path —
+in single_test mode the optimizer short-circuits to a single deployment.
+
+No silent degradation: any feasibility blocker stops the request before a
+run row is created or anything is deployed.
+"""
+
+import json
+import logging
+import os
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional
+
+from core.recipe_request import (
+    RecipeRequest, check_feasibility, scan_target,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _gi(wizard, key, default=None):
+    value = wizard.get(key)
+    if value is None or value == '':
+        return default
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _gf(wizard, key, default=None):
+    value = wizard.get(key)
+    if value is None or value == '':
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _gb(wizard, key, default=False):
+    value = wizard.get(key)
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _gs(wizard, key, default=None):
+    value = wizard.get(key)
+    if value is None:
+        return default
+    return str(value)
+
+
+def _glist(wizard, key):
+    value = wizard.get(key)
+    return list(value) if isinstance(value, list) else None
+
+
+def build_optimizer_config(request: RecipeRequest,
+                           *,
+                           namespace: Optional[str] = None,
+                           kubeconfig: Optional[str] = None,
+                           tp_options: Optional[List[int]] = None,
+                           thanos_url: Optional[str] = None):
+    """Translate a recipe payload into a RecipeOptimizerConfig.
+
+    Keys not documented in the recipe contract fall back to engine defaults;
+    everything the recipe carries is applied on top.
+    """
+    from core.optimizer.config import RecipeOptimizerConfig
+
+    wizard = request.wizard
+    goal = _gs(wizard, 'objective') or _gs(wizard, 'goal') or 'full_coverage'
+    goal = str(goal).strip().lower()
+    if request.mode == 'single_test':
+        goal = 'single_test'
+    elif goal == 'balanced':
+        goal = 'full_coverage'
+
+    num_users = _gi(wizard, 'num_users')
+    if num_users is None:
+        num_users = _gi(wizard, 'users', 100)
+    rate_type = str(wizard.get('rate_type') or wizard.get('request_type') or 'concurrent').lower()
+    if rate_type in ('constant', 'poisson'):
+        qps_val = _gi(wizard, 'qps')
+        if qps_val is not None:
+            num_users = qps_val
+    if num_users is None:
+        num_users = 100
+
+    advanced = wizard.get('advanced_vllm') if isinstance(wizard.get('advanced_vllm'), dict) else {}
+
+    def _custom_float(setting_key, default):
+        setting = advanced.get(setting_key) or {}
+        if setting.get('mode') == 'custom' and setting.get('value') not in (None, ''):
+            try:
+                return float(setting['value'])
+            except (TypeError, ValueError):
+                return default
+        return default
+
+    max_duration = request.run.get('max_duration')
+
+    return RecipeOptimizerConfig(
+        model_name=wizard['model'],
+        namespace=namespace or request.namespace,
+        kubeconfig=kubeconfig if kubeconfig is not None else (
+            request.target.get('kubeconfig') if request.target.get('cluster') is None else None),
+        isl=_gi(wizard, 'isl', 3000),
+        osl=_gi(wizard, 'osl', 100),
+        qps=float(num_users),
+        rate_type=rate_type,
+        total_gpus=int(request.run.get('max_gpus') or _gi(wizard, 'max_gpus', 16)),
+        gpu_wait_interval_seconds=_gi(wizard, 'gpu_wait_interval_seconds', 300),
+        max_model_len=_gi(wizard, 'max_model_len', 8192),
+        test_duration=int(max_duration) if max_duration else _gi(wizard, 'test_duration',
+                                                                 _gi(wizard, 'duration', 300)),
+        stop_mode=_gs(wizard, 'stop_mode', 'duration'),
+        max_requests=_gi(wizard, 'max_requests'),
+        isl_stdev=_gi(wizard, 'isl_stdev'),
+        osl_stdev=_gi(wizard, 'osl_stdev'),
+        isl_min=_gi(wizard, 'isl_min'),
+        isl_max=_gi(wizard, 'isl_max'),
+        osl_min=_gi(wizard, 'osl_min'),
+        osl_max=_gi(wizard, 'osl_max'),
+        parallel_workloads=_glist(wizard, 'parallel_workloads'),
+        turns=_gi(wizard, 'turns', 1),
+        first_prompt_tokens=_gi(wizard, 'first_prompt_tokens'),
+        first_prompt_tokens_stdev=_gi(wizard, 'first_prompt_tokens_stdev'),
+        first_prompt_tokens_min=_gi(wizard, 'first_prompt_tokens_min'),
+        first_prompt_tokens_max=_gi(wizard, 'first_prompt_tokens_max'),
+        first_output_tokens=_gi(wizard, 'first_output_tokens'),
+        first_output_tokens_stdev=_gi(wizard, 'first_output_tokens_stdev'),
+        prefix_tokens=_gi(wizard, 'prefix_tokens'),
+        prefix_count=_gi(wizard, 'prefix_count'),
+        turn_delay=_gf(wizard, 'turn_delay'),
+        turn_delay_stdev=_gf(wizard, 'turn_delay_stdev'),
+        turn_delay_min=_gf(wizard, 'turn_delay_min'),
+        turn_delay_max=_gf(wizard, 'turn_delay_max'),
+        max_pd_splits=_gi(wizard, 'max_pd_splits', 0),
+        tp_pair_top_n=_gi(wizard, 'tp_pair_top_n', 4),
+        pd_search_mode=_gs(wizard, 'pd_search_mode', 'smart'),
+        allow_asymmetric_tp=_gb(wizard, 'allow_asymmetric_tp'),
+        asymmetric_allow_decode_gt_prefill=_gb(wizard, 'asymmetric_allow_decode_gt_prefill', True),
+        asymmetric_allow_prefill_gt_decode=_gb(wizard, 'asymmetric_allow_prefill_gt_decode', True),
+        skip_tp16=_gb(wizard, 'skip_tp16', True),
+        lora_enabled=_gb(wizard, 'lora_enabled'),
+        lora_num_adapters=_gi(wizard, 'lora_num_adapters', 20),
+        lora_adapter_size_mb=_gi(wizard, 'lora_adapter_size_mb'),
+        lora_max_loras=_gi(wizard, 'lora_max_loras'),
+        lora_max_rank=_gi(wizard, 'lora_max_rank'),
+        lora_sweep_enabled=_gb(wizard, 'lora_sweep_enabled'),
+        lora_sweep_levels=_glist(wizard, 'lora_sweep_levels'),
+        lora_sweep_count=_gi(wizard, 'lora_sweep_count', 5),
+        lora_sweep_step=_gs(wizard, 'lora_sweep_step') or None,
+        lora_benchmark_mode=_gs(wizard, 'lora_benchmark_mode', 'round_robin'),
+        objective=goal,
+        use_achievable_qps=_gb(wizard, 'use_achievable_qps'),
+        calibrated_load_enabled=_gb(wizard, 'calibrated_load_enabled'),
+        inferencex_sweep_enabled=_gb(wizard, 'inferencex_sweep_enabled'),
+        concurrency_sweep_levels=_glist(wizard, 'concurrency_sweep_levels'),
+        concurrency_sweep_count=_gi(wizard, 'concurrency_sweep_count'),
+        concurrency_sweep_step_pct=_gi(wizard, 'concurrency_sweep_step_pct', 20),
+        concurrency_sweep_all_configs=_gb(wizard, 'concurrency_sweep_all_configs'),
+        concurrency_sweep_use_epp_tuned=_gb(wizard, 'concurrency_sweep_use_epp_tuned'),
+        concurrency_sweep_max_configs=_gi(wizard, 'concurrency_sweep_max_configs'),
+        cache_sweep_enabled=_gb(wizard, 'cache_sweep_enabled'),
+        cache_sweep_use_calibrated=_gb(wizard, 'cache_sweep_use_calibrated'),
+        cache_sweep_mode=_gs(wizard, 'cache_sweep_mode', 'identical'),
+        cache_sweep_levels=_glist(wizard, 'cache_sweep_levels'),
+        cache_sweep_count=_gi(wizard, 'cache_sweep_count'),
+        cache_sweep_step_pct=_gi(wizard, 'cache_sweep_step_pct', 10),
+        cache_sweep_groups=_gi(wizard, 'cache_sweep_groups', 5),
+        cache_sweep_all_configs=_gb(wizard, 'cache_sweep_all_configs'),
+        cache_sweep_max_configs=_gi(wizard, 'cache_sweep_max_configs'),
+        enable_epp_profile=_gb(wizard, 'enable_epp_profile', True),
+        enable_pprof=_gb(wizard, 'enable_pprof'),
+        epp_custom_enabled=_gb(wizard, 'epp_custom_enabled', True),
+        epp_preset=_gs(wizard, 'epp_preset', 'balanced'),
+        epp_default_version=_gs(wizard, 'epp_default_version', 'auto') or 'auto',
+        epp_calibrate_affinity=_gb(wizard, 'epp_calibrate_affinity'),
+        epp_benchmark=_gb(wizard, 'epp_benchmark'),
+        epp_config=wizard.get('epp_config') if isinstance(wizard.get('epp_config'), (dict, str)) else None,
+        epp_max_evals=_gi(wizard, 'epp_max_evals', 12),
+        thanos_url=thanos_url or _gs(wizard, 'thanos_url') or os.environ.get('THANOS_URL'),
+        image=_gs(wizard, 'image', 'vllm/vllm-openai:v0.31.0'),
+        scheduler_image=_gs(wizard, 'scheduler_image',
+                            'ghcr.io/llm-d/llm-d-router-endpoint-picker:v0.11.0'),
+        pvc_name=_gs(wizard, 'pvc_name', 'serveit-cache'),
+        nccl_ib_hca=_gs(wizard, 'nccl_ib_hca', 'mlx'),
+        network_type=wizard.get('network_type'),
+        hf_token=wizard.get('hf_token') or os.environ.get('HF_TOKEN'),
+        tp_options=tp_options or [1, 2, 4, 8, 16],
+        latency_constraint_enabled=_gb(wizard, 'latency_constraint_enabled'),
+        latency_constraint_ms=_gi(wizard, 'latency_constraint_ms', 500),
+        latency_constraint_percentile=_gs(wizard, 'latency_constraint_percentile', 'p90'),
+        selected_nodes=_glist(wizard, 'selected_nodes') or [],
+        workload_mode=_gs(wizard, 'workload_mode', 'synthetic'),
+        workload_type=_gs(wizard, 'workload_type', 'continuous'),
+        dataset_source=wizard.get('dataset_source'),
+        dataset_column=wizard.get('dataset_column'),
+        dataset_max_output=_gi(wizard, 'dataset_max_output', 256),
+        prefix_cache_hit_pct=_gi(wizard, 'prefix_cache_hit_pct', 0),
+        prefix_cache_mode=_gs(wizard, 'prefix_cache_mode', 'identical'),
+        prefix_cache_groups=_gi(wizard, 'prefix_cache_groups', 5),
+        structured_prefix=_gb(wizard, 'structured_prefix'),
+        use_corpus=_gb(wizard, 'use_corpus'),
+        dataset_source_mode=_gs(wizard, 'dataset_source_mode', 'synthetic'),
+        use_blis=_gb(wizard, 'use_blis'),
+        blis_cluster_nodes=_gi(wizard, 'blis_cluster_nodes', 0),
+        blis_fabric=wizard.get('blis_fabric'),
+        wekatrace_source=_gs(wizard, 'wekatrace_source', '/app/traces/cc-traces-weka.jsonl'),
+        wekatrace_max_traces=_gi(wizard, 'wekatrace_max_traces', 0),
+        wekatrace_native=_gb(wizard, 'wekatrace_native'),
+        wekatrace_max_context_len=_gi(wizard, 'wekatrace_max_context_len'),
+        wekatrace_schedule_turn=_gs(wizard, 'wekatrace_schedule_turn', 'idle_gap'),
+        wekatrace_max_wait=_gf(wizard, 'wekatrace_max_wait', 1.0),
+        wekatrace_min_concurrent_sessions=_gi(wizard, 'wekatrace_min_concurrent_sessions'),
+        wekatrace_time_scale=_gf(wizard, 'wekatrace_time_scale'),
+        wekatrace_copies=_gi(wizard, 'wekatrace_copies', 1),
+        headroom=_custom_float('headroom', 1.3),
+        memory_reserve_pct=_custom_float('memory-reserve-pct', 0.0),
+        rdma_network_annotation=wizard.get('rdma_network_annotation'),
+        selected_sriov_policies=_glist(wizard, 'selected_sriov_policies') or [],
+        sriov_same_subnet=_gb(wizard, 'sriov_same_subnet'),
+        exclusive_pf=_gb(wizard, 'exclusive_pf'),
+        selected_shared_device=wizard.get('selected_shared_device'),
+        selected_dra_classes=_glist(wizard, 'selected_dra_classes') or [],
+        dra_gpu_resource_key=wizard.get('dra_gpu_resource_key'),
+        gateway_class=_gs(wizard, 'gateway_class', 'istio'),
+        per_node_storage=_gb(wizard, 'per_node_storage'),
+        node_nfs_pvcs=_glist(wizard, 'node_nfs_pvcs') or [],
+        storage_class=wizard.get('storage_class'),
+        pvc_size=wizard.get('pvc_size'),
+        local_disk_path=wizard.get('local_disk_path'),
+        advanced_vllm_custom_enabled=_gb(wizard, 'advanced_vllm_custom_enabled', True),
+        advanced_vllm=wizard.get('advanced_vllm'),
+        extra_env_vars=wizard.get('extra_env_vars') if isinstance(wizard.get('extra_env_vars'), list) else None,
+        single_test_architecture=wizard.get('single_test_architecture'),
+        single_test_tp=_gi(wizard, 'single_test_tp'),
+        single_test_replicas=_gi(wizard, 'single_test_replicas'),
+        single_test_pipeline_parallelism=_gi(wizard, 'single_test_pipeline_parallelism'),
+        single_test_prefill_tp=_gi(wizard, 'single_test_prefill_tp'),
+        single_test_decode_tp=_gi(wizard, 'single_test_decode_tp'),
+        single_test_prefill_pods=_gi(wizard, 'single_test_prefill_pods'),
+        single_test_decode_pods=_gi(wizard, 'single_test_decode_pods'),
+        long_run_cycles=_gi(wizard, 'long_run_cycles', 10),
+    )
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _dry_run_report(request: RecipeRequest, kubeconfig: Optional[str]) -> Dict[str, Any]:
+    resources, error = scan_target(request.target, kubeconfig=kubeconfig)
+    if error:
+        return {'status': 'failed', 'request_id': request.request_id,
+                'stage': 'scan', 'error': error}
+    blockers = check_feasibility(request, resources)
+    return {
+        'status': 'ok' if not blockers else 'blocked',
+        'request_id': request.request_id,
+        'dry_run': True,
+        'blockers': [b.to_dict() for b in blockers],
+        'hardware': _hw_summary(resources),
+    }
+
+
+def prepare_recipe_request(request: RecipeRequest,
+                           *,
+                           db_path: str,
+                           run_name: Optional[str] = None,
+                           kubeconfig: Optional[str] = None,
+                           log: Callable[[str], None] = logger.info) -> Dict[str, Any]:
+    """Validate, scan, gate, and create the run row.
+
+    Returns {'status': 'prepared', 'run_id': ..., 'config': ...} on success,
+    or {'status': 'blocked'|'failed', ...} without creating anything.
+    """
+    if request.dry_run:
+        return _dry_run_report(request, kubeconfig)
+
+    resources, error = scan_target(request.target, kubeconfig=kubeconfig)
+    if error:
+        return {'status': 'failed', 'request_id': request.request_id,
+                'stage': 'scan', 'error': error}
+
+    blockers = check_feasibility(request, resources)
+    if blockers:
+        return {'status': 'blocked', 'request_id': request.request_id,
+                'blockers': [b.to_dict() for b in blockers],
+                'hardware': _hw_summary(resources)}
+
+    wizard = request.wizard
+    run_name = run_name or f'configiq-{request.request_id}'
+    num_users = int(wizard.get('num_users') or wizard.get('users') or 100)
+
+    from core.database_manager import DatabaseManager
+
+    try:
+        tp_options = resources.get_tp_options()
+    except Exception:
+        tp_options = None
+
+    config = build_optimizer_config(request,
+                                    namespace=request.namespace,
+                                    kubeconfig=kubeconfig,
+                                    tp_options=tp_options)
+
+    db = DatabaseManager(db_path=db_path)
+    run_id = db.create_optimization_run(
+        run_name=run_name,
+        model=wizard['model'],
+        isl=int(wizard.get('isl', 3000)),
+        osl=int(wizard.get('osl', 100)),
+        num_users=num_users,
+        notes=f'ConfigIQ recipe-request {request.request_id}',
+        config_dict=config.to_dict(),
+    )
+    with db.get_connection() as conn:
+        conn.execute('UPDATE optimization_runs SET config_json = ? WHERE id = ?',
+                     (json.dumps(config.to_dict()), run_id))
+
+    log(f'ServeIt: starting {request.mode} run #{run_id} for {wizard["model"]}')
+    return {
+        'status': 'prepared',
+        'request_id': request.request_id,
+        'run_id': run_id,
+        'run_name': run_name,
+        'mode': request.mode,
+        'objective': config.objective,
+        'config': config,
+        'db_path': db_path,
+    }
+
+
+def run_prepared(prepared: Dict[str, Any],
+                 *,
+                 log: Callable[[str], None] = logger.info,
+                 stop_check: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
+    """Run an already-prepared request to completion; always updates run status."""
+    from core.recipe_optimizer import RecipeOptimizer
+    from core.database_manager import DatabaseManager
+
+    request_id = prepared.get('request_id')
+    run_id = prepared['run_id']
+    config = prepared['config']
+    db_path = prepared['db_path']
+
+    optimizer = RecipeOptimizer(
+        config=config,
+        log_callback=lambda message, *_: log(str(message)),
+        run_id=run_id,
+        db_path=db_path,
+        stop_check=stop_check,
+    )
+    db = DatabaseManager(db_path=db_path)
+    try:
+        results = optimizer.optimize(resume=False)
+    except Exception as exc:
+        logger.exception('Recipe request %s failed', request_id)
+        with db.get_connection() as conn:
+            conn.execute('UPDATE optimization_runs SET status=?, completed_at=?, notes=? WHERE id=?',
+                         ('failed', _now(), f'Failed: {exc}'[:1000], run_id))
+        return {'status': 'failed', 'request_id': request_id,
+                'run_id': run_id, 'stage': 'optimize', 'error': str(exc)[:1000]}
+
+    with db.get_connection() as conn:
+        conn.execute('UPDATE optimization_runs SET status=?, completed_at=? WHERE id=?',
+                     ('completed', _now(), run_id))
+
+    return {
+        'status': 'ok',
+        'request_id': request_id,
+        'run_id': run_id,
+        'run_name': prepared.get('run_name'),
+        'mode': prepared.get('mode'),
+        'objective': prepared.get('objective'),
+        'results': {k: v for k, v in (results or {}).items()
+                    if isinstance(v, (str, int, float, bool)) or v is None},
+    }
+
+
+def execute_recipe_request(request: RecipeRequest,
+                           *,
+                           db_path: str,
+                           run_name: Optional[str] = None,
+                           kubeconfig: Optional[str] = None,
+                           log: Callable[[str], None] = logger.info,
+                           stop_check: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
+    """Synchronous prepare + run (CLI path)."""
+    prepared = prepare_recipe_request(request, db_path=db_path,
+                                      run_name=run_name, kubeconfig=kubeconfig, log=log)
+    if prepared.get('status') != 'prepared':
+        return prepared
+    return run_prepared(prepared, log=log, stop_check=stop_check)
+
+
+def _hw_summary(resources) -> Dict[str, Any]:
+    from core.recipe_request import scan_summary
+    return scan_summary(resources)

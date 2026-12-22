@@ -1,10 +1,13 @@
 """ServeIt Studio Launcher — multi-user control plane."""
 
+import logging
 import os
 import json
 from datetime import timedelta
 from functools import wraps
 from flask import Flask, render_template, jsonify, request, Response, session
+
+logger = logging.getLogger(__name__)
 
 from launcher.database import init_db, get_db
 from launcher.auth import register_auth_routes, get_user_id, get_username, is_admin, create_user, reset_password, credential_lifetime
@@ -281,6 +284,203 @@ def create_app():
         if row['scan_data']:
             return jsonify(json.loads(row['scan_data']))
         return jsonify({'not_scanned': True})
+
+    # ── Recipe-request (ConfigIQ) ────────────────────────────────────────
+    _apply_jobs = {}
+    _apply_jobs_lock = __import__('threading').Lock()
+
+    def _configiq_db_path():
+        return os.environ.get('CONFIGIQ_DB_PATH', '/mnt/storage/configiq-runs.db')
+
+    def _apply_worker(prepared, kubeconfig_path, cluster_id, request_id):
+        from datetime import datetime, timezone
+
+        from core.recipe_executor import run_prepared
+        status = 'failed'
+        error = None
+        try:
+            result = run_prepared(prepared,
+                                  log=lambda message: logger_job(cluster_id, request_id, message))
+            status = result.get('status', 'failed')
+            error = result.get('error')
+        except Exception as exc:
+            logger.exception('apply-recipe worker crashed for %s', request_id)
+            from core.database_manager import DatabaseManager
+            try:
+                db = DatabaseManager(db_path=_configiq_db_path())
+                with db.get_connection() as conn:
+                    conn.execute('UPDATE optimization_runs SET status=?, completed_at=?, notes=? WHERE id=?',
+                                 ('failed', datetime.now(timezone.utc).isoformat(),
+                                  f'Failed: {exc}'[:1000], prepared['run_id']))
+            except Exception:
+                logger.exception('apply-recipe worker could not mark run failed')
+            error = str(exc)[:1000]
+        finally:
+            try:
+                os.unlink(kubeconfig_path)
+            except OSError:
+                pass
+            with _apply_jobs_lock:
+                job = _apply_jobs.get((cluster_id, request_id))
+                if job is not None:
+                    job['status'] = status
+                    job['error'] = error
+                    job['finished_at'] = datetime.now(timezone.utc).isoformat()
+
+    def logger_job(cluster_id, request_id, message):
+        with _apply_jobs_lock:
+            job = _apply_jobs.get((cluster_id, request_id))
+            if job is not None:
+                lines = list(job.get('log') or [])
+                lines.append(str(message))
+                job['log'] = lines[-50:]
+        logger.info('apply-recipe %s: %s', request_id, message)
+
+    @app.route('/api/clusters/<int:cluster_id>/apply-recipe', methods=['POST'])
+    def api_apply_recipe(cluster_id):
+        """Apply a serveit.recipe-request document to a target cluster.
+
+        Body: the YAML or JSON recipe request. ?dry_run=1 forces report-only.
+        Real runs return 202 with a run_id; poll
+        GET /api/clusters/<id>/apply-recipe/<request_id>.
+        """
+        import threading
+
+        from launcher.cluster_scanner import resolve_kubeconfig
+        from core.recipe_request import load_request, RequestError
+        from core.recipe_executor import prepare_recipe_request
+        from datetime import datetime, timezone
+
+        body = request.get_data(as_text=True) or ''
+        if len(body) > 512 * 1024:
+            return jsonify({'error': 'request document exceeds 512KB'}), 413
+        with get_db() as conn:
+            cluster = conn.execute(
+                'SELECT * FROM clusters WHERE id = ? AND owner_id = ?',
+                (cluster_id, get_user_id())
+            ).fetchone()
+        if not cluster:
+            return jsonify({'error': 'Cluster not found'}), 404
+        try:
+            recipe = load_request(body)
+        except RequestError as exc:
+            return jsonify({'error': str(exc), 'code': exc.code}), 400
+        if request.args.get('dry_run') == '1':
+            recipe.run['dry_run'] = True
+
+        namespace = recipe.namespace
+        kubeconfig_path = None
+        try:
+            kubeconfig_path = resolve_kubeconfig(dict(cluster), namespace)
+        except RuntimeError as exc:
+            return jsonify({'error': str(exc)}), 400
+
+        # Fail fast on insufficient permissions before anything is deployed.
+        # (Read-only scan surfaces don't need this gate.)
+        from launcher.cluster_permissions import require_cluster_permissions, PermissionCheckError
+        if not recipe.dry_run and str(cluster['target_cluster']) not in ('', 'local', 'None'):
+            try:
+                with open(kubeconfig_path) as handle:
+                    require_cluster_permissions(handle.read(),
+                                                workload_namespace=namespace,
+                                                proxy=cluster['proxy'])
+            except PermissionCheckError as exc:
+                os.unlink(kubeconfig_path)
+                return jsonify({'error': str(exc), 'permission_check': exc.report}), 403
+            except Exception as exc:
+                os.unlink(kubeconfig_path)
+                return jsonify({'error': f'permission check failed: {exc}'}), 403
+
+        if recipe.dry_run:
+            from core.recipe_executor import _dry_run_report
+            try:
+                report = _dry_run_report(recipe, kubeconfig_path)
+            finally:
+                if kubeconfig_path:
+                    os.unlink(kubeconfig_path)
+            return jsonify(report)
+
+        prepared = prepare_recipe_request(recipe, db_path=_configiq_db_path(),
+                                          kubeconfig=kubeconfig_path,
+                                          log=lambda message: logger_job(cluster_id, recipe.request_id, message))
+        if prepared.get('status') != 'prepared':
+            if kubeconfig_path:
+                os.unlink(kubeconfig_path)
+            if prepared.get('status') == 'blocked':
+                return jsonify(prepared), 409
+            return jsonify(prepared), 502
+
+        with _apply_jobs_lock:
+            _apply_jobs[(cluster_id, recipe.request_id)] = {
+                'run_id': prepared['run_id'],
+                'status': 'running',
+                'mode': prepared['mode'],
+                'objective': prepared['objective'],
+                'started_at': datetime.now(timezone.utc).isoformat(),
+                'log': [],
+            }
+            while len(_apply_jobs) > 100:
+                _apply_jobs.pop(next(iter(_apply_jobs)))
+
+        worker = threading.Thread(
+            target=_apply_worker,
+            args=(prepared, kubeconfig_path, cluster_id, recipe.request_id),
+            daemon=True,
+        )
+        worker.start()
+        return jsonify({
+            'run_id': prepared['run_id'],
+            'run_name': prepared['run_name'],
+            'request_id': recipe.request_id,
+            'status': 'running',
+            'poll': f'/api/clusters/{cluster_id}/apply-recipe/{recipe.request_id}',
+        }), 202
+
+    @app.route('/api/clusters/<int:cluster_id>/apply-recipe/<request_id>', methods=['GET'])
+    def api_apply_recipe_status(cluster_id, request_id):
+        with get_db() as conn:
+            cluster = conn.execute(
+                'SELECT id FROM clusters WHERE id = ? AND owner_id = ?',
+                (cluster_id, get_user_id())).fetchone()
+        if not cluster:
+            return jsonify({'error': 'Cluster not found'}), 404
+        with _apply_jobs_lock:
+            job = dict(_apply_jobs.get((cluster_id, request_id)) or {})
+        if not job:
+            # Fall back to the database (e.g. after a launcher restart).
+            from core.database_manager import DatabaseManager
+            try:
+                db = DatabaseManager(db_path=_configiq_db_path())
+                with db.get_connection() as conn:
+                    row = conn.execute(
+                        "SELECT id, status, notes FROM optimization_runs WHERE notes LIKE ? ORDER BY id DESC LIMIT 1",
+                        (f'ConfigIQ recipe-request {request_id}%',)).fetchone()
+                if row:
+                    job = {'run_id': row['id'], 'status': row['status'] or 'unknown',
+                           'error': (row['notes'] or '')[:1000] if (row['status'] == 'failed') else None}
+            except Exception:
+                job = {}
+        if not job:
+            return jsonify({'error': 'unknown request_id'}), 404
+        return jsonify({'request_id': request_id, **job})
+
+    @app.route('/api/clusters/<int:cluster_id>/apply-recipe/<int:run_id>/measurements', methods=['GET'])
+    def api_apply_recipe_measurements(cluster_id, run_id):
+        with get_db() as conn:
+            cluster = conn.execute(
+                'SELECT id FROM clusters WHERE id = ? AND owner_id = ?',
+                (cluster_id, get_user_id())).fetchone()
+        if not cluster:
+            return jsonify({'error': 'Cluster not found'}), 404
+        from core.database_manager import DatabaseManager
+        from core.measurement_exporter import export_run
+        db = DatabaseManager(db_path=_configiq_db_path())
+        with db.get_connection() as conn:
+            bundle = export_run(conn, run_id,
+                                include_simulated=request.args.get('include_simulated') == 'true')
+        if bundle is None:
+            return jsonify({'error': 'run not found'}), 404
+        return jsonify(bundle)
 
     @app.route('/api/clusters/<int:cluster_id>/reconnect', methods=['POST'])
     def api_reconnect_cluster(cluster_id):

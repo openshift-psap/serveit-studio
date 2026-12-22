@@ -7,7 +7,7 @@ import tempfile
 from typing import Dict
 
 
-def _resolve_kubeconfig(cluster: Dict, namespace: str):
+def resolve_kubeconfig(cluster: Dict, namespace: str):
     """Extract the scan kubeconfig for a remote cluster to a temp file.
 
     Returns (path, None) to use, or (None, None) for local clusters using
@@ -75,7 +75,7 @@ def scan_full_resources(cluster: Dict, namespace: str = 'serveit', proxy: str = 
     ClusterResources (storage classes, per-node NICs, labels) instead of
     collapsing to the UI envelope.
     """
-    kubeconfig_path = _resolve_kubeconfig(cluster, namespace)
+    kubeconfig_path = resolve_kubeconfig(cluster, namespace)
     try:
         cluster = dict(cluster)
         cluster['_kubeconfig_path'] = kubeconfig_path
@@ -102,7 +102,7 @@ def scan_cluster_resources(cluster: Dict, namespace: str = 'serveit', proxy: str
     kubeconfig_path = None
 
     try:
-        kubeconfig_path = _resolve_kubeconfig(cluster, namespace)
+        kubeconfig_path = resolve_kubeconfig(cluster, namespace)
         cluster = dict(cluster)
         cluster['_kubeconfig_path'] = kubeconfig_path
 

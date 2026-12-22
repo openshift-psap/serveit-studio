@@ -118,6 +118,22 @@ def version() -> dict:
 
 
 @mcp.tool()
+def apply_recipe(recipe: str, dry_run: bool = False) -> Any:
+    """Apply a serveit.recipe-request document on this instance's cluster.
+
+    recipe is the full YAML or JSON document (serveit.recipe-request v1).
+    dry_run=True scans and checks feasibility only — nothing is deployed.
+    Real runs return a run_id; monitor with the usual run tools.
+    """
+    if not isinstance(recipe, str) or not recipe.strip():
+        raise RuntimeError('recipe must be the YAML/JSON document text')
+    params = {'dry_run': '1'} if dry_run else {}
+    return _client().request('POST', '/api/recipe/apply', data=recipe,
+                             params=params,
+                             headers={'Content-Type': 'application/x-yaml'})
+
+
+@mcp.tool()
 def scan_cluster(format: str = 'json'):
     """Scan the target cluster.
 

@@ -79,6 +79,36 @@ def get_cluster_inventory(cluster_id: int) -> dict:
 
 
 @mcp.tool()
+def apply_recipe(cluster_id: int, recipe: str, dry_run: bool = False) -> Any:
+    """Apply a serveit.recipe-request document to a registered cluster.
+
+    recipe is the full YAML or JSON document (serveit.recipe-request v1).
+    dry_run=True validates and scans only — nothing is deployed. Real runs
+    return a run_id; poll get_apply_recipe_status; fetch results with
+    get_apply_recipe_measurements.
+    """
+    if not isinstance(recipe, str) or not recipe.strip():
+        raise RuntimeError('recipe must be the YAML/JSON document text')
+    params = {'dry_run': '1'} if dry_run else {}
+    return _request('POST', f'/api/clusters/{cluster_id}/apply-recipe', data=recipe,
+                    params=params, headers={'Content-Type': 'application/x-yaml'})
+
+
+@mcp.tool()
+def get_apply_recipe_status(cluster_id: int, request_id: str) -> dict:
+    """Poll the status of a recipe-request applied earlier."""
+    return _request('GET', f'/api/clusters/{cluster_id}/apply-recipe/{request_id}')
+
+
+@mcp.tool()
+def get_apply_recipe_measurements(cluster_id: int, run_id: int, include_simulated: bool = False) -> dict:
+    """Download the measurement bundle for a recipe-request run."""
+    params = {'include_simulated': 'true'} if include_simulated else {}
+    return _request('GET', f'/api/clusters/{cluster_id}/apply-recipe/{run_id}/measurements',
+                    params=params)
+
+
+@mcp.tool()
 def discover_workload_namespaces(api_url: str, username: str, password: str,
                                  ca_certificate: str | None = None, insecure_tls: bool = False,
                                  proxy: str | None = None) -> dict:

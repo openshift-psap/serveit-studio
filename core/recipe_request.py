@@ -294,6 +294,11 @@ def _validate_recipe(recipe):
                                code='credential_in_request')
     _reject_sensitive(recipe, 'recipe')
     normalized = normalize_config_payload(recipe)
+    # normalize renames qps -> users (concurrent mode semantics); for constant/
+    # poisson rates the rate must survive, so restore it.
+    rate = str(recipe.get('rate_type') or normalized.get('rate_type') or '').lower()
+    if rate in ('constant', 'poisson') and 'qps' in recipe and 'qps' not in normalized:
+        normalized['qps'] = recipe['qps']
     if not normalized.get('model'):
         raise RequestError('recipe must set a model (e.g. recipe.model: org/model-id)',
                            code='invalid_recipe')
@@ -451,13 +456,18 @@ def check_feasibility(request: RecipeRequest, resources) -> List[Blocker]:
     return blockers
 
 
-def scan_target(target: Dict[str, Any], namespace: Optional[str] = None):
+def scan_target(target: Dict[str, Any], namespace: Optional[str] = None,
+                kubeconfig: Optional[str] = None):
     """Run a live scan of the target cluster. Side effect: kubectl calls.
+
+    ``kubeconfig`` overrides the path from the document — used when the
+    target is a launcher-registered cluster whose credentials live in a
+    Secret (the caller resolves and passes the temp path).
 
     Returns (ClusterResources, None) or (None, error_string).
     """
     namespace = namespace or target.get('namespace') or 'serveit'
-    kubeconfig = target.get('kubeconfig')
+    kubeconfig = kubeconfig or target.get('kubeconfig')
     try:
         from core.system_scanner import SystemScanner
         scanner = SystemScanner(namespace=namespace, kubeconfig=kubeconfig)
