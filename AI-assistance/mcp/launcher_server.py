@@ -1,6 +1,7 @@
 """Hosted launcher MCP server using each caller's launcher session."""
 
 import os
+import sys
 import threading
 from contextvars import ContextVar
 from typing import Any
@@ -73,6 +74,7 @@ def list_engine_options() -> dict:
     _path = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))), 'core', 'engine_options.py')
     _spec = _il.spec_from_file_location('serveit_engine_options', _path)
     _mod = _il.module_from_spec(_spec)
+    sys.modules['serveit_engine_options'] = _mod
     _spec.loader.exec_module(_mod)
     return _mod.manifest()
 
