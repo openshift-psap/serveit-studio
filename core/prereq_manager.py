@@ -718,7 +718,7 @@ class PrereqManager:
                     config_changed = self._epp_configmap_changed(context["gaie_name"], manifest)
                     # Save the pre-apply configmap so a failed restart can revert.
                     _prev = self.kubectl.run(["get", "configmap", context["gaie_name"], "-n", self.namespace,
-                                              "-o", "yaml"], check=False, capture_output=True)
+                                              "-o", "yaml"], check=False)
                     if _prev.returncode == 0 and _prev.stdout.strip():
                         previous_yaml = _prev.stdout
 
@@ -1077,7 +1077,7 @@ class PrereqManager:
             config_changed = self._epp_configmap_changed(config["gaie_name"], manifest)
             # Save the pre-apply configmap so a failed rollout can revert it.
             previous = self.kubectl.run(["get", "configmap", config["gaie_name"], "-n", self.namespace, "-o", "yaml"],
-                                        check=False, capture_output=True)
+                                        check=False)
             previous_yaml = None
             if previous.returncode == 0 and previous.stdout.strip():
                 previous_yaml = previous.stdout
@@ -1676,7 +1676,7 @@ class PrereqManager:
                     log(f"   ✅ {deployment_name} ready")
                     return True
 
-                # Check pods for fatal errors (ImagePullBackOff, ErrImagePull)
+                # Check pods for fatal errors (ImagePullBackOff, ErrImagePull, CrashLoopBackOff)
                 # Use the deployment's own selector to find its pods
                 match_labels = result.get("spec", {}).get("selector", {}).get("matchLabels", {})
                 label_selector = ",".join(f"{k}={v}" for k, v in match_labels.items())
@@ -1689,18 +1689,15 @@ class PrereqManager:
                         "-l",
                         label_selector,
                         "-o",
-                        'jsonpath={range .items[*]}{.status.containerStatuses[*].state.waiting.reason}{" "}{end}',
+                        "jsonpath={.items[*].status.containerStatuses[*].state.waiting.reason}",
                     ],
                     check=False,
                 )
-
-                if pod_result.returncode == 0:
-                    waiting_reasons = pod_result.stdout.strip()
-                    if "ImagePullBackOff" in waiting_reasons or "ErrImagePull" in waiting_reasons:
-                        log(
-                            f"   ❌ {deployment_name} has image pull errors — check pull secrets and image availability"
-                        )
-                        return False
+                reasons = (pod_result.stdout or '').split()
+                fatal = ('ImagePullBackOff', 'ErrImagePull', 'CrashLoopBackOff', 'CreateContainerConfigError')
+                if any(r in fatal for r in reasons):
+                    log(f"   ❌ {deployment_name} has crash-looping or image-pull pods: {' '.join(reasons)}")
+                    return False
 
                 elapsed = int(time.time() - start_time)
                 log(f"   ⏳ Waiting for {deployment_name}... ({ready_replicas}/{replicas} ready) [{elapsed}s]")

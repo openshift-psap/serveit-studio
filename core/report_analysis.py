@@ -60,7 +60,8 @@ def _validated_epp_winner(entry, manifest, current, percentile='p90'):
         throughput = entry.get('throughput_p90')
         objective = -float(throughput) if throughput and throughput > 0 else None
     else:
-        objective = entry.get(f'ttft_{percentile}')
+        latency = entry.get(f'ttft_{percentile}')
+        objective = float(latency) if latency and latency > 0 else None
     if (entry.get('phase') != 'final' or not entry.get('validated')
             or objective is None or not manifest):
         return current

@@ -1608,9 +1608,12 @@ def _restore_backup_inner(backup_path: str, target_instance_id: int, owner_id: i
     if row.get('hosted_on') == 'target':
         from launcher.instance_proxy import request_instance
         failures, results = [], []
+        # Restore artifacts first: artifacts are additive (files are replaced in place),
+        # so a partially-failed restore leaves the previous consistent state rather
+        # than a new DB with stale artifacts.
         for enabled, filename, endpoint, field in (
-            (restore_db, 'serveit.db.gz', '/api/upload_database', 'database'),
-            (restore_artifacts, 'serveit-artifacts.tar.gz', '/api/restore/artifacts', 'artifacts')):
+            (restore_artifacts, 'serveit-artifacts.tar.gz', '/api/restore/artifacts', 'artifacts'),
+            (restore_db, 'serveit.db.gz', '/api/upload_database', 'database')):
             if not enabled:
                 continue
             file_path = backup_dir / filename
@@ -1665,24 +1668,6 @@ def _restore_backup_inner(backup_path: str, target_instance_id: int, owner_id: i
     if not base_url:
         return {'ok': False, 'error': 'Cannot reach target instance — is it running?'}
 
-    if restore_db:
-        db_file = backup_dir / 'serveit.db.gz'
-        if db_file.exists():
-            try:
-                with open(db_file, 'rb') as f:
-                    resp = _req.post(f"{base_url}/api/upload_database",
-                                     files={'database': ('serveit.db.gz', f, 'application/gzip')},
-                                     timeout=120, proxies=proxies, headers=headers)
-                data = resp.json()
-                if data.get('success'):
-                    results.append(f"DB restored: {data.get('imported_runs', '?')} runs imported")
-                else:
-                    failures.append(f"DB restore failed: {data.get('error', 'unknown')}")
-            except Exception as e:
-                failures.append(f"DB restore error: {e}")
-        else:
-            failures.append("No database backup found (serveit.db.gz)")
-
     if restore_artifacts:
         art_file = backup_dir / 'serveit-artifacts.tar.gz'
         if art_file.exists():
@@ -1700,6 +1685,24 @@ def _restore_backup_inner(backup_path: str, target_instance_id: int, owner_id: i
                 failures.append(f"Artifacts restore error: {e}")
         else:
             failures.append("No artifacts backup found (serveit-artifacts.tar.gz)")
+
+    if restore_db:
+        db_file = backup_dir / 'serveit.db.gz'
+        if db_file.exists():
+            try:
+                with open(db_file, 'rb') as f:
+                    resp = _req.post(f"{base_url}/api/upload_database",
+                                     files={'database': ('serveit.db.gz', f, 'application/gzip')},
+                                     timeout=120, proxies=proxies, headers=headers)
+                data = resp.json()
+                if data.get('success'):
+                    results.append(f"DB restored: {data.get('imported_runs', '?')} runs imported")
+                else:
+                    failures.append(f"DB restore failed: {data.get('error', 'unknown')}")
+            except Exception as e:
+                failures.append(f"DB restore error: {e}")
+        else:
+            failures.append("No database backup found (serveit.db.gz)")
 
     return {'ok': not failures, 'results': results + failures}
 
@@ -2145,6 +2148,7 @@ def _delete_worker(instance_id: int, row: dict, backup: bool):
     finally:
         with _deletion_inflight_lock:
             _deletion_inflight.discard(instance_id)
+        _release_restore(instance_id)
 
 
 def _start_delete_worker(row: dict, backup: bool) -> bool:
@@ -2205,9 +2209,16 @@ def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> boo
     if not _claim_restore(instance_id):
         return False
     try:
-        return _delete_instance_inner(instance_id, owner_id, backup)
-    finally:
+        result = _delete_instance_inner(instance_id, owner_id, backup)
+    except Exception:
         _release_restore(instance_id)
+        raise
+    # The claim is held for the lifetime of the background delete worker so a
+    # concurrent restore/backup does not interleave with the delete. The
+    # worker releases the claim when it finishes.
+    if not result:
+        _release_restore(instance_id)
+    return result
 
 
 def _delete_instance_inner(instance_id: int, owner_id: int, backup: bool = True) -> bool:
