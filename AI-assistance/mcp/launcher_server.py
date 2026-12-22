@@ -68,8 +68,13 @@ def list_engine_options() -> dict:
     Adding a new option to core/engine_options.py makes it appear here
     automatically.
     """
-    from core.engine_options import manifest
-    return manifest()
+    import importlib.util as _il
+    import os as _os
+    _path = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))), 'core', 'engine_options.py')
+    _spec = _il.spec_from_file_location('serveit_engine_options', _path)
+    _mod = _il.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    return _mod.manifest()
 
 
 @mcp.tool()
