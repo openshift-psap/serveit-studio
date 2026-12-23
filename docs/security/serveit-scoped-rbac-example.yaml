@@ -1,55 +1,449 @@
 # Example only. Replace every alice / serveit-alice occurrence together.
 # A cluster administrator applies this after creating the dedicated namespace.
 # No Secret or pod mutation access is granted outside that namespace.
+# The openshift-monitoring Role grants metrics READ access only
+# (discover + port-forward to thanos-querier / prometheus-k8s).
+# Regenerate with: python deployment/scoped-rbac.py --user alice --namespace serveit-alice
 apiVersion: v1
 kind: List
 items:
-  - apiVersion: rbac.authorization.k8s.io/v1
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    name: serveit-scoped-ad5239e34101
+  rules:
+  - apiGroups:
+    - ''
+    resources:
+    - nodes
+    - pods
+    - persistentvolumes
+    - persistentvolumeclaims
+    - configmaps
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - apps
+    resources:
+    - daemonsets
+    - deployments
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - storage.k8s.io
+    resources:
+    - storageclasses
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - resource.k8s.io
+    resources:
+    - resourceclaims
+    - resourceclaimtemplates
+    - deviceclasses
+    - resourceslices
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - apiextensions.k8s.io
+    resources:
+    - customresourcedefinitions
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - operators.coreos.com
+    resources:
+    - clusterserviceversions
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - mellanox.com
+    resources:
+    - nicclusterpolicies
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - operator.istio.io
+    resources:
+    - istios
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - config.openshift.io
+    resources:
+    - infrastructures
+    - clusterversions
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - sriov.openshift.io
+    resources:
+    - sriovnetworknodepolicies
+    verbs:
+    - get
+    - list
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    name: serveit-scoped-ad5239e34101
+  subjects: &id001
+  - kind: User
+    name: alice
+    apiGroup: rbac.authorization.k8s.io
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
     kind: ClusterRole
-    metadata: {name: serveit-example-alice-inventory}
-    rules:
-      - {apiGroups: [""], resources: [nodes, pods, persistentvolumes, persistentvolumeclaims, configmaps], verbs: [get, list]}
-      - {apiGroups: [apps], resources: [daemonsets, deployments], verbs: [get, list]}
-      - {apiGroups: [storage.k8s.io], resources: [storageclasses], verbs: [get, list]}
-      - {apiGroups: [resource.k8s.io], resources: [resourceclaims, resourceclaimtemplates, deviceclasses, resourceslices], verbs: [get, list]}
-      - {apiGroups: [apiextensions.k8s.io], resources: [customresourcedefinitions], verbs: [get, list]}
-      - {apiGroups: [operators.coreos.com], resources: [clusterserviceversions], verbs: [get, list]}
-      - {apiGroups: [mellanox.com], resources: [nicclusterpolicies], verbs: [get, list]}
-      - {apiGroups: [operator.istio.io], resources: [istios], verbs: [get, list]}
-      - {apiGroups: [config.openshift.io], resources: [infrastructures, clusterversions], verbs: [get, list]}
-      - {apiGroups: [sriov.openshift.io], resources: [sriovnetworknodepolicies], verbs: [get, list]}
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: ClusterRoleBinding
-    metadata: {name: serveit-example-alice-inventory}
-    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: serveit-example-alice-inventory}
-    subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: alice}]
-  - apiVersion: rbac.authorization.k8s.io/v1
+    name: serveit-scoped-ad5239e34101
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: Role
+  metadata:
+    name: serveit-scoped-ad5239e34101
+    namespace: serveit-alice
+  rules:
+  - apiGroups:
+    - ''
+    resources:
+    - pods
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+    - watch
+  - apiGroups:
+    - ''
+    resources:
+    - pods/log
+    verbs:
+    - get
+  - apiGroups:
+    - ''
+    resources:
+    - pods/exec
+    verbs:
+    - create
+  - apiGroups:
+    - ''
+    resources:
+    - services
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+  - apiGroups:
+    - ''
+    resources:
+    - services/proxy
+    verbs:
+    - get
+    - create
+  - apiGroups:
+    - ''
+    resources:
+    - persistentvolumeclaims
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+  - apiGroups:
+    - ''
+    resources:
+    - serviceaccounts
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+  - apiGroups:
+    - ''
+    resources:
+    - configmaps
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+  - apiGroups:
+    - ''
+    resources:
+    - secrets
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+  - apiGroups:
+    - ''
+    resources:
+    - endpoints
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - apps
+    resources:
+    - daemonsets
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - apps
+    resources:
+    - statefulsets
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - batch
+    resources:
+    - jobs
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+    - watch
+  - apiGroups:
+    - rbac.authorization.k8s.io
+    resources:
+    - roles
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+  - apiGroups:
+    - rbac.authorization.k8s.io
+    resources:
+    - rolebindings
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+  - apiGroups:
+    - leaderworkerset.x-k8s.io
+    resources:
+    - leaderworkersets
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - inference.networking.k8s.io
+    resources:
+    - inferencepools
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+    - watch
+  - apiGroups:
+    - gateway.networking.k8s.io
+    resources:
+    - gateways
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+  - apiGroups:
+    - gateway.networking.k8s.io
+    resources:
+    - httproutes
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+  - apiGroups:
+    - route.openshift.io
+    resources:
+    - routes
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+  - apiGroups:
+    - networking.istio.io
+    resources:
+    - destinationrules
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+  - apiGroups:
+    - resource.k8s.io
+    resources:
+    - resourceclaims
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - resource.k8s.io
+    resources:
+    - resourceclaimtemplates
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - monitoring.coreos.com
+    resources:
+    - podmonitors
+    verbs:
+    - get
+    - list
+    - create
+    - delete
+    - patch
+  - apiGroups:
+    - k8s.cni.cncf.io
+    resources:
+    - network-attachment-definitions
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - ''
+    resources:
+    - serviceaccounts/token
+    verbs:
+    - create
+    resourceNames:
+    - default
+    - gaie-aggregated-epp
+    - gaie-ep-epp
+    - gaie-pd-epp
+  - apiGroups:
+    - project.openshift.io
+    resources:
+    - projects
+    verbs:
+    - get
+  - apiGroups:
+    - ''
+    resources:
+    - namespaces
+    verbs:
+    - get
+  - apiGroups:
+    - inference.networking.x-k8s.io
+    - llm-d.ai
+    resources:
+    - inferenceobjectives
+    - inferencemodelrewrites
+    verbs:
+    - get
+    - list
+    - watch
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    name: serveit-scoped-ad5239e34101
+    namespace: serveit-alice
+  subjects: *id001
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
     kind: Role
-    metadata: {name: serveit-example-alice-workloads, namespace: serveit-alice}
-    rules:
-      - {apiGroups: [""], resources: [pods], verbs: [get, list, create, delete, patch, watch]}
-      - {apiGroups: [""], resources: [pods/log], verbs: [get]}
-      - {apiGroups: [""], resources: [pods/exec], verbs: [create]}
-      - {apiGroups: [""], resources: [serviceaccounts/token], resourceNames: [default, gaie-aggregated-epp, gaie-ep-epp, gaie-pd-epp], verbs: [create]}
-      - {apiGroups: [""], resources: [services, persistentvolumeclaims, serviceaccounts, configmaps, secrets], verbs: [get, list, create, delete, patch]}
-      - {apiGroups: [""], resources: [services/proxy], verbs: [get, create]}
-      - {apiGroups: [""], resources: [endpoints], verbs: [get, list]}
-      - {apiGroups: [apps], resources: [deployments, daemonsets, statefulsets], verbs: [get, list, create, delete, patch, update]}
-      - {apiGroups: [batch], resources: [jobs], verbs: [get, list, create, delete, patch, watch]}
-      - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, list, create, delete, patch]}
-      - {apiGroups: [leaderworkerset.x-k8s.io], resources: [leaderworkersets], verbs: [get, list, create, delete, patch, update]}
-      - {apiGroups: [inference.networking.k8s.io], resources: [inferencepools], verbs: [get, list, create, delete, patch, watch]}
-      - {apiGroups: [gateway.networking.k8s.io], resources: [gateways, httproutes], verbs: [get, list, create, delete, patch]}
-      - {apiGroups: [route.openshift.io], resources: [routes], verbs: [get, list, create, delete, patch]}
-      - {apiGroups: [networking.istio.io], resources: [destinationrules], verbs: [get, list, create, delete, patch]}
-      - {apiGroups: [resource.k8s.io], resources: [resourceclaims, resourceclaimtemplates], verbs: [get, list, create, delete, patch, update]}
-      - {apiGroups: [monitoring.coreos.com], resources: [podmonitors], verbs: [get, list, create, delete, patch]}
-      - {apiGroups: [k8s.cni.cncf.io], resources: [network-attachment-definitions], verbs: [get, list]}
-      - {apiGroups: [project.openshift.io], resources: [projects], verbs: [get]}
-      - {apiGroups: [""], resources: [namespaces], verbs: [get]}
-      - {apiGroups: [inference.networking.x-k8s.io, llm-d.ai], resources: [inferenceobjectives, inferencemodelrewrites], verbs: [get, list, watch]}
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata: {name: serveit-example-alice-workloads, namespace: serveit-alice}
-    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: serveit-example-alice-workloads}
-    subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: alice}]
+    name: serveit-scoped-ad5239e34101
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: Role
+  metadata:
+    name: serveit-monitoring-ad5239e34101
+    namespace: openshift-monitoring
+  rules:
+  - apiGroups:
+    - ''
+    resources:
+    - services
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - ''
+    resources:
+    - endpoints
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - ''
+    resources:
+    - pods
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - ''
+    resources:
+    - pods/portforward
+    verbs:
+    - create
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    name: serveit-monitoring-ad5239e34101
+    namespace: openshift-monitoring
+  subjects: *id001
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: serveit-monitoring-ad5239e34101

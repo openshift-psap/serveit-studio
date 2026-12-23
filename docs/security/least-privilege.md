@@ -155,6 +155,16 @@ The remote Role and RoleBinding granting scanner self-renewal are
 administrator-managed. Workload TokenRequest permissions are limited to the
 named EPP accounts, `default` for monitoring, and the workload identity itself.
 
+Scoped (dedicated-namespace) instances additionally receive a namespace-scoped
+Role in `openshift-monitoring` — `services`, `endpoints`, `pods` get/list and
+`pods/portforward` create — bound to the workload identity by the same
+administrator-applied manifest (`deployment/scoped-rbac.py`). It grants
+read-only access to the platform monitoring stack and exists so the benchmark
+can discover and port-forward to thanos-querier / prometheus-k8s for the vLLM
+Metrics tab and EPP tuning; without it metrics collection is disabled and only
+guidellm-derived results are available. Secrets in `openshift-monitoring` are
+not touched.
+
 Security audit events are stored separately from the user-clearable console
 log in `launcher-security-audit.db` or `instance-security-audit.db` beside the
 application database, with mode `0600`. Events older than 90 days are pruned

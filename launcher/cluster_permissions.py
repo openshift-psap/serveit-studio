@@ -105,6 +105,18 @@ SCOPED_NAMESPACE_CHECKS = {
 # service-account based deployments also need to renew their own token.
 SCOPED_TOKEN_ACCOUNTS = ('default', 'gaie-aggregated-epp', 'gaie-ep-epp', 'gaie-pd-epp')
 
+# Metrics collection (vLLM Metrics tab, EPP tuning, DCGM panels) reads the
+# platform monitoring stack on the target cluster. Scoped instances get a
+# namespace-scoped grant in openshift-monitoring — discover thanos-querier /
+# prometheus-k8s, port-forward to them, and read metrics — nothing else.
+SCOPED_MONITORING_NAMESPACE = 'openshift-monitoring'
+SCOPED_MONITORING_CHECKS = {
+    ('', 'services'): ('get', 'list'),
+    ('', 'endpoints'): ('get', 'list'),
+    ('', 'pods'): ('get', 'list'),
+    ('', 'pods/portforward'): ('create',),
+}
+
 
 class PermissionCheckError(ValueError):
     def __init__(self, report):
@@ -137,6 +149,10 @@ def check_cluster_permissions(kubeconfig_data: str, proxy: str = None, workload_
               for verb in cluster_checks[(group, resource)]]
     checks += [(group, resource, verb, workload_namespace) for group, resource in namespace_checks
                for verb in namespace_checks[(group, resource)]]
+    if workload_namespace:
+        checks += [(group, resource, verb, SCOPED_MONITORING_NAMESPACE)
+                   for (group, resource), verbs in SCOPED_MONITORING_CHECKS.items()
+                   for verb in verbs]
     if workload_namespace:
         checks += [('', 'serviceaccounts/token', 'create', workload_namespace, name)
                    for name in SCOPED_TOKEN_ACCOUNTS]
@@ -299,6 +315,9 @@ def scoped_rbac_manifest(username: str, namespace: str) -> dict:
         if account and account not in SCOPED_TOKEN_ACCOUNTS:
             scoped_rules.append({'apiGroups': [''], 'resources': ['serviceaccounts/token'],
                                  'resourceNames': [account], 'verbs': ['create']})
+    monitoring_name = 'serveit-monitoring-' + suffix
+    monitoring_rules = [{'apiGroups': [group], 'resources': [resource], 'verbs': list(verbs)}
+                        for (group, resource), verbs in SCOPED_MONITORING_CHECKS.items()]
     subject = [{'kind': 'User', 'name': username, 'apiGroup': 'rbac.authorization.k8s.io'}]
     return {'apiVersion': 'v1', 'kind': 'List', 'items': [
         {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'ClusterRole',
@@ -311,4 +330,15 @@ def scoped_rbac_manifest(username: str, namespace: str) -> dict:
         {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'RoleBinding',
          'metadata': {'name': name, 'namespace': namespace}, 'subjects': subject,
          'roleRef': {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'Role', 'name': name}},
+        # Namespace-scoped read access to the platform monitoring stack for
+        # metrics collection (thanos-querier / prometheus-k8s discovery and
+        # port-forward). No write access, no Secret access.
+        {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'Role',
+         'metadata': {'name': monitoring_name, 'namespace': SCOPED_MONITORING_NAMESPACE},
+         'rules': monitoring_rules},
+        {'apiVersion': 'rbac.authorization.k8s.io/v1', 'kind': 'RoleBinding',
+         'metadata': {'name': monitoring_name, 'namespace': SCOPED_MONITORING_NAMESPACE},
+         'subjects': subject,
+         'roleRef': {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'Role',
+                     'name': monitoring_name}},
     ]}
