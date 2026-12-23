@@ -86,15 +86,30 @@
         errorEl.style.display = 'block';
     }
 
+    function _domInt(id) {
+        var el = document.getElementById(id);
+        if (!el) return null;
+        var v = parseInt(el.value);
+        return isNaN(v) ? null : v;
+    }
+
     function _computeKey() {
         try {
+            // Read DOM where possible so the key changes on every edit,
+            // even before wizard.js flushes to config
             return JSON.stringify({
-                m: config.model, i: config.isl, o: config.osl,
-                isd: config.isl_stdev, osd: config.osl_stdev,
-                imin: config.isl_min, imax: config.isl_max,
-                omin: config.osl_min, omax: config.osl_max,
-                t: config.turns, u: config.users,
-                d: config.duration, tp_top_n: config.tp_pair_top_n,
+                m: config.model,
+                i: _domInt('isl-input') != null ? _domInt('isl-input') : config.isl,
+                o: _domInt('osl-input') != null ? _domInt('osl-input') : config.osl,
+                i2: _domInt('isl-input-mt'), o2: _domInt('osl-input-mt'),
+                isd: _domInt('isl-stdev-input') != null ? _domInt('isl-stdev-input') : config.isl_stdev,
+                osd: _domInt('osl-stdev-input') != null ? _domInt('osl-stdev-input') : config.osl_stdev,
+                imin: _domInt('isl-min-input'), imax: _domInt('isl-max-input'),
+                omin: _domInt('osl-min-input'), omax: _domInt('osl-max-input'),
+                t: _domInt('turns-input-mt') != null ? _domInt('turns-input-mt') : config.turns,
+                u: _domInt('users-input') != null ? _domInt('users-input') : config.users,
+                d: _domInt('duration-input') != null ? _domInt('duration-input') : config.duration,
+                tp_top_n: config.tp_pair_top_n,
                 fused: config.goal, mode: config.workload_mode,
                 pd: config.pd_search_mode, asym: !!config.allow_asymmetric_tp,
                 epp: [config.epp_benchmark, config.epp_max_evals, config.epp_calibrate_affinity, config.epp_preset],

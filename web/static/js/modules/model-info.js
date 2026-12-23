@@ -117,6 +117,14 @@
         el.style.display = 'block';
     }
 
+    // Live re-clamp on every edit — the banner appears immediately, not only on save
+    ['isl-input', 'osl-input', 'isl-input-mt', 'osl-input-mt',
+     'isl-stdev-input', 'osl-stdev-input', 'isl-stdev-input-mt', 'osl-stdev-input-mt',
+     'isl-min-input', 'isl-max-input', 'osl-min-input', 'osl-max-input'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.addEventListener('input', function () { applyModelMaxClamps(); });
+    });
+
     window.refreshModelInfo = function () {
         var model = config.model;
         config.model_max_tokens = null;   // never carry a stale cap into a new model
