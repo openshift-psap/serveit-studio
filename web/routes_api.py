@@ -1094,6 +1094,55 @@ def get_run_report(run_id):
         return jsonify({'error': str(e)}), 500
 
 
+# Cache for /api/model-info — config.json lookups are network-bound; the
+# model's architecture and max context don't change between calls.
+_model_info_cache = {}
+
+@app.route('/api/model-info')
+def get_model_info():
+    """Return architecture and max position embeddings for a model.
+
+    Never fails the wizard: unknown/missing config.json returns {'known': false}.
+    """
+    model = (request.args.get('model') or '').strip()
+    if not model or len(model) > 512:
+        return jsonify({'known': False})
+
+    cached = _model_info_cache.get(model)
+    if cached is not None:
+        return jsonify(cached)
+
+    try:
+        hf_token = None
+        try:
+            with get_db() as conn:
+                row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
+            if row and row[0]:
+                saved = json.loads(row[0])
+                hf_token = (saved.get('hf_token') or '').strip() or None
+        except Exception:
+            hf_token = None
+
+        from core.model_config import load_model_config
+        cfg = load_model_config(model, token=hf_token)
+        text = cfg.get('text_config') if isinstance(cfg.get('text_config'), dict) else cfg
+        archs = text.get('architectures') or cfg.get('architectures') or []
+        result = {
+            'known': True,
+            'model': model,
+            'architecture': archs[0] if archs else None,
+            'model_type': text.get('model_type'),
+            'max_position_embeddings': text.get('max_position_embeddings'),
+        }
+    except Exception as e:
+        # Unknown config.json / gated model / network hiccup → wizard continues unclamped.
+        logging.getLogger(__name__).info('model-info failed for %s: %s', model, e)
+        result = {'known': False, 'model': model}
+
+    _model_info_cache[model] = result
+    return jsonify(result)
+
+
 @app.route('/api/models')
 def get_models():
     """Get available Red Hat AI models from JSON file."""

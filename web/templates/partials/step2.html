@@ -58,7 +58,10 @@
                             </div>
                         </div>
 
-                        <div id="model-or-divider" style="text-align: center; margin: 20px 0; color: var(--rh-gray-500); font-weight: 700; font-size: 0.95em;">— OR —</div>
+                        <!-- Detected model info (architecture + max context), filled by model-info.js -->
+                        <div id="model-detected" style="display:none;background:#fff;border:2px solid #0f766e;border-radius:12px;padding:10px 16px;margin:0 0 16px 0;font-size:0.9em;color:#0f766e;"></div>
+
+ style="text-align: center; margin: 20px 0; color: var(--rh-gray-500); font-weight: 700; font-size: 0.95em;">— OR —</div>
 
                         <div id="model-gallery-section" style="border:2px solid #22c55e;border-radius:12px;overflow:hidden;margin-bottom:16px;transition:opacity 0.2s;">
                             <div style="background:linear-gradient(135deg,#f0fdf4,#dcfce7);padding:14px 20px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;" onclick="var b=document.getElementById('model-gallery-body');var a=document.getElementById('model-gallery-arrow');if(b.style.display==='none'){b.style.display='block';a.textContent='▾';}else{b.style.display='none';a.textContent='▸';}">

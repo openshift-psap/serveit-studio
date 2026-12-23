@@ -20,6 +20,7 @@ function renderModels(models) {
             this.classList.add('selected');
             config.model = this.dataset.model;
             saveConfig();
+            if (typeof refreshModelInfo === 'function') refreshModelInfo();
         });
         modelList.appendChild(card);
     });
@@ -125,6 +126,7 @@ document.getElementById('custom-model').addEventListener('input', (e) => {
         document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
         config.model = e.target.value;
         saveConfig();
+        if (typeof refreshModelInfo === 'function') refreshModelInfo();
     }
 });
 
