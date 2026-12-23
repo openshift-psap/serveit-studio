@@ -1094,9 +1094,27 @@ def get_run_report(run_id):
         return jsonify({'error': str(e)}), 500
 
 
-# Cache for /api/model-info — config.json lookups are network-bound; the
-# model's architecture and max context don't change between calls.
+# Cache for /api/model-info — bounded, TTL'd. Only successes are cached:
+# failures stay retryable (a transient HF hiccup must not wedge the wizard).
+import threading
+import time
 _model_info_cache = {}
+_model_info_lock = threading.Lock()
+_MODEL_INFO_TTL_S = 300
+_MODEL_INFO_MAX = 128
+
+def _model_info_get(model):
+    with _model_info_lock:
+        entry = _model_info_cache.get(model)
+        if entry and time.time() - entry['ts'] < _MODEL_INFO_TTL_S:
+            return entry['value']
+        return None
+
+def _model_info_put(model, value):
+    with _model_info_lock:
+        if len(_model_info_cache) >= _MODEL_INFO_MAX and model not in _model_info_cache:
+            _model_info_cache.pop(next(iter(_model_info_cache)), None)
+        _model_info_cache[model] = {'value': value, 'ts': time.time()}
 
 @app.route('/api/model-info')
 def get_model_info():
@@ -1108,21 +1126,12 @@ def get_model_info():
     if not model or len(model) > 512:
         return jsonify({'known': False})
 
-    cached = _model_info_cache.get(model)
+    cached = _model_info_get(model)
     if cached is not None:
         return jsonify(cached)
 
     try:
-        hf_token = None
-        try:
-            with get_db() as conn:
-                row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
-            if row and row[0]:
-                saved = json.loads(row[0])
-                hf_token = (saved.get('hf_token') or '').strip() or None
-        except Exception:
-            hf_token = None
-
+        hf_token = os.environ.get('HF_TOKEN')
         from core.model_config import load_model_config
         cfg = load_model_config(model, token=hf_token)
         text = cfg.get('text_config') if isinstance(cfg.get('text_config'), dict) else cfg
@@ -1139,7 +1148,8 @@ def get_model_info():
         logging.getLogger(__name__).info('model-info failed for %s: %s', model, e)
         result = {'known': False, 'model': model}
 
-    _model_info_cache[model] = result
+    if result.get('known'):
+        _model_info_put(model, result)
     return jsonify(result)
 
 

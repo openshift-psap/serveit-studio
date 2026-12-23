@@ -3792,154 +3792,38 @@ spec:
     def _get_valid_tp_options(self, role: str = "aggregated", max_tp: int = 16) -> List[int]:
         """
         Get valid TP options based on cluster GPUs per node and model size.
-        max_tp caps the highest TP tested (default 16 for calibration sweep).
-
-        Args:
-            role: 'prefill', 'decode', or 'aggregated'. Determines the
-                  gpu_memory_utilization budget used for min TP calculation
-                  (prefill=0.80, decode/aggregated=0.90).
-
-        Returns powers of 2 up to max GPUs per node, filtered to exclude:
-        - TP values too small to fit the model in VRAM
-        - TP values that break FP8 block quantization (partition < block_n=128)
-
-        Multi-node TP values (TP spanning 2+ nodes) are included only when the
-        cluster has RDMA; without RDMA, multi-node TP falls back to the slow
-        eth0 path, so PP is preferred for multi-node scaling.
+        Delegates to core.tp_options.compute_valid_tp_options (shared with the UI preview).
         """
-        if role == "prefill":
-            gmu = 0.80
-        elif role == "decode":
-            gmu = 0.85  # 0.90 base - 5% NIXL KV transfer reserve
-        else:
-            gmu = 0.90
-        if self.cluster_resources:
-            tp_options = self.cluster_resources.get_tp_options()
-            multi_node_tp = self.cluster_resources.get_multi_node_tp_options()
-            if multi_node_tp and not self.cluster_resources.has_rdma:
-                self.log(
-                    f"  Skipping multi-node TP options {multi_node_tp} — no RDMA "
-                    f"(multi-node TP on eth0; use PP for multi-node)",
-                    "warning",
-                )
-                multi_node_tp = []
-            tp_options = tp_options + multi_node_tp
-            seq_len = self.config.isl + self.config.osl if hasattr(self.config, "isl") else 0
-            if seq_len < 4000:
-                min_conc = 4
-            elif seq_len < 32000:
-                min_conc = 2
-            else:
-                min_conc = 1
-            reserve_pct = getattr(self.config, "memory_reserve_pct", 0.0)
-            model_size = self._estimate_model_size_gb()
-            sizing_kwargs = {}
-            if getattr(self.config, 'use_blis', False):
-                sizing_kwargs['gpu_memory_per_gpu_mb'] = int(self._gpu_vram_gb * 1024)
-            min_tp = self.cluster_resources.estimate_model_gpu_requirement(
-                model_size_gb=model_size,
-                dtype=self._model_dtype,
-                is_moe=self._is_moe,
-                model_config=self._model_config,
-                seq_len=seq_len,
-                min_concurrency=min_conc,
-                extra_reserve_pct=reserve_pct,
-                gpu_memory_utilization=gmu,
-                **sizing_kwargs,
-            )
-            tp_options = [tp for tp in tp_options if tp >= min_tp]
-            # pd_only calibration runs 1P+1D per TP, consuming 2×TP GPUs
-            gpu_budget = (
-                self.config.total_gpus // 2
-                if getattr(self.config, "objective", None) == "pd_only"
-                else self.config.total_gpus
-            )
-            tp_options = [tp for tp in tp_options if tp <= min(gpu_budget, max_tp)]
-        else:
-            tp_options = list(self.config.tp_options)
-
-        # Skip TP16 when enabled (default): on 8-GPU-per-node clusters TP16
-        # always spans two nodes. Applies to the TP sweep and every config
-        # derived from it; explicit Single Tests are not affected.
-        if getattr(self.config, "skip_tp16", True) and 16 in tp_options:
-            self.log("  Skipping TP16 configurations (skip TP16 enabled in Test Config)", "warning")
-            tp_options = [tp for tp in tp_options if tp != 16]
-
-        max_tp_fp8 = self._fp8_max_tp()
-        if max_tp_fp8 < 9999:
-            before = len(tp_options)
-            tp_options = [tp for tp in tp_options if tp <= max_tp_fp8]
-            if len(tp_options) < before:
-                self.log(
-                    f"  FP8 block quantization: max TP={max_tp_fp8} (shared/MoE intermediate too small for higher TP)",
-                    "warning",
-                )
-
-        # Filter TP values that don't divide attention heads evenly
-        # vLLM requires: num_attention_heads % tp == 0
-        # KV heads can be replicated (GQA) so tp > num_kv_heads is fine,
-        # but num_kv_heads % tp must be 0 OR tp must be a multiple of num_kv_heads
-        if self._model_config:
-            num_heads = self._model_config.get("num_attention_heads", 0)
-            num_kv_heads = self._model_config.get("num_key_value_heads", num_heads)
-            if num_heads > 0:
-                before = len(tp_options)
-                tp_options = [tp for tp in tp_options if num_heads % tp == 0]
-                if len(tp_options) < before:
-                    self.log(
-                        f"  Attention heads filter: {num_heads} heads, {num_kv_heads} KV heads — "
-                        f"valid TP values: {tp_options}",
-                        "info",
-                    )
-
-            # Mamba-hybrid models: n_groups must be divisible by TP
-            n_groups = self._model_config.get("n_groups", 0)
-            if n_groups > 1:
-                before = len(tp_options)
-                tp_options = [tp for tp in tp_options if n_groups % tp == 0]
-                if len(tp_options) < before:
-                    self.log(f"  Mamba n_groups filter: n_groups={n_groups} — valid TP values: {tp_options}", "info")
-
-            # NVFP4/Marlin quantization: sharded dimensions must be divisible by 4
-            # Marlin FP4 packs 2 values per byte, so effective dim = dim / (tp * 2)
-            # and that must be divisible by 4 for the int32 view
-            qcfg = self._model_config.get("quantization_config", {})
-            is_fp4 = (
-                "fp4" in str(qcfg.get("quant_method", "")).lower()
-                or "nvfp4" in str(qcfg.get("quant_method", "")).lower()
-                or "w4a4" in str(qcfg.get("quant_method", "")).lower()
-                or any("fp4" in str(v).lower() for v in qcfg.values() if isinstance(v, (str, dict)))
-            )
-            if is_fp4:
-                inter = self._model_config.get("intermediate_size", 0)
-                moe_inter = self._model_config.get("moe_intermediate_size", 0)
-                check_dims = [d for d in [inter, moe_inter] if d > 0]
-                if check_dims:
-                    before = len(tp_options)
-                    tp_options = [tp for tp in tp_options if all((d // tp) % 4 == 0 for d in check_dims)]
-                    if len(tp_options) < before:
-                        self.log(
-                            f"  NVFP4 Marlin filter: intermediate={inter}, moe_intermediate={moe_inter} — "
-                            f"valid TP values: {tp_options}",
-                            "info",
-                        )
-
-            # MoE Triton alignment: sharded moe_intermediate_size must be divisible by 16
-            # for vectorized memory access in Triton MoE kernels. Applies to all MoE models
-            # regardless of quantization (FP8-dynamic, NVFP4, bf16).
-            if self._is_moe:
-                moe_inter = self._model_config.get("moe_intermediate_size", 0)
-                if moe_inter > 0:
-                    before = len(tp_options)
-                    tp_options = [tp for tp in tp_options if (moe_inter // tp) % 16 == 0]
-                    if len(tp_options) < before:
-                        self.log(
-                            f"  MoE Triton alignment filter: moe_intermediate={moe_inter} — "
-                            f"valid TP values: {tp_options} (sharded dim must be divisible by 16)",
-                            "info",
-                        )
-
-        return tp_options or self.config.tp_options
+        from core.tp_options import compute_valid_tp_options
+        resources = getattr(self, 'cluster_resources', None)
+        gpu_vram = getattr(self, '_gpu_vram_gb', None)
+        model_size = 0
+        if resources is not None and hasattr(self, '_estimate_model_size_gb'):
+            try:
+                model_size = self._estimate_model_size_gb()
+            except Exception:
+                model_size = 8.0
+        tp_options, notes = compute_valid_tp_options(
+            resources=resources,
+            model_size_gb=model_size,
+            model_config=getattr(self, '_model_config', None),
+            model_dtype=getattr(self, '_model_dtype', 'fp16'),
+            is_moe=getattr(self, '_is_moe', False),
+            isl=getattr(self.config, 'isl', 0),
+            osl=getattr(self.config, 'osl', 0),
+            total_gpus=getattr(self.config, 'total_gpus', 0),
+            role=role,
+            skip_tp16=getattr(self.config, 'skip_tp16', True),
+            memory_reserve_pct=getattr(self.config, 'memory_reserve_pct', 0.0),
+            use_blis=getattr(self.config, 'use_blis', False),
+            gpu_vram_gb=gpu_vram,
+            max_tp=max_tp,
+            fallback_tp_options=list(self.config.tp_options),
+            model_name=str(getattr(self.config, 'model_name', '') or ''),
+            objective=getattr(self.config, 'objective', 'full_coverage'),
+            logger=self.log,
+        )
+        return tp_options
 
     def _fp8_max_tp(self) -> int:
         """Max TP that satisfies FP8 block quantization for this model.

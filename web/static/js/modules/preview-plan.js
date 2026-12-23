@@ -4,7 +4,6 @@
     'use strict';
 
     var _debounce = null;
-    var _inflight = false;
     var _lastKey = null;
 
     function _fmtDuration(s) {
@@ -38,14 +37,19 @@
         document.getElementById('preview-total-tests').textContent = totalTests;
         document.getElementById('preview-total-duration').textContent = _fmtDuration(estDuration);
         // GPU·hours = sum of (item GPUs × est_duration) / 3600 — approximate from stage items
-        var gpuSec = 0;
-        stages.forEach(function (st) {
-            (st.items || []).forEach(function (it) {
-                var g = it.gpus || (it.tp ? it.tp : 1);
-                gpuSec += g * (st.est_duration_s / Math.max(st.count || 1, 1));
-            });
-        });
-        document.getElementById('preview-total-gpu-hours').textContent = _fmtGpuHours(gpuSec);
+        var gpuHours = (totals.est_gpu_hours != null)
+            ? totals.est_gpu_hours
+            : (function () {
+                var gpuSec = 0;
+                stages.forEach(function (st) {
+                    (st.items || []).forEach(function (it) {
+                        var g = it.gpus || (it.tp ? it.tp : 1);
+                        gpuSec += g * (st.est_duration_s / Math.max(st.count || 1, 1));
+                    });
+                });
+                return gpuSec / 3600;
+            })();
+        document.getElementById('preview-total-gpu-hours').textContent = gpuHours.toFixed(1);
         document.getElementById('preview-tp-options').textContent =
             (data.tp_options && data.tp_options.length) ? ('[' + data.tp_options.join(', ') + ']') : '—';
 
@@ -110,16 +114,14 @@
                 _renderError('Test plan preview requires a live server connection.');
                 return;
             }
-            _inflight = true;
             document.getElementById('preview-plan-empty').style.display = 'block';
             document.getElementById('preview-plan-stages').style.display = 'none';
             socket.emit('preview_test_plan', JSON.parse(JSON.stringify(config)));
-        }, 400);
+        }, 500);
     };
 
     if (typeof socket !== 'undefined') {
         socket.on('preview_test_plan_result', function (data) {
-            _inflight = false;
             if (!data || data.error || !Array.isArray(data.stages)) {
                 _renderError(data && data.error ? data.error : undefined);
                 return;
@@ -129,8 +131,24 @@
     }
 
     // Recompute triggers: model/workload/test-config edits
-    ['isl-input', 'osl-input', 'users-input', 'duration-input'].forEach(function (id) {
+    [
+        'isl-input', 'osl-input', 'isl-input-mt', 'osl-input-mt',
+        'isl-stdev-input', 'osl-stdev-input', 'isl-stdev-input-mt', 'osl-stdev-input-mt',
+        'isl-min-input', 'isl-max-input', 'osl-min-input', 'osl-max-input',
+        'turns-input', 'turns-input-mt',
+        'users-input', 'duration-input',
+        'prefix-cache-slider', 'prefix-cache-slider-mt',
+    ].forEach(function (id) {
         var el = document.getElementById(id);
-        if (el) el.addEventListener('change', window.refreshTestPlanPreview);
+        if (el) {
+            el.addEventListener('input', window.refreshTestPlanPreview);
+            el.addEventListener('change', window.refreshTestPlanPreview);
+        }
     });
+    if (typeof socket !== 'undefined') {
+        // Node re-scan invalidates the cluster-sized enumeration
+        socket.on('cluster_scan_result', function () {
+            window.refreshTestPlanPreview();
+        });
+    }
 })();

@@ -1,108 +1,63 @@
 """Read-only test-plan preview.
 
 Enumerates what a recipe run will execute (TP calibration, aggregated search,
-PD candidate pairs, EP split grid) without deploying anything. Mirrors the
-enumeration functions used by the live pipeline; adaptive stages are labeled.
-
-Preview = best effort; estimates are not a commitment.
+PD candidate pairs, EP split grid, sweeps) without deploying anything. Uses the
+same TP-option enumerator as the live pipeline (core.tp_options) so the preview
+cannot silently drift from the run. Calibration and winners are unknown up
+front — levels and pair selection are labeled 'estimate'.
 """
 
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Optional
+
+from core.tp_options import compute_valid_tp_options
 
 CALIBRATION_DECODE_S = 180
 CALIBRATION_PREFILL_S = 90
 MAX_PD_SPLITS_PER_PAIR = 4   # pd_search._smart_pd_search upper bound per TP pair
 
 
-def _fp8_max_tp(model_config: Optional[dict], dtype: str, model_name: str = '') -> int:
-    if not (model_config and dtype == 'fp8'):
-        return 9999
-    model_name = str(model_name or '').lower()
-    is_block = 'block' in model_name
-    if not is_block:
-        qcfg = model_config.get('quantization_config', {}) or {}
-        for group in (qcfg.get('config_groups') or {}).values():
-            if isinstance(group, dict):
-                w = group.get('weights', {}) or {}
-                if w.get('block_structure') or w.get('strategy') == 'block':
-                    is_block = True
-                    break
-    if not is_block:
-        return 9999
-    dims = [model_config.get('intermediate_size', 0) or 0]
-    moe_intermediate = model_config.get('moe_intermediate_size', 0) or 0
-    shared_expert = model_config.get('shared_expert_intermediate_size', 0) or 0
-    for d in (moe_intermediate, shared_expert):
-        if d:
-            dims.append(d)
-    smallest = min(d for d in dims if d > 0) if any(d > 0 for d in dims) else 0
-    return smallest // 128 if smallest > 0 else 9999
+def _weighted_gpus(stages):
+    total_gpu_sec = 0.0
+    for st in stages:
+        if not st.get('est_duration_s'):
+            continue
+        per_test = st['est_duration_s'] / max(st.get('count') or 1, 1)
+        for item in st.get('items') or []:
+            total_gpu_sec += (item.get('gpus') or _item_tp(item) or 1) * per_test
+    return total_gpu_sec / 3600.0
 
 
-def valid_tp_options(
-    *,
-    resources,
-    model_config: Optional[dict],
-    model_size_gb: float,
-    model_dtype: str,
-    is_moe: bool,
-    isl: int,
-    osl: int,
-    total_gpus: int,
-    skip_tp16: bool = True,
-    memory_reserve_pct: float = 0.0,
-    use_blis: bool = False,
-    gpu_vram_gb: Optional[float] = None,
-    max_tp: int = 16,
-    model_name: str = '',
-) -> List[int]:
-    if resources is None:
-        return []
-    tp_options = list(resources.get_tp_options())
-    multi_node = list(resources.get_multi_node_tp_options()) if hasattr(resources, 'get_multi_node_tp_options') else []
-    if multi_node and not resources.has_rdma:
-        multi_node = []
-    tp_options = tp_options + multi_node
-    seq_len = (isl or 0) + (osl or 0)
-    min_conc = 4 if seq_len < 4000 else (2 if seq_len < 32000 else 1)
-    kwargs: Dict[str, Any] = {}
-    if use_blis and gpu_vram_gb:
-        kwargs['gpu_memory_per_gpu_mb'] = int(gpu_vram_gb * 1024)
-    min_tp = resources.estimate_model_gpu_requirement(
-        model_size_gb=model_size_gb,
-        dtype=model_dtype,
-        is_moe=is_moe,
-        model_config=model_config,
-        seq_len=seq_len,
-        min_concurrency=min_conc,
-        extra_reserve_pct=memory_reserve_pct,
-        gpu_memory_utilization=0.85,
-        **kwargs,
-    )
-    gpu_budget = total_gpus  # aggregated/budget-once behavior for this preview
-    tp_options = [tp for tp in tp_options if tp >= min_tp and tp <= min(gpu_budget, max_tp)]
-    if skip_tp16 and 16 in tp_options:
-        tp_options = [tp for tp in tp_options if tp != 16]
-    fp8_cap = _fp8_max_tp(model_config, model_dtype, model_name)
-    if fp8_cap < 9999:
-        tp_options = [tp for tp in tp_options if tp <= fp8_cap]
-    if model_config:
-        heads = model_config.get('num_attention_heads', 0) or 0
-        if heads:
-            tp_options = [tp for tp in tp_options if heads % tp == 0]
-        n_groups = model_config.get('n_groups', 0) or 0
-        if n_groups > 1:
-            tp_options = [tp for tp in tp_options if n_groups % tp == 0]
-    return tp_options
+def _item_tp(item):
+    return item.get('tp') or item.get('prefill_tp') or 1
 
 
-def _tp_pairs(valid_tp: Sequence[int], *,
-              allow_asymmetric: bool,
-              allow_decode_gt_prefill: bool,
-              allow_prefill_gt_decode: bool) -> List[tuple]:
+def valid_tp_options(*, resources, model_size_gb, model_config, model_dtype, is_moe,
+                     isl, osl, total_gpus, skip_tp16=True,
+                     memory_reserve_pct=0.0, use_blis=False,
+                     gpu_vram_gb=None, max_tp=16,
+                     objective='full_coverage', model_name='', role='aggregated'):
+    return compute_valid_tp_options(
+        resources=resources, model_size_gb=model_size_gb, model_config=model_config,
+        model_dtype=model_dtype, is_moe=is_moe, isl=isl, osl=osl,
+        total_gpus=total_gpus, role=role, skip_tp16=skip_tp16,
+        memory_reserve_pct=memory_reserve_pct, use_blis=use_blis,
+        gpu_vram_gb=gpu_vram_gb, max_tp=max_tp,
+        model_name=model_name, objective=objective,
+    )[0]
+
+
+def _tp_pairs(valid_tp, *, tp_pair_top_n, allow_asymmetric,
+              allow_decode_gt_prefill, allow_prefill_gt_decode):
+    """Top-N per side (proxy: largest TP = best throughput) cross product.
+
+    Mirrors _select_tp_pairs' cross-product of top-N prefill and top-N decode
+    TPs, deduplicated, asymmetry rules honored. Calibration will re-rank.
+    """
+    n = max(1, int(tp_pair_top_n or 1))
+    top = list(sorted(set(valid_tp), reverse=True))[:n]
     pairs = []
-    for p in valid_tp:
-        for d in valid_tp:
+    for p in top:
+        for d in top:
             if p > d and not allow_asymmetric:
                 continue
             if p > d and not allow_prefill_gt_decode:
@@ -110,45 +65,135 @@ def _tp_pairs(valid_tp: Sequence[int], *,
             if d > p and not allow_decode_gt_prefill:
                 continue
             pairs.append((p, d))
-    # Primary pair first (best effort: largest TP first — calibration will re-rank)
-    pairs.sort(key=lambda x: (min(x), max(x)), reverse=True)
     return pairs
 
 
-def _ep_grid(valid_tp: Sequence[int], *, total_gpus: int, num_experts: int,
-             allow_asymmetric: bool) -> List[dict]:
+def _ep_grid(valid_tp, *, total_gpus, num_experts, allow_asymmetric):
     configs = []
     seen = set()
     for prefill_tp in valid_tp:
         for decode_tp in valid_tp:
             if prefill_tp > decode_tp and not allow_asymmetric:
                 continue
-            max_prefill_pods = total_gpus // prefill_tp
+            max_prefill_pods = total_gpus // prefill_tp if prefill_tp else 0
             for prefill_pods in range(1, max_prefill_pods + 1):
                 prefill_gpus = prefill_tp * prefill_pods
                 remaining = total_gpus - prefill_gpus
                 if remaining < decode_tp:
                     continue
-                decode_pods = remaining // decode_tp
+                decode_pods = remaining // decode_tp if decode_tp else 0
                 if decode_pods < 1:
                     continue
                 decode_gpus = decode_pods * decode_tp
                 if prefill_gpus + decode_gpus != total_gpus:
                     continue
-                decode_ep = decode_tp * decode_pods
                 prefill_ep = prefill_tp * prefill_pods
+                decode_ep = decode_tp * decode_pods
                 if num_experts > 1 and (num_experts % decode_ep or num_experts % prefill_ep):
                     continue
                 key = (prefill_tp, decode_tp, prefill_pods, decode_pods)
                 if key in seen:
                     continue
                 seen.add(key)
-                configs.append({
-                    'prefill_tp': prefill_tp, 'decode_tp': decode_tp,
-                    'prefill_pods': prefill_pods, 'decode_pods': decode_pods,
-                    'prefill_gpus': prefill_gpus, 'decode_gpus': decode_gpus,
-                })
+                configs.append({'prefill_tp': prefill_tp, 'decode_tp': decode_tp,
+                                'prefill_pods': prefill_pods, 'decode_pods': decode_pods,
+                                'prefill_gpus': prefill_gpus, 'decode_gpus': decode_gpus,
+                                'gpus': total_gpus})
     return configs
+
+
+def _pp_variants(tp_options, *, total_gpus, resources, model_config):
+    """Multi-node PP variants when no RDMA and the architecture supports PP."""
+    items = []
+    node_count = getattr(resources, 'gpu_node_count', 1) or 1
+    has_rdma = getattr(resources, 'has_rdma', False)
+    archs = (model_config or {}).get('architectures') or []
+    from core.tp_options import pp_supported_architectures
+    if node_count < 2 or has_rdma or not any(a in pp_supported_architectures() for a in archs):
+        return items
+    gpus_per_node = getattr(resources, 'max_gpus_per_node', 8) or 8
+    for tp in tp_options:
+        if tp > gpus_per_node:
+            continue
+        for pp in range(2, min(node_count, total_gpus // tp) + 1):
+            replicas = total_gpus // (tp * pp)
+            if replicas < 1:
+                continue
+            gpus = tp * pp * replicas
+            items.append({'label': f'pp{pp} · TP{tp} · {replicas}×{tp} · {gpus} GPU',
+                          'tp': tp, 'pp': pp, 'replicas': replicas, 'gpus': gpus})
+    return items
+
+
+def _pp_supported(model_config):
+    archs = (model_config or {}).get('architectures') or []
+    from core.tp_options import pp_supported_architectures
+    return any(a in pp_supported_architectures() for a in archs)
+
+
+def _lora_sweep_items(cfg, test_duration):
+    items = []
+    if getattr(cfg, 'lora_sweep_enabled', False):
+        n = int(getattr(cfg, 'lora_sweep_count', 5) or 5)
+        for i in range(1, n + 1):
+            items.append({'label': f'LoRA adapter-count sweep level {i}'})
+    if getattr(cfg, 'lora_enabled', False) or getattr(cfg, 'lora_benchmark_mode', ''):
+        items.append({'label': 'LoRA benchmark run (enabled sweeps)'})
+    return items
+
+
+def _concurrency_sweep_items(cfg, test_duration):
+    items = []
+    if getattr(cfg, 'concurrency_sweep_enabled', False):
+        levels = getattr(cfg, 'concurrency_sweep_levels', None)
+        n = len(levels) if isinstance(levels, list) and levels else int(getattr(cfg, 'concurrency_sweep_count', 7) or 7)
+        for i in range(n):
+            items.append({'label': f'Concurrency sweep level {i + 1}'})
+    return items
+
+
+def _cache_sweep_items(cfg, test_duration):
+    items = []
+    if getattr(cfg, 'cache_sweep_enabled', False) or getattr(cfg, 'cache_sweep_use_calibrated', False):
+        levels = getattr(cfg, 'cache_sweep_levels', None)
+        n = len(levels) if isinstance(levels, list) and levels else int(getattr(cfg, 'cache_sweep_count', 7) or 7)
+        for i in range(n):
+            items.append({'label': f'Cache-hit sweep level {i + 1}'})
+    return items
+
+
+def _goal_stages(cfg, tp_options):
+    """Stage list implied by the selected job/goal."""
+    goal = str(getattr(cfg, 'objective', 'full_coverage') or 'full_coverage').lower()
+    if goal == 'single_test':
+        arch = getattr(cfg, 'single_test_architecture', 'aggregated') or 'aggregated'
+        if arch in ('aggregated', 'ep'):
+            tp = int(getattr(cfg, 'single_test_tp', 0) or 0) or (tp_options[-1] if tp_options else 1)
+            replicas = int(getattr(cfg, 'single_test_replicas', 0) or 1)
+            items = [{'label': f'single test · {arch} · TP{tp} · {replicas} replica(s)',
+                      'tp': tp, 'gpus': tp * replicas}]
+        else:  # pd
+            ptp = int(getattr(cfg, 'single_test_prefill_tp', 0) or 0) or (tp_options[0] if tp_options else 1)
+            dtp = int(getattr(cfg, 'single_test_decode_tp', 0) or 0) or (tp_options[-1] if tp_options else 1)
+            pp_count = int(getattr(cfg, 'single_test_prefill_pods', 1) or 1)
+            dp_count = int(getattr(cfg, 'single_test_decode_pods', 1) or 1)
+            items = [{'label': f'single test · PD · PTP{ptp}×{pp_count}P / DTP{dtp}×{dp_count}D',
+                      'prefill_tp': ptp, 'decode_tp': dtp, 'gpus': ptp * pp_count + dtp * dp_count}]
+        return [{'name': 'Single deployment', 'kind': 'single_test', 'exactness': 'exact',
+                 'items': items, 'count': 1, 'est_duration_s': getattr(cfg, 'test_duration', 300) or 300,
+                 'detail': 'One exact deployment, benchmarked once'}]
+    if goal == 'long_run':
+        cycles = int(getattr(cfg, 'long_run_cycles', 10) or 10)
+        items = [{'label': f'soak · {cycles} cycles, never restarted'}]
+        return [{'name': 'Soak test', 'kind': 'long_run', 'exactness': 'exact',
+                 'items': items, 'count': 1, 'est_duration_s': cycles * 300,
+                 'detail': f'One deployment, {cycles} cycles'}]
+    if goal == 'config_gen':
+        return [{'name': 'Manifest generation (no deployments)',
+                 'kind': 'config_gen', 'exactness': 'exact', 'items': [],
+                 'count': 0, 'est_duration_s': 0,
+                 'detail': 'Scans the cluster and renders every deployable configuration; nothing is deployed or benchmarked'}]
+    return None  # full_coverage / balanced / aggregated_only / pd_only / ep_only
 
 
 def build_preview(*, cfg, resources, model_config: Optional[dict],
@@ -162,95 +207,113 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
     skip_tp16 = getattr(cfg, 'skip_tp16', True)
     memory_reserve_pct = getattr(cfg, 'memory_reserve_pct', 0.0)
     use_blis = getattr(cfg, 'use_blis', False)
+    objective = str(getattr(cfg, 'objective', 'full_coverage') or 'full_coverage').lower()
     gpu_vram_gb = getattr(resources, 'gpu_memory_per_gpu_mb', 0) / 1024 if resources else None
-    tp_options = valid_tp_options(
-        resources=resources, model_config=model_config, model_size_gb=model_size_gb,
+
+    tp_agg = valid_tp_options(
+        resources=resources, model_size_gb=model_size_gb, model_config=model_config,
         model_dtype=model_dtype, is_moe=is_moe, isl=isl, osl=osl,
         total_gpus=total_gpus, skip_tp16=skip_tp16,
         memory_reserve_pct=memory_reserve_pct, use_blis=use_blis,
-        gpu_vram_gb=gpu_vram_gb, model_name=model_name)
+        gpu_vram_gb=gpu_vram_gb, model_name=model_name,
+        objective=objective, role='aggregated')
+    tp_decode = valid_tp_options(
+        resources=resources, model_size_gb=model_size_gb, model_config=model_config,
+        model_dtype=model_dtype, is_moe=is_moe, isl=isl, osl=osl,
+        total_gpus=total_gpus, skip_tp16=skip_tp16,
+        memory_reserve_pct=memory_reserve_pct, use_blis=use_blis,
+        gpu_vram_gb=gpu_vram_gb, model_name=model_name,
+        objective=objective, role='decode')
+    tp_prefill = valid_tp_options(
+        resources=resources, model_size_gb=model_size_gb, model_config=model_config,
+        model_dtype=model_dtype, is_moe=is_moe, isl=isl, osl=osl,
+        total_gpus=total_gpus, skip_tp16=skip_tp16,
+        memory_reserve_pct=memory_reserve_pct, use_blis=use_blis,
+        gpu_vram_gb=gpu_vram_gb, model_name=model_name,
+        objective=objective, role='prefill')
+    tp_options = tp_agg
 
     stages = []
-    tp_options = tp_options or []
 
-    # Stage: TP calibration (decode)
-    decode_items = [{'label': f'TP{tp} decode probe', 'tp': tp} for tp in tp_options]
-    stages.append({
-        'name': 'TP calibration — decode',
-        'kind': 'calibration',
-        'exactness': 'exact',
-        'items': decode_items,
-        'count': len(decode_items),
-        'est_duration_s': len(decode_items) * CALIBRATION_DECODE_S,
-        'detail': f'{len(decode_items)} decode probes × {CALIBRATION_DECODE_S}s',
-    })
+    # Jobs morph early: single_test / long_run / config_gen collapse the plan
+    goal_stages = _goal_stages(cfg, tp_options)
+    if goal_stages is not None:
+        stages = goal_stages
+        total_tests = sum(s['count'] for s in stages)
+        total_duration = sum(s['est_duration_s'] for s in stages)
+        return _payload(stages=stages, total_tests=total_tests, total_duration=total_duration,
+                        est_gpu_hours=_weighted_gpus(stages),
+                        model_config=model_config, tp_options=tp_options)
 
-    # Stage: TP calibration (prefill)
-    prefill_items = [{'label': f'TP{tp} prefill probe', 'tp': tp} for tp in tp_options]
-    stages.append({
-        'name': 'TP calibration — prefill',
-        'kind': 'calibration',
-        'exactness': 'exact',
-        'items': prefill_items,
-        'count': len(prefill_items),
-        'est_duration_s': len(prefill_items) * CALIBRATION_PREFILL_S,
-        'detail': f'{len(prefill_items)} prefill probes × {CALIBRATION_PREFILL_S}s',
-    })
+    # Calibration — decode / prefill
+    decode_items = [{'label': f'TP{tp} decode probe', 'tp': tp, 'gpus': tp} for tp in tp_decode]
+    stages.append({'name': 'TP calibration — decode', 'kind': 'calibration',
+                   'exactness': 'exact', 'items': decode_items, 'count': len(decode_items),
+                   'est_duration_s': len(decode_items) * CALIBRATION_DECODE_S,
+                   'detail': f'{len(decode_items)} decode probes × {CALIBRATION_DECODE_S}s'})
+    prefill_items = [{'label': f'TP{tp} prefill probe', 'tp': tp, 'gpus': tp} for tp in tp_prefill]
+    stages.append({'name': 'TP calibration — prefill', 'kind': 'calibration',
+                   'exactness': 'exact', 'items': prefill_items, 'count': len(prefill_items),
+                   'est_duration_s': len(prefill_items) * CALIBRATION_PREFILL_S,
+                   'detail': f'{len(prefill_items)} prefill probes × {CALIBRATION_PREFILL_S}s'})
 
-    # Stage: Aggregated search (one test per TP, full workload)
-    agg_items = []
-    for tp in tp_options:
-        replicas = total_gpus // tp if tp else 0
-        gpus = tp * replicas
-        agg_items.append({'label': f'agg-tp{tp} · {replicas}×TP{tp} · {gpus} GPU',
-                          'tp': tp, 'replicas': replicas, 'gpus': gpus})
-    stages.append({
-        'name': 'Aggregated search (full workload)',
-        'kind': 'aggregated',
-        'exactness': 'exact',
-        'items': agg_items,
-        'count': len(agg_items),
-        'est_duration_s': len(agg_items) * test_duration,
-        'detail': f'{len(agg_items)} aggregated configurations × {test_duration}s',
-    })
+    # Aggregated search — one test per valid TP (full workload)
+    include_agg = objective in ('full_coverage', 'balanced', 'throughput', 'aggregated_only')
+    if include_agg:
+        agg_items = []
+        for tp in tp_options:
+            replicas = total_gpus // tp if tp else 0
+            gpus = tp * replicas
+            agg_items.append({'label': f'agg-tp{tp} · {replicas}×TP{tp} · {gpus} GPU',
+                              'tp': tp, 'replicas': replicas, 'gpus': gpus})
+        # PP variants when no RDMA and architecture supports PP
+        for item in _pp_variants(tp_options, total_gpus=total_gpus,
+                                 resources=resources, model_config=model_config):
+            agg_items.append(item)
+        stages.append({'name': 'Aggregated search (full workload)', 'kind': 'aggregated',
+                       'exactness': 'exact', 'items': agg_items, 'count': len(agg_items),
+                       'est_duration_s': len(agg_items) * test_duration,
+                       'detail': f'{len(agg_items)} aggregated configurations × {test_duration}s'})
 
-    # Stage: PD candidate pairs (splits adapt after calibration — labeled estimate)
-    pairs = _tp_pairs(tp_options,
-                      allow_asymmetric=getattr(cfg, 'allow_asymmetric_tp', False),
-                      allow_decode_gt_prefill=getattr(cfg, 'asymmetric_allow_decode_gt_prefill', True),
-                      allow_prefill_gt_decode=getattr(cfg, 'asymmetric_allow_prefill_gt_decode', True))
-    pair_items = [{'label': f'PTP{p}/DTP{d}', 'prefill_tp': p, 'decode_tp': d}
-                  for p, d in pairs]
-    stages.append({
-        'name': 'PD search (candidate pairs)',
-        'kind': 'pd',
-        'exactness': 'estimate',
-        'items': pair_items,
-        'count': len(pair_items),
-        'est_duration_s': len(pair_items) * MAX_PD_SPLITS_PER_PAIR * test_duration,
-        'detail': (f'{len(pair_items)} TP pairs × up to {MAX_PD_SPLITS_PER_PAIR} splits each — '
-                   f'splits adapt after calibration'),
-    })
+    # PD candidate pairs — splits adapt after calibration
+    include_pd = objective in ('full_coverage', 'balanced', 'ttft', 'pd_only')
+    if include_pd:
+        pairs = _tp_pairs(tp_options,
+                          tp_pair_top_n=getattr(cfg, 'tp_pair_top_n', 4),
+                          allow_asymmetric=getattr(cfg, 'allow_asymmetric_tp', False),
+                          allow_decode_gt_prefill=getattr(cfg, 'asymmetric_allow_decode_gt_prefill', True),
+                          allow_prefill_gt_decode=getattr(cfg, 'asymmetric_allow_prefill_gt_decode', True))
+        pair_items = [{'label': f'PTP{p}/DTP{d}', 'prefill_tp': p, 'decode_tp': d,
+                       'gpus': (abs(p - d) + min(p, d) * 2)} for p, d in pairs]
+        stages.append({'name': 'PD search (candidate pairs)', 'kind': 'pd',
+                       'exactness': 'estimate', 'items': pair_items, 'count': len(pair_items),
+                       'est_duration_s': len(pair_items) * MAX_PD_SPLITS_PER_PAIR * test_duration,
+                       'detail': (f'{len(pair_items)} TP pairs × up to {MAX_PD_SPLITS_PER_PAIR} splits each — '
+                                  f'splits adapt after calibration')})
 
-    # Stage: EP search (MoE only; excluded when EP unsupported)
-    if is_moe:
+    # EP search — MoE only
+    include_ep = objective in ('full_coverage', 'balanced', 'throughput', 'ep_only', 'dpep_only')
+    if is_moe and include_ep:
         ep_configs = _ep_grid(tp_options, total_gpus=total_gpus,
                               num_experts=num_experts,
                               allow_asymmetric=getattr(cfg, 'allow_asymmetric_tp', False))
         ep_items = [{'label': f"PTP{c['prefill_tp']}×{c['prefill_pods']}P / DTP{c['decode_tp']}×{c['decode_pods']}D",
-                     **c}
-                    for c in ep_configs]
-        stages.append({
-            'name': 'EP search (expert parallelism)',
-            'kind': 'ep',
-            'exactness': 'exact',
-            'items': ep_items,
-            'count': len(ep_items),
-            'est_duration_s': len(ep_items) * test_duration,
-            'detail': f'{len(ep_items)} EP splits × {test_duration}s',
-        })
+                     **c} for c in ep_configs]
+        stages.append({'name': 'EP search (expert parallelism)', 'kind': 'ep',
+                       'exactness': 'exact' if objective == 'ep_only' else 'estimate',
+                       'items': ep_items, 'count': len(ep_items),
+                       'est_duration_s': len(ep_items) * test_duration,
+                       'detail': f'{len(ep_items)} EP splits × {test_duration}s'})
 
-    # Stage: EPP tuning (only if enabled)
+    # 3-way compare — no new deployments
+    staged = sum(1 for s in stages)
+    if staged >= 3:
+        stages.append({'name': '3-way compare (Aggregated vs PD vs EP)', 'kind': 'compare',
+                       'exactness': 'exact', 'items': [], 'count': 0,
+                       'est_duration_s': 0,
+                       'detail': 'Compare winners across architectures; no new deployments'})
+
+    # EPP tuning (only if enabled)
     epp_items = []
     if getattr(cfg, 'epp_benchmark', False):
         for i in range(int(getattr(cfg, 'epp_max_evals', 12) or 12)):
@@ -259,27 +322,40 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
         epp_items.append({'label': 'EPP affinity calibration (decode)'})
         epp_items.append({'label': 'EPP affinity calibration (prefill)'})
     if epp_items:
-        stages.append({
-            'name': 'EPP tuning candidates',
-            'kind': 'epp',
-            'exactness': 'exact',
-            'items': epp_items,
-            'count': len(epp_items),
-            'est_duration_s': len(epp_items) * test_duration,
-            'detail': f'{len(epp_items)} EPP configurations × {test_duration}s',
-        })
+        stages.append({'name': 'EPP tuning candidates', 'kind': 'epp',
+                       'exactness': 'estimate', 'items': epp_items, 'count': len(epp_items),
+                       'est_duration_s': len(epp_items) * test_duration,
+                       'detail': f'{len(epp_items)} EPP configurations × {test_duration}s'})
+
+    # Sweeps — adaptive, one stage each
+    for name, items in (('Concurrency sweep', _concurrency_sweep_items(cfg, test_duration)),
+                        ('Cache-hit sweep', _cache_sweep_items(cfg, test_duration)),
+                        ('LoRA adapter-count sweep', _lora_sweep_items(cfg, test_duration))):
+        if items:
+            stages.append({'name': name, 'kind': name.lower().replace(' ', '_').replace('-', '_'),
+                           'exactness': 'estimate', 'items': items,
+                           'count': len(items) * 2,  # ~2 candidate architectures
+                           'est_duration_s': len(items) * 2 * test_duration,
+                           'detail': f'{len(items)} levels × ~2 candidate configurations × {test_duration}s'})
 
     total_tests = sum(s['count'] for s in stages)
     total_duration = sum(s['est_duration_s'] for s in stages)
+    return _payload(stages=stages, total_tests=total_tests, total_duration=total_duration,
+                    est_gpu_hours=_weighted_gpus(stages),
+                    model_config=model_config, tp_options=tp_options)
+
+
+def _payload(*, stages, total_tests, total_duration, est_gpu_hours, model_config, tp_options):
     return {
         'stages': stages,
         'totals': {
             'tests': total_tests,
             'est_duration_s': total_duration,
+            'est_gpu_hours': round(est_gpu_hours, 2),
             'uses_estimates': any(s['exactness'] == 'estimate' for s in stages),
         },
         'model': {
             'max_position_embeddings': (model_config or {}).get('max_position_embeddings'),
         },
-        'tp_options': tp_options,
+        'tp_options': list(tp_options or []),
     }

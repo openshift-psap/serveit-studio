@@ -1,6 +1,9 @@
 // config.js — Configuration save/load, wizard UI state restoration
 
 function saveConfig() {
+    // Hard-clamp numeric workload fields against the detected model max (if any)
+    if (typeof applyModelMaxClamps === 'function') applyModelMaxClamps();
+
     // Multi-workload mode: workload-1's card mirrors the global shape fields
     if (config.parallel_workloads && config.parallel_workloads.length) {
         config.parallel_workloads[0] = workload1FromGlobals();
@@ -1216,7 +1219,7 @@ function validateNodeSelection() {
     saveConfig();
 }
 
-// Restore Configuration Summary in Step 6
+// Restore Configuration Summary in Review & Run (step 8)
 function restoreConfigSummary() {
     const goalNames = {
         'full_coverage': 'Full Benchmark', 'balanced': 'Full Benchmark',

@@ -2,8 +2,6 @@
 
 from types import SimpleNamespace
 
-import pytest
-
 from core import test_plan_preview
 from core.system_scanner import CloudProvider
 
@@ -169,5 +167,44 @@ def test_preview_zero_gpus_is_safe():
     res = FakeResources(total_gpus=0, gpu_nodes=0, gpus_per_node=0)
     preview = test_plan_preview.build_preview(
         cfg=_cfg(total_gpus=0), resources=res, model_config=None,
+        model_size_gb=8, model_dtype='fp16', is_moe=False)
+    assert preview['totals']['tests'] >= 0
+
+
+def test_pd_pairs_respect_tp_pair_top_n():
+    pairs = test_plan_preview._tp_pairs([1, 2, 4, 8], tp_pair_top_n=2,
+                                        allow_asymmetric=True,
+                                        allow_decode_gt_prefill=True,
+                                        allow_prefill_gt_decode=True)
+    assert len(pairs) == 4  # top-2 × top-2 cross product
+
+
+def test_jobs_morph_single_test():
+    res = FakeResources()
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(objective='single_test', single_test_architecture='aggregated',
+                 single_test_tp=4, single_test_replicas=2),
+        resources=res, model_config=_moe_config(),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    assert len(preview['stages']) == 1
+    assert preview['stages'][0]['kind'] == 'single_test'
+    assert preview['totals']['tests'] == 1
+
+
+def test_jobs_morph_config_gen():
+    res = FakeResources()
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(objective='config_gen'),
+        resources=res, model_config=_moe_config(),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    assert preview['totals']['tests'] == 0
+    assert preview['stages'][0]['kind'] == 'config_gen'
+
+
+def test_fail_soft_returns_error_payload():
+    class BrokenConfig:
+        pass
+    preview = test_plan_preview.build_preview(
+        cfg=BrokenConfig(), resources=None, model_config=None,
         model_size_gb=8, model_dtype='fp16', is_moe=False)
     assert preview['totals']['tests'] >= 0

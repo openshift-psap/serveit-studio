@@ -57,6 +57,16 @@ logger = logging.getLogger(__name__)
 
 _PREVIEW_SCAN_CACHE = {}
 _PREVIEW_MODEL_CACHE = {}
+_PREVIEW_RESULT_CACHE = {}
+
+
+def _lru_put(cache, key, value, cap):
+    cache = dict(cache or {})
+    cache.pop(key, None)
+    cache[key] = value
+    while len(cache) > cap:
+        cache.pop(next(iter(cache)), None)
+    return cache
 
 @socketio.on('connect')
 def handle_connect():
@@ -282,6 +292,7 @@ def handle_save_config(data):
         from web.app_context import workload_namespace
         if 'namespace' in config:
             config['namespace'] = workload_namespace(config['namespace'])
+        config['wizard_step_schema'] = 8
         current_step = data.get('current_step', 0)
 
         # If config is locked by REST/API, skip all DB writes — API controls state
@@ -352,6 +363,19 @@ def handle_load_config():
             if row:
                 config = json.loads(row['config_json']) if row['config_json'] else {}
                 current_step = row['current_step']
+                # Wizard was renumbered 7→8 steps (5d20c98+). Legacy sessions have
+                # unmarked config_json and old step indices — remap once.
+                if config.get('wizard_step_schema') != 8:
+                    legacy = {1: 1, 2: 3, 3: 5, 4: 6, 5: 2, 6: 7, 7: 8}
+                    current_step = max(1, min(8, legacy.get(int(current_step or 1), 1)))
+                    config = dict(config)
+                    config['wizard_step_schema'] = 8
+                    try:
+                        conn.execute(
+                            'UPDATE ui_session_state SET config_json = ?, current_step = ?, updated_at = ? WHERE id = 1',
+                            (json.dumps(config), current_step, datetime.now().isoformat()))
+                    except Exception as e:
+                        print(f'Warning: failed to stamp wizard_step_schema=8: {e}')
 
                 # If there's a running optimization, force step to Review (monitoring)
                 if is_running:
@@ -459,6 +483,7 @@ def handle_start_optimization(data):
             row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
             saved = json.loads(row['config_json']) if row and row['config_json'] else {}
         _sync = {**saved, **{k: v for k, v in data.items() if k not in ('hf_token', 'run_id', 'resume_run_id')}}
+        _sync['wizard_step_schema'] = 8
         if data.get('model') and not data.get('model_name'):
             _sync['model'] = data['model']
         elif data.get('model_name'):
@@ -466,7 +491,7 @@ def handle_start_optimization(data):
         with get_db() as conn:
             conn.execute('''
                 INSERT INTO ui_session_state (id, config_json, current_step, optimization_running, updated_at)
-                VALUES (1, ?, 6, 1, ?)
+                VALUES (1, ?, 8, 1, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     config_json = excluded.config_json,
                     current_step = excluded.current_step,
@@ -2038,17 +2063,34 @@ def handle_preview_test_plan(data):
         from core.model_estimate import estimate_weight_memory_gb
         from core.model_config import load_model_config
 
-        # Cluster resources: short-lived cache (preview can be recomputed on every keystroke)
-        global _PREVIEW_SCAN_CACHE, _PREVIEW_MODEL_CACHE
+        # Cache the whole preview by config hash + scan; debounce absorbs keystroke storms.
+        global _PREVIEW_SCAN_CACHE, _PREVIEW_MODEL_CACHE, _PREVIEW_RESULT_CACHE
         ns = TARGET_NAMESPACE
         now = time.time()
-        if _PREVIEW_SCAN_CACHE.get('ns') == ns and now - _PREVIEW_SCAN_CACHE.get('ts', 0) < 120:
+
+        cache_key = json.dumps({k: payload.get(k) for k in (
+            'model', 'isl', 'osl', 'isl_stdev', 'osl_stdev', 'isl_min', 'isl_max',
+            'osl_min', 'osl_max', 'turns', 'users', 'num_users', 'duration',
+            'workload_mode', 'goal', 'max_gpus', 'tp_pair_top_n', 'pd_search_mode',
+            'allow_asymmetric_tp', 'skip_tp16', 'image', 'scheduler_image',
+            'epp_benchmark', 'epp_max_evals', 'epp_calibrate_affinity', 'epp_preset')},
+            sort_keys=True, default=str)
+        scan_key = ns if _PREVIEW_SCAN_CACHE.get('ns') == ns and now - _PREVIEW_SCAN_CACHE.get('ts', 0) < 120 else None
+        hit = _PREVIEW_RESULT_CACHE.get(cache_key)
+        if hit and scan_key and hit.get('scan_key') == ns and now - hit.get('ts', 0) < 120:
+            emit('preview_test_plan_result', hit['preview'])
+            return
+
+        if scan_key:
             resources = _PREVIEW_SCAN_CACHE['resources']
         else:
             resources = SystemScanner(namespace=ns).scan_cluster()
             _PREVIEW_SCAN_CACHE = {'ns': ns, 'ts': now, 'resources': resources}
 
-        # Model config: cached per model name (config.json is tiny)
+        # Token from the live wizard payload (hf_token is never persisted)
+        hf_token = (payload.get('hf_token') or '').strip() or None
+
+        # Model config: cached per model name (tiny config.json; HF/libcache does its own caching)
         model_name = payload.get('model') or (payload.get('model_name') if isinstance(payload, dict) else None)
         model_config = None
         if model_name:
@@ -2056,17 +2098,8 @@ def handle_preview_test_plan(data):
                 model_config = _PREVIEW_MODEL_CACHE[model_name]
             else:
                 try:
-                    hf_token = None
-                    saved_row = None
-                    try:
-                        with get_db() as conn:
-                            saved_row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
-                        if saved_row and saved_row[0]:
-                            hf_token = (json.loads(saved_row[0]).get('hf_token') or '').strip() or None
-                    except Exception:
-                        hf_token = None
                     model_config = load_model_config(model_name, token=hf_token)
-                    _PREVIEW_MODEL_CACHE[model_name] = model_config
+                    _PREVIEW_MODEL_CACHE = _lru_put(_PREVIEW_MODEL_CACHE, model_name, model_config, 32)
                 except Exception as e:
                     print(f"preview_test_plan: model config unavailable for {model_name}: {e}")
 
@@ -2112,6 +2145,8 @@ def handle_preview_test_plan(data):
             cfg=cfg, resources=resources, model_config=model_config,
             model_size_gb=model_size_gb, model_dtype=model_dtype,
             is_moe=is_moe, num_experts=num_experts, model_name=model_name or '')
+        _PREVIEW_RESULT_CACHE = _lru_put(_PREVIEW_RESULT_CACHE, cache_key,
+                                         {'preview': preview, 'scan_key': ns, 'ts': now}, 64)
         emit('preview_test_plan_result', preview)
     except Exception as e:
         import traceback

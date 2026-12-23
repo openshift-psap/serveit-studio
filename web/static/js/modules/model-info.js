@@ -1,6 +1,6 @@
 // Model info — fetch /api/model-info for the selected model, show the
-// detected architecture and max context, and clamp the workload inputs so
-// ISL + OSL can never exceed the model's max_position_embeddings.
+// detected architecture and max context, and clamp every workload input so
+// ISL + OSL (and their ranges) can never exceed the model's context.
 (function () {
     'use strict';
 
@@ -27,40 +27,92 @@
         return null;
     }
 
-    // Apply the model max to ISL/OSL inputs (clamps both config and DOM).
+    // Set max attributes on a list of element ids (no-ops for missing ids).
+    function setMax(ids, cap) {
+        ids.forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.max = cap;
+        });
+    }
+
+    // Clamp one numeric config/input pair (or just the input if config key differs).
+    function clampInput(id, configKey, lo, hi) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        var raw = num(id);
+        if (raw == null) { if (config[configKey] != null) config[configKey] = clampInt(config[configKey], lo, hi); el.value = config[configKey] != null ? config[configKey] : ''; return; }
+        var clamped = clampInt(raw, lo, hi);
+        el.value = clamped;
+        if (config[configKey] !== clamped) config[configKey] = clamped;
+    }
+
+    function setBanner(text) {
+        var banner = document.getElementById('model-max-banner');
+        if (!banner) return;
+        if (!text) { banner.style.display = 'none'; return; }
+        banner.textContent = text;
+        banner.style.display = 'block';
+    }
+
+    // Apply the model max to every workload input on the page.
     window.applyModelMaxClamps = function () {
         var mm = modelMax();
-        if (!mm) return;
-        var osl = clampInt(num('osl-input') || config.osl || 100, 1, mm - 1);
-        var isl = clampInt(num('isl-input') || config.isl || 3000, 1, mm - osl - 1);
+        if (!mm) { setBanner(null); return false; }
+        var rawIsl = num('isl-input') || config.isl || 3000;
+        var rawOsl = num('osl-input') || config.osl || 100;
+        var osl = clampInt(rawOsl, 1, mm - 1);
+        var isl = clampInt(rawIsl, 1, mm - osl - 1);
         osl = clampInt(osl, 1, mm - isl - 1);
+        var clamped = (isl !== rawIsl) || (osl !== rawOsl);
+
+        setMax(['isl-input', 'isl-input-mt', 'isl-stdev-input', 'isl-stdev-input-mt', 'isl-max-input'], mm - osl - 1);
+        setMax(['osl-input', 'osl-input-mt', 'osl-stdev-input', 'osl-stdev-input-mt', 'osl-max-input'], mm - isl - 1);
+
         var islEl = document.getElementById('isl-input');
         var oslEl = document.getElementById('osl-input');
-        if (islEl) { islEl.max = mm - osl - 1; islEl.value = isl; }
-        if (oslEl) { oslEl.max = mm - isl - 1; oslEl.value = osl; }
+        if (islEl) { islEl.value = isl; }
+        if (oslEl) { oslEl.value = osl; }
         if (config.isl !== isl) config.isl = isl;
         if (config.osl !== osl) config.osl = osl;
+
+        clampInput('isl-stdev-input', 'isl_stdev', 0, mm - osl - 1);
+        clampInput('isl-stdev-input-mt', 'isl_stdev', 0, mm - osl - 1);
+        clampInput('osl-stdev-input', 'osl_stdev', 0, mm - isl - 1);
+        clampInput('osl-stdev-input-mt', 'osl_stdev', 0, mm - isl - 1);
+        clampInput('isl-max-input', 'isl_max', 1, mm - osl - 1);
+        clampInput('osl-max-input', 'osl_max', 1, mm - isl - 1);
+        clampInput('isl-min-input', 'isl_min', 1, mm - osl - 1);
+        clampInput('osl-min-input', 'osl_min', 1, mm - isl - 1);
+
+        // Advanced vLLM max-model-len custom value must fit the model too
+        var mlInput = document.getElementById('adv-max-model-len-val');
+        if (mlInput && mlInput.value) {
+            mlInput.value = clampInt(mlInput.value, 1, mm);
+            if (config.max_model_len) config.max_model_len = clampInt(config.max_model_len, 1, mm);
+        }
+        setBanner(clamped ? ('⚠ Clamped to model max — ' + (isl + osl).toLocaleString() + ' tokens total (ISL ' + isl.toLocaleString() + ' + OSL ' + osl.toLocaleString() + ').') : null);
         renderDetected();
+        return true;
     };
 
     function renderDetected() {
         var el = document.getElementById('model-detected');
         if (!el) return;
         if (!info) { el.innerHTML = ''; el.style.display = 'none'; return; }
-        if (!info.known) {
+        if (!info.known || !info.max_position_embeddings) {
+            setBanner(null);
             el.innerHTML = '<span style="color:#b45309;">⚠ Could not read model config.json — workload limits not clamped.</span>';
             el.style.display = 'block';
             return;
         }
         var arch = info.architecture ? escapeHtml(info.architecture) : 'unknown architecture';
-        var maxTok = info.max_position_embeddings ? Number(info.max_position_embeddings).toLocaleString() + ' tokens' : 'unknown';
+        var maxTok = Number(info.max_position_embeddings).toLocaleString() + ' tokens';
         el.innerHTML = '<span style="color:#0f766e;font-weight:700;">Detected:</span> ' +
             escapeHtml(info.model || '') + ' · <span style="color:#0f766e;font-weight:700;">' + arch + '</span>' +
             ' · max context: <span style="font-weight:800;color:#0f766e;">' + maxTok + '</span>';
         el.style.display = 'block';
     }
 
-    // Fetch /api/model-info for the selected model and refresh the UI.
     window.refreshModelInfo = function () {
         var model = config.model;
         if (!model) {

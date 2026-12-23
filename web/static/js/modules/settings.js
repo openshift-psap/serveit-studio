@@ -910,7 +910,7 @@ function updateEppAutoSuggestion() {
     var seqLen = isl + osl;
     var blockSize = Math.pow(2, Math.ceil(Math.log2(Math.max(1, Math.sqrt(seqLen)))));
     blockSize = Math.max(8, Math.min(512, blockSize));
-    if (['ttft','balanced','pd_only'].includes(config.goal)) blockSize = Math.max(128, blockSize);
+    if (['full_coverage','ttft','balanced','pd_only'].includes(config.goal)) blockSize = Math.max(128, blockSize);
 
     var cacheHitPct = config.prefix_cache_hit_pct || 0;
 
@@ -952,10 +952,10 @@ document.getElementById('next-step1').addEventListener('click', () => {
         return;
     }
     const goalNames = {
-        'throughput': 'Throughput Priority',
-        'ttft': 'Response Time Priority',
-        'balanced': 'Full Coverage',
+        'full_coverage': 'Full Benchmark',
+        'config_gen': 'Generate Configs',
         'single_test': 'Single Test',
+        'long_run': 'Soak Test',
     };
     logToConsole(`\n📋 Step 1 Complete: ${goalNames[config.goal]}`, 'success');
     goToStep(2);
@@ -1000,7 +1000,7 @@ document.getElementById('next-step6').addEventListener('click', () => {
 
 // Step 7: EPP & Advanced vLLM (next-step7 is in step7.html)
 document.getElementById('next-step7').addEventListener('click', () => {
-    logToConsole(`\n📋 Step 6 Complete: EPP Config = ${config.epp_preset || 'balanced'}`, 'success');
+    logToConsole(`\n📋 Step 7 Complete: EPP & Advanced vLLM = ${config.epp_preset || 'balanced'}`, 'success');
     goToStep(8);
 });
 
