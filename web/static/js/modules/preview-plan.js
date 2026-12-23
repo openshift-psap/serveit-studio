@@ -121,7 +121,7 @@
                 sprp: config.single_test_prefill_pods, sddp: config.single_test_decode_pods,
                 lrc: config.long_run_cycles,
                 lora: [config.lora_sweep_enabled, config.lora_sweep_count, config.lora_sweep_levels],
-                cs: [config.concurrency_sweep_enabled, config.concurrency_sweep_count, config.concurrency_sweep_levels],
+                cs: [config.inferencex_sweep_enabled, config.concurrency_sweep_count, config.concurrency_sweep_levels],
                 hs: [config.cache_sweep_enabled, config.cache_sweep_count, config.cache_sweep_levels, config.cache_sweep_use_calibrated],
                 adv: config.advanced_vllm || {},
             });

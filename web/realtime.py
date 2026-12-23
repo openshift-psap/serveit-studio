@@ -2078,7 +2078,8 @@ def handle_preview_test_plan(data):
             'single_test_pipeline_parallelism', 'single_test_prefill_tp', 'single_test_decode_tp',
             'single_test_prefill_pods', 'single_test_decode_pods', 'long_run_cycles',
             'lora_sweep_enabled', 'lora_sweep_count', 'lora_sweep_levels',
-            'concurrency_sweep_enabled', 'concurrency_sweep_count', 'concurrency_sweep_levels',
+            'inferencex_sweep_enabled', 'concurrency_sweep_enabled',
+            'concurrency_sweep_count', 'concurrency_sweep_levels',
             'cache_sweep_enabled', 'cache_sweep_count', 'cache_sweep_levels', 'cache_sweep_use_calibrated',
             'advanced_vllm')},
             sort_keys=True, default=str) + f'|tok:{_token_fp(hf_token)}'

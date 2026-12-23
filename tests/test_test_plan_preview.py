@@ -233,3 +233,13 @@ def test_latency_stage_present_when_enabled():
     latency = [s for s in preview['stages'] if s['kind'] == 'latency_bounded_search']
     assert len(latency) == 1
     assert latency[0]['count'] == 2
+
+
+def test_concurrency_sweep_stage_uses_inferencex_flag():
+    res = FakeResources()
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(inferencex_sweep_enabled=True, concurrency_sweep_count=4),
+        resources=res, model_config=_moe_config(),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    kinds = [s['kind'] for s in preview['stages']]
+    assert 'concurrency_sweep' in kinds

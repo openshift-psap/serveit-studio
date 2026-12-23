@@ -152,7 +152,9 @@ def _lora_sweep_items(cfg):
 
 
 def _concurrency_sweep_items(cfg):
-    if not getattr(cfg, 'concurrency_sweep_enabled', False):
+    enabled = (getattr(cfg, 'inferencex_sweep_enabled', False)
+               or getattr(cfg, 'concurrency_sweep_enabled', False))
+    if not enabled:
         return []
     return _sweep_items(cfg, 'concurrency_sweep')
 
