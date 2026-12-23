@@ -1219,11 +1219,10 @@ function validateNodeSelection() {
 // Restore Configuration Summary in Step 6
 function restoreConfigSummary() {
     const goalNames = {
-        'throughput': 'Throughput Priority',
-        'ttft': 'Response Time Priority',
-        'full_coverage': 'Full Coverage', 'balanced': 'Full Coverage',
-        'long_run': 'Soak Test',
-        'single_test': 'Single Test'
+        'full_coverage': 'Full Benchmark', 'balanced': 'Full Benchmark',
+        'config_gen': 'Generate Configs',
+        'single_test': 'Single Test',
+        'long_run': 'Soak Test'
     };
 
     const storageClassSelect = document.getElementById('storage-class-select');
@@ -1386,13 +1385,7 @@ document.addEventListener('DOMContentLoaded', longRunInitInputs);
 
 // One-line confirmation under the goal cards: what will actually run
 var GOAL_SUMMARY = {
-    throughput: 'You will compare Aggregated and Expert Parallel and keep the fastest req/s.',
-    ttft: 'You will compare Aggregated and Prefill/Decode and keep the lowest TTFT.',
-    full_coverage: 'You will compare Aggregated, PD, and EP — the longest option.',
-    aggregated_only: 'You will test Aggregated only: one engine across all GPUs, best TP size.',
-    pd_only: 'You will test Prefill/Decode splits only — no Aggregated baseline.',
-    ep_only: 'You will test Expert Parallel splits only (Mixture-of-Experts models).',
-    dpep_only: 'You will test DP/EP only: TP=1 workers with distributed experts.',
+    full_coverage: 'You will compare Aggregated, PD and EP — the full benchmark; the Recommendation tab shows the winner per criterion.',
     config_gen: 'You will scan the cluster and render every deployable configuration — nothing is deployed or benchmarked.',
     single_test: 'You will deploy and benchmark one exact configuration.',
     long_run: 'You will run one deployment for N cycles to catch leaks and drift.'

@@ -138,7 +138,7 @@ socket.on('connect', () => {
 
 var currentStep = 1;
 var config = {
-    goal: null,
+    goal: 'full_coverage',
     model: null,
     isl: 3000,
     osl: 100,

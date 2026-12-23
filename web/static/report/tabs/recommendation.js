@@ -131,8 +131,8 @@
     // GOAL BANNER — what was this run optimizing for
     // ============================================================
     if (rec && rec.goal_info) {
-        const gColors = { ttft: '#3b82f6', throughput: '#f59e0b', full_coverage: '#10b981', balanced: '#10b981', aggregated_only: '#64748b', pd_only: '#8b5cf6', ep_only: '#0ea5e9' };
-        const gIcons = { ttft: '&#9201;', throughput: '&#9889;', full_coverage: '&#9878;', balanced: '&#9878;', aggregated_only: '&#9634;', pd_only: '&#8644;', ep_only: '&#9881;' };
+        const gColors = { ttft: '#3b82f6', throughput: '#f59e0b', full_coverage: '#10b981', balanced: '#10b981' };
+        const gIcons = { ttft: '&#9201;', throughput: '&#9889;', full_coverage: '&#9878;', balanced: '&#9878;' };
         const gc = gColors[rec.goal] || '#10b981';
         s += `<div class="chart-card" style="border: 3px solid ${gc}; border-left: 8px solid ${gc};">`;
         s += `<div class="chart-card-header" style="background: ${gc}; color: white; font-size: 1.3em;">`;
@@ -173,8 +173,8 @@
     // ============================================================
     if (rec && rec.recommendations && Object.keys(rec.recommendations).length) {
         s += '<div class="chart-card" style="border: 2px solid #10b981; border-left: 6px solid #10b981;">';
-        s += '<div class="chart-card-header" style="background: linear-gradient(135deg, #059669, #10b981); color: white; font-size: 1.1em; font-weight: 800;">Deployment Recommendation &mdash; User-Defined Workload</div>';
-        s += '<div style="padding:12px 20px 4px; color:#475569; font-size:0.9em;">Best configurations found at the user-configured concurrency. These results reflect peak-load performance at the workload settings you defined.</div>';
+        s += '<div class="chart-card-header" style="background: linear-gradient(135deg, #059669, #10b981); color: white; font-size: 1.1em; font-weight: 800;">Deployment Recommendation &mdash; Full Benchmark</div>';
+        s += '<div style="padding:12px 20px 4px; color:#475569; font-size:0.9em;">ServeIt tested every supported architecture at the workload settings you defined. Each card below is the per-criterion winner across all architectures — pick the deployment that matches what you care about.</div>';
         s += '<div class="chart-card-body" style="padding: 24px;">';
 
         // Recommendation cards — one per category, best across ALL architectures

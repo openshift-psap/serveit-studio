@@ -955,9 +955,6 @@ document.getElementById('next-step1').addEventListener('click', () => {
         'throughput': 'Throughput Priority',
         'ttft': 'Response Time Priority',
         'balanced': 'Full Coverage',
-        'aggregated_only': 'Aggregated Only',
-        'pd_only': 'Prefill/Decode Only',
-        'ep_only': 'Expert Parallelism Only',
         'single_test': 'Single Test',
     };
     logToConsole(`\n📋 Step 1 Complete: ${goalNames[config.goal]}`, 'success');

@@ -1,115 +1,52 @@
-                    <!-- Step 1: Optimization Goal -->
+                    <!-- Step 1: What to run -->
                     <div class="step-section" id="step1-section" style="display: block;">
-                        <h3>What do you want to optimize?</h3>
+                        <h3>What do you want to run?</h3>
                         <p class="description">
-                            ServeIt benchmarks real deployments on your cluster and recommends
-                            the best configuration for your model and workload. Pick the outcome
-                            you care about — or go straight to an architecture.
+                            ServeIt benchmarks real deployments on your cluster and recommends the best configuration for your model and workload.
+                            One benchmark covers every architecture — Aggregated, PD and EP. The Recommendation tab in your report shows which wins for each criterion.
                         </p>
 
                         <div class="goal-zone">
-                            <div class="goal-grid">
-                                <div class="arch-card goal-card" data-goal="throughput">
-                                    <div class="goal-kicker">Maximize throughput</div>
-                                    <h4>Serve more users</h4>
-                                    <p>Most requests per second — best for many concurrent users.</p>
-                                    <div class="goal-chips">
-                                        <span class="chip">Aggregated</span>
-                                        <span class="chip">EP</span>
-                                        <span class="cost-badge">Moderate</span>
-                                    </div>
-                                </div>
-
-                                <div class="arch-card goal-card" data-goal="ttft">
-                                    <div class="goal-kicker">Minimize response time</div>
-                                    <h4>Fastest first token</h4>
-                                    <p>Lowest time-to-first-token — best for interactive and agentic workloads.</p>
-                                    <div class="goal-chips">
-                                        <span class="chip">Aggregated</span>
-                                        <span class="chip">PD</span>
-                                        <span class="cost-badge">Moderate</span>
-                                    </div>
-                                </div>
-
-                                <div class="arch-card goal-card" data-goal="full_coverage">
-                                    <div class="goal-kicker">Most thorough</div>
-                                    <h4>Compare everything</h4>
-                                    <p>Tests every TP-based architecture and picks the overall winner.</p>
-                                    <div class="goal-chips">
-                                        <span class="chip">Aggregated</span>
-                                        <span class="chip">PD</span>
-                                        <span class="chip">EP</span>
-                                        <span class="cost-badge cost-long">Long</span>
-                                    </div>
+                            <div class="arch-card goal-card goal-primary" data-goal="full_coverage" style="border:3px solid var(--rh-red-primary); background: linear-gradient(135deg,#fff5f5 0%,#ffffff 100%); padding:28px 32px;">
+                                <div class="goal-kicker" style="color:var(--rh-red-primary);">Recommended</div>
+                                <h4 style="font-size:1.4em;margin:8px 0 12px;">Full Benchmark</h4>
+                                <p style="font-size:1.05em;color:#334155;max-width:760px;">
+                                    Deploy and benchmark Aggregated, PD and Expert Parallel configurations,
+                                    plus the PD/EP split search and EPP tuning. The Recommendation tab in the
+                                    report then tells you which winner — by throughput, TTFT, ITL and cost — fits your workload.
+                                </p>
+                                <div class="goal-chips" style="margin-top:14px;">
+                                    <span class="chip">Aggregated</span>
+                                    <span class="chip">PD</span>
+                                    <span class="chip">EP</span>
+                                    <span class="cost-badge cost-long">Long</span>
                                 </div>
                             </div>
                         </div>
 
-                        <div class="goal-zone">
-                            <div class="zone-head">
-                                <span class="zone-title">I know which architecture I want</span>
-                                <span class="zone-caption">No comparison — only the best split for that architecture.</span>
-                            </div>
-                            <div class="goal-grid">
-                                <div class="arch-card goal-card" data-goal="aggregated_only">
-                                    <h4>Aggregated</h4>
-                                    <p>One engine replicated across all GPUs. Just the best TP size.</p>
-                                    <div class="goal-chips">
-                                        <span class="cost-badge">Fast</span>
+                        <details class="advanced-section" style="border:2px solid #e2e8f0;border-radius:16px;overflow:hidden;margin-top:20px;">
+                            <summary style="padding:14px 20px;background:#f1f5f9;cursor:pointer;font-weight:700;color:#334155;">⚡ Advanced — run a specific job</summary>
+                            <div style="padding:20px;">
+                                <p style="font-size:0.9em;color:#64748b;margin:0 0 14px;">Not an optimization — fixed tasks. Selecting one morphs the wizard accordingly.</p>
+                                <div class="job-grid">
+                                    <div class="arch-card job-card" data-goal="config_gen">
+                                        <h4>Generate configs</h4>
+                                        <p>Scans the cluster and renders every deployable configuration for this model — nothing is deployed or benchmarked.</p>
+                                        <div class="goal-chips"><span class="cost-badge">Manifests only</span></div>
                                     </div>
-                                </div>
-
-                                <div class="arch-card goal-card" data-goal="pd_only">
-                                    <h4>Prefill / Decode</h4>
-                                    <p>Separate GPU groups for input and generation, with KV-cache transfer.</p>
-                                    <div class="goal-chips">
-                                        <span class="cost-badge">Moderate</span>
+                                    <div class="arch-card job-card" data-goal="single_test">
+                                        <h4>Single test</h4>
+                                        <p>Deploy one exact architecture, TP and pod count; benchmark it.</p>
+                                        <div class="goal-chips"><span class="cost-badge">Moderate</span></div>
                                     </div>
-                                </div>
-
-                                <div class="arch-card goal-card" data-goal="ep_only">
-                                    <h4>Expert Parallel</h4>
-                                    <p>PD split with MoE expert layers spread across GPUs instead of replicated.</p>
-                                    <div class="goal-chips">
-                                        <span class="tag-moe">MoE only</span>
-                                        <span class="cost-badge">Moderate</span>
-                                    </div>
-                                </div>
-
-                                <div class="arch-card goal-card" data-goal="dpep_only">
-                                    <h4>DP/EP</h4>
-                                    <p>TP=1 workers, each holding a slice of experts. Matches large MLA MoE deployments.</p>
-                                    <div class="goal-chips">
-                                        <span class="tag-moe">MoE only</span>
-                                        <span class="cost-badge">Moderate</span>
+                                    <div class="arch-card job-card" data-goal="long_run">
+                                        <h4>Soak test</h4>
+                                        <p>One deployment, N cycles, never restarted. Catches leaks and drift.</p>
+                                        <div class="goal-chips"><span class="cost-badge cost-long">Long</span></div>
                                     </div>
                                 </div>
                             </div>
-                        </div>
-
-                        <div class="goal-zone">
-                            <div class="zone-head">
-                                <span class="zone-title">Run a specific job</span>
-                                <span class="zone-caption">Not an optimization — a fixed task.</span>
-                            </div>
-                            <div class="job-grid">
-                                <div class="arch-card job-card" data-goal="config_gen">
-                                    <h4>Generate configs</h4>
-                                    <p>Scans the cluster and renders every deployable configuration for this model — nothing is deployed or benchmarked.</p>
-                                    <div class="goal-chips"><span class="cost-badge">Manifests only</span></div>
-                                </div>
-                                <div class="arch-card job-card" data-goal="single_test">
-                                    <h4>Single test</h4>
-                                    <p>Deploy one exact architecture, TP, and pod count; benchmark it.</p>
-                                    <div class="goal-chips"><span class="cost-badge">Moderate</span></div>
-                                </div>
-                                <div class="arch-card job-card" data-goal="long_run">
-                                    <h4>Soak test</h4>
-                                    <p>One deployment, N cycles, never restarted. Catches leaks and drift.</p>
-                                    <div class="goal-chips"><span class="cost-badge cost-long">Long</span></div>
-                                </div>
-                            </div>
-                        </div>
+                        </details>
 
                         <p class="goal-summary" id="goal-summary"></p>
 

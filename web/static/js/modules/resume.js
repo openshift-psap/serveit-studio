@@ -43,17 +43,17 @@ function loadResumeRuns() {
                 } else if (goal === 'throughput' || goal.includes('throughput')) {
                     goalLabel = 'Throughput';
                     goalClass = 'throughput';
-                } else if (goal === 'balanced') {
-                    goalLabel = 'Full Coverage';
+                } else if (goal === 'full_coverage' || goal === 'balanced') {
+                    goalLabel = 'Full Benchmark';
                     goalClass = 'throughput';
-                } else if (goal === 'aggregated_only') {
-                    goalLabel = 'Aggregated Only';
+                } else if (goal === 'single_test') {
+                    goalLabel = 'Single Test';
                     goalClass = 'throughput';
-                } else if (goal === 'pd_only') {
-                    goalLabel = 'PD Only';
-                    goalClass = 'ttft';
-                } else if (goal === 'ep_only') {
-                    goalLabel = 'EP Only';
+                } else if (goal === 'long_run') {
+                    goalLabel = 'Soak Test';
+                    goalClass = 'throughput';
+                } else if (goal === 'config_gen') {
+                    goalLabel = 'Generate Configs';
                     goalClass = 'throughput';
                 } else if (goal) {
                     goalLabel = run.goal;
