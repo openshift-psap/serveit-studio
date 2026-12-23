@@ -118,6 +118,7 @@
                         <!-- Recipe-Based Methodology -->
                         <div class="info-box" style="margin-top: 20px;">
                             <h4>🚀 What Happens When You Click "Start"</h4>
+                            <p style="font-size:12px;color:#64748b;margin:4px 0 10px;">Numbers below are pipeline phases in run order — not wizard steps.</p>
 
                             <div class="steps-container">
                                 <!-- Step 0 -->
@@ -233,7 +234,7 @@
                                         <p><strong>What runs:</strong> Decode-focused tests (aggregated architecture, ISL=1, OSL=target) at full user concurrency</p>
                                         <p><strong>Tests all valid TP values:</strong> Filtered by model size and GPUs per node (e.g., TP=1, 2, 4, 8)</p>
                                         <p><strong>Objective:</strong> Maximize TPSG (tokens/sec/GPU) for decode workload</p>
-                                        <p><strong>Result:</strong> All TP values ranked by TPSG — the top-2 feed into Step 5's TP pair selection</p>
+                                        <p><strong>Result:</strong> All TP values ranked by TPSG — the top-2 feed into the P/D TP-pair selection stage</p>
                                     </div>
                                 </div>
 
@@ -250,7 +251,7 @@
                                         <p><strong>What runs:</strong> Prefill-focused tests (aggregated architecture, ISL=target, OSL=1) at full user concurrency</p>
                                         <p><strong>Tests all valid TP values:</strong> Same set as Step 2</p>
                                         <p><strong>Objective:</strong> Ranked by TPSG for throughput, TTFT p90 for response time — the Recommendation tab in the report shows the per-criterion winners</p>
-                                        <p><strong>Result:</strong> All TP values ranked — the top-2 feed into Step 5's TP pair selection. Prefill optimal TP often differs from decode optimal TP</p>
+                                        <p><strong>Result:</strong> All TP values ranked — the top-2 feed into the P/D TP-pair selection stage. Prefill optimal TP often differs from decode optimal TP</p>
                                     </div>
                                 </div>
 
@@ -291,7 +292,7 @@
                                         </p>
                                         <p><strong>TP pair selection (cross-product):</strong></p>
                                         <p style="font-size: 14px; color: #4b5563;">
-                                            • Takes the top-2 prefill TPs from Step 3 and top-2 decode TPs from Step 2<br>
+                                            • Takes the top-2 prefill TPs from the prefill TP sweep stage and top-2 decode TPs from the decode TP sweep stage<br>
                                             • Builds a cross-product of all combinations (up to 4 pairs)<br>
                                             • Supports asymmetric TP — prefill and decode can use different TP values (e.g., PTP=8, DTP=1)<br>
                                             • Example: if top prefill = [TP4, TP8] and top decode = [TP8, TP4], tests pairs: (4,8), (4,4), (8,8), (8,4)
@@ -368,7 +369,7 @@
                                         </div>
                                     </div>
                                     <div class="step-content">
-                                        <p><strong>Triggers when:</strong> "Benchmark EPP Strategies" is enabled in Step 5 (EPP Config)</p>
+                                        <p><strong>Triggers when:</strong> "Benchmark EPP Strategies" is enabled in wizard step 7 (EPP &amp; Advanced)</p>
                                         <p><strong>What runs:</strong> Takes the best deployment and tests 3 EPP scoring weight combinations, swapping only the gateway configmap (~10s per swap, no pod redeployment)</p>
                                         <p><strong>Why:</strong> The EPP scoring weights (prefix-cache vs KV-utilization vs queue depth) significantly affect how requests are routed to pods. The optimal balance depends on your workload's cache hit rate and sequence lengths. Runs before the latency search so that Step 10 uses the best-performing EPP weights.</p>
                                         <p><strong>Weight combos tested:</strong></p>

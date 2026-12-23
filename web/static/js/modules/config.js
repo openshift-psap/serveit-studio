@@ -96,7 +96,6 @@ function updateUIFromConfig() {
         }
     }
 
-    if (typeof applyModelMaxClamps === 'function') applyModelMaxClamps();
     if (typeof refreshModelInfo === 'function') refreshModelInfo();
     if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
 
@@ -132,6 +131,14 @@ function updateUIFromConfig() {
         document.getElementById('osl-min-input').value = config.osl_min || '';
         document.getElementById('osl-max-input').value = config.osl_max || '';
     }
+    // Multi-turn range inputs mirror the same config keys (separate elements)
+    if (document.getElementById('isl-min-input-mt')) {
+        document.getElementById('isl-min-input-mt').value = config.isl_min || '';
+        document.getElementById('isl-max-input-mt').value = config.isl_max || '';
+        document.getElementById('osl-min-input-mt').value = config.osl_min || '';
+        document.getElementById('osl-max-input-mt').value = config.osl_max || '';
+    }
+
     // Multi-turn variation toggle (that block still collapses)
     if (config.isl_stdev || config.osl_stdev) {
         var lvMtCb2 = document.getElementById('length-variation-mt-enabled');
@@ -698,6 +705,10 @@ function updateUIFromConfig() {
     if (config.test_plan) {
         restoreTestPlan();
     }
+
+    // Clamp AFTER the DOM holds the restored values — clamping earlier would
+    // read stale inputs and overwrite the restored config.
+    if (typeof applyModelMaxClamps === 'function') applyModelMaxClamps();
 }
 
 // Load config from server (with localStorage fallback)
@@ -759,7 +770,7 @@ function loadConfig() {
             config = { ...config, ...loadedConfig };
             // Mirror the server-side legacy 7→8 remap: marker absent means legacy
             if (loadedConfig.wizard_step_schema !== 8) {
-                const legacy = {1: 1, 2: 3, 3: 5, 4: 6, 5: 2, 6: 7, 7: 8};
+                const legacy = window.LEGACY_STEP_MAP || {1: 1, 2: 3, 3: 5, 4: 6, 5: 2, 6: 7, 7: 8};
                 const parsed = parseInt(savedStep || '1');
                 currentStep = legacy[parsed] || Math.max(1, Math.min(8, parsed));
             } else if (savedStep) {

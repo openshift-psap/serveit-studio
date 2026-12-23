@@ -504,7 +504,7 @@ class ReportAnalyzer:
                                 'the optimal balance between per-pod efficiency and replica count.'),
             },
             'full_coverage': {
-                'name': 'Full Coverage',
+                'name': 'Full Benchmark',
                 'description': ('This optimization compared all three architectures: '
                                 'Aggregated (baseline), Prefill/Decode disaggregation (PD), '
                                 'and Expert Parallelism (EP). It finds the best architecture '

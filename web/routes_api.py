@@ -890,10 +890,6 @@ def get_run_config(run_id):
             # Prefer ui_config_json (exact UI state); fall back to config_json with field mapping
             if row['ui_config_json']:
                 ui = json.loads(row['ui_config_json'])
-                from web.realtime import remap_legacy_step, WIZARD_SCHEMA
-                if ui.get('wizard_step_schema') != WIZARD_SCHEMA:
-                    cs, ui = remap_legacy_step(ui.get('current_step', 1), ui)
-                    ui['current_step'] = cs
                 # Backfill core fields the UI snapshot may lack. API-started
                 # runs snapshot the wizard session state, which can be stale
                 # (observed: run 195's snapshot had no model and no goal —

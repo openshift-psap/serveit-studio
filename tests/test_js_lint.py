@@ -4,6 +4,8 @@ import subprocess
 import pytest
 
 JS_FILES = [
+    'web/static/js/modules/model-info.js',
+    'web/static/js/modules/preview-plan.js',
     'web/static/js/modules/charts.js',
     'web/static/js/modules/config.js',
     'web/static/js/modules/navigation.js',

@@ -65,8 +65,10 @@
         var turns = clampInt(_domInt('turns-input-mt') || config.turns || 1, 1, 540);
         var prefix = parseInt(config.prefix_tokens || 0) || 0;
         var overhead = 500;
-        var turnsBox = document.getElementById('turns-enabled-mt');
-        var mtActive = turns > 1 && (turnsBox ? turnsBox.checked : true);
+        // Multi-turn when the workload is multiturn (selector or saved turns) —
+        // NOT when the collapsible turns panel merely shows expanded (that
+        // checkbox defaults unchecked and is never restored from config).
+        var mtActive = config.workload_type === 'multiturn' || (config.turns != null && config.turns > 1);
 
         var clamped = false;
         var bannerText = null;
@@ -79,8 +81,8 @@
             var perTurnIsls = Math.max(1, Math.floor((mm - overhead - prefix - (turns - 1) * rawOslMt) / turns));
             var islMt = clampInt(rawIslMt, 1, perTurnIsls);
             var oslMt = clampInt(rawOslMt, 1, Math.floor((mm - overhead - prefix - turns * islMt) / (turns - 1)));
-            setMax(['isl-input-mt', 'isl-stdev-input-mt', 'isl-max-input', 'isl-min-input'], perTurnIsls);
-            setMax(['osl-input-mt', 'osl-stdev-input-mt', 'osl-max-input', 'osl-min-input'], Math.max(1, mm - islMt - 1));
+            setMax(['isl-input-mt', 'isl-stdev-input-mt', 'isl-max-input', 'isl-min-input', 'isl-max-input-mt', 'isl-min-input-mt'], perTurnIsls);
+            setMax(['osl-input-mt', 'osl-stdev-input-mt', 'osl-max-input', 'osl-min-input', 'osl-max-input-mt', 'osl-min-input-mt'], Math.max(1, mm - islMt - 1));
             var mtIslEl = document.getElementById('isl-input-mt');
             var mtOslEl = document.getElementById('osl-input-mt');
             if (mtIslEl) mtIslEl.value = islMt;
@@ -100,6 +102,10 @@
             clampInput('osl-max-input', 'osl_max', 1, Math.max(1, mm - islMt - 1));
             clampInput('isl-min-input', 'isl_min', 1, perTurnIsls);
             clampInput('osl-min-input', 'osl_min', 1, Math.max(1, mm - islMt - 1));
+            clampInput('isl-max-input-mt', 'isl_max', 1, perTurnIsls);
+            clampInput('osl-max-input-mt', 'osl_max', 1, Math.max(1, mm - islMt - 1));
+            clampInput('isl-min-input-mt', 'isl_min', 1, perTurnIsls);
+            clampInput('osl-min-input-mt', 'osl_min', 1, Math.max(1, mm - islMt - 1));
         } else {
             // Single-turn: ISL + OSL ≤ mm − 1
             var rawIsl0 = _domInt('isl-input') != null ? _domInt('isl-input') : (config.isl || 3000);
@@ -107,8 +113,8 @@
             var osl0 = clampInt(rawOsl0, 1, mm - 1);
             var isl0 = clampInt(rawIsl0, 1, mm - osl0 - 1);
             osl0 = clampInt(osl0, 1, mm - isl0 - 1);
-            setMax(['isl-input', 'isl-stdev-input', 'isl-stdev-input-mt', 'isl-max-input', 'isl-min-input'], mm - osl0 - 1);
-            setMax(['osl-input', 'osl-stdev-input', 'osl-stdev-input-mt', 'osl-max-input', 'osl-min-input'], mm - isl0 - 1);
+            setMax(['isl-input', 'isl-stdev-input', 'isl-stdev-input-mt', 'isl-max-input', 'isl-min-input', 'isl-max-input-mt', 'isl-min-input-mt'], mm - osl0 - 1);
+            setMax(['osl-input', 'osl-stdev-input', 'osl-stdev-input-mt', 'osl-max-input', 'osl-min-input', 'osl-max-input-mt', 'osl-min-input-mt'], mm - isl0 - 1);
             var islEl = document.getElementById('isl-input');
             var oslEl = document.getElementById('osl-input');
             if (islEl) islEl.value = isl0;
@@ -128,6 +134,10 @@
             clampInput('osl-max-input', 'osl_max', 1, mm - isl0 - 1);
             clampInput('isl-min-input', 'isl_min', 1, mm - osl0 - 1);
             clampInput('osl-min-input', 'osl_min', 1, mm - isl0 - 1);
+            clampInput('isl-max-input-mt', 'isl_max', 1, mm - osl0 - 1);
+            clampInput('osl-max-input-mt', 'osl_max', 1, mm - isl0 - 1);
+            clampInput('isl-min-input-mt', 'isl_min', 1, mm - osl0 - 1);
+            clampInput('osl-min-input-mt', 'osl_min', 1, mm - isl0 - 1);
         }
 
         // Advanced vLLM max-model-len custom value must fit the model too
@@ -162,7 +172,8 @@
     // Live re-clamp on every edit — the banner appears immediately, not only on save
     ['isl-input', 'osl-input', 'isl-input-mt', 'osl-input-mt',
      'isl-stdev-input', 'osl-stdev-input', 'isl-stdev-input-mt', 'osl-stdev-input-mt',
-     'isl-min-input', 'isl-max-input', 'osl-min-input', 'osl-max-input'].forEach(function (id) {
+     'isl-min-input', 'isl-max-input', 'osl-min-input', 'osl-max-input',
+     'isl-min-input-mt', 'isl-max-input-mt', 'osl-min-input-mt', 'osl-max-input-mt'].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) el.addEventListener('input', function () { applyModelMaxClamps(); });
     });
