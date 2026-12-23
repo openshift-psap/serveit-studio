@@ -100,7 +100,7 @@ function applyLoadedConfig(loadedConfig, successMsg) {
         .forEach(function(k) { if (!(k in loadedConfig)) config[k] = null; });
     config = Object.assign({}, config, loadedConfig);
     document.getElementById('recipes-overlay').classList.remove('active');
-    goToStep(3, true);
+    goToStep(5, true);
     if (typeof updateUIFromConfig === 'function') updateUIFromConfig();
     saveConfig();
     logToConsole(successMsg, 'success');

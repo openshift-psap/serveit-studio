@@ -1,469 +1,237 @@
-                    <div class="step-section" id="step7-section">
-                        <h3>Review & Start Optimization</h3>
-                        <p class="description">Review your configuration and start the intelligent optimization process.</p>
+                    <div class="step-section" id="step7-section" style="display: none;">
+                        <h3>EPP Configuration</h3>
+                        <p class="description">Configure how the gateway routes inference requests to your pods. The Endpoint Picker (EPP) uses scoring plugins to decide which pod handles each request.</p>
 
-                        <!-- Configuration Summary -->
-                        <div class="info-box">
-                            <h4>📋 Configuration Summary</h4>
-
-                            <!-- Deployment -->
-                            <div style="font-weight:600;color:#0c4a6e;font-size:0.85em;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;margin-top:4px;">Deployment</div>
-                            <div class="config-grid" style="margin-bottom:16px;">
-                                <div class="config-item">
-                                    <div class="config-label">Model</div>
-                                    <div class="config-value"><span id="config-summary-model">-</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Inference Image</div>
-                                    <div class="config-value"><span id="config-summary-image" style="font-family:monospace;font-size:0.85em;word-break:break-all;overflow-wrap:anywhere;display:block;">-</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">EPP Scheduler Image</div>
-                                    <div class="config-value"><span id="config-summary-scheduler-image" style="font-family:monospace;font-size:0.85em;word-break:break-all;overflow-wrap:anywhere;display:block;">-</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Namespace</div>
-                                    <div class="config-value"><span id="config-summary-namespace">-</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">PVC</div>
-                                    <div class="config-value"><span id="config-summary-pvc">-</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Max GPUs</div>
-                                    <div class="config-value"><span id="config-summary-gpus">-</span> GPUs</div>
-                                </div>
+                        <!-- EPP Mode Toggle -->
+                        <div class="vllm-toggle" id="epp-custom-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');document.getElementById('epp-custom-enabled').checked=on;toggleEppCustomMode(on);" style="margin-bottom:20px;">
+                            <div style="font-size:1.5em;flex-shrink:0;">🔧</div>
+                            <div>
+                                <div style="font-weight:600;color:#1e293b;font-size:0.95em;">Customize EPP Routing</div>
+                                <div style="color:#64748b;font-size:0.82em;margin-top:2px;">When disabled, uses llm-d upstream defaults matching the EPP version (or your selection below)</div>
                             </div>
+                            <input type="checkbox" id="epp-custom-enabled">
+                            <div class="tgl-sw"></div>
+                        </div>
 
-                            <!-- Workload -->
-                            <div style="font-weight:600;color:#0c4a6e;font-size:0.85em;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;border-top:1px solid #e2e8f0;padding-top:12px;">Workload</div>
-                            <div class="config-grid" style="margin-bottom:16px;">
-                                <div class="config-item">
-                                    <div class="config-label">Optimization Goal</div>
-                                    <div class="config-value"><span id="config-summary-goal">-</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Workload</div>
-                                    <div class="config-value"><span id="config-summary-wl-single">ISL: <span id="config-summary-isl">-</span>, OSL: <span id="config-summary-osl">-</span></span><span id="config-summary-wl-shapes" style="display:none;"></span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Test Configuration</div>
-                                    <div class="config-value"><span id="config-summary-users">-</span> users, <span id="config-summary-duration">-</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Load Mode</div>
-                                    <div class="config-value"><span id="config-summary-qps-mode">User-defined Concurrent Users</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Auto-Scale Concurrency</div>
-                                    <div class="config-value"><span id="config-summary-achievable-qps">Off</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Latency Constraint</div>
-                                    <div class="config-value"><span id="config-summary-latency-constraint">Disabled</span></div>
-                                </div>
+                        <!-- EPP Affinity Calibration toggle -->
+                        <div class="vllm-toggle testing-only" id="epp-calibrate-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');document.getElementById('epp-calibrate-enabled').checked=on;config.epp_calibrate_affinity=on;saveConfig();" style="margin-bottom:20px;">
+                            <div style="font-size:1.5em;flex-shrink:0;">📐</div>
+                            <div>
+                                <div style="font-weight:600;color:#1e293b;font-size:0.95em;">Calibrate Affinity Filter</div>
+                                <div id="epp-calibrate-desc" style="color:#64748b;font-size:0.82em;margin-top:2px;">Measure peak prefill throughput (~90s, once per model/GPU/TP) and set workload-aware stickiness parameters on the prefix-cache-affinity-filter. Without this, the filter uses defaults calibrated for Qwen-32B on 2&times;H100.</div>
                             </div>
+                            <input type="checkbox" id="epp-calibrate-enabled">
+                            <div class="tgl-sw"></div>
+                        </div>
 
-                            <!-- Tuning -->
-                            <div style="font-weight:600;color:#0c4a6e;font-size:0.85em;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;border-top:1px solid #e2e8f0;padding-top:12px;">Tuning</div>
-                            <div class="config-grid">
-                                <div class="config-item">
-                                    <div class="config-label">Auto-Tune vLLM</div>
-                                    <div class="config-value"><span id="config-summary-autotune">Upstream Default</span></div>
+                        <!-- Upstream default version selector (visible when customization is OFF) -->
+                        <div id="epp-default-version-section" style="display:none;border:2px solid #cbd5e1;border-radius:12px;padding:14px 18px;margin-bottom:20px;background:#f8fafc;">
+                            <div style="font-weight:700;color:#1e293b;font-size:0.95em;margin-bottom:6px;">Upstream Default Version</div>
+                            <div style="color:#64748b;font-size:0.82em;margin-bottom:10px;">Which llm-d release's default EPP configuration to deploy when customization is off.</div>
+                            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+                                <div class="arch-card" data-epp-default="auto" onclick="setEppDefaultVersion('auto')" style="border:2px solid #7c3aed;background:linear-gradient(135deg,#faf5ff,#f3e8ff);padding:12px;border-radius:8px;cursor:pointer;text-align:center;">
+                                    <div style="font-weight:700;color:#1e293b;font-size:0.9em;">🤖 Auto (match EPP image)</div>
+                                    <div style="font-size:0.75em;color:#64748b;margin-top:3px;">v0.11+ → 3.6 · v0.9-v0.10 → 3.5 · older → legacy</div>
                                 </div>
-                                <div class="config-item">
-                                    <div class="config-label">EPP Routing</div>
-                                    <div class="config-value"><span id="config-summary-epp">Upstream Default</span></div>
+                                <div class="arch-card" data-epp-default="3.6" onclick="setEppDefaultVersion('3.6')" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:8px;cursor:pointer;text-align:center;">
+                                    <div style="font-weight:700;color:#1e293b;font-size:0.9em;">RHAIIS 3.6</div>
+                                    <div style="font-size:0.75em;color:#64748b;margin-top:3px;">prefix-cache-affinity-filter + token-load-scorer</div>
                                 </div>
-                                <div class="config-item">
-                                    <div class="config-label">Smart EPP Tuning</div>
-                                    <div class="config-value"><span id="config-summary-epp-smart">Upstream Default</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">TP Search Depth</div>
-                                    <div class="config-value"><span id="config-summary-tp-depth">2</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Allow Asymmetric TP</div>
-                                    <div class="config-value"><span id="config-summary-asymmetric-tp">Disabled</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Skip TP16 Configs</div>
-                                    <div class="config-value"><span id="config-summary-skip-tp16">Yes</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">LoRA Adapters</div>
-                                    <div class="config-value"><span id="config-summary-lora">Disabled</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Concurrency Sweep</div>
-                                    <div class="config-value"><span id="config-summary-calibrated-load">Disabled</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Concurrency Sweep</div>
-                                    <div class="config-value"><span id="config-summary-inferencex-sweep">Disabled</span></div>
-                                </div>
-                                <div class="config-item">
-                                    <div class="config-label">Cache Hit Sweep</div>
-                                    <div class="config-value"><span id="config-summary-cache-sweep">Disabled</span></div>
+                                <div class="arch-card" data-epp-default="3.5" onclick="setEppDefaultVersion('3.5')" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:8px;cursor:pointer;text-align:center;">
+                                    <div style="font-weight:700;color:#1e293b;font-size:0.9em;">RHAIIS 3.5</div>
+                                    <div style="font-size:0.75em;color:#64748b;margin-top:3px;">queue(2) + kv-cache(2) + prefix-cache(3)</div>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Recipe-Based Methodology -->
-                        <div class="info-box" style="margin-top: 20px;">
-                            <h4>🚀 What Happens When You Click "Start"</h4>
-
-                            <div class="steps-container">
-                                <!-- Step 0 -->
-                                <div class="step-card">
-                                    <div class="step-header">
-                                        <div class="step-number">0</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Infrastructure Setup</h4>
-                                            <span class="step-badge badge-planning">Automated</span>
-                                        </div>
+                        <div id="epp-custom-section" style="display:none;">
+                        <!-- EPP Preset Selection -->
+                        <div style="border:2px solid #6366f1;border-radius:12px;overflow:hidden;margin-bottom:20px;">
+                            <div style="background:linear-gradient(135deg,#eef2ff,#e0e7ff);padding:16px 20px;">
+                                <div style="font-weight:700;color:#3730a3;font-size:1.05em;">Scoring Strategy</div>
+                                <div style="color:#4338ca;font-size:0.92em;margin-top:4px;">Choose how the gateway picks which pod gets each request. Each strategy uses different weights for cache hits, queue depth, and memory utilization.</div>
+                            </div>
+                            <div style="padding:16px 20px;">
+                                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;">
+                                    <div class="arch-card" data-epp="auto" onclick="setEppPreset('auto')" style="border:2px solid #7c3aed;background:linear-gradient(135deg,#faf5ff,#f3e8ff);padding:14px;border-radius:8px;cursor:pointer;text-align:center;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;">🧮 Auto (Workload-Aware)</div>
+                                        <div style="font-size:0.78em;color:#64748b;margin-top:4px;">Derives weights from YOUR inputs</div>
+                                        <div style="font-size:0.75em;color:#7c3aed;margin-top:4px;">ISL/OSL + cache % + mode + groups + turns + LoRA</div>
                                     </div>
-                                    <div class="step-content">
-                                        <p style="font-size: 14px; color: #4b5563;">
-                                            • Create persistent storage (PVC) or use existing PVC<br>
-                                            • Download model to shared storage (one-time download, skipped if already cached)
-                                        </p>
+                                    <div class="arch-card" data-epp="balanced" onclick="setEppPreset('balanced')" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:8px;cursor:pointer;text-align:center;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;">Balanced</div>
+                                        <div style="font-size:0.78em;color:#64748b;margin-top:4px;">Cache(3) + KV(2) + Queue(2) + Active(2)</div>
+                                        <div style="font-size:0.75em;color:#0369a1;margin-top:4px;">Recommended for most workloads</div>
+                                    </div>
+                                    <div class="arch-card" data-epp="cache_optimized" onclick="setEppPreset('cache_optimized')" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:8px;cursor:pointer;text-align:center;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;">Cache Optimized</div>
+                                        <div style="font-size:0.78em;color:#64748b;margin-top:4px;">Cache(5) + KV(1) + Queue(2) + Active(1)</div>
+                                        <div style="font-size:0.75em;color:#0369a1;margin-top:4px;">Best with prefix cache enabled</div>
+                                    </div>
+                                </div>
+                                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px;">
+                                    <div class="arch-card" data-epp="queue_balanced" onclick="setEppPreset('queue_balanced')" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:8px;cursor:pointer;text-align:center;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;">Queue Balanced</div>
+                                        <div style="font-size:0.78em;color:#64748b;margin-top:4px;">Cache(1) + KV(1) + Queue(3) + Active(3)</div>
+                                        <div style="font-size:0.75em;color:#0369a1;margin-top:4px;">Diverse prompts, low cache hits</div>
+                                    </div>
+                                    <div class="arch-card" data-epp="latency_aware" onclick="setEppPreset('latency_aware')" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:8px;cursor:pointer;text-align:center;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;">Latency Aware</div>
+                                        <div style="font-size:0.78em;color:#64748b;margin-top:4px;">Cache(3) + KV(2) + Queue(2) + Active(2) + SLO(3)</div>
+                                        <div style="font-size:0.75em;color:#0369a1;margin-top:4px;">Pairs with latency SLA constraint</div>
+                                    </div>
+                                    <div class="arch-card" data-epp="custom" onclick="setEppPreset('custom')" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:8px;cursor:pointer;text-align:center;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;">Custom</div>
+                                        <div style="font-size:0.78em;color:#64748b;margin-top:4px;">Pick your own plugins & weights</div>
+                                        <div style="font-size:0.75em;color:#0369a1;margin-top:4px;">Full manual control</div>
                                     </div>
                                 </div>
 
-                                <!-- Step 1 -->
-                                <div class="step-card">
-                                    <div class="step-header">
-                                        <div class="step-number">1</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Define Objective & Guardrails</h4>
-                                            <span class="step-badge badge-planning">Planning - No Tests</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>Your Configuration:</strong></p>
-                                        <p style="font-size: 14px; color: #4b5563;">
-                                            • Objective: <span id="recipe-objective">-</span><br>
-                                            • Workload: ISL=<span id="recipe-isl">-</span><span id="recipe-isl-stdev"></span> tokens, OSL=<span id="recipe-osl">-</span><span id="recipe-osl-stdev"></span> tokens<span id="recipe-turns"></span><br>
-                                            <span id="recipe-wl-detail" style="display:none;font-size:0.92em;color:#4b5563;margin-left:16px;"></span><br>
-                                            • Users: <span id="recipe-users">-</span> concurrent, <span id="recipe-duration">-</span><br>
-                                            • Resources: <span id="recipe-gpus">-</span> GPUs available<br>
-                                            • Headroom: 1.3x overhead for production stability<br>
-                                            • Model: <span id="recipe-model">-</span>
-                                        </p>
-                                        <p style="color: #059669; font-weight: 600;">No deployments - pure planning phase</p>
-                                    </div>
+                                <!-- Auto EPP weight derivation preview -->
+                                <div id="epp-auto-preview" style="display:none;background:#faf5ff;border:1px solid #d8b4fe;border-radius:8px;padding:12px 16px;margin-bottom:16px;font-size:0.82em;color:#581c87;">
+                                    <div style="font-weight:700;margin-bottom:6px;">🧮 Auto-Derived Weights (from your workload inputs)</div>
+                                    <div id="epp-auto-weights" style="font-family:monospace;font-size:0.85em;background:#f3e8ff;border-radius:4px;padding:6px 10px;margin-bottom:8px;"></div>
+                                    <div id="epp-auto-reasons" style="color:#7c3aed;font-size:0.78em;line-height:1.6;"></div>
                                 </div>
 
-                                <!-- Step 2 -->
-                                
-                                <!-- Config Generator flow (goal = config_gen) -->
-                                <div class="step-card goal-config-gen" style="display:none;">
-                                    <div class="step-header">
-                                        <div class="step-number">2</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Enumerate &amp; Render Configurations</h4>
-                                            <span class="step-badge badge-planning">No Tests</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p style="font-size: 14px; color: #4b5563;">
-                                            • Scan system: valid TP options (VRAM / FP8 block / RDMA filtered)<br>
-                                            • Enumerate: aggregated (every valid TP), PD splits (Smart balance), EP (MoE)<br>
-                                            • Auto-tune each: max_model_len, max_num_seqs, gpu_memory_utilization, block_size<br>
-                                            • Render: EPP + inference deployment YAMLs (exact production templates)<br>
-                                            • Report: download tab with every configuration
-                                        </p>
-                                        <p style="color: #0891b2; font-weight: 600;">No deployments, no GPU time — configs only</p>
-                                    </div>
+                                <!-- Auto-suggestion banner -->
+                                <div id="epp-auto-suggestion" style="display:none;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:12px 16px;margin-bottom:16px;font-size:0.85em;color:#166534;">
+                                    <strong>Auto-suggestion:</strong> <span id="epp-suggestion-text"></span>
                                 </div>
 
-                                <!-- Single Test flow (goal = single_test) -->
-                                <div class="step-card goal-single-test" style="display:none;">
-                                    <div class="step-header">
-                                        <div class="step-number">2</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Deploy &amp; Test</h4>
-                                            <span class="step-badge badge-testing">Single Test</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p style="font-size: 14px; color: #4b5563;">
-                                            • Deploy the configured shape once (<span id="st-single-shape">aggregated</span>)<br>
-                                            • Run the benchmark at full user concurrency<br>
-                                            • Collect latency / throughput / profile results — no sweeps, no architecture search
-                                        </p>
-                                    </div>
-                                </div>
-
-                                <!-- Long Run flow (goal = long_run) -->
-                                <div class="step-card goal-long-run" style="display:none;">
-                                    <div class="step-header">
-                                        <div class="step-number">2</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Soak: Deploy Once + N Cycles</h4>
-                                            <span class="step-badge badge-testing">Soak Test</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p style="font-size: 14px; color: #4b5563;">
-                                            • Deploy the configured shape once — pods are reused by every cycle<br>
-                                            • Run <span id="st-long-cycles">N</span> identical benchmark cycles with a settle pause between them<br>
-                                            • Per-cycle snapshots (RSS / KV / GPU profiles) for leak &amp; degradation trending<br>
-                                            • Two-pass profiling on long tests: a short profiling load (discarded) then a clean measurement pass
-                                        </p>
-                                    </div>
-                                </div>
-
-<div class="step-card sweep-only">
-                                    <div class="step-header">
-                                        <div class="step-number">2</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Decode TP Sweep</h4>
-                                            <span class="step-badge badge-adaptive">Exhaustive Search</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>What runs:</strong> Decode-focused tests (aggregated architecture, ISL=1, OSL=target) at full user concurrency</p>
-                                        <p><strong>Tests all valid TP values:</strong> Filtered by model size and GPUs per node (e.g., TP=1, 2, 4, 8)</p>
-                                        <p><strong>Objective:</strong> Maximize TPSG (tokens/sec/GPU) for decode workload</p>
-                                        <p><strong>Result:</strong> All TP values ranked by TPSG — the top-2 feed into Step 5's TP pair selection</p>
-                                    </div>
-                                </div>
-
-                                <!-- Step 3 -->
-                                <div class="step-card sweep-only">
-                                    <div class="step-header">
-                                        <div class="step-number">3</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Prefill TP Sweep</h4>
-                                            <span class="step-badge badge-adaptive">Exhaustive Search</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>What runs:</strong> Prefill-focused tests (aggregated architecture, ISL=target, OSL=1) at full user concurrency</p>
-                                        <p><strong>Tests all valid TP values:</strong> Same set as Step 2</p>
-                                        <p><strong>Objective:</strong> Ranked by TTFT p90 (lower is better) when objective is "Response Time Priority", or by TPSG when objective is "Max Throughput"</p>
-                                        <p><strong>Result:</strong> All TP values ranked — the top-2 feed into Step 5's TP pair selection. Prefill optimal TP often differs from decode optimal TP</p>
-                                    </div>
-                                </div>
-
-                                <!-- Step 4 -->
-                                <div class="step-card sweep-only">
-                                    <div class="step-header">
-                                        <div class="step-number">4</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Cluster Capacity Analysis</h4>
-                                            <span class="step-badge badge-math">Math - No Tests</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>Calculates GPU cost per request from TPSG measurements:</strong></p>
-                                        <p style="font-size: 14px; color: #4b5563;">
-                                            • Cost<sub>prefill</sub> = ISL ÷ TPSG<sub>prefill</sub> (GPU-seconds)<br>
-                                            • Cost<sub>decode</sub> = OSL ÷ TPSG<sub>decode</sub> (GPU-seconds)
-                                        </p>
-                                        <p style="color: #059669; font-weight: 600;">Pure math - instant results</p>
-                                    </div>
-                                </div>
-
-                                <!-- Step 5 -->
-                                <div class="step-card sweep-only">
-                                    <div class="step-header">
-                                        <div class="step-number">5</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Sustainable Throughput & Enumerate Splits</h4>
-                                            <span class="step-badge badge-math">Math - No Tests</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>Derives cluster capacity and ideal P/D ratio:</strong></p>
-                                        <p style="font-size: 14px; color: #4b5563;">
-                                            • Ideal prefill % = Cost<sub>prefill</sub> ÷ (Cost<sub>prefill</sub> + Cost<sub>decode</sub>)<br>
-                                            • Sustainable QPS = Total GPUs ÷ Total Cost ÷ 1.3 headroom<br>
-                                            • Detects if concurrency implies load beyond sustainable capacity
-                                        </p>
-                                        <p><strong>TP pair selection (cross-product):</strong></p>
-                                        <p style="font-size: 14px; color: #4b5563;">
-                                            • Takes the top-2 prefill TPs from Step 3 and top-2 decode TPs from Step 2<br>
-                                            • Builds a cross-product of all combinations (up to 4 pairs)<br>
-                                            • Supports asymmetric TP — prefill and decode can use different TP values (e.g., PTP=8, DTP=1)<br>
-                                            • Example: if top prefill = [TP4, TP8] and top decode = [TP8, TP4], tests pairs: (4,8), (4,4), (8,8), (8,4)
-                                        </p>
-                                        <p><strong>Split enumeration and trimming:</strong></p>
-                                        <p style="font-size: 14px; color: #4b5563;">
-                                            • Generates all valid P/D splits for each TP pair, respecting TP granularity<br>
-                                            • If total splits exceed the budget, trims with fairness: at least one split per TP pair is guaranteed (closest to ideal ratio), then remaining slots filled by proximity to ideal<br>
-                                            • This means splits far from the ideal ratio (e.g., 75%+ prefill) may be excluded when budget is tight
-                                        </p>
-                                        <p style="color: #059669; font-weight: 600;">Pure math - instant results</p>
-                                    </div>
-                                </div>
-
-                                <!-- Step 6 -->
-                                <div class="step-card sweep-only">
-                                    <div class="step-header">
-                                        <div class="step-number">6</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Aggregated Configuration Search</h4>
-                                            <span class="step-badge badge-adaptive">Exhaustive Search</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>What runs:</strong> Full ISL/OSL workload tests using aggregated architecture at each valid TP value</p>
-                                        <p><strong>Uses all available GPUs</strong> at full user concurrency (same search space as Steps 2-3 but with realistic mixed workload)</p>
-                                        <p><strong>Objective:</strong> Find the best aggregated configuration before PD/EP testing</p>
-                                        <p><strong>Result:</strong> Best aggregated TP and performance baseline for architecture comparison</p>
-                                    </div>
-                                </div>
-
-                                <!-- Step 7 -->
-                                <div class="step-card sweep-only">
-                                    <div class="step-header">
-                                        <div class="step-number">7</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>P/D Split Validation</h4>
-                                            <span class="step-badge badge-adaptive">Exhaustive Search</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>What runs:</strong> Full P/D disaggregated tests with target ISL/OSL workload at full user concurrency</p>
-                                        <p><strong>Tests all feasible splits</strong> from Step 5 — includes both symmetric (same TP) and asymmetric (different TP for prefill vs decode) configurations</p>
-                                        <p><strong>Asymmetric TP:</strong> Prefill pods can use a different TP than decode pods (e.g., 1P×TP8 + 6D×TP4), allowing each phase to use its optimal parallelism</p>
-                                        <p><strong>Objective:</strong> Find the Pareto front — configurations where no other is better in both TTFT and throughput</p>
-                                        <p><strong>Result:</strong> Best P/D configuration by optimization objective, with Pareto-optimal alternatives</p>
-                                    </div>
-                                </div>
-
-                                <!-- Step 8 -->
-                                <div class="step-card sweep-only">
-                                    <div class="step-header">
-                                        <div class="step-number">8</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Architecture Comparison</h4>
-                                            <span class="step-badge badge-math">Comparison - No Tests</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>Compares:</strong> Best PD configuration (Step 7) vs best Aggregated (Step 6)</p>
-                                        <p><strong>No new tests</strong> - uses results already collected in Steps 6 and 7</p>
-                                        <p><strong>Objective:</strong> Determine whether PD disaggregation actually improves performance over a simpler aggregated deployment</p>
-                                        <p><strong>Result:</strong> Final recommendation with architecture comparison</p>
-                                    </div>
-                                </div>
-
-                                <!-- Step 9 (Conditional) -->
-                                <div class="step-card sweep-only">
-                                    <div class="step-header">
-                                        <div class="step-number" style="background: linear-gradient(135deg, #7c3aed, #8b5cf6);">9</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>EPP Tuning</h4>
-                                            <span class="step-badge" style="background: #f5f3ff; color: #7c3aed;">Conditional</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>Triggers when:</strong> "Benchmark EPP Strategies" is enabled in Step 5 (EPP Config)</p>
-                                        <p><strong>What runs:</strong> Takes the best deployment and tests 3 EPP scoring weight combinations, swapping only the gateway configmap (~10s per swap, no pod redeployment)</p>
-                                        <p><strong>Why:</strong> The EPP scoring weights (prefix-cache vs KV-utilization vs queue depth) significantly affect how requests are routed to pods. The optimal balance depends on your workload's cache hit rate and sequence lengths. Runs before the latency search so that Step 10 uses the best-performing EPP weights.</p>
-                                        <p><strong>Weight combos tested:</strong></p>
-                                        <ul style="margin:4px 0 0 16px;font-size:0.9em;color:#475569;">
-                                            <li><strong>Cache-heavy</strong> (5:1:1) &mdash; maximizes prefix cache reuse</li>
-                                            <li><strong>Queue-heavy</strong> (1:1:5) &mdash; prevents pod hotspotting</li>
-                                            <li><strong>KV-heavy or Equal</strong> &mdash; based on ISL/OSL ratio</li>
-                                        </ul>
-                                        <p><strong>Result:</strong> Identifies the scoring weights that give the best TTFT for your specific workload. The winning EPP config is applied automatically for subsequent steps.</p>
-                                    </div>
-                                </div>
-
-                                <!-- Step 10 (Conditional) -->
-                                <div class="step-card sweep-only">
-                                    <div class="step-header">
-                                        <div class="step-number" style="background: linear-gradient(135deg, #7c3aed, #a78bfa);">10</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Latency-Bounded Throughput Maximization</h4>
-                                            <span class="step-badge" style="background: #f5f3ff; color: #7c3aed;">Conditional</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>Triggers when:</strong> "Maximize Throughput under Latency SLA" is enabled in Test Configuration</p>
-                                        <p><strong>What runs:</strong> Binary search over concurrency levels for both the best PD and best Aggregated configurations independently</p>
-                                        <p><strong>Why:</strong> Finds the maximum throughput your cluster can deliver while keeping TTFT under your latency target at the specified percentile</p>
-                                        <p><strong>Search algorithm:</strong></p>
-                                        <p style="font-size: 14px; color: #4b5563;">
-                                            • <strong>Phase 1 — Ramp-up:</strong> Starts at the calibrated sustainable QPS from Step 4. If TTFT is well below the target, scales concurrency proportionally; otherwise doubles it each step. Continues until TTFT exceeds the SLA, establishing an upper bound<br>
-                                            • <strong>Phase 2 — Bisection:</strong> Binary search between the highest passing concurrency (low) and the lowest failing concurrency (high). Each step tests the midpoint and narrows the bracket<br>
-                                            • <strong>Stopping condition:</strong> Converges when the highest passing and lowest failing concurrency are close enough that further testing would not meaningfully improve throughput. Example: low=200 (passes), high=208 (fails) → the gap is negligible, search stops at c=200<br>
-                                            • <strong>Decision metric:</strong> Only TTFT at the user-selected percentile (e.g., P99) is used for pass/fail decisions. All other percentiles (P50, P90, P95) are recorded for analysis
-                                        </p>
-                                        <p><strong>Runs for both:</strong> Best PD config and best Aggregated config — picks the winner by highest throughput that meets the SLA</p>
-                                        <p><strong>Result:</strong> Optimal concurrency per architecture, with full percentile data at every tested concurrency level (enables cost-of-latency analysis)</p>
-                                    </div>
-                                </div>
-
-                                <!-- Step 11 (Conditional) -->
-                                <div class="step-card sweep-only">
-                                    <div class="step-header">
-                                        <div class="step-number" style="background: linear-gradient(135deg, #059669, #10b981);">11</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Concurrency Sweep</h4>
-                                            <span class="step-badge" style="background: #ecfdf5; color: #059669;">Conditional</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>Triggers when:</strong> "Calibrated Load" is enabled in Test Configuration with "Concurrency Sweep" toggled on.</p>
-                                        <p><strong>What runs:</strong> Computes per-config calibrated concurrency from measured throughput and decode speed. Runs tests at multiple concurrency levels centered on each config's calibrated point.</p>
-                                        <p><strong>Why:</strong> Steps 6-7 may have run under overload, inflating latency. This step measures realistic performance at sustainable load. The concurrency sweep generates Pareto charts (Throughput per GPU vs Interactivity, Throughput vs TTFT) showing the operating efficiency frontier.</p>
-                                        <p><strong>Result:</strong> Calibrated vs overloaded comparison with TTFT improvement percentage. Pareto frontier charts, TTFT vs Concurrency, and Throughput vs Concurrency per architecture.</p>
-                                    </div>
-                                </div>
-
-                                <!-- Step 12 (Conditional) -->
-                                <div class="step-card sweep-only">
-                                    <div class="step-header">
-                                        <div class="step-number" style="background: linear-gradient(135deg, #ea580c, #f97316);">12</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Speculative Decoding Comparison</h4>
-                                            <span class="step-badge" style="background: #fff7ed; color: #ea580c;">Auto-detect</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>Triggers when:</strong> Model supports Multi-Token Prediction (MTP) — detected from <code>num_nextn_predict_layers</code> in config.json or known architectures (DeepSeek-V3, GLM-4)</p>
-                                        <p><strong>What runs:</strong> Re-tests the best Aggregated and best PD configs with speculative decoding enabled (<code>--speculative-config.method mtp</code>)</p>
-                                        <p><strong>Why:</strong> MTP can significantly reduce decode latency by predicting multiple tokens per step, but adds overhead that may not always be beneficial</p>
-                                        <p><strong>Result:</strong> Side-by-side comparison of TTFT and throughput with and without speculative decoding, with percentage improvement</p>
-                                    </div>
-                                </div>
-
-                                <!-- Step 13 (Conditional) -->
-                                <div class="step-card sweep-only">
-                                    <div class="step-header">
-                                        <div class="step-number" style="background: linear-gradient(135deg, #7c3aed, #a78bfa);">13</div>
-                                        <div class="step-title-wrapper">
-                                            <h4>Cache Hit Sweep</h4>
-                                            <span class="step-badge" style="background: #f5f3ff; color: #7c3aed;">Conditional</span>
-                                        </div>
-                                    </div>
-                                    <div class="step-content">
-                                        <p><strong>Triggers when:</strong> "Cache Hit Sweep" or "Cache Hit Sweep (Calibrated Concurrency)" is enabled in Test Configuration</p>
-                                        <p><strong>What runs:</strong> Tests the best PD/EP and Aggregated configs at multiple prefix cache hit ratios (default: 0%, 10%, 30%, 50%, 70%, 100%)</p>
-                                        <p><strong>Why:</strong> Real workloads have varying cache hit rates depending on prompt diversity. This step measures how prefix caching affects TTFT and throughput across the hit spectrum</p>
-                                        <p><strong>Cache modes:</strong></p>
-                                        <p style="font-size: 14px; color: #4b5563;">
-                                            • <strong>Identical Prompts:</strong> X% of requests use the same prompt — guarantees cache hits<br>
-                                            • <strong>Shared Prefix:</strong> All requests share a common prefix of X% tokens, with unique suffixes — simulates multi-turn conversations<br>
-                                            • <strong>Multi-Group:</strong> N distinct prompt groups with X% of requests distributed among them — simulates popular queries + long tail
-                                        </p>
-                                        <p><strong>Result:</strong> TTFT and throughput curves vs cache hit percentage, per architecture. Optionally runs at both user-defined and calibrated concurrency</p>
+                                <!-- Custom mode: Plugin & Weight editor -->
+                                <div id="epp-custom-editor" style="display:none;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:16px;">
+                                    <div style="font-weight:600;font-size:0.9em;color:#1e293b;margin-bottom:12px;">Scoring Plugins</div>
+                                    <table style="width:100%;font-size:0.88em;border-collapse:collapse;">
+                                        <tr style="background:#f8fafc;"><th style="text-align:left;padding:8px;">Plugin</th><th style="text-align:center;padding:8px;width:60px;">Enable</th><th style="text-align:center;padding:8px;width:100px;">Weight</th></tr>
+                                        <tr style="border-bottom:1px solid #f1f5f9;">
+                                            <td style="padding:8px;"><strong>prefix-cache-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Routes to pods that already have parts of the prompt cached in GPU memory.</span></td>
+                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-prefix-cache" checked onchange="updateEppCustom()"></td>
+                                            <td style="text-align:center;"><input type="number" id="epp-weight-prefix-cache" value="3" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
+                                        </tr>
+                                        <tr style="border-bottom:1px solid #f1f5f9;">
+                                            <td style="padding:8px;"><strong>kv-cache-utilization-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Favors pods with more free GPU memory for KV cache (can handle longer sequences).</span></td>
+                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-kv-cache" checked onchange="updateEppCustom()"></td>
+                                            <td style="text-align:center;"><input type="number" id="epp-weight-kv-cache" value="2" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
+                                        </tr>
+                                        <tr style="border-bottom:1px solid #f1f5f9;">
+                                            <td style="padding:8px;"><strong>queue-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Favors pods with shorter request queues. Prevents overloading a single pod.</span></td>
+                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-queue" checked onchange="updateEppCustom()"></td>
+                                            <td style="text-align:center;"><input type="number" id="epp-weight-queue" value="2" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
+                                        </tr>
+                                        <tr style="border-bottom:1px solid #f1f5f9;">
+                                            <td style="padding:8px;"><strong>latency-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Uses predicted latency to route requests to pods that can meet the SLO target. Requires latency SLA to be enabled.</span></td>
+                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-slo" onchange="updateEppCustom()"></td>
+                                            <td style="text-align:center;"><input type="number" id="epp-weight-slo" value="3" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
+                                        </tr>
+                                        <tr style="border-bottom:1px solid #f1f5f9;">
+                                            <td style="padding:8px;"><strong>precise-prefix-cache-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Tracks KV cache state in real time for exact prefix match scoring. More accurate than approximate prefix-cache-scorer but higher overhead.</span></td>
+                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-precise-prefix-cache" onchange="updateEppCustom()"></td>
+                                            <td style="text-align:center;"><input type="number" id="epp-weight-precise-prefix-cache" value="3" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
+                                        </tr>
+                                        <tr style="border-bottom:1px solid #f1f5f9;">
+                                            <td style="padding:8px;"><strong>active-request-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Scores pods by number of in-flight requests. Load-aware alternative to queue-scorer that tracks actively processing requests.</span></td>
+                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-active-request" onchange="updateEppCustom()"></td>
+                                            <td style="text-align:center;"><input type="number" id="epp-weight-active-request" value="2" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
+                                        </tr>
+                                        <tr style="border-bottom:1px solid #f1f5f9;">
+                                            <td style="padding:8px;"><strong>no-hit-lru-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">For cold requests with no cache hits, ranks pods by least-recently-used to spread load across underutilized pods.</span></td>
+                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-no-hit-lru" onchange="updateEppCustom()"></td>
+                                            <td style="text-align:center;"><input type="number" id="epp-weight-no-hit-lru" value="1" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
+                                        </tr>
+                                        <tr style="border-bottom:1px solid #f1f5f9;">
+                                            <td style="padding:8px;"><strong>session-affinity</strong><br><span style="color:#64748b;font-size:0.85em;">Routes requests from the same session to the same pod. For LoRA: keeps adapter requests on their home pod.<br><strong style="color:#7c3aed;">Filter</strong> = hard pin (100% locality, no load deflection) · <strong style="color:#0891b2;">Scorer</strong> = soft preference (load-aware, allows deflection under pressure)</span></td>
+                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-session-aware" onchange="updateEppCustom()"></td>
+                                            <td style="text-align:center;">
+                                                <select id="epp-session-affinity-mode" onchange="updateEppCustom()" style="padding:4px;border:1px solid #d1d5db;border-radius:4px;font-size:0.85em;">
+                                                    <option value="filter" selected>Filter (force)</option>
+                                                    <option value="scorer">Scorer (load-aware)</option>
+                                                </select><br>
+                                                <input type="number" id="epp-weight-session-aware" value="2" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;margin-top:4px;" onchange="updateEppCustom()">
+                                            </td>
+                                        </tr>
+                                        <tr style="border-bottom:1px solid #f1f5f9;">
+                                            <td style="padding:8px;"><strong>header-label-affinity-scorer</strong> <span style="color:#7c3aed;font-size:0.8em;">NEW</span><br><span style="color:#64748b;font-size:0.85em;">Routes requests by a request header's label value. For LoRA: routes by the <code>x-llm-d-adapter</code> header (adapter name) so requests for the same adapter land on the same pod — the RFE-2527 mechanism.</span></td>
+                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-header-label-affinity" onchange="updateEppCustom()"></td>
+                                            <td style="text-align:center;"><input type="number" id="epp-weight-header-label-affinity" value="3" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
+                                        </tr>
+                                        <tr style="border-bottom:1px solid #f1f5f9;">
+                                            <td style="padding:8px;"><strong>load-aware-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Composite load scorer (upstream minimal default). Only tracks queue depth — simpler than the granular trio but less signal. Pairs 1:1 with prefix-cache in the upstream "estimate" config. Redundant with queue-scorer; use one or the other.</span></td>
+                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-load-aware" onchange="updateEppCustom()"></td>
+                                            <td style="text-align:center;"><input type="number" id="epp-weight-load-aware" value="1" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
+                                        </tr>
+                                        <tr style="border-bottom:1px solid #f1f5f9;">
+                                            <td style="padding:8px;"><strong>token-load-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Scores pods by total token load (prefill + decode). Used in disagg-aware routing for prefill scheduling.</span></td>
+                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-token-load" onchange="updateEppCustom()"></td>
+                                            <td style="text-align:center;"><input type="number" id="epp-weight-token-load" value="1" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
+                                        </tr>
+                                        <tr style="border-bottom:1px solid #f1f5f9;">
+                                            <td style="padding:8px;"><strong>prefix-cache-affinity-filter</strong><br><span style="color:#64748b;font-size:0.85em;">Routes requests to pods with the best prefix cache match. Breaks stickiness when the cached pod's estimated TTFT exceeds the best cold pod's by maxTTFTPenaltyMs. A fraction (explorationProbability) of requests skips the affinity gate entirely; the load scorer then routes those requests to the least-loaded pod, which warms cold pods.</span>
+                                                <div style="margin-top:6px;padding:8px;background:#f8fafc;border-radius:6px;font-size:0.85em;">
+                                                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;">
+                                                        <label style="display:flex;align-items:center;gap:6px;"><span style="color:#3730a3;font-weight:600;min-width:115px;">peakPrefill</span><input type="number" id="epp-param-peak-prefill-throughput" value="9866" min="0" max="100000" step="1" style="width:70px;padding:3px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()" title="Peak prefill throughput (tokens/sec). TTFT estimate = inFlightTokens / this. Default 15928 = Qwen-32B on 2x H100."><span style="color:#94a3b8;">tok/s</span></label>
+                                                        <label style="display:flex;align-items:center;gap:6px;"><span style="color:#3730a3;font-weight:600;min-width:115px;">maxTTFTPenalty</span><input type="number" id="epp-param-max-ttft-penalty" value="18000" min="0" max="60000" step="100" style="width:70px;padding:3px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()" title="Break stickiness when cached pod's TTFT exceeds best cold pod's by this many ms. Default 18000 = 18s (never fires at moderate concurrency). Workload-aware: ISL / peakPrefill * 1000."><span style="color:#94a3b8;">ms</span></label>
+                                                        <label style="display:flex;align-items:center;gap:6px;"><span style="color:#3730a3;font-weight:600;min-width:115px;">explorationProb</span><input type="number" id="epp-param-exploration-probability" value="0" min="0" max="1" step="0.05" style="width:70px;padding:3px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()" title="Fraction of requests that skip the affinity gate and are routed by the load scorer (least-loaded pod, warms cold pods). 0.10 = ~10% of requests explore. Keeps p90 clean at ≤0.10; p95/p99 pay one cold prefill each."><span style="color:#94a3b8;">0-1</span></label>
+                                                        <label style="display:flex;align-items:center;gap:6px;"><span style="color:#3730a3;font-weight:600;min-width:115px;">affinityThreshold</span><input type="number" id="epp-param-affinity-threshold" value="0.8" min="0" max="1" step="0.05" style="width:70px;padding:3px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()" title="Prefix cache score threshold above which a pod is considered sticky. Default 0.80."><span style="color:#94a3b8;">0-1</span></label>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-prefix-cache-affinity" onchange="updateEppCustom()"></td>
+                                            <td style="text-align:center;">—</td>
+                                        </tr>
+                                    </table>
+                                    <div style="margin-top:12px;padding:10px;background:#f8fafc;border-radius:6px;display:flex;align-items:center;gap:8px;">
+                                        <input type="checkbox" id="epp-param-lru-capacity-enabled" onchange="updateEppCustom()" style="width:16px;height:16px;cursor:pointer;">
+                                        <label style="font-weight:600;font-size:0.85em;color:#374151;cursor:pointer;" for="epp-param-lru-capacity-enabled">LRU Capacity Per Server</label>
+                                        <input type="number" id="epp-param-lru-capacity" value="4000000" min="1000" max="100000000" step="1000" style="width:120px;margin-left:4px;padding:4px 8px;border:1px solid #d1d5db;border-radius:4px;font-size:0.9em;" onchange="updateEppCustom()">
+                                        <span style="font-size:0.8em;color:#64748b;">blocks (approx-prefix-cache-producer)</span>
                                     </div>
                                 </div>
                             </div>
-
                         </div>
 
+                        <!-- Auto-Calculated Parameters removed in v0.9.0 — prefix-cache-scorer no longer accepts lruCapacityPerServer or maxPrefixBlocksToMatch -->
 
-                        <div style="display: flex; gap: 10px; margin-top: 20px;">
-                            <button class="action-button" id="start-optimization" style="background: #059669; flex: 1;">Start Optimization</button>
-                            <button class="action-button" id="stop-optimization" style="background: #dc2626; flex: 1; display: none;">Stop Optimization</button>
+                        <!-- EPP Benchmarking (optional) — hidden in single_test mode -->
+                        <div id="sweep-epp-section" class="testing-only" style="border:2px solid #d97706;border-radius:12px;overflow:hidden;margin-bottom:20px;">
+                            <div style="background:linear-gradient(135deg,#fffbeb,#fef3c7);padding:14px 20px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;" onclick="var cb=document.getElementById('epp-benchmark-enabled');cb.checked=!cb.checked;config.epp_benchmark=cb.checked;var inner=document.getElementById('epp-benchmark-inner');inner.style.opacity=cb.checked?'1':'0.5';saveConfig();">
+                                <div>
+                                    <div style="font-weight:700;color:#92400e;font-size:1.05em;">EPP Routing Search</div>
+                                    <div style="color:#a16207;font-size:0.92em;margin-top:4px;">Search the routing configuration space — plugin composition, picker strategy, affinity filter and scorer weights — instead of only nudging weights. Screening runs are short; winners are re-validated at full duration.</div>
+                                </div>
+                                <input type="checkbox" id="epp-benchmark-enabled" style="width:20px;height:20px;cursor:pointer;" onclick="event.stopPropagation();config.epp_benchmark=this.checked;document.getElementById('epp-benchmark-inner').style.opacity=this.checked?'1':'0.5';saveConfig();">
+                            </div>
+                            <div id="epp-benchmark-inner" style="padding:12px 20px;opacity:0.5;">
+                                <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:12px;font-size:0.82em;color:#475569;line-height:1.6;">
+                                    Explores three routing philosophies and refines the winner: the llm-d optimized-baseline composition (prefix-cache-affinity-filter + single load scorer), the weighted multi-scorer stack with deterministic or probabilistic picking, and your preset as control. Producers are wired automatically from each scorer's dependencies, and the affinity filter's <code>peakPrefillThroughput</code> is measured from your deployment's prefill throughput.
+                                    <br><br>
+                                    <strong>How it works:</strong>
+                                    <table style="width:100%;margin-top:8px;font-size:0.95em;border-collapse:collapse;">
+                                        <tr style="background:#f1f5f9;"><td style="padding:6px 8px;font-weight:600;">1. Screen</td><td style="padding:6px 8px;">Benchmark the routing archetypes on short runs (~2 min each, gateway configmap swap only — pods stay up)</td></tr>
+                                        <tr><td style="padding:6px 8px;font-weight:600;">2. Ablate</td><td style="padding:6px 8px;">Add/remove workload-relevant scorers on the winner: session-affinity for multi-turn, no-hit-lru for cache reuse, kv-cache distribution, LoRA-affinity A/B</td></tr>
+                                        <tr style="background:#f1f5f9;"><td style="padding:6px 8px;font-weight:600;">3. Weight</td><td style="padding:6px 8px;">Coordinate-descent on the top scorer weights (or affinity threshold / load weight for filter compositions), informed by measured metrics</td></tr>
+                                        <tr><td style="padding:6px 8px;font-weight:600;">4. Validate</td><td style="padding:6px 8px;">Re-run the best variant at full duration for an apples-to-apples comparison against the baseline</td></tr>
+                                    </table>
+                                    <div style="margin-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                                        <label style="font-weight:600;color:#92400e;">Eval budget per architecture:</label>
+                                        <input type="number" id="epp-max-evals" min="4" max="30" step="1" style="width:70px;padding:4px 8px;border:1px solid #d97706;border-radius:4px;" onchange="config.epp_max_evals=parseInt(this.value)||12;saveConfig();">
+                                        <span style="color:#a16207;">benchmark evals (default 12 — each short run &asymp;2-3 min, final validation at full duration)</span>
+                                    </div>
+                                    <div style="margin-top:10px;padding:8px 12px;background:#fffbeb;border-left:3px solid #d97706;border-radius:4px;color:#92400e;font-size:0.95em;">
+                                        <strong>Note:</strong> On OpenShift with Prometheus, weights are derived from actual measured cache hit rates and per-pod KV/queue metrics — highest accuracy. On vanilla Kubernetes without Prometheus, weights are estimated from the configured prefix cache percentage — still better than preset guessing, but less precise.
+                                    </div>
+                                    <div style="margin-top:8px;color:#92400e;">The winning configuration is automatically applied before the latency search (Step 10) so throughput results reflect optimal routing.</div>
+                                    <div style="margin-top:10px;padding:8px 12px;background:#f0fdf4;border-left:3px solid #059669;border-radius:4px;">
+                                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                                            <input type="checkbox" id="epp-apply-tuned" style="width:16px;height:16px;cursor:pointer;" onchange="config.epp_apply_tuned=this.checked;saveConfig();" checked>
+                                            <span style="font-size:0.95em;color:#166534;"><strong>Use tuned profile for subsequent tests</strong> — persist the winning EPP configuration as the run's routing profile, so the LoRA sweep and calibrated load tests run with optimal routing instead of re-deriving from workload inputs. Uncheck to keep the auto-derived profile for all tests.</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
+
+                        </div><!-- end epp-custom-section -->
+
+                        <button class="action-button" id="next-step7">Continue to Review &rarr;</button>
                     </div>

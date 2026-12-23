@@ -121,14 +121,14 @@ function isOptimizationRunning() {
 }
 
 function goToStep(step, skipSave) {
-    // Block navigation away from step 6 while optimization is running
-    if (step !== 7 && isOptimizationRunning()) {
+    // Block navigation away from step 8 while optimization is running
+    if (step !== 8 && isOptimizationRunning()) {
         document.getElementById('running-modal').classList.add('active');
         return;
     }
 
     // Hide all sections
-    for (let i = 1; i <= 7; i++) {
+    for (let i = 1; i <= 8; i++) {
         const section = document.getElementById(`step${i}-section`);
         const indicator = document.getElementById(`step${i}-indicator`);
 
@@ -149,7 +149,7 @@ function goToStep(step, skipSave) {
     if (!skipSave) saveConfig();
 
     // Update breadcrumb
-    const stepTitles = {1:'Goal', 2:'Model', 3:'Workload', 4:'Test Config', 5:'Infrastructure & Deployment', 6:'EPP Config', 7:'Review & Run'};
+    const stepTitles = {1:'Goal', 2:'Infrastructure & Deployment', 3:'Model', 4:'Test Plan', 5:'Workload', 6:'Test Config', 7:'EPP & Advanced vLLM', 8:'Review & Run'};
     const bc = document.getElementById('breadcrumb-title');
     if (bc) bc.textContent = `Step ${step}: ${stepTitles[step] || ''}`;
 
@@ -163,44 +163,47 @@ function goToStep(step, skipSave) {
     if (config.goal) {
         document.getElementById('step1-value').textContent = config.goal.toUpperCase();
     }
+    if (config.cluster_resources && config.cluster_resources.total_gpus) {
+        document.getElementById('step2-value').textContent = `${config.cluster_resources.total_gpus} GPUs`;
+    }
     if (config.model) {
         const modelName = config.model.split('/').pop().substring(0, 15);
-        document.getElementById('step2-value').textContent = modelName;
+        document.getElementById('step3-value').textContent = modelName;
     }
-    if (step > 2) {
-        document.getElementById('step3-value').textContent = `${config.isl}/${config.osl}`;
-    }
-    if (step > 3) {
-        document.getElementById('step4-value').textContent = `${config.users} users`;
-    }
-    if (step > 4 && config.cluster_resources) {
-        document.getElementById('step5-value').textContent = `${config.cluster_resources.total_gpus} GPUs`;
+    if (step > 4 && config.isl !== undefined && config.osl !== undefined) {
+        document.getElementById('step5-value').textContent = `${config.isl}/${config.osl}`;
     }
     if (step > 5) {
-        const presetLabels = {balanced:'Balanced', cache_optimized:'Cache Opt.', queue_balanced:'Queue Bal.', latency_aware:'Latency', custom:'Custom'};
-        document.getElementById('step6-value').textContent = presetLabels[config.epp_preset] || 'Balanced';
+        document.getElementById('step6-value').textContent = `${config.users || 100} users`;
     }
-    if (step === 6) {
+    if (step > 6) {
+        const presetLabels = {balanced:'Balanced', cache_optimized:'Cache Opt.', queue_balanced:'Queue Bal.', latency_aware:'Latency', custom:'Custom'};
+        document.getElementById('step7-value').textContent = presetLabels[config.epp_preset] || 'Balanced';
+    }
+    if (step === 4) {
+        if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
+    }
+    if (step === 7) {
         updateEppAutoSuggestion();
         if (config.epp_preset) setEppPreset(config.epp_preset);
     }
-    if (step === 5) {
+    if (step === 2) {
         // Show/hide single test deployment config
         if (typeof updateSingleTestVisibility === 'function') updateSingleTestVisibility();
 
         // Check if cluster resources already scanned
         if (config.cluster_resources && document.getElementById('cluster-resources').style.display !== 'none') {
             // Resources already loaded - enable button immediately
-            const nextStep5Btn = document.getElementById('next-step5');
+            const nextStep5Btn = document.getElementById('next-step2');
             nextStep5Btn.disabled = false;
-            nextStep5Btn.textContent = 'Continue to EPP Config →';
+            nextStep5Btn.textContent = 'Continue to Model →';
             nextStep5Btn.style.opacity = '1';
         } else {
             // Auto-scan cluster resources when entering step 5
             // Disable next button and show scanning status
-            const nextStep5Btn = document.getElementById('next-step5');
+            const nextStep5Btn = document.getElementById('next-step2');
             nextStep5Btn.disabled = true;
-            nextStep5Btn.textContent = 'Continue to EPP Config → (Scanning...)';
+            nextStep5Btn.textContent = 'Continue to Model → (Scanning...)';
             nextStep5Btn.style.opacity = '0.6';
 
             // Hide cluster resources div and show scanning status
@@ -215,19 +218,19 @@ function goToStep(step, skipSave) {
             }
         }
     }
-    if (step === 7) {
+    if (step === 8) {
         restoreConfigSummary();
     }
-    if (step > 5) {
-        document.getElementById('step7-value').textContent = 'Ready';
+    if (step > 7) {
+        document.getElementById('step8-value').textContent = 'Ready';
     }
 }
 
 // Make step indicators clickable to go back
-for (let i = 1; i <= 7; i++) {
+for (let i = 1; i <= 8; i++) {
     document.getElementById(`step${i}-indicator`).addEventListener('click', () => {
         if (i <= currentStep && i !== currentStep) {
-            if (isOptimizationRunning() && i !== 7) {
+            if (isOptimizationRunning() && i !== 8) {
                 document.getElementById('running-modal').classList.add('active');
                 return;
             }
@@ -944,10 +947,10 @@ socket.on('cluster_scan_result', function(data) {
     // Show re-scan button
     document.getElementById('rescan-cluster-btn').style.display = 'inline-block';
 
-    // Enable Continue to Review button
-    const nextStep5Btn = document.getElementById('next-step5');
+    // Enable Continue to Model button
+    const nextStep5Btn = document.getElementById('next-step2');
     nextStep5Btn.disabled = false;
-    nextStep5Btn.textContent = 'Continue to Review →';
+    nextStep5Btn.textContent = 'Continue to Model →';
     nextStep5Btn.style.opacity = '1';
 
     // Store in config

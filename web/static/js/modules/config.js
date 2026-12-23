@@ -94,6 +94,7 @@ function updateUIFromConfig() {
     }
 
     if (typeof refreshModelInfo === 'function') refreshModelInfo();
+    if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
 
     if (config.hf_token && document.getElementById('hf-token')) {
         document.getElementById('hf-token').value = config.hf_token;
@@ -1650,7 +1651,7 @@ function confirmSingleTest() {
     if (chartsOverlay) chartsOverlay.classList.remove('active');
 
     setTimeout(function() {
-        goToStep(3);
+        goToStep(5);
         updateUIFromConfig();
     }, 150);
 }

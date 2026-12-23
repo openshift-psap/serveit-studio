@@ -964,42 +964,47 @@ document.getElementById('next-step1').addEventListener('click', () => {
     goToStep(2);
 });
 
-document.getElementById('next-step2').addEventListener('click', () => {
+document.getElementById('next-step3').addEventListener('click', () => {
     if (!config.model) {
         logToConsole('❌ Please select a model', 'error');
         return;
     }
-    logToConsole(`\n📋 Step 2 Complete: Model = ${config.model}`, 'success');
+    logToConsole(`\n📋 Step 3 Complete: Model = ${config.model}`, 'success');
     if (config.hf_token) {
         logToConsole(`   HuggingFace token provided`, 'info');
-    }
-    goToStep(3);
-});
-
-document.getElementById('next-step3').addEventListener('click', () => {
-    if (config.workload_mode === 'dataset') {
-        if (!config.dataset_source) {
-            logToConsole('❌ Please enter a dataset source (HuggingFace ID or file path)', 'error');
-            return;
-        }
-        logToConsole(`\n📋 Step 3 Complete: Dataset = ${config.dataset_source} / Max Output: ${config.dataset_max_output}`, 'success');
-    } else {
-        logToConsole(`\n📋 Step 3 Complete: Workload = ISL:${config.isl} / OSL:${config.osl}`, 'success');
     }
     goToStep(4);
 });
 
 document.getElementById('next-step4').addEventListener('click', () => {
-    const qpsMode = config.use_achievable_qps ? 'Sustainable Concurrency (auto-scaled)' : 'User-defined Concurrent Users';
-    const stopInfo = config.stop_mode === 'max_requests' ? `${config.max_requests} requests` : `${config.duration}s`;
-    logToConsole(`\n📋 Step 4 Complete: Test Config = ${config.users} users, ${stopInfo}, Mode: ${qpsMode}`, 'success');
+    logToConsole('\n📋 Step 4 Complete: Test plan reviewed', 'success');
     goToStep(5);
 });
 
-// Step 6: EPP Config (next-step6 is in step5_epp.html)
+document.getElementById('next-step5').addEventListener('click', () => {
+    if (config.workload_mode === 'dataset') {
+        if (!config.dataset_source) {
+            logToConsole('❌ Please enter a dataset source (HuggingFace ID or file path)', 'error');
+            return;
+        }
+        logToConsole(`\n📋 Step 5 Complete: Dataset = ${config.dataset_source} / Max Output: ${config.dataset_max_output}`, 'success');
+    } else {
+        logToConsole(`\n📋 Step 5 Complete: Workload = ISL:${config.isl} / OSL:${config.osl}`, 'success');
+    }
+    goToStep(6);
+});
+
 document.getElementById('next-step6').addEventListener('click', () => {
-    logToConsole(`\n📋 Step 6 Complete: EPP Config = ${config.epp_preset || 'balanced'}`, 'success');
+    const qpsMode = config.use_achievable_qps ? 'Sustainable Concurrency (auto-scaled)' : 'User-defined Concurrent Users';
+    const stopInfo = config.stop_mode === 'max_requests' ? `${config.max_requests} requests` : `${config.duration}s`;
+    logToConsole(`\n📋 Step 6 Complete: Test Config = ${config.users} users, ${stopInfo}, Mode: ${qpsMode}`, 'success');
     goToStep(7);
+});
+
+// Step 7: EPP & Advanced vLLM (next-step7 is in step7.html)
+document.getElementById('next-step7').addEventListener('click', () => {
+    logToConsole(`\n📋 Step 6 Complete: EPP Config = ${config.epp_preset || 'balanced'}`, 'success');
+    goToStep(8);
 });
 
 // Save storage class selection

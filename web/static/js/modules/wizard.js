@@ -21,6 +21,7 @@ function renderModels(models) {
             config.model = this.dataset.model;
             saveConfig();
             if (typeof refreshModelInfo === 'function') refreshModelInfo();
+            if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
         });
         modelList.appendChild(card);
     });
@@ -127,6 +128,7 @@ document.getElementById('custom-model').addEventListener('input', (e) => {
         config.model = e.target.value;
         saveConfig();
         if (typeof refreshModelInfo === 'function') refreshModelInfo();
+        if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
     }
 });
 

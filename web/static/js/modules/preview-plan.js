@@ -1,0 +1,136 @@
+// Test Plan preview — live grouped stage list of what this configuration will execute.
+// Recompute is debounced; the preview fails soft (never blocks Next).
+(function () {
+    'use strict';
+
+    var _debounce = null;
+    var _inflight = false;
+    var _lastKey = null;
+
+    function _fmtDuration(s) {
+        if (s == null) return '—';
+        s = Math.round(s);
+        var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+        if (h > 0) return h + 'h ' + (m > 0 ? m + 'm' : '');
+        return m + 'm';
+    }
+
+    function _fmtGpuHours(s) {
+        if (s == null) return '—';
+        var hours = s / 3600;
+        return hours >= 10 ? hours.toFixed(0) : hours.toFixed(1);
+    }
+
+    function _render(data) {
+        var stagesEl = document.getElementById('preview-plan-stages');
+        var emptyEl = document.getElementById('preview-plan-empty');
+        var bannerEl = document.getElementById('preview-plan-banner');
+        var errorEl = document.getElementById('preview-plan-error');
+        var totals = data.totals || {};
+        var stages = data.stages || [];
+
+        bannerEl.style.display = (totals.uses_estimates ? 'block' : 'none');
+        errorEl.style.display = 'none';
+        emptyEl.style.display = 'none';
+
+        var totalTests = totals.tests || 0;
+        var estDuration = totals.est_duration_s || 0;
+        document.getElementById('preview-total-tests').textContent = totalTests;
+        document.getElementById('preview-total-duration').textContent = _fmtDuration(estDuration);
+        // GPU·hours = sum of (item GPUs × est_duration) / 3600 — approximate from stage items
+        var gpuSec = 0;
+        stages.forEach(function (st) {
+            (st.items || []).forEach(function (it) {
+                var g = it.gpus || (it.tp ? it.tp : 1);
+                gpuSec += g * (st.est_duration_s / Math.max(st.count || 1, 1));
+            });
+        });
+        document.getElementById('preview-total-gpu-hours').textContent = _fmtGpuHours(gpuSec);
+        document.getElementById('preview-tp-options').textContent =
+            (data.tp_options && data.tp_options.length) ? ('[' + data.tp_options.join(', ') + ']') : '—';
+
+        var html = '';
+        stages.forEach(function (st, idx) {
+            var estClass = st.exactness === 'estimate' ? 'estimate' : 'exact';
+            var estBadge = st.exactness === 'estimate'
+                ? '<span style="background:#fef3c7;color:#92400e;border-radius:10px;padding:2px 8px;font-size:0.7em;font-weight:700;margin-left:8px;">estimate</span>'
+                : '';
+            html += '<div class="preview-stage" style="border:2px solid #e2e8f0;border-radius:12px;margin-bottom:12px;overflow:hidden;">';
+            html += '<div class="preview-stage-header" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:#f8fafc;cursor:pointer;" onclick="document.getElementById(\'preview-stage-body-' + idx + '\').style.display=document.getElementById(\'preview-stage-body-' + idx + '\').style.display===\'none\'?\'block\':\'none\'">';
+            html += '<div><span style="font-weight:700;color:#1e293b;">' + escapeHTML(st.name || 'Stage') + '</span>' + estBadge + '</div>';
+            html += '<div style="display:flex;gap:14px;align-items:center;">';
+            html += '<span style="font-size:0.85em;color:#475569;"><strong>' + (st.count || 0) + '</strong> tests</span>';
+            html += '<span style="font-size:0.85em;color:#475569;"><strong>' + _fmtDuration(st.est_duration_s) + '</strong></span>';
+            html += '<span style="font-size:1.1em;color:#64748b;">▾</span></div></div>';
+            html += '<div id="preview-stage-body-' + idx + '" style="padding:10px 16px;display:none;">';
+            if (st.detail) {
+                html += '<div style="font-size:0.78em;color:#64748b;margin-bottom:8px;">' + escapeHTML(st.detail) + '</div>';
+            }
+            (st.items || []).forEach(function (it) {
+                html += '<div style="font-family:var(--font-mono,monospace);font-size:0.82em;color:#334155;padding:3px 0;border-bottom:1px dashed #e2e8f0;">' +
+                    escapeHTML(it.label || '') + '</div>';
+            });
+            html += '</div></div>';
+        });
+        stagesEl.innerHTML = html;
+        stagesEl.style.display = 'block';
+    }
+
+    function _renderError(message) {
+        var emptyEl = document.getElementById('preview-plan-empty');
+        var stagesEl = document.getElementById('preview-plan-stages');
+        var bannerEl = document.getElementById('preview-plan-banner');
+        var errorEl = document.getElementById('preview-plan-error');
+        emptyEl.style.display = 'none';
+        stagesEl.style.display = 'none';
+        bannerEl.style.display = 'none';
+        errorEl.textContent = message || 'Test plan preview unavailable — estimates could not be computed. Start remains available.';
+        errorEl.style.display = 'block';
+    }
+
+    function _computeKey() {
+        try {
+            return JSON.stringify({
+                m: config.model, i: config.isl, o: config.osl, u: config.users,
+                d: config.duration, tp_top_n: config.tp_pair_top_n,
+                fused: config.goal, mode: config.workload_mode,
+                pd: config.pd_search_mode, asym: !!config.allow_asymmetric_tp,
+                skip16: config.skip_tp16 !== false,
+            });
+        } catch (e) { return String(Date.now()); }
+    }
+
+    window.refreshTestPlanPreview = function () {
+        if (_debounce) clearTimeout(_debounce);
+        _debounce = setTimeout(function () {
+            var key = _computeKey();
+            if (key === _lastKey) { return; }
+            _lastKey = key;
+            if (typeof socket === 'undefined' || !socket.connected) {
+                _renderError('Test plan preview requires a live server connection.');
+                return;
+            }
+            _inflight = true;
+            document.getElementById('preview-plan-empty').style.display = 'block';
+            document.getElementById('preview-plan-stages').style.display = 'none';
+            socket.emit('preview_test_plan', JSON.parse(JSON.stringify(config)));
+        }, 400);
+    };
+
+    if (typeof socket !== 'undefined') {
+        socket.on('preview_test_plan_result', function (data) {
+            _inflight = false;
+            if (!data || data.error || !Array.isArray(data.stages)) {
+                _renderError(data && data.error ? data.error : undefined);
+                return;
+            }
+            _render(data);
+        });
+    }
+
+    // Recompute triggers: model/workload/test-config edits
+    ['isl-input', 'osl-input', 'users-input', 'duration-input'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.addEventListener('change', window.refreshTestPlanPreview);
+    });
+})();

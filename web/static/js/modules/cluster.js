@@ -9,7 +9,7 @@ function fetchAvailablePVCs() {
     socket.emit('list_pvcs', {});
 }
 
-document.getElementById('next-step5').addEventListener('click', () => {
+document.getElementById('next-step2').addEventListener('click', () => {
     // Validate storage setup
     const useExistingPvc = document.getElementById('use-existing-pvc').checked;
     const maxGpus = config.max_gpus || config.cluster_resources?.total_gpus;
@@ -65,13 +65,13 @@ document.getElementById('next-step5').addEventListener('click', () => {
     }
 
     saveConfig();
-    logToConsole(`\n📋 Step 5 Complete: Resources configured`, 'success');
+    logToConsole(`\n📋 Step 2 Complete: Resources configured`, 'success');
     if (config.selected_nodes && config.selected_nodes.length > 0) {
         logToConsole('   Node pinning: ' + config.selected_nodes.join(', '), 'info');
     }
 
-    // Go to step 6 (EPP Config)
-    goToStep(6);
+    // Go to step 3 (Model)
+    goToStep(3);
 });
 
 document.getElementById('start-optimization').addEventListener('click', () => {
@@ -343,9 +343,9 @@ function rescanCluster() {
     document.getElementById('rescan-cluster-btn').style.display = 'none';
 
     // Disable Continue button during scan
-    const nextStep5Btn = document.getElementById('next-step5');
+    const nextStep5Btn = document.getElementById('next-step2');
     nextStep5Btn.disabled = true;
-    nextStep5Btn.textContent = 'Continue to EPP Config → (Scanning...)';
+    nextStep5Btn.textContent = 'Continue to Model → (Scanning...)';
     nextStep5Btn.style.opacity = '0.6';
 
     logToConsole('🔍 Re-scanning cluster resources...', 'info');

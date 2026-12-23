@@ -116,7 +116,7 @@ socket.on('status_update', function(data) {
         if (data.running) {
             if (startBtn) startBtn.style.display = 'none';
             if (stopBtn) stopBtn.style.display = 'block';
-            if (typeof goToStep === 'function') goToStep(7, true);
+            if (typeof goToStep === 'function') goToStep(8, true);
         } else {
             if (startBtn) startBtn.style.display = 'block';
             if (stopBtn) stopBtn.style.display = 'none';

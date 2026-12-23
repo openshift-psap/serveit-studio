@@ -420,8 +420,8 @@ function resumeRun(runId, runName) {
     // Close overlay
     document.getElementById('resume-overlay').classList.remove('active');
 
-    // Navigate to step 6 (Review & Run)
-    goToStep(7);
+    // Navigate to step 8 (Review & Run)
+    goToStep(8);
 
     logToConsole('\n' + '='.repeat(55), 'info');
     logToConsole(`Resuming Run #${runId}: ${runName}`, 'success');
@@ -465,7 +465,7 @@ function applyRunSettings(runId, btn) {
                 config = Object.assign({}, config, runConfig);
                 delete config.workload1;  // the applied run's workload 1 is authoritative
                 document.getElementById('resume-overlay').classList.remove('active');
-                goToStep(3, true);
+                goToStep(5, true);
                 // Apply UI AFTER step navigation so the step-3 form elements
                 // are visible and any step-transition side effects have run.
                 if (typeof updateUIFromConfig === 'function') updateUIFromConfig();
