@@ -10,6 +10,7 @@ JS_FILES = [
     'web/static/js/modules/config.js',
     'web/static/js/modules/navigation.js',
     'web/static/js/modules/settings.js',
+    'web/static/js/modules/socket.js',
     'web/static/js/report-download.js',
 ]
 

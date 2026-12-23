@@ -235,7 +235,7 @@
                                                             <div style="flex:1;"><div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Maximum</div>
                                                                 <input type="number" id="isl-max-input-mt" value="" min="1" max="1000000" placeholder="—" style="width:100%;" oninput="config.isl_max=this.value?parseInt(this.value):null;saveConfig();"></div>
                                                         </div>
-                                                        <div class="help-text">Hard limits on input tokens per turn. Leave empty for no limits.</div>
+                                                        <div class="help-text">Hard limits on input tokens per turn. Empty = no extra limit; always clamped to the model max.</div>
                                                     </div>
                                                     <div class="input-group compact">
                                                         <label>Output Length Range</label>
@@ -245,7 +245,7 @@
                                                             <div style="flex:1;"><div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Maximum</div>
                                                                 <input type="number" id="osl-max-input-mt" value="" min="1" max="1000000" placeholder="—" style="width:100%;" oninput="config.osl_max=this.value?parseInt(this.value):null;saveConfig();"></div>
                                                         </div>
-                                                        <div class="help-text">Hard limits on output tokens per turn. Leave empty for no limits.</div>
+                                                        <div class="help-text">Hard limits on output tokens per turn. Empty = no extra limit; always clamped to the model max.</div>
                                                     </div>
                                                 </div>
 

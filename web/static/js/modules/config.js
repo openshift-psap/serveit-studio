@@ -97,7 +97,6 @@ function updateUIFromConfig() {
     }
 
     if (typeof refreshModelInfo === 'function') refreshModelInfo();
-    if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
 
     if (config.hf_token && document.getElementById('hf-token')) {
         document.getElementById('hf-token').value = config.hf_token;
@@ -709,6 +708,8 @@ function updateUIFromConfig() {
     // Clamp AFTER the DOM holds the restored values — clamping earlier would
     // read stale inputs and overwrite the restored config.
     if (typeof applyModelMaxClamps === 'function') applyModelMaxClamps();
+    // Preview reads the DOM — refresh it against the clamped values
+    if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
 }
 
 // Load config from server (with localStorage fallback)
@@ -770,7 +771,7 @@ function loadConfig() {
             config = { ...config, ...loadedConfig };
             // Mirror the server-side legacy 7→8 remap: marker absent means legacy
             if (loadedConfig.wizard_step_schema !== 8) {
-                const legacy = window.LEGACY_STEP_MAP || {1: 1, 2: 3, 3: 5, 4: 6, 5: 2, 6: 7, 7: 8};
+                const legacy = window.LEGACY_STEP_MAP || {};
                 const parsed = parseInt(savedStep || '1');
                 currentStep = legacy[parsed] || Math.max(1, Math.min(8, parsed));
             } else if (savedStep) {

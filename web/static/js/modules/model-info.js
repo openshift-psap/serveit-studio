@@ -24,9 +24,13 @@
         if (info && info.known && info.max_position_embeddings) {
             return info.max_position_embeddings;
         }
-        // Persisted by refreshModelInfo() for synchronous clamps on restore
+        // Persisted by refreshModelInfo() for synchronous clamps on restore —
+        // only trusted when stamped for this exact model (legacy saves lack
+        // the stamp; they are trusted as a best effort).
         if (config && config.model_max_tokens) {
-            return config.model_max_tokens;
+            if (!config.model_max_tokens_model || config.model_max_tokens_model === config.model) {
+                return config.model_max_tokens;
+            }
         }
         return null;
     }
@@ -179,8 +183,7 @@
     });
 
     window.refreshModelInfo = function () {
-        var model = config.model;
-        config.model_max_tokens = null;   // never carry a stale cap into a new model
+        var model = config.model;   // stale cap handled by modelMax() via the model stamp
         if (!model) {
             info = null;
             renderDetected();
@@ -196,10 +199,14 @@
                 info = d || { known: false };
                 if (info && info.known) {
                     var mm = info.max_position_embeddings || null;
-                    if (mm && config.model_max_tokens !== mm) {
+                    if (mm && (config.model_max_tokens !== mm || config.model_max_tokens_model !== model)) {
                         config.model_max_tokens = mm;
+                        config.model_max_tokens_model = model;
                         if (typeof saveConfig === 'function') saveConfig();
                     }
+                } else {
+                    // Never carry a stale cap into a model that has no readable config.json
+                    if (config.model_max_tokens) { config.model_max_tokens = null; delete config.model_max_tokens_model; }
                 }
                 applyModelMaxClamps();
                 renderDetected();
