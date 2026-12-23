@@ -214,6 +214,8 @@
                     config.model_max_tokens = null;
                     delete config.model_max_tokens_model;
                     if (typeof saveConfig === 'function') saveConfig();
+                    // Limits are unclamped — the restore banner no longer applies
+                    if (typeof window.applyModelMaxClamps === 'function') window.applyModelMaxClamps(true);
                 }
                 applyModelMaxClamps();
                 renderDetected();
