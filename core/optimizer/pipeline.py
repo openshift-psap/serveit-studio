@@ -3761,10 +3761,9 @@ spec:
     @staticmethod
     def _effective_isl(config) -> int:
         """Multi-turn context accumulation — same formula as core/test_planner.py and the UI preview."""
-        turns = max(1, int(getattr(config, 'turns', 1) or 1))
-        isl = int(getattr(config, 'isl', 0) or 0)
-        prefix = int(getattr(config, 'prefix_tokens', 0) or 0)
-        return isl * turns + prefix
+        from core.tp_options import effective_isl
+        return effective_isl(getattr(config, 'isl', 0), getattr(config, 'turns', 1),
+                             getattr(config, 'prefix_tokens', 0))
 
     def _get_valid_tp_options(self, role: str = "aggregated", max_tp: int = 16) -> List[int]:
         """

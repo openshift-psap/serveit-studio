@@ -48,6 +48,14 @@ def _is_block_quantized(model_config: Optional[dict], model_name: str) -> bool:
 _PP_SUPPORTED_CACHE: List[str] = []
 
 
+def effective_isl(isl, turns, prefix_tokens=0):
+    """Multi-turn context accumulation — same formula as core/test_planner.py and the UI preview."""
+    t = max(1, int(turns or 1))
+    i = int(isl or 0)
+    p = int(prefix_tokens or 0)
+    return i * t + p
+
+
 def pp_supported_architectures() -> List[str]:
     """Model architectures that support vLLM Pipeline Parallelism (from pp_supported_models.yaml)."""
     global _PP_SUPPORTED_CACHE
@@ -60,10 +68,14 @@ def pp_supported_architectures() -> List[str]:
         with open(path) as f:
             config = yaml.safe_load(f) or {}
         supported = list(config.get('dense_models') or []) + list(config.get('moe_models') or [])
-    except Exception:
-        supported = ['LlamaForCausalLM', 'MistralForCausalLM', 'QwenForCausalLM', 'Qwen3ForCausalLM',
-                     'GemmaForCausalLM', 'GLMForCausalLM', 'GPT2LMHeadModel', 'DeepseekForCausalLM',
-                     'DeepseekV4ForCausalLM', 'FalconForCausalLM', 'BloomForCausalLM']
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning('pp_supported_architectures: failed to load pp_supported_models.yaml (%s); using fallback list', e)
+        supported = ['LlamaForCausalLM', 'MistralForCausalLM', 'PhiForCausalLM', 'QwenForCausalLM',
+                     'Qwen3ForCausalLM', 'GemmaForCausalLM', 'GLMForCausalLM', 'GPT2LMHeadModel',
+                     'GPTNeoForCausalLM', 'GPTNeoXForCausalLM', 'BloomForCausalLM',
+                     'Falcon', 'FalconForCausalLM', 'DeepseekForCausalLM',
+                     'DeepseekV4ForCausalLM', 'Yi']
     _PP_SUPPORTED_CACHE = supported
     return supported
 

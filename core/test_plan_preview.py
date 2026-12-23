@@ -242,12 +242,12 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                   num_experts: int = 0, model_name: str = '') -> Dict[str, Any]:
     """Build the grouped stage preview for a run. Read-only enumeration."""
     total_gpus = getattr(cfg, 'total_gpus', 0) or 0
+    from core.tp_options import effective_isl as _effective_isl
     turns = max(1, int(getattr(cfg, 'turns', 1) or 1))
-    prefix_n = int(getattr(cfg, 'prefix_tokens', 0) or 0)
     isl = getattr(cfg, 'isl', 3000)
     osl = getattr(cfg, 'osl', 100)
     # Multi-turn context accumulation — same formula as core/test_planner.py
-    effective_isl = isl * turns + prefix_n
+    eff = _effective_isl(isl, turns, getattr(cfg, 'prefix_tokens', 0))
     test_duration = getattr(cfg, 'test_duration', 300) or 300
     skip_tp16 = getattr(cfg, 'skip_tp16', True)
     memory_reserve_pct = getattr(cfg, 'memory_reserve_pct', 0.0)
@@ -257,21 +257,21 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
 
     tp_agg = valid_tp_options(
         resources=resources, model_size_gb=model_size_gb, model_config=model_config,
-        model_dtype=model_dtype, is_moe=is_moe, isl=effective_isl, osl=osl,
+        model_dtype=model_dtype, is_moe=is_moe, isl=eff, osl=osl,
         total_gpus=total_gpus, skip_tp16=skip_tp16,
         memory_reserve_pct=memory_reserve_pct, use_blis=use_blis,
         gpu_vram_gb=gpu_vram_gb, model_name=model_name,
         objective=objective, role='aggregated')
     tp_decode = valid_tp_options(
         resources=resources, model_size_gb=model_size_gb, model_config=model_config,
-        model_dtype=model_dtype, is_moe=is_moe, isl=effective_isl, osl=osl,
+        model_dtype=model_dtype, is_moe=is_moe, isl=eff, osl=osl,
         total_gpus=total_gpus, skip_tp16=skip_tp16,
         memory_reserve_pct=memory_reserve_pct, use_blis=use_blis,
         gpu_vram_gb=gpu_vram_gb, model_name=model_name,
         objective=objective, role='decode')
     tp_prefill = valid_tp_options(
         resources=resources, model_size_gb=model_size_gb, model_config=model_config,
-        model_dtype=model_dtype, is_moe=is_moe, isl=effective_isl, osl=osl,
+        model_dtype=model_dtype, is_moe=is_moe, isl=eff, osl=osl,
         total_gpus=total_gpus, skip_tp16=skip_tp16,
         memory_reserve_pct=memory_reserve_pct, use_blis=use_blis,
         gpu_vram_gb=gpu_vram_gb, model_name=model_name,
