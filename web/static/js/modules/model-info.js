@@ -63,7 +63,7 @@
     }
 
     // Apply the model max to every workload input on the page.
-    window.applyModelMaxClamps = function () {
+    window.applyModelMaxClamps = function (fromUser) {
         var mm = modelMax();
         if (!mm) { setBanner(null); return false; }
         var turns = clampInt(_domInt('turns-input-mt') || config.turns || 1, 1, 540);
@@ -150,7 +150,9 @@
             mlInput.value = clampInt(mlInput.value, 1, mm);
             if (config.max_model_len) config.max_model_len = clampInt(config.max_model_len, 1, mm);
         }
-        setBanner(bannerText);
+        // Clear only on explicit user edits — a restore-time clamp banner
+        // must survive the post-fetch re-clamp (no silent divergence).
+        if (bannerText) { setBanner(bannerText); } else if (fromUser) { setBanner(null); }
         renderDetected();
         return true;
     };
@@ -161,7 +163,9 @@
         if (!info) { el.innerHTML = ''; el.style.display = 'none'; return; }
         if (!info.known || !info.max_position_embeddings) {
             setBanner(null);
-            el.innerHTML = '<span style="color:#b45309;">⚠ Could not read model config.json — workload limits not clamped.</span>';
+            el.innerHTML = info.transient
+                ? '<span style="color:#b45309;">⚠ Could not reach the model config (network error) — previously saved limits still apply if any.</span>'
+                : '<span style="color:#b45309;">⚠ Could not read model config.json — workload limits not clamped.</span>';
             el.style.display = 'block';
             return;
         }
@@ -179,7 +183,7 @@
      'isl-min-input', 'isl-max-input', 'osl-min-input', 'osl-max-input',
      'isl-min-input-mt', 'isl-max-input-mt', 'osl-min-input-mt', 'osl-max-input-mt'].forEach(function (id) {
         var el = document.getElementById(id);
-        if (el) el.addEventListener('input', function () { applyModelMaxClamps(); });
+        if (el) el.addEventListener('input', function () { applyModelMaxClamps(true); });
     });
 
     window.refreshModelInfo = function () {
@@ -219,7 +223,7 @@
             })
             .catch(function () {
                 if (seq !== fetchSeq) return;
-                info = { known: false };
+                info = { known: false, transient: true };
                 renderDetected();
                 if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
             });
