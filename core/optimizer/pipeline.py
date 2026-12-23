@@ -3800,38 +3800,6 @@ spec:
         )
         return tp_options
 
-    def _fp8_max_tp(self) -> int:
-        """Max TP that satisfies FP8 block quantization for this model.
-
-        FP8 block-quantized weights need partition_size >= block_n (128).
-        For MoE models, both the routed experts (moe_intermediate_size) and
-        the shared expert (shared_expert_intermediate_size) are TP-sharded.
-        The shared expert is always TP-sharded even with EP.
-        Returns max safe TP, or a large value if no constraint applies.
-        """
-        if not (self._model_config and self._model_dtype == "fp8"):
-            return 9999
-        # Only applies to FP8 block quantization — skip for dynamic/per-channel
-        # Block quantization: model name contains "block" or block_structure is set
-        model_name = str(getattr(self.config, "model_name", "") or "")
-        is_block = "block" in model_name.lower()
-        if not is_block:
-            qcfg = self._model_config.get("quantization_config", {})
-            for group in (qcfg.get("config_groups") or {}).values():
-                if isinstance(group, dict):
-                    w = group.get("weights", {})
-                    if w.get("block_structure") or w.get("strategy") == "block":
-                        is_block = True
-                        break
-        if not is_block:
-            return 9999
-        fp8_block_n = 128
-        dims = [self._model_config.get("intermediate_size", 0)]
-        if self._is_moe:
-            dims.append(self._model_config.get("moe_intermediate_size", 0))
-            dims.append(self._model_config.get("shared_expert_intermediate_size", 0))
-        smallest = min(d for d in dims if d > 0) if any(d > 0 for d in dims) else 0
-        return smallest // fp8_block_n if smallest > 0 else 9999
 
     def _estimate_params_from_config(self) -> float:
         """Estimate total parameter count (in billions) from loaded model config.

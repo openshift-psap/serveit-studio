@@ -13,13 +13,6 @@
         return Math.max(lo, Math.min(hi, v));
     }
 
-    function num(id) {
-        var el = document.getElementById(id);
-        if (!el) return null;
-        var v = parseInt(el.value);
-        return isNaN(v) ? null : v;
-    }
-
     function _domInt(id) {
         var el = document.getElementById(id);
         if (!el) return null;
@@ -50,7 +43,7 @@
     function clampInput(id, configKey, lo, hi) {
         var el = document.getElementById(id);
         if (!el) return;
-        var raw = num(id);
+        var raw = _domInt(id);
         if (raw == null) { if (config[configKey] != null) config[configKey] = clampInt(config[configKey], lo, hi); el.value = config[configKey] != null ? config[configKey] : ''; return; }
         var clamped = clampInt(raw, lo, hi);
         el.value = clamped;
@@ -78,8 +71,8 @@
         // Read raw values
         var rawIslMt = _domInt('isl-input-mt') != null ? _domInt('isl-input-mt') : (config.isl || 3000);
         var rawOslMt = _domInt('osl-input-mt') != null ? _domInt('osl-input-mt') : (config.osl || 100);
-        var rawIsl0 = num('isl-input') || config.isl || 3000;
-        var rawOsl0 = num('osl-input') || config.osl || 100;
+        var rawIsl0 = _domInt('isl-input') || config.isl || 3000;
+        var rawOsl0 = _domInt('osl-input') || config.osl || 100;
 
         // Per-turn ceiling: turns × ISL + (turns−1) × OSL + prefix + overhead ≤ mm
         // → ISL ≤ (mm − overhead − prefix − (turns−1) × OSL) / turns
@@ -184,9 +177,10 @@
             .then(function (d) {
                 if (seq !== fetchSeq) return;   // stale response
                 info = d || { known: false };
-                if (info && info.known && info.max_position_embeddings) {
-                    if (config.model_max_tokens !== info.max_position_embeddings) {
-                        config.model_max_tokens = info.max_position_embeddings;
+                if (info && info.known) {
+                    var mm = info.max_position_embeddings_scaled || info.max_position_embeddings || null;
+                    if (mm && config.model_max_tokens !== mm) {
+                        config.model_max_tokens = mm;
                         if (typeof saveConfig === 'function') saveConfig();
                     }
                 }
