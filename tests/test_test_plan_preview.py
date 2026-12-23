@@ -209,3 +209,27 @@ def test_fail_soft_returns_error_payload():
         cfg=BrokenConfig(), resources=None, model_config=None,
         model_size_gb=8, model_dtype='fp16', is_moe=False)
     assert preview['totals']['tests'] >= 0
+
+
+def test_no_rdma_plan_is_aggregated_only():
+    res = FakeResources(has_rdma=False)
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(), resources=res, model_config=_moe_config(),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    kinds = [s['kind'] for s in preview['stages']]
+    assert 'pd' not in kinds
+    assert 'ep' not in kinds
+    assert 'aggregated' in kinds
+    # no 3-way compare when PD/EP absent
+    assert 'compare' not in kinds
+
+
+def test_latency_stage_present_when_enabled():
+    res = FakeResources()
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(latency_constraint_enabled=True, latency_constraint_ms=200),
+        resources=res, model_config=_moe_config(),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    latency = [s for s in preview['stages'] if s['kind'] == 'latency_bounded_search']
+    assert len(latency) == 1
+    assert latency[0]['count'] == 2
