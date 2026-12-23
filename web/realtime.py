@@ -57,7 +57,23 @@ logger = logging.getLogger(__name__)
 
 from core.lru_ttl_cache import TtlCache, token_fingerprint as _token_fp
 
-_PREVIEW_SCAN_CACHE = {}
+WIZARD_SCHEMA = 8  # current wizard step numbering (post-renumber)
+LEGACY_STEP_MAP = {1: 1, 2: 3, 3: 5, 4: 6, 5: 2, 6: 7, 7: 8}
+
+
+def remap_legacy_step(step, config):
+    """Remap a pre-renumber wizard step index; mutates+returns config."""
+    try:
+        parsed = int(step or 1)
+    except (TypeError, ValueError):
+        parsed = 1
+    remapped = LEGACY_STEP_MAP.get(parsed, max(1, min(WIZARD_SCHEMA, parsed)))
+    if isinstance(config, dict):
+        config = dict(config)
+        config['wizard_step_schema'] = WIZARD_SCHEMA
+    return remapped, config
+
+_PREVIEW_SCAN_CACHE = TtlCache(1, 120)  # namespace -> ClusterResources snapshot
 _PREVIEW_MODEL_CACHE = TtlCache(32, 300)
 _PREVIEW_RESULT_CACHE = TtlCache(64, 120)
 
@@ -285,7 +301,7 @@ def handle_save_config(data):
         from web.app_context import workload_namespace
         if 'namespace' in config:
             config['namespace'] = workload_namespace(config['namespace'])
-        config['wizard_step_schema'] = 8
+        config['wizard_step_schema'] = WIZARD_SCHEMA
         current_step = data.get('current_step', 0)
 
         # If config is locked by REST/API, skip all DB writes — API controls state
@@ -362,11 +378,8 @@ def handle_load_config():
                 # Gate solely on the wizard_step_schema marker: marker present ⇒ new
                 # numbering (step unchanged); marker missing ⇒ legacy pre-renumber
                 # session (remap once, then stamp).
-                if config.get('wizard_step_schema') != 8:
-                    legacy = {1: 1, 2: 3, 3: 5, 4: 6, 5: 2, 6: 7, 7: 8}
-                    current_step = max(1, min(8, legacy.get(int(current_step or 1), 1)))
-                    config = dict(config)
-                    config['wizard_step_schema'] = 8
+                if config.get('wizard_step_schema') != WIZARD_SCHEMA:
+                    current_step, config = remap_legacy_step(current_step, config)
                     try:
                         conn.execute(
                             'UPDATE ui_session_state SET config_json = ?, current_step = ?, updated_at = ? WHERE id = 1',
@@ -480,7 +493,7 @@ def handle_start_optimization(data):
             row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
             saved = json.loads(row['config_json']) if row and row['config_json'] else {}
         _sync = {**saved, **{k: v for k, v in data.items() if k not in ('hf_token', 'run_id', 'resume_run_id')}}
-        _sync['wizard_step_schema'] = 8
+        _sync['wizard_step_schema'] = WIZARD_SCHEMA
         if data.get('model') and not data.get('model_name'):
             _sync['model'] = data['model']
         elif data.get('model_name'):
@@ -2064,7 +2077,6 @@ def handle_preview_test_plan(data):
         from core.model_config import load_model_config
 
         # Cache the whole preview by config hash + scan; debounce absorbs keystroke storms.
-        global _PREVIEW_SCAN_CACHE
         ns = TARGET_NAMESPACE
         now = time.time()
 
@@ -2091,17 +2103,18 @@ def handle_preview_test_plan(data):
             'latency_constraint_enabled', 'latency_constraint_ms', 'latency_constraint_percentile',
             'lora_enabled', 'lora_benchmark_mode')},
             sort_keys=True, default=str) + f'|tok:{_token_fp(hf_token)}'
-        scan_key = ns if _PREVIEW_SCAN_CACHE.get('ns') == ns and now - _PREVIEW_SCAN_CACHE.get('ts', 0) < 120 else None
+        cached_scan = _PREVIEW_SCAN_CACHE.get(ns)
+        scan_key = bool(cached_scan)
         cached = _PREVIEW_RESULT_CACHE.get(cache_key)
         if cached and scan_key:
             emit('preview_test_plan_result', cached)
             return
 
         if scan_key:
-            resources = _PREVIEW_SCAN_CACHE['resources']
+            resources = cached_scan
         else:
             resources = SystemScanner(namespace=ns).scan_cluster()
-            _PREVIEW_SCAN_CACHE = {'ns': ns, 'ts': now, 'resources': resources}
+            _PREVIEW_SCAN_CACHE.put(ns, resources)
 
         # Model config cache is token-fingerprinted — never share a gated-repo
         # resolution across callers holding different tokens

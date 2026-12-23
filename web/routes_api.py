@@ -243,6 +243,8 @@ def api_set_state():
     """Set the UI wizard step and running state. Persists to DB so the UI reflects the change."""
     data = request.get_json() or {}
     current_step = data.get('current_step')
+    if current_step is not None and not (isinstance(current_step, int) and 1 <= current_step <= 8):
+        return jsonify({'success': False, 'error': 'current_step must be an integer 1-8'}), 400
     running = data.get('running')
     try:
         from datetime import datetime
@@ -253,7 +255,8 @@ def api_set_state():
             try:
                 _row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
                 _cfg = _json.loads(_row['config_json']) if _row and _row['config_json'] else {}
-                _cfg['wizard_step_schema'] = 8
+                from web.realtime import WIZARD_SCHEMA
+                _cfg['wizard_step_schema'] = WIZARD_SCHEMA
                 _stamp_cfg = _json.dumps(_cfg, separators=(',', ':'))
                 conn.execute('UPDATE ui_session_state SET config_json = ?, updated_at = ? WHERE id = 1',
                              (_stamp_cfg, datetime.now().isoformat()))
@@ -887,6 +890,10 @@ def get_run_config(run_id):
             # Prefer ui_config_json (exact UI state); fall back to config_json with field mapping
             if row['ui_config_json']:
                 ui = json.loads(row['ui_config_json'])
+                if ui.get('wizard_step_schema') != 8:
+                    from web.realtime import remap_legacy_step
+                    cs, ui = remap_legacy_step(ui.get('current_step', 1), ui)
+                    ui['current_step'] = cs
                 # Backfill core fields the UI snapshot may lack. API-started
                 # runs snapshot the wizard session state, which can be stale
                 # (observed: run 195's snapshot had no model and no goal —

@@ -280,7 +280,8 @@ socket.on('config_updated', function(data) {
     _configSyncLock = true;
     // Another client updated config - sync our state without saving back
     config = { ...config, ...data.config };
-    currentStep = (data.current_step !== null && data.current_step !== undefined) ? data.current_step : 1;
+    currentStep = (data.current_step !== null && data.current_step !== undefined)
+        ? Math.max(1, Math.min(8, parseInt(data.current_step) || 1)) : 1;
 
     updateUIFromConfig();
     goToStep(currentStep, true);
@@ -304,7 +305,8 @@ socket.on('load_config_result', function(data) {
             }
         }
         // Explicitly check for null/undefined, but allow 0 and other values
-        currentStep = (data.current_step !== null && data.current_step !== undefined) ? data.current_step : 1;
+        currentStep = (data.current_step !== null && data.current_step !== undefined)
+        ? Math.max(1, Math.min(8, parseInt(data.current_step) || 1)) : 1;
 
         // Update UI to reflect loaded state without saving back
         updateUIFromConfig();

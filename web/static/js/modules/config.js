@@ -757,7 +757,14 @@ function loadConfig() {
         if (saved) {
             const loadedConfig = JSON.parse(saved);
             config = { ...config, ...loadedConfig };
-            if (savedStep) currentStep = parseInt(savedStep);
+            // Mirror the server-side legacy 7→8 remap: marker absent means legacy
+            if (loadedConfig.wizard_step_schema !== 8) {
+                const legacy = {1: 1, 2: 3, 3: 5, 4: 6, 5: 2, 6: 7, 7: 8};
+                const parsed = parseInt(savedStep || '1');
+                currentStep = legacy[parsed] || Math.max(1, Math.min(8, parsed));
+            } else if (savedStep) {
+                currentStep = parseInt(savedStep);
+            }
             updateUIFromConfig();
             goToStep(currentStep, true);
         }
