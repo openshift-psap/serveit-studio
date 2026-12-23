@@ -573,8 +573,21 @@ def run_optimization_background(data):
         test_duration = int(_td)
         max_requests = _get("max_requests")
         thanos_url = data.get("thanos_url", os.environ.get("THANOS_URL"))
-        # Auto-detect Prometheus if not configured
-        if not thanos_url:
+        # Auto-detect Prometheus if not configured. The local probe only
+        # reaches the instance's own cluster — for remote targets (KUBECONFIG
+        # env or kubeconfig arg) it can only fail, and worse, could return a
+        # URL with no data for the target cluster. Remote clusters need an
+        # explicit thanos_url (e.g. a thanos-querier Route) or monitoring
+        # RBAC for their workload SA.
+        if not thanos_url and os.environ.get("KUBECONFIG"):
+            log_to_ui(
+                "⚠️ Prometheus auto-detect is disabled for remote targets — metrics collection will be DISABLED "
+                "(EPP tuning and the vLLM Metrics tab will be empty). Fix: set thanos_url in the run config "
+                "(or THANOS_URL / a thanos_url recipe key), or grant the workload kubeconfig monitoring RBAC "
+                "(see docs/security/serveit-scoped-rbac-example.yaml).",
+                "warning",
+            )
+        if not thanos_url and not os.environ.get("KUBECONFIG"):
             import ssl
             import urllib.request
 
@@ -611,6 +624,14 @@ def run_optimization_background(data):
                         break
                 except Exception:
                     continue
+            if not thanos_url:
+                log_to_ui(
+                    "⚠️ Prometheus auto-detect found nothing — metrics collection will be DISABLED "
+                    "(EPP tuning and the vLLM Metrics tab will be empty). "
+                    "Fix: set thanos_url (run config / THANOS_URL env) or grant monitoring RBAC "
+                    "(see docs/security/serveit-scoped-rbac-example.yaml).",
+                    "warning",
+                )
         hf_token = _get("hf_token") or os.environ.get("HF_TOKEN")
         max_gpus = _get("max_gpus", 16)
         use_achievable_qps = _get("use_achievable_qps", False)
