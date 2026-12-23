@@ -65,7 +65,7 @@
     // Apply the model max to every workload input on the page.
     window.applyModelMaxClamps = function (fromUser) {
         var mm = modelMax();
-        if (!mm) { setBanner(null); return false; }
+        if (!mm) { if (fromUser) setBanner(null); return false; }
         var turns = clampInt(_domInt('turns-input-mt') || config.turns || 1, 1, 540);
         var prefix = parseInt(config.prefix_tokens || 0) || 0;
         var overhead = 500;
@@ -162,7 +162,6 @@
         if (!el) return;
         if (!info) { el.innerHTML = ''; el.style.display = 'none'; return; }
         if (!info.known || !info.max_position_embeddings) {
-            setBanner(null);
             el.innerHTML = info.transient
                 ? '<span style="color:#b45309;">⚠ Could not reach the model config (network error) — previously saved limits still apply if any.</span>'
                 : '<span style="color:#b45309;">⚠ Could not read model config.json — workload limits not clamped.</span>';
@@ -190,6 +189,7 @@
         var model = config.model;   // stale cap handled by modelMax() via the model stamp
         if (!model) {
             info = null;
+            if (typeof window.applyModelMaxClamps === 'function') window.applyModelMaxClamps(true);
             renderDetected();
             return;
         }
