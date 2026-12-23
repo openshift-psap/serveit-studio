@@ -2075,7 +2075,8 @@ def handle_preview_test_plan(data):
         # Prefer the caller's own token (browser wizard holds it in memory);
         # fall back to the instance token only for org-owned public models.
         hf_token = (payload.get('hf_token') or '').strip() or os.environ.get('HF_TOKEN') or None
-        token_fingerprint = hash(hf_token) if hf_token else 0
+        import hashlib
+        token_fingerprint = hashlib.sha256((hf_token or '').encode()).hexdigest()[:16]
         cache_key = json.dumps({k: payload.get(k) for k in (
             'model', 'isl', 'osl', 'isl_stdev', 'osl_stdev', 'isl_min', 'isl_max',
             'osl_min', 'osl_max', 'turns', 'users', 'num_users', 'duration',
@@ -2102,30 +2103,33 @@ def handle_preview_test_plan(data):
             resources = SystemScanner(namespace=ns).scan_cluster()
             _PREVIEW_SCAN_CACHE = {'ns': ns, 'ts': now, 'resources': resources}
 
-        # Model config: cached per model name (tiny config.json; HF/libcache does its own caching)
+        # Model config cache is token-fingerprinted — never share a gated-repo
+        # resolution across callers holding different tokens
+        import hashlib
         model_name = payload.get('model') or (payload.get('model_name') if isinstance(payload, dict) else None)
+        _model_cache_key = f"{model_name}#{hashlib.sha256((hf_token or '').encode()).hexdigest()[:16]}" if model_name else None
         model_config = None
         if model_name:
-            if model_name in _PREVIEW_MODEL_CACHE:
-                entry = _PREVIEW_MODEL_CACHE[model_name]
+            if _model_cache_key in _PREVIEW_MODEL_CACHE:
+                entry = _PREVIEW_MODEL_CACHE[_model_cache_key]
                 ttl = 300 if entry.get('config') is not None else 30
                 if now - entry.get('ts', 0) < ttl:
                     model_config = entry['config']
                 else:
-                    _PREVIEW_MODEL_CACHE.pop(model_name, None)
+                    _PREVIEW_MODEL_CACHE.pop(_model_cache_key, None)
                     entry = None
             else:
                 entry = None
             if entry is None and model_config is None:
                 try:
                     model_config = load_model_config(model_name, token=hf_token)
-                    _PREVIEW_MODEL_CACHE = _lru_put(_PREVIEW_MODEL_CACHE, model_name,
+                    _PREVIEW_MODEL_CACHE = _lru_put(_PREVIEW_MODEL_CACHE, _model_cache_key,
                                                    {'config': model_config, 'ts': now}, 32)
                 except Exception as e:
                     # Short negative cache (30s): prevents a hot loop from
                     # hammering the HF API; does not wedge the wizard
                     print(f"preview_test_plan: model config unavailable for {model_name}: {e}")
-                    _PREVIEW_MODEL_CACHE = _lru_put(_PREVIEW_MODEL_CACHE, model_name,
+                    _PREVIEW_MODEL_CACHE = _lru_put(_PREVIEW_MODEL_CACHE, _model_cache_key,
                                                    {'config': None, 'ts': now}, 32)
 
         # Recipe config wants total_gpus from the cluster, not the wizard default
@@ -2166,7 +2170,8 @@ def handle_preview_test_plan(data):
                 model_dtype = 'int4'
             try:
                 model_size_gb = estimate_weight_memory_gb(flat)
-            except Exception:
+            except Exception as e:
+                print(f"preview_test_plan: weight estimate failed for {model_name} ({e}); using 8 GB floor")
                 model_size_gb = 8.0
 
         preview = build_preview(

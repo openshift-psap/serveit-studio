@@ -1103,18 +1103,24 @@ _model_info_lock = threading.Lock()
 _MODEL_INFO_TTL_S = 300
 _MODEL_INFO_MAX = 128
 
-def _model_info_get(model):
+def _model_info_key(model, token):
+    import hashlib
+    return f"{model}#{hashlib.sha256((token or '').encode()).hexdigest()[:16]}"
+
+
+def _model_info_get(model, token):
     with _model_info_lock:
-        entry = _model_info_cache.get(model)
+        entry = _model_info_cache.get(_model_info_key(model, token))
         if entry and time.time() - entry['ts'] < _MODEL_INFO_TTL_S:
             return entry['value']
         return None
 
-def _model_info_put(model, value):
+def _model_info_put(model, token, value):
     with _model_info_lock:
-        if len(_model_info_cache) >= _MODEL_INFO_MAX and model not in _model_info_cache:
+        key = _model_info_key(model, token)
+        if len(_model_info_cache) >= _MODEL_INFO_MAX and key not in _model_info_cache:
             _model_info_cache.pop(next(iter(_model_info_cache)), None)
-        _model_info_cache[model] = {'value': value, 'ts': time.time()}
+        _model_info_cache[key] = {'value': value, 'ts': time.time()}
 
 @app.route('/api/model-info')
 def get_model_info():
@@ -1126,12 +1132,12 @@ def get_model_info():
     if not model or len(model) > 512:
         return jsonify({'known': False})
 
-    cached = _model_info_get(model)
+    hf_token = request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN')
+    cached = _model_info_get(model, hf_token)
     if cached is not None:
         return jsonify(cached)
 
     try:
-        hf_token = request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN')
         from core.model_config import load_model_config
         cfg = load_model_config(model, token=hf_token)
         text = cfg.get('text_config') if isinstance(cfg.get('text_config'), dict) else cfg
@@ -1149,7 +1155,7 @@ def get_model_info():
         result = {'known': False, 'model': model}
 
     if result.get('known'):
-        _model_info_put(model, result)
+        _model_info_put(model, hf_token, result)
     return jsonify(result)
 
 
