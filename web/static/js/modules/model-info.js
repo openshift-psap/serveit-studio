@@ -189,6 +189,12 @@
         var model = config.model;   // stale cap handled by modelMax() via the model stamp
         if (!model) {
             fetchSeq++;   // invalidate any in-flight fetch for the removed model
+            // Model explicitly removed — drop any persisted cap (stamped or legacy unstamped)
+            if (config.model_max_tokens || config.model_max_tokens_model) {
+                config.model_max_tokens = null;
+                delete config.model_max_tokens_model;
+                if (typeof saveConfig === 'function') saveConfig();
+            }
             info = null;
             if (typeof window.applyModelMaxClamps === 'function') window.applyModelMaxClamps(true);
             renderDetected();
