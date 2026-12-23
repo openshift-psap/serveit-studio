@@ -168,8 +168,20 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                     if "thanos-querier" in name or "prometheus" in name:
                         for p in svc.get("spec", {}).get("ports", []):
                             prom_services.append((ns, name, p["port"], p.get("name", "")))
-        except Exception:
-            pass
+            else:
+                logger.warning(
+                    "Prometheus discovery failed: kubectl get svc -A returned rc=%s — %s",
+                    r.returncode, (r.stderr or "").strip()[:300],
+                )
+        except Exception as e:
+            logger.warning("Prometheus discovery failed: kubectl get svc -A raised: %s", e)
+        if not prom_services:
+            logger.warning(
+                "Prometheus discovery found no thanos/prometheus services — metrics collection will be DISABLED "
+                "(EPP tuning and the vLLM Metrics tab will be empty). This is usually missing RBAC for the "
+                "workload kubeconfig — it needs `services` list (+ pods/portforward for port-forward) in "
+                "openshift-monitoring, or an externally reachable thanos_url via the run config/THANOS_URL env.",
+            )
 
         # Prioritize: thanos-querier first, then user-workload prometheus, then platform, then vanilla
         def _sort_key(entry):
@@ -200,8 +212,13 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             )
             if token_r.returncode == 0:
                 bearer = token_r.stdout.strip()
-        except Exception:
-            pass
+            else:
+                logger.warning(
+                    "Prometheus discovery: kubectl create token failed (rc=%s): %s — metrics queries may be unauthorized",
+                    token_r.returncode, (token_r.stderr or "").strip()[:300],
+                )
+        except Exception as e:
+            logger.warning("Prometheus discovery: kubectl create token raised: %s", e)
 
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
@@ -271,7 +288,10 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                     self._pf_process.terminate()
                 self._pf_process = None
 
-        logger.warning("Prometheus port-forward: could not connect to any Prometheus service")
+        logger.warning(
+            "Prometheus port-forward: could not connect to any Prometheus service "
+            "(see discovery warnings above — usually RBAC, not network)"
+        )
         return None
 
     def cleanup(self):
