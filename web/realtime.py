@@ -58,6 +58,8 @@ logger = logging.getLogger(__name__)
 from core.lru_ttl_cache import TtlCache, token_fingerprint as _token_fp
 
 WIZARD_SCHEMA = 8  # current wizard step numbering (post-renumber)
+# Legacy (pre-renumber) wizard had 7 steps in this order:
+#   1 Goal → 2 Model → 3 Workload → 4 Test Config → 5 Infrastructure → 6 EPP → 7 Review
 LEGACY_STEP_MAP = {1: 1, 2: 3, 3: 5, 4: 6, 5: 2, 6: 7, 7: 8}
 
 
