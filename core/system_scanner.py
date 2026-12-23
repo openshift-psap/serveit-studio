@@ -781,8 +781,9 @@ class SystemScanner:
             logger.info(f"GPU SKU match ({sku.id}, {sku.source}): {sku.vram_mb} MB per GPU")
             return sku.vram_mb * gpu_count
 
-        logger.warning(f"Unrecognized GPU product {node_labels.get('nvidia.com/gpu.product')!r}; "
-                       f"assuming 80GB per GPU")
+        if gpu_count > 0:
+            logger.warning(f"Unrecognized GPU product {node_labels.get('nvidia.com/gpu.product')!r}; "
+                           f"assuming 80GB per GPU")
         return 80000 * gpu_count
 
     def scan_nodes(self) -> List[NodeResources]:
