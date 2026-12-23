@@ -707,6 +707,15 @@ def handle_resume_optimization(data):
             'epp_max_evals': saved_epp_max_evals,
             'epp_config': saved_epp_config,
             'advanced_vllm': saved_advanced_vllm,
+            # Storage fields are owned by the run row — never silently drop
+            # them on resume or pods revert to stale ui_session_state.
+            'pvc_name': saved_cfg.get('pvc_name') if saved_cfg else None,
+            'storage_class': saved_cfg.get('storage_class') if saved_cfg else None,
+            'per_node_storage': saved_cfg.get('per_node_storage') if saved_cfg else None,
+            'node_nfs_pvcs': saved_cfg.get('node_nfs_pvcs') if saved_cfg else None,
+            'pvc_size': saved_cfg.get('pvc_size') if saved_cfg else None,
+            'local_disk_path': saved_cfg.get('local_disk_path') if saved_cfg else None,
+            'existing_pvc_name': saved_cfg.get('existing_pvc_name') if saved_cfg else None,
             'resume_run_id': run_id
         }
 
