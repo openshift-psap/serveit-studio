@@ -23,9 +23,12 @@ class TtlCache:
             if not entry:
                 return None
             ttl = entry.get('ttl', self.ttl_s)
-            if time.time() - entry['ts'] >= ttl:
+            now = time.time()
+            if now - entry['ts'] >= ttl:
                 self._data.pop(key, None)
                 return None
+            # LRU touch: move to the end
+            self._data.move_to_end(key)
             return entry['value']
 
     def put(self, key, value, ttl=None):
@@ -33,3 +36,4 @@ class TtlCache:
             if len(self._data) >= self.cap and key not in self._data:
                 self._data.pop(next(iter(self._data)), None)
             self._data[key] = {'value': value, 'ts': time.time(), 'ttl': ttl if ttl is not None else self.ttl_s}
+            self._data.move_to_end(key)

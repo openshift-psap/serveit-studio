@@ -359,9 +359,9 @@ def handle_load_config():
                 # Wizard was renumbered 7→8 steps in ecefe58. Sessions carrying the
                 # wizard_step_schema marker use new numbering; anything without it is
                 # pre-renumber and gets remapped once here (then stamped).
-                # Gate solely on the wizard_step_schema marker: if it is absent we
-                # assume the session was written before the renumber and remap once.
-                # Narrow same-day window is accepted — new sessions always carry the marker.
+                # Gate solely on the wizard_step_schema marker: marker present ⇒ new
+                # numbering (step unchanged); marker missing ⇒ legacy pre-renumber
+                # session (remap once, then stamp).
                 if config.get('wizard_step_schema') != 8:
                     legacy = {1: 1, 2: 3, 3: 5, 4: 6, 5: 2, 6: 7, 7: 8}
                     current_step = max(1, min(8, legacy.get(int(current_step or 1), 1)))

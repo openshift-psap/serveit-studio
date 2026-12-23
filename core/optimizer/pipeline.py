@@ -3758,6 +3758,14 @@ spec:
         finally:
             self.orchestrator.cleanup()
 
+    @staticmethod
+    def _effective_isl(config) -> int:
+        """Multi-turn context accumulation — same formula as core/test_planner.py and the UI preview."""
+        turns = max(1, int(getattr(config, 'turns', 1) or 1))
+        isl = int(getattr(config, 'isl', 0) or 0)
+        prefix = int(getattr(config, 'prefix_tokens', 0) or 0)
+        return isl * turns + prefix
+
     def _get_valid_tp_options(self, role: str = "aggregated", max_tp: int = 16) -> List[int]:
         """
         Get valid TP options based on cluster GPUs per node and model size.
@@ -3775,7 +3783,8 @@ spec:
             model_config=getattr(self, '_model_config', None),
             model_dtype=getattr(self, '_model_dtype', 'fp16'),
             is_moe=getattr(self, '_is_moe', False),
-            isl=getattr(self.config, 'isl', 0),
+            # Match the preview's sizing: multi-turn context accumulation is what vLLM must fit
+            isl=self._effective_isl(self.config),
             osl=getattr(self.config, 'osl', 0),
             total_gpus=getattr(self.config, 'total_gpus', 0),
             role=role,

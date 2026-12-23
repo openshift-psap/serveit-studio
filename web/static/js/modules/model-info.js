@@ -69,55 +69,57 @@
     window.applyModelMaxClamps = function () {
         var mm = modelMax();
         if (!mm) { setBanner(null); return false; }
-        var turns = clampInt(num('turns-input-mt') || config.turns || 1, 1, 540);
+        var turns = clampInt(_domInt('turns-input-mt') || config.turns || 1, 1, 540);
         var prefix = parseInt(config.prefix_tokens || 0) || 0;
         var overhead = 500;
-        // Per-turn ceiling keeps total sequence under model max:
-        //   turns × ISL + (turns−1) × OSL + prefix + 500 ≤ mm
-        var turnCeiling = Math.floor((mm - overhead - prefix - (turns - 1) * (config.osl || 100)) / turns);
-        if (!isFinite(turnCeiling) || turnCeiling < 1) turnCeiling = 1;
-        var mtActive = turns > 1 && document.getElementById('turns-enabled-mt') &&
-            (document.getElementById('turns-enabled-mt').checked || config.turns > 1);
-        var rawIsl = _domInt('isl-input-mt') != null ? _domInt('isl-input-mt') : (config.isl || 3000);
-        var rawOsl = _domInt('osl-input-mt') != null ? _domInt('osl-input-mt') : (config.osl || 100);
-        var singleClamped = false;
+        var turnsBox = document.getElementById('turns-enabled-mt');
+        var mtActive = turns > 1 && (turnsBox ? turnsBox.checked : true);
+
+        // Read raw values
+        var rawIslMt = _domInt('isl-input-mt') != null ? _domInt('isl-input-mt') : (config.isl || 3000);
+        var rawOslMt = _domInt('osl-input-mt') != null ? _domInt('osl-input-mt') : (config.osl || 100);
         var rawIsl0 = num('isl-input') || config.isl || 3000;
         var rawOsl0 = num('osl-input') || config.osl || 100;
-        var osl = clampInt(rawOsl0, 1, mm - 1);
-        var isl = clampInt(rawIsl0, 1, mm - osl - 1);
-        osl = clampInt(osl, 1, mm - isl - 1);
-        var clamped = (isl !== rawIsl0) || (osl !== rawOsl0);
-        if (mtActive) {
-            var oslMt = clampInt(rawOsl, 1, mm - 1);
-            var islMt = clampInt(rawIsl, 1, turnCeiling);
-            setMax(['isl-input-mt'], turnCeiling);
-            setMax(['osl-input-mt'], mm - 1);
-            if (config.isl !== islMt) config.isl = islMt;
-            if (config.osl !== oslMt) config.osl = oslMt;
-            clamped = clamped || (islMt !== rawIsl) || (oslMt !== rawOsl);
-        } else {
-            setMax(['isl-input-mt'], mm);
-            setMax(['osl-input-mt'], mm);
-        }
 
-        setMax(['isl-input', 'isl-input-mt', 'isl-stdev-input', 'isl-stdev-input-mt', 'isl-max-input'], mm - osl - 1);
-        setMax(['osl-input', 'osl-input-mt', 'osl-stdev-input', 'osl-stdev-input-mt', 'osl-max-input'], mm - isl - 1);
+        // Per-turn ceiling: turns × ISL + (turns−1) × OSL + prefix + overhead ≤ mm
+        // → ISL ≤ (mm − overhead − prefix − (turns−1) × OSL) / turns
+        var perTurnIsls = mtActive
+            ? Math.max(1, Math.floor((mm - overhead - prefix - (turns - 1) * rawOslMt) / turns))
+            : mm - 1;
+        // Single-turn: ISL + OSL ≤ mm − 1 so max ISL = mm − OSL − 1
+        var islMt = mtActive ? clampInt(rawIslMt, 1, perTurnIsls) : clampInt(rawIslMt, 1, mm - 1);
+        var oslMt = clampInt(rawOslMt, 1, mm - islMt - 1);
 
+        var isl0 = clampInt(rawIsl0, 1, mm - oslMt - 1);
+        var osl0 = clampInt(rawOsl0, 1, mm - isl0 - 1);
+
+        setMax(['isl-input-mt', 'isl-stdev-input-mt', 'isl-max-input'], perTurnIsls);
+        setMax(['osl-input-mt', 'osl-stdev-input-mt', 'osl-max-input'], mm - islMt - 1);
+
+        var mtIslEl = document.getElementById('isl-input-mt');
+        var mtOslEl = document.getElementById('osl-input-mt');
         var islEl = document.getElementById('isl-input');
         var oslEl = document.getElementById('osl-input');
-        if (islEl) { islEl.value = isl; }
-        if (oslEl) { oslEl.value = osl; }
-        if (config.isl !== isl) config.isl = isl;
-        if (config.osl !== osl) config.osl = osl;
+        if (mtIslEl) mtIslEl.value = islMt;
+        if (mtOslEl) mtOslEl.value = oslMt;
+        if (islEl) islEl.value = isl0;
+        if (oslEl) oslEl.value = osl0;
 
-        clampInput('isl-stdev-input', 'isl_stdev', 0, mm - osl - 1);
-        clampInput('isl-stdev-input-mt', 'isl_stdev', 0, mm - osl - 1);
-        clampInput('osl-stdev-input', 'osl_stdev', 0, mm - isl - 1);
-        clampInput('osl-stdev-input-mt', 'osl_stdev', 0, mm - isl - 1);
-        clampInput('isl-max-input', 'isl_max', 1, mm - osl - 1);
-        clampInput('osl-max-input', 'osl_max', 1, mm - isl - 1);
-        clampInput('isl-min-input', 'isl_min', 1, mm - osl - 1);
-        clampInput('osl-min-input', 'osl_min', 1, mm - isl - 1);
+        var clamped = (isl0 !== rawIsl0) || (osl0 !== rawOsl0) || (islMt !== rawIslMt) || (oslMt !== rawOslMt);
+        if (config.isl !== islMt) config.isl = islMt;
+        if (config.osl !== oslMt) config.osl = oslMt;
+
+        setMax(['isl-input', 'isl-stdev-input'], mm - Math.max(osl0, oslMt) - 1);
+        setMax(['osl-input', 'osl-stdev-input'], mm - Math.max(isl0, islMt) - 1);
+
+        clampInput('isl-stdev-input', 'isl_stdev', 0, mm - osl0 - 1);
+        clampInput('isl-stdev-input-mt', 'isl_stdev', 0, perTurnIsls);
+        clampInput('osl-stdev-input', 'osl_stdev', 0, mm - isl0 - 1);
+        clampInput('osl-stdev-input-mt', 'osl_stdev', 0, mm - islMt - 1);
+        clampInput('isl-max-input', 'isl_max', 1, perTurnIsls);
+        clampInput('osl-max-input', 'osl_max', 1, mm - islMt - 1);
+        clampInput('isl-min-input', 'isl_min', 1, perTurnIsls);
+        clampInput('osl-min-input', 'osl_min', 1, mm - islMt - 1);
 
         // Advanced vLLM max-model-len custom value must fit the model too
         var mlInput = document.getElementById('adv-max-model-len-val');
@@ -125,16 +127,17 @@
             mlInput.value = clampInt(mlInput.value, 1, mm);
             if (config.max_model_len) config.max_model_len = clampInt(config.max_model_len, 1, mm);
         }
-        var bannerText;
+        var bannerText = null;
         if (clamped) {
             if (mtActive) {
-                bannerText = '⚠ Multi-turn context exceeds model max — clamped to ' + ((islMt + oslMt * (turns - 1)).toLocaleString()) +
-                    ' tokens (' + turns + ' turns x ISL ' + (islMt).toLocaleString() + ' + prefix).';
+                var totalTokens = (islMt * turns + oslMt * (turns - 1) + prefix + overhead).toLocaleString();
+                bannerText = '⚠ Multi-turn context exceeds model max — clamped to ' + totalTokens +
+                             ' tokens (' + turns + ' turns × ISL ' + islMt.toLocaleString() + ').';
             } else {
-                bannerText = '⚠ Clamped to model max — ' + (isl + osl).toLocaleString() + ' tokens total (ISL ' + isl.toLocaleString() + ' + OSL ' + osl.toLocaleString() + ').';
+                bannerText = '⚠ Clamped to model max — ' + (islMt + oslMt).toLocaleString() + ' tokens total (ISL ' + islMt.toLocaleString() + ' + OSL ' + oslMt.toLocaleString() + ').';
             }
         }
-        setBanner(bannerText || null);
+        setBanner(bannerText);
         renderDetected();
         return true;
     };
