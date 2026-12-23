@@ -46,9 +46,6 @@ import web.realtime  # noqa: F401
 def main():
     """Main application entry point."""
     if os.environ.get('HF_TOKEN'):
-        print("⚠️  HF_TOKEN set — the instance can resolve gated Hugging Face repos it has access to.")
-        print("    Login on this instance equals read access to those repos (see docs/security/public-deployment.md).")
-    if os.environ.get('HF_TOKEN'):
         print("⚠️  HF_TOKEN set — the instance can resolve gated Hugging Face repos the token can read.")
         print("    Login on this instance equals read access to those repos (see docs/security/public-deployment.md).")
     print("=" * 60)

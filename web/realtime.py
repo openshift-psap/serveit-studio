@@ -1208,6 +1208,9 @@ def handle_scan_cluster(data):
                 )
                 log_to_ui('⚠️ No GPU Operator detected — GPU resources will not be available', 'warning')
 
+        _PREVIEW_SCAN_CACHE.clear()
+        _PREVIEW_RESULT_CACHE.clear()
+        _PREVIEW_MODEL_CACHE.clear()
         emit('cluster_scan_result', result)
         log_to_ui('✅ Cluster scan complete', 'success')
 

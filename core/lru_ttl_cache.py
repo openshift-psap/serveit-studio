@@ -17,6 +17,10 @@ class TtlCache:
         self._data = {}
         self._lock = threading.Lock()
 
+    def clear(self):
+        with self._lock:
+            self._data.clear()
+
     def get(self, key):
         with self._lock:
             entry = self._data.get(key)

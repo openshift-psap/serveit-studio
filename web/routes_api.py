@@ -247,6 +247,18 @@ def api_set_state():
     try:
         from datetime import datetime
         with get_db() as conn:
+            # Stamp the schema marker so the new numbering is not re-remapped on load
+            import json as _json
+            _stamp_cfg = None
+            try:
+                _row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
+                _cfg = _json.loads(_row['config_json']) if _row and _row['config_json'] else {}
+                _cfg['wizard_step_schema'] = 8
+                _stamp_cfg = _json.dumps(_cfg, separators=(',', ':'))
+                conn.execute('UPDATE ui_session_state SET config_json = ?, updated_at = ? WHERE id = 1',
+                             (_stamp_cfg, datetime.now().isoformat()))
+            except Exception:
+                _stamp_cfg = None
             if current_step is not None:
                 conn.execute('UPDATE ui_session_state SET current_step = ?, updated_at = ? WHERE id = 1',
                              (current_step, datetime.now().isoformat()))

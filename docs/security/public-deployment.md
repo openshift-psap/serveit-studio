@@ -44,6 +44,12 @@ public DNS name, TLS certificate, ingress and identity-provider settings.
 - Establish namespace ResourceQuota, GPU quota, storage quota and scheduler
   controls. The launcher validates instance size inputs, but does not provide
   comprehensive per-user GPU usage quotas or distributed job admission.
+- Model metadata (`/api/model-info`, `preview_test_plan`) is resolved with the
+  caller's token when provided in `X-HuggingFace-Token` or the wizard payload;
+  callers that omit a token fall back to the instance's `HF_TOKEN`, so any
+  logged-in user can enumerate Hugging Face repos that token can read. Treat
+  this as an accepted single-admin-instance trade-off, or restrict egress to
+  public HF endpoints / unset `HF_TOKEN` and require per-caller tokens.
 
 ## Network, data and operations
 
