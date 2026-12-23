@@ -151,7 +151,7 @@ Scope summary:
 |---|---|---|
 | `read` | GET `/api/version`, `/api/status`, `/api/config`, `/api/runs`, `/api/logs`, `/api/recipes`, `/api/runs/{id}/measurements|charts`, `/api/benchmark-jobs/{id}/measurements` | `version`, `status`, `get_config`, `list_runs`, `get_logs`, `get_measurements`, `get_report`, `list_recipes`, `get_benchmark_job`, `get_benchmark_job_measurements` |
 | `benchmark` | everything in `read` plus POST/DELETE `/api/benchmark-jobs[/{id}[/start]]` and `/api/benchmark-jobs/validate` | everything in `read` plus `validate_benchmark_job`, `prepare_benchmark_job`, `start_benchmark_job`, `delete_benchmark_job` |
-| `configiq` (default) | everything in `benchmark` plus `POST /api/scan` and `POST /api/recipe/apply` | everything in `benchmark` plus `scan_cluster`, `apply_recipe` |
+| `configiq` (default) | everything in `benchmark` plus `POST /api/scan`, `POST /api/recipe/apply`, `POST /api/resume_optimization`, `POST /api/stop_optimization` | everything in `benchmark` plus `scan_cluster`, `apply_recipe`, `resume_optimization`, `stop_optimization` |
 | `operate` | all `/api/*` | all tools |
 
 The `configiq` scope is the launcher's default instance key: it serves

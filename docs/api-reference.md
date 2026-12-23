@@ -1434,8 +1434,9 @@ other clusters use the launcher API. See
 
 Launcher-issued instance MCP credentials carry a scope (`read`, `benchmark`,
 `configiq`, `operate`). The default scope permits `GET` inventory endpoints,
-`POST /api/scan` (including `?format=yaml`), `POST /api/recipe/apply`, and
-the benchmark-jobs endpoints — the same rules for the hosted MCP endpoint and
-the regular `/api/*` surface.
+`POST /api/scan` (including `?format=yaml`), `POST /api/recipe/apply`,
+`POST /api/resume_optimization`, `POST /api/stop_optimization`,
+and the benchmark-jobs endpoints — the same rules for the hosted MCP endpoint
+and the regular `/api/*` surface.
 See [docs/launcher-api-reference.md](launcher-api-reference.md#mcp-credentials)
 and [docs/cluster-scan.md](cluster-scan.md).

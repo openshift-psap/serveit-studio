@@ -41,6 +41,8 @@ def test_default_scope_allows_scan_recipe_apply_and_jobs():
     # allowed: exactly what a sizing/benchmarking caller needs
     assert api_allowed('configiq', 'POST', '/api/scan')
     assert api_allowed('configiq', 'POST', '/api/recipe/apply')
+    assert api_allowed('configiq', 'POST', '/api/resume_optimization')
+    assert api_allowed('configiq', 'POST', '/api/stop_optimization')
     assert api_allowed('configiq', 'POST', '/api/benchmark-jobs/validate')
     assert api_allowed('configiq', 'POST', '/api/benchmark-jobs/abc123/start')
     assert api_allowed('configiq', 'DELETE', '/api/benchmark-jobs/abc123')
@@ -50,6 +52,8 @@ def test_default_scope_allows_scan_recipe_apply_and_jobs():
     # MCP tools
     assert mcp_tool_allowed('configiq', 'scan_cluster')
     assert mcp_tool_allowed('configiq', 'apply_recipe')
+    assert mcp_tool_allowed('configiq', 'resume_optimization')
+    assert mcp_tool_allowed('configiq', 'stop_optimization')
     assert mcp_tool_allowed('configiq', 'start_benchmark_job')
     assert mcp_tool_allowed('configiq', 'status')
     # denied: everything else

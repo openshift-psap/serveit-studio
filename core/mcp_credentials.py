@@ -61,7 +61,8 @@ def api_allowed(scope, method, path):
         return _benchmark_write_allowed(method, path)
     if scope == 'configiq':
         if method == 'POST':
-            return path in ('/api/scan', '/api/recipe/apply') \
+            return path in ('/api/scan', '/api/recipe/apply',
+                            '/api/resume_optimization', '/api/stop_optimization') \
                 or _benchmark_write_allowed('POST', path)
         if method == 'DELETE':
             return _benchmark_write_allowed('DELETE', path)
@@ -80,4 +81,5 @@ def mcp_tool_allowed(scope, tool):
         return True
     if scope in ('benchmark', 'configiq') and tool in benchmark:
         return True
-    return scope == 'configiq' and tool in {'scan_cluster', 'apply_recipe'}
+    return scope == 'configiq' and tool in {'scan_cluster', 'apply_recipe',
+                                            'resume_optimization', 'stop_optimization'}

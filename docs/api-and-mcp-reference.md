@@ -28,8 +28,8 @@ The default scope is a superset of `benchmark`, which is a superset of
 |---|---|---|
 | `read` | GET `/api/version`, `/api/status`, `/api/config`, `/api/runs`, `/api/logs`, `/api/recipes`, `/api/engine-options`, `/api/runs/{id}/measurements`, `/api/runs/{id}/charts`, `/api/benchmark-jobs/{id}/measurements` | `status`, `version`, `get_config`, `list_runs`, `get_logs`, `get_measurements`, `get_report`, `list_recipes`, `get_benchmark_job`, `get_benchmark_job_measurements`, `list_engine_options` |
 | `benchmark` | everything in `read` + POST/DELETE `/api/benchmark-jobs`, `/api/benchmark-jobs/validate`, `/api/benchmark-jobs/{id}[/start]` | everything in `read` + `validate_benchmark_job`, `prepare_benchmark_job`, `start_benchmark_job`, `delete_benchmark_job` |
-| `configiq` (default) | everything in `benchmark` + `POST /api/scan` and `POST /api/recipe/apply` (with `?dry_run=1` for report-only) | everything in `benchmark` + `scan_cluster`, `apply_recipe` |
-| `operate` | all `/api/*` | all tools (`configure`, `generate_test_plan`, `prepare_storage`, `resume_optimization`, `start_optimization`, `stop_optimization`, `list_clusters`, `list_instances`, `get_cluster_inventory`, …) |
+| `configiq` (default) | everything in `benchmark` + `POST /api/scan`, `POST /api/recipe/apply` (with `?dry_run=1` for report-only), `POST /api/resume_optimization`, `POST /api/stop_optimization` | everything in `benchmark` + `scan_cluster`, `apply_recipe`, `resume_optimization`, `stop_optimization` |
+| `operate` | all `/api/*` | all tools (`configure`, `generate_test_plan`, `prepare_storage`, `start_optimization`, `list_clusters`, `list_instances`, `get_cluster_inventory`, …) |
 
 ## Live discovery (always up to date)
 
@@ -91,11 +91,10 @@ The default scope is a superset of `benchmark`, which is a superset of
 
 `configiq` adds: `scan_cluster` (JSON or `format='yaml'`),
 `apply_recipe` (inline `serveit.recipe-request` YAML/JSON document,
-`dry_run=true` for report-only)
+`dry_run=true` for report-only), `resume_optimization`, `stop_optimization`
 
 `operate` only: everything else — `configure`, `generate_test_plan`,
-`prepare_storage`, `resume_optimization`, `start_optimization`,
-`stop_optimization`, `list_clusters`, `list_instances`,
+`prepare_storage`, `start_optimization`, `list_clusters`, `list_instances`,
 `get_cluster_inventory`, …
 
 Example:
