@@ -331,7 +331,7 @@ def handle_load_config():
     try:
         with get_db() as conn:
             row = conn.execute('''
-                SELECT config_json, current_step, optimization_running
+                SELECT config_json, current_step, optimization_running, updated_at
                 FROM ui_session_state
                 WHERE id = 1
             ''').fetchone()
@@ -363,9 +363,20 @@ def handle_load_config():
             if row:
                 config = json.loads(row['config_json']) if row['config_json'] else {}
                 current_step = row['current_step']
-                # Wizard was renumbered 7→8 steps (5d20c98+). Legacy sessions have
-                # unmarked config_json and old step indices — remap once.
-                if config.get('wizard_step_schema') != 8:
+                # Wizard was renumbered 7→8 steps in ecefe58. Sessions saved on/after
+                # that commit use new numbering even without the marker — trust them.
+                # Only sessions from before the renumber are remapped once.
+                import datetime as _dt
+                # Server clock is UTC (containers default to UTC); the DB stores
+                # datetime.now().isoformat() as naive UTC — tag it as such.
+                try:
+                    _saved_at = _dt.datetime.fromisoformat(str(row['updated_at'])).replace(tzinfo=_dt.timezone.utc) if row['updated_at'] else None
+                except Exception:
+                    _saved_at = None
+                # ecefe58 commit time (2026-12-23T13:23:28+02:00 == 11:23:28 UTC)
+                _RENUMBER_EPOCH = _dt.datetime(2026, 12, 23, 11, 23, 28, tzinfo=_dt.timezone.utc)
+                _is_legacy = _saved_at is None or _saved_at < _RENUMBER_EPOCH
+                if config.get('wizard_step_schema') != 8 and _is_legacy:
                     legacy = {1: 1, 2: 3, 3: 5, 4: 6, 5: 2, 6: 7, 7: 8}
                     current_step = max(1, min(8, legacy.get(int(current_step or 1), 1)))
                     config = dict(config)
