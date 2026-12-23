@@ -77,6 +77,31 @@ def test_constant_rate_uses_qps():
     assert cfg.qps == 12 and cfg.rate_type == 'constant'
 
 
+def test_engine_block_node_nfs_pvcs_rejected_without_pvc_name():
+    import pytest
+    from core.recipe_request import RequestError
+    doc = _doc()
+    doc['recipe']['engine'] = {'node_nfs_pvcs': [{'suffix': 'x'}]}
+    with pytest.raises(RequestError) as excinfo:
+        load_request(doc)
+    assert 'node_nfs_pvcs' in str(excinfo.value)
+
+
+def test_engine_block_per_node_storage_applied():
+    doc = _doc()
+    doc['recipe']['engine'] = {
+        'per_node_storage': True,
+        'node_nfs_pvcs': [{'suffix': '66lrw', 'pvc_name': 'model-cache-66lrw'},
+                          {'suffix': 'k6qsd', 'pvc_name': 'model-cache-k6qsd'}],
+    }
+    req = load_request(doc)
+    cfg = executor.build_optimizer_config(req)
+    assert cfg.per_node_storage is True
+    assert cfg.node_nfs_pvcs == [{'suffix': '66lrw', 'pvc_name': 'model-cache-66lrw'},
+                                 {'suffix': 'k6qsd', 'pvc_name': 'model-cache-k6qsd'}]
+    assert not [w for w in req.warnings if 'per_node_storage' in w or 'node_nfs_pvcs' in w]
+
+
 def test_advanced_vllm_headroom_applied():
     doc = _doc()
     doc['recipe']['advanced_vllm'] = {

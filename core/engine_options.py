@@ -166,6 +166,10 @@ REGISTRY: List[OptionSpec] = [
     _i('memory_reserve_pct', 'ServeIt Sizing', 'Extra GPU memory reserve as safety margin when calculating minimum TP. Auto = 0%.', 'float'),
     _i('skip_asymmetric_mla_tp', 'ServeIt Sizing',
        'Skip asymmetric P/D TP pairs for MLA models (upstream vLLM crashes on first KV transfer). Set true to skip such pairs.', 'bool'),
+    _i('per_node_storage', 'ServeIt Sizing',
+       'Per-node NFS model cache: create one PVC per GPU node (model-cache-<node-suffix>) and symlink it into pods instead of a single shared PVC. The model is downloaded once per node. Pass an nfs storage_class to choose the class; without one ServeIt auto-detects nfs-<suffix> classes.', 'bool'),
+    _i('node_nfs_pvcs', 'ServeIt Sizing',
+       'Explicit per-node NFS PVCs (list of {suffix, pvc_name}). Skips auto-discovery; use when nfs-<suffix> storage classes are absent but per-node PVCs already exist.', 'nfs-pvcs'),
 
     # ── Context parallelism ───────────────────────────────────────────────
     _v('context_parallel_size', 'Context Parallelism', 'int',
@@ -261,6 +265,17 @@ def _coerce(spec: OptionSpec, value, warnings: List[str], path: str):
                 v = e.get('value')
                 if v is not None: v = int(float(v))
                 out.append({'flag': str(e['flag']).strip(), 'value': v})
+            return out
+        if vt == 'nfs-pvcs':
+            if not isinstance(value, list): raise ValueError('expected a list of {suffix, pvc_name} entries')
+            out = []
+            for e in value:
+                if not isinstance(e, dict) or not e.get('pvc_name'):
+                    raise ValueError('node_nfs_pvcs entries must be {"suffix": str, "pvc_name": str}')
+                sfx = str(e.get('suffix') or '').strip()
+                pvc = str(e['pvc_name']).strip()
+                if not pvc or len(pvc) > 100: raise ValueError('node_nfs_pvcs pvc_name must be a valid PVC name')
+                out.append({'suffix': sfx, 'pvc_name': pvc})
             return out
         if vt == 'kv-entries':
             if not isinstance(value, list): raise ValueError('expected a list of {key, value} objects')

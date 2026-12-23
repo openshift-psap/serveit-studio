@@ -179,6 +179,12 @@ rates; internal `_*` keys dropped) and then applied on top of engine defaults.
 | `epp_benchmark` | bool | false | sweep multiple EPP strategies |
 | `epp_max_evals` | int | 12 | EPP search budget |
 
+`engine:` (equivalently, individual wizard keys at the top level — see the
+storage table above) also accepts these internal sizing options, discoverable in
+`GET /api/engine-options` / `list_engine_options`: `headroom` (float),
+`memory_reserve_pct` (float), `skip_asymmetric_mla_tp` (bool),
+`per_node_storage` (bool) and `node_nfs_pvcs` (list).
+
 **Advanced vLLM (`advanced_vllm`)**
 
 Each vLLM knob is a `{mode, value}` pair: `mode: auto` (upstream default),
@@ -203,7 +209,8 @@ Common knobs: `max_model_len`, `block_size`, `gpu_memory_utilization`,
 | `nccl_ib_hca` | string | default `mlx` |
 | `storage_class` | string | PVC storage class |
 | `pvc_size` | string | e.g. `2048` (Gi) |
-| `per_node_storage` | bool | per-node NFS PVCs |
+| `per_node_storage` | bool | per-node NFS model cache: one PVC per GPU node (`model-cache-<node-suffix>`), symlinked into serving pods — the model is downloaded once per node. Pair with `storage_class` to choose the NFS class; without one ServeIt auto-detects `nfs-<suffix>` classes |
+| `node_nfs_pvcs` | list of maps | explicit per-node PVCs `[{suffix, pvc_name}]`; skips auto-discovery (use when `nfs-<suffix>` classes are absent but per-node PVCs already exist) |
 | `local_disk_path` | string | hostPath local-disk mount |
 | `pvc_name` | string | default `serveit-cache` |
 

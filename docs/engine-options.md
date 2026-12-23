@@ -6,7 +6,7 @@ truth shared with the UI (Advanced vLLM settings), the API
 (`GET /api/engine-options`), the MCP tools (`list_engine_options`), and the
 recipe validator. Adding a new option there registers it everywhere.
 
-Counts: 63 options across 10 categories.
+Counts: 65 options across 10 categories.
 
 Semantics:
 
@@ -61,6 +61,8 @@ Hyphenated spellings are accepted and normalized (e.g. `max-model-len` ==
 | `prefill_max_num_seqs` | value | int | Per-Role Overrides | auto | Per-role: max concurrent requests on prefill pods. |
 | `headroom` | internal | float | ServeIt Sizing | auto | Safety margin for sustainable throughput (divisor on cluster max throughput). Auto = 1.3. |
 | `memory_reserve_pct` | internal | float | ServeIt Sizing | auto | Extra GPU memory reserve as safety margin when calculating minimum TP. Auto = 0%. |
+| `node_nfs_pvcs` | internal | nfs-pvcs | ServeIt Sizing | auto | Explicit per-node NFS PVCs (list of {suffix, pvc_name}). Skips auto-discovery; use when nfs-<suffix> storage classes are absent but per-node PVCs already exist. |
+| `per_node_storage` | internal | bool | ServeIt Sizing | auto | Per-node NFS model cache: create one PVC per GPU node (model-cache-<node-suffix>) and symlink it into pods instead of a single shared PVC. The model is downloaded once per node. Pass an nfs storage_class to choose the class; without one ServeIt auto-detects nfs-<suffix> classes. |
 | `skip_asymmetric_mla_tp` | internal | bool | ServeIt Sizing | auto | Skip asymmetric P/D TP pairs for MLA models (upstream vLLM crashes on first KV transfer). Set true to skip such pairs. |
 | `chat_template_content_format` | value | str | Serving & App Integration | default | How chat message content is formatted before templating. Some models (GLM) require 'string'. |
 | `http_timeout_keep_alive` | value | int | Serving & App Integration | default | HTTP keep-alive timeout (seconds). Raise for long agentic requests that idle between tool calls. |
