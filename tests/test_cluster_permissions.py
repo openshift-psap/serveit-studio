@@ -54,7 +54,10 @@ def test_scoped_reviews_limit_secret_and_mutating_permissions_to_namespace(monke
     report = cluster_permissions.check_cluster_permissions('apiVersion: v1', workload_namespace='dedicated')
     assert not report['missing']
     assert all(x.get('namespace') == 'dedicated' for x in seen if x['resource'] == 'secrets')
-    assert all(x.get('namespace') == 'dedicated' for x in seen if x['verb'] in ('create', 'delete', 'patch', 'update'))
+    assert all(x.get('namespace') in ('dedicated', 'openshift-monitoring') for x in seen if x['verb'] in ('create', 'delete', 'patch', 'update'))
+    # the only mutations outside the workload namespace are the read-only monitoring grant
+    assert {x['resource'] for x in seen if x.get('namespace') == 'openshift-monitoring'} == {'services', 'endpoints', 'pods'}
+    assert all(x['verb'] in ('get', 'list', 'create') for x in seen if x.get('namespace') == 'openshift-monitoring')
     assert not any(x['resource'] in ('clusterrolebindings', 'securitycontextconstraints') for x in seen)
     assert any(x['resource'] == 'network-attachment-definitions' and x.get('namespace') == 'dedicated' for x in seen)
     assert any(x['resource'] == 'routes' and x.get('namespace') == 'dedicated' for x in seen)
@@ -155,3 +158,34 @@ def test_documented_rbac_example_matches_generated_permissions():
                 for rule in role['rules'] for group in rule['apiGroups'] for resource in rule['resources']}
     assert normalize(example['items'], 'ClusterRole') == normalize(generated['items'], 'ClusterRole')
     assert normalize(example['items'], 'Role') == normalize(generated['items'], 'Role')
+
+
+def test_scoped_reviews_cover_monitoring_namespace(monkeypatch):
+    seen = []
+    def run(cmd, **kwargs):
+        attrs = json.loads(kwargs['input'])['spec']['resourceAttributes']
+        seen.append(attrs)
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({'status': {'allowed': True}}), '')
+    monkeypatch.setattr(cluster_permissions.subprocess, 'run', run)
+    report = cluster_permissions.check_cluster_permissions('apiVersion: v1', workload_namespace='dedicated')
+    assert not report['missing']
+    mon = [x for x in seen if x.get('namespace') == 'openshift-monitoring']
+    assert {x['resource'] for x in mon} == {'services', 'endpoints', 'pods'}
+    assert any(x['resource'] == 'pods' and x.get('subresource') == 'portforward' and x['verb'] == 'create' for x in mon)
+    assert all(x['verb'] in ('get', 'list', 'create') for x in mon)
+
+
+def test_scoped_manifest_grants_read_only_monitoring_access():
+    items = cluster_permissions.scoped_rbac_manifest('system:serviceaccount:dedicated:client', 'dedicated')['items']
+    roles = [i for i in items if i['kind'] == 'Role' and i['metadata']['namespace'] == 'openshift-monitoring']
+    assert len(roles) == 1
+    rules = roles[0]['rules']
+    assert all('secrets' not in r['resources'] for r in rules)
+    assert any(r['resources'] == ['pods/portforward'] and r['verbs'] == ['create'] for r in rules)
+    assert all(set(r['verbs']) <= {'get', 'list', 'create'} for r in rules)
+    bindings = [i for i in items if i['kind'] == 'RoleBinding' and i['metadata']['namespace'] == 'openshift-monitoring']
+    assert len(bindings) == 1
+    assert bindings[0]['roleRef']['name'] == roles[0]['metadata']['name']
+    assert bindings[0]['subjects'][0]['name'] == 'system:serviceaccount:dedicated:client'
+    # the rest of the manifest is unchanged in shape
+    assert sum(1 for i in items if i['kind'] == 'ClusterRoleBinding') == 1
