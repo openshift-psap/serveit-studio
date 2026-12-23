@@ -24,6 +24,49 @@ from core.orchestrator.guidellm import GuidellmMixin
 logger = logging.getLogger(__name__)
 
 
+def _discover_monitoring_services(env):
+    """Discover Prometheus/Thanos services the workload kubeconfig may reach.
+
+    Tries a cluster-wide service list first (full-access kubeconfigs), then
+    falls back to the monitoring namespaces, where scoped instances hold a
+    namespace-scoped read grant by provisioning. Returns (services, warnings).
+    """
+    import json as _json2
+
+    services = []
+    warnings = []
+
+    def _collect_from(payload):
+        for svc in payload.get("items", []):
+            name = svc["metadata"]["name"]
+            ns = svc["metadata"]["namespace"]
+            if "thanos-querier" in name or "prometheus" in name:
+                for p in svc.get("spec", {}).get("ports", []):
+                    services.append((ns, name, p["port"], p.get("name", "")))
+
+    try:
+        r = subprocess.run(
+            ["kubectl", "get", "svc", "-A", "-o", "json"],
+            capture_output=True, text=True, timeout=15, env=env, check=False,
+        )
+        if r.returncode == 0:
+            _collect_from(_json2.loads(r.stdout))
+            return services, warnings
+        warnings.append(f"kubectl get svc -A denied (rc={r.returncode}) — falling back to monitoring namespaces")
+        for ns in ("openshift-monitoring", "openshift-user-workload-monitoring"):
+            r2 = subprocess.run(
+                ["kubectl", "get", "svc", "-n", ns, "-o", "json"],
+                capture_output=True, text=True, timeout=15, env=env, check=False,
+            )
+            if r2.returncode == 0:
+                _collect_from(_json2.loads(r2.stdout))
+            else:
+                warnings.append(f"kubectl get svc -n {ns} (rc={r2.returncode}): {(r2.stderr or '').strip()[:300]}")
+    except Exception as e:
+        warnings.append(f"kubectl get svc raised: {e}")
+    return services, warnings
+
+
 class TestOrchestrator(ParserMixin, GuidellmMixin):
     """Orchestrates test deployment, benchmarking, and result collection."""
 
@@ -141,34 +184,13 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             env["KUBECONFIG"] = os.path.expanduser(kubeconfig)
 
         # Auto-discover Prometheus/Thanos services and port-forward
-        import urllib.request, ssl, json as _json
+        import urllib.request, ssl
 
         # Discover services with prometheus/thanos in the name across all namespaces
         prom_services = []
-        try:
-            r = subprocess.run(
-                ["kubectl", "get", "svc", "-A", "-o", "json"],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                env=env,
-                check=False,
-            )
-            if r.returncode == 0:
-                svcs = _json.loads(r.stdout)
-                for svc in svcs.get("items", []):
-                    name = svc["metadata"]["name"]
-                    ns = svc["metadata"]["namespace"]
-                    if "thanos-querier" in name or "prometheus" in name:
-                        for p in svc.get("spec", {}).get("ports", []):
-                            prom_services.append((ns, name, p["port"], p.get("name", "")))
-            else:
-                logger.warning(
-                    "Prometheus discovery failed: kubectl get svc -A returned rc=%s — %s",
-                    r.returncode, (r.stderr or "").strip()[:300],
-                )
-        except Exception as e:
-            logger.warning("Prometheus discovery failed: kubectl get svc -A raised: %s", e)
+        prom_services, _discovery_warnings = _discover_monitoring_services(env)
+        for _w in _discovery_warnings:
+            logger.warning("Prometheus discovery: %s", _w)
         if not prom_services:
             logger.warning(
                 "Prometheus discovery found no thanos/prometheus services — metrics collection will be DISABLED "
