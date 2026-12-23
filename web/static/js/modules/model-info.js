@@ -52,10 +52,10 @@
             el.style.display = 'block';
             return;
         }
-        var arch = info.architecture ? escapeHTML(info.architecture) : 'unknown architecture';
+        var arch = info.architecture ? escapeHtml(info.architecture) : 'unknown architecture';
         var maxTok = info.max_position_embeddings ? Number(info.max_position_embeddings).toLocaleString() + ' tokens' : 'unknown';
         el.innerHTML = '<span style="color:#0f766e;font-weight:700;">Detected:</span> ' +
-            escapeHTML(info.model || '') + ' · <span style="color:#0f766e;font-weight:700;">' + arch + '</span>' +
+            escapeHtml(info.model || '') + ' · <span style="color:#0f766e;font-weight:700;">' + arch + '</span>' +
             ' · max context: <span style="font-weight:800;color:#0f766e;">' + maxTok + '</span>';
         el.style.display = 'block';
     }

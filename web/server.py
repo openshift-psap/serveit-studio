@@ -67,7 +67,9 @@ def main():
     print("  Starting web server on port 5000...")
     print("=" * 60)
 
-    socketio.run(app, host='0.0.0.0', port=5000, debug=False)
+    import os as _os
+    _port = int(_os.environ.get('SERVEIT_PORT', '5000'))
+    socketio.run(app, host='0.0.0.0', port=_port, debug=False)
 
 
 if __name__ == '__main__':

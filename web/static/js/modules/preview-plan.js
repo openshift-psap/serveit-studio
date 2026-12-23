@@ -57,18 +57,18 @@
                 : '';
             html += '<div class="preview-stage" style="border:2px solid #e2e8f0;border-radius:12px;margin-bottom:12px;overflow:hidden;">';
             html += '<div class="preview-stage-header" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:#f8fafc;cursor:pointer;" onclick="document.getElementById(\'preview-stage-body-' + idx + '\').style.display=document.getElementById(\'preview-stage-body-' + idx + '\').style.display===\'none\'?\'block\':\'none\'">';
-            html += '<div><span style="font-weight:700;color:#1e293b;">' + escapeHTML(st.name || 'Stage') + '</span>' + estBadge + '</div>';
+            html += '<div><span style="font-weight:700;color:#1e293b;">' + escapeHtml(st.name || 'Stage') + '</span>' + estBadge + '</div>';
             html += '<div style="display:flex;gap:14px;align-items:center;">';
             html += '<span style="font-size:0.85em;color:#475569;"><strong>' + (st.count || 0) + '</strong> tests</span>';
             html += '<span style="font-size:0.85em;color:#475569;"><strong>' + _fmtDuration(st.est_duration_s) + '</strong></span>';
             html += '<span style="font-size:1.1em;color:#64748b;">▾</span></div></div>';
             html += '<div id="preview-stage-body-' + idx + '" style="padding:10px 16px;display:none;">';
             if (st.detail) {
-                html += '<div style="font-size:0.78em;color:#64748b;margin-bottom:8px;">' + escapeHTML(st.detail) + '</div>';
+                html += '<div style="font-size:0.78em;color:#64748b;margin-bottom:8px;">' + escapeHtml(st.detail) + '</div>';
             }
             (st.items || []).forEach(function (it) {
                 html += '<div style="font-family:var(--font-mono,monospace);font-size:0.82em;color:#334155;padding:3px 0;border-bottom:1px dashed #e2e8f0;">' +
-                    escapeHTML(it.label || '') + '</div>';
+                    escapeHtml(it.label || '') + '</div>';
             });
             html += '</div></div>';
         });

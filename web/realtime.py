@@ -2033,12 +2033,13 @@ def handle_preview_test_plan(data):
         payload = dict(data or {})
         from core.system_scanner import SystemScanner
         from core.recipe_executor import build_optimizer_config
+        from core.recipe_request import RecipeRequest
         from core.test_plan_preview import build_preview
         from core.model_estimate import estimate_weight_memory_gb
         from core.model_config import load_model_config
 
         # Cluster resources: short-lived cache (preview can be recomputed on every keystroke)
-        global _PREVIEW_SCAN_CACHE
+        global _PREVIEW_SCAN_CACHE, _PREVIEW_MODEL_CACHE
         ns = TARGET_NAMESPACE
         now = time.time()
         if _PREVIEW_SCAN_CACHE.get('ns') == ns and now - _PREVIEW_SCAN_CACHE.get('ts', 0) < 120:
@@ -2073,8 +2074,17 @@ def handle_preview_test_plan(data):
         if resources and resources.total_gpus:
             payload['max_gpus'] = resources.total_gpus
 
-        cfg = build_optimizer_config(payload)
-        cfg.total_gpus = resources.total_gpus if resources else cfg.total_gpus
+        req = RecipeRequest(request_id=f'preview-{int(now)}',
+                            target={'namespace': ns},
+                            run={'mode': 'optimization',
+                                 'objective': str(payload.get('goal') or 'full_coverage'),
+                                 'max_gpus': payload.get('max_gpus'),
+                                 'cleanup': False, 'dry_run': True,
+                                 'max_duration': None},
+                            requires={},
+                            wizard=payload,
+                            raw=payload)
+        cfg = build_optimizer_config(req, namespace=ns, kubeconfig=None)
 
         # Model traits for sizing/enumeration
         num_experts = 0
