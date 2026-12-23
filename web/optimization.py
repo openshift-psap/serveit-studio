@@ -469,6 +469,10 @@ def run_optimization_background(data):
             except Exception:
                 pass
 
+        print('[pvc-debug] resume_run_id:', resume_run_id,
+              '| data.pvc_name:', data.get('pvc_name'),
+              '| saved.pvc_name:', (_saved.get('pvc_name') if isinstance(_saved, dict) else None))
+
         def _get(key, default=None, ui_key=None):
             """Return data[key] if present, else optimization_runs/ui_session_state[ui_key or key], else default."""
             v = data.get(key)
@@ -1016,6 +1020,7 @@ data:
             log_to_ui("", "info")
 
             # Create optimizer config
+            print('[pvc-debug] pvc_name resolved from _get:', _get('pvc_name', 'serveit-cache'))
             recipe_config = RecipeOptimizerConfig(
                 model_name=model,
                 namespace=TARGET_NAMESPACE,
