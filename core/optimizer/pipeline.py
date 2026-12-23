@@ -3768,10 +3768,7 @@ spec:
         gpu_vram = getattr(self, '_gpu_vram_gb', None)
         model_size = 0
         if resources is not None and hasattr(self, '_estimate_model_size_gb'):
-            try:
-                model_size = self._estimate_model_size_gb()
-            except Exception:
-                model_size = 8.0
+            model_size = self._estimate_model_size_gb()
         tp_options, notes = compute_valid_tp_options(
             resources=resources,
             model_size_gb=model_size,

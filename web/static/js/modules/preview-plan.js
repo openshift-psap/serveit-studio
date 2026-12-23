@@ -89,11 +89,25 @@
     function _computeKey() {
         try {
             return JSON.stringify({
-                m: config.model, i: config.isl, o: config.osl, u: config.users,
+                m: config.model, i: config.isl, o: config.osl,
+                isd: config.isl_stdev, osd: config.osl_stdev,
+                imin: config.isl_min, imax: config.isl_max,
+                omin: config.osl_min, omax: config.osl_max,
+                t: config.turns, u: config.users,
                 d: config.duration, tp_top_n: config.tp_pair_top_n,
                 fused: config.goal, mode: config.workload_mode,
                 pd: config.pd_search_mode, asym: !!config.allow_asymmetric_tp,
                 skip16: config.skip_tp16 !== false,
+                // Jobs-morph + advanced-vLLM sizing knobs
+                sta: config.single_test_architecture, stp: config.single_test_tp,
+                sr: config.single_test_replicas, spp: config.single_test_pipeline_parallelism,
+                spt: config.single_test_prefill_tp, std: config.single_test_decode_tp,
+                sprp: config.single_test_prefill_pods, sddp: config.single_test_decode_pods,
+                lrc: config.long_run_cycles,
+                lora: [config.lora_sweep_enabled, config.lora_sweep_count, config.lora_sweep_levels],
+                cs: [config.concurrency_sweep_enabled, config.concurrency_sweep_count, config.concurrency_sweep_levels],
+                hs: [config.cache_sweep_enabled, config.cache_sweep_count, config.cache_sweep_levels, config.cache_sweep_use_calibrated],
+                adv: config.advanced_vllm || {},
             });
         } catch (e) { return String(Date.now()); }
     }
@@ -132,6 +146,11 @@
         'turns-input', 'turns-input-mt',
         'users-input', 'duration-input',
         'prefix-cache-slider', 'prefix-cache-slider-mt',
+        'skip-tp16', 'pd-search-smart', 'pd-search-exhaustive',
+        'single-test-tp', 'single-test-replicas', 'single-test-prefill-tp', 'single-test-decode-tp',
+        'single-test-prefill-pods', 'single-test-decode-pods',
+        'long-run-cycles',
+        'lora-sweep-count', 'lora-sweep-levels', 'concurrency-sweep-count', 'cache-sweep-count',
     ].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) {

@@ -2082,7 +2082,8 @@ def handle_preview_test_plan(data):
             'single_test_prefill_pods', 'single_test_decode_pods', 'long_run_cycles',
             'lora_sweep_enabled', 'lora_sweep_count', 'lora_sweep_levels',
             'concurrency_sweep_enabled', 'concurrency_sweep_count', 'concurrency_sweep_levels',
-            'cache_sweep_enabled', 'cache_sweep_count', 'cache_sweep_levels', 'cache_sweep_use_calibrated')},
+            'cache_sweep_enabled', 'cache_sweep_count', 'cache_sweep_levels', 'cache_sweep_use_calibrated',
+            'advanced_vllm')},
             sort_keys=True, default=str) + f'|tok:{token_fingerprint}'
         scan_key = ns if _PREVIEW_SCAN_CACHE.get('ns') == ns and now - _PREVIEW_SCAN_CACHE.get('ts', 0) < 120 else None
         hit = _PREVIEW_RESULT_CACHE.get(cache_key)

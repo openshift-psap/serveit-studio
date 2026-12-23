@@ -19,6 +19,7 @@ function renderModels(models) {
             document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
             this.classList.add('selected');
             config.model = this.dataset.model;
+            config.model_max_tokens = null;   // cap belongs to the old model until fetch resolves
             saveConfig();
             if (typeof refreshModelInfo === 'function') refreshModelInfo();
             if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
@@ -126,6 +127,7 @@ document.getElementById('custom-model').addEventListener('input', (e) => {
     if (e.target.value) {
         document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
         config.model = e.target.value;
+        config.model_max_tokens = null;
         saveConfig();
         if (typeof refreshModelInfo === 'function') refreshModelInfo();
         if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();

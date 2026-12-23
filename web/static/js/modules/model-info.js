@@ -119,6 +119,7 @@
 
     window.refreshModelInfo = function () {
         var model = config.model;
+        config.model_max_tokens = null;   // never carry a stale cap into a new model
         if (!model) {
             info = null;
             renderDetected();

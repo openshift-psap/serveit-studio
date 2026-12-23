@@ -197,8 +197,9 @@ def test_jobs_morph_config_gen():
         cfg=_cfg(objective='config_gen'),
         resources=res, model_config=_moe_config(),
         model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
-    assert preview['totals']['tests'] == 0
+    assert preview['totals']['tests'] > 0            # manifests enumerated, not benchmarks
     assert preview['stages'][0]['kind'] == 'config_gen'
+    assert preview['totals']['est_duration_s'] == 0
 
 
 def test_fail_soft_returns_error_payload():

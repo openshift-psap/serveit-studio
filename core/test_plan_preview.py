@@ -156,7 +156,44 @@ def _cache_sweep_items(cfg):
     return items
 
 
-def _goal_stages(cfg, tp_options):
+def _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_experts):
+    """config_gen flow: enumerate every configuration that would be rendered — no deployments."""
+    total_gpus = getattr(cfg, 'total_gpus', 0) or 0
+    allow_asymmetric = getattr(cfg, 'allow_asymmetric_tp', False)
+
+    items = []
+    for tp in tp_options:
+        replicas = total_gpus // tp if tp else 0
+        gpus = tp * replicas
+        items.append({'label': f'manifest · aggregated · TP{tp} · {replicas}×{tp} · {gpus} GPU',
+                      'tp': tp, 'gpus': gpus})
+    for item in _pp_variants(tp_options, total_gpus=total_gpus, resources=resources, model_config=model_config):
+        items.append({'label': f"manifest · PP{item['pp']} · TP{item['tp']} · {item['replicas']}×{item['tp']} · {item['gpus']} GPU",
+                      'tp': item['tp'], 'gpus': item['gpus']})
+    pairs = _tp_pairs(tp_options,
+                      tp_pair_top_n=max(1, int(getattr(cfg, 'tp_pair_top_n', 4) or 4)),
+                      allow_asymmetric=allow_asymmetric,
+                      allow_decode_gt_prefill=getattr(cfg, 'asymmetric_allow_decode_gt_prefill', True),
+                      allow_prefill_gt_decode=getattr(cfg, 'asymmetric_allow_prefill_gt_decode', True))
+    for p, d in pairs:
+        items.append({'label': f'manifest · PD · PTP{p} / DTP{d}',
+                      'prefill_tp': p, 'decode_tp': d, 'gpus': min(p, d) * 2})
+    if is_moe:
+        ep = _ep_grid(tp_options, total_gpus=total_gpus, num_experts=num_experts,
+                      allow_asymmetric=allow_asymmetric)
+        for c in ep:
+            items.append({'label': f"manifest · EP · PTP{c['prefill_tp']}×{c['prefill_pods']}P / DTP{c['decode_tp']}×{c['decode_pods']}D",
+                          **c})
+    stages = [{'name': 'Manifest generation (no deployments)',
+               'kind': 'config_gen', 'exactness': 'exact', 'items': items,
+               'count': len(items), 'est_duration_s': 0,
+               'detail': (f'{len(items)} configurations would be rendered; '
+                          f'no pods are deployed and no GPUs are used')}]
+    return stages
+
+
+def _goal_stages(cfg, tp_options, resources=None, model_config=None,
+                 is_moe=False, num_experts=0):
     """Stage list implied by the selected job/goal."""
     goal = str(getattr(cfg, 'objective', 'full_coverage') or 'full_coverage').lower()
     if goal == 'single_test':
@@ -183,10 +220,7 @@ def _goal_stages(cfg, tp_options):
                  'items': items, 'count': 1, 'est_duration_s': cycles * 300,
                  'detail': f'One deployment, {cycles} cycles'}]
     if goal == 'config_gen':
-        return [{'name': 'Manifest generation (no deployments)',
-                 'kind': 'config_gen', 'exactness': 'exact', 'items': [],
-                 'count': 0, 'est_duration_s': 0,
-                 'detail': 'Scans the cluster and renders every deployable configuration; nothing is deployed or benchmarked'}]
+        return _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_experts)
     return None  # full_coverage / balanced / aggregated_only / pd_only / ep_only
 
 
@@ -230,7 +264,9 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
     stages = []
 
     # Jobs morph early: single_test / long_run / config_gen collapse the plan
-    goal_stages = _goal_stages(cfg, tp_options)
+    goal_stages = _goal_stages(cfg, tp_options, resources=resources,
+                               model_config=model_config, is_moe=is_moe,
+                               num_experts=num_experts)
     if goal_stages is not None:
         stages = goal_stages
         total_tests = sum(s['count'] for s in stages)

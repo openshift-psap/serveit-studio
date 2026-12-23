@@ -467,6 +467,8 @@ function populateRawFromForm() {
 
     // Auto-computed values (what the optimizer would set)
     var autoMaxModelLen = Math.ceil((isl + osl) * 1.05);
+    var modelCap = (config.model_max_tokens || 0) > 1 ? config.model_max_tokens : 0;
+    if (modelCap > 1) autoMaxModelLen = Math.min(autoMaxModelLen, modelCap);
     var autoBlockSize = Math.pow(2, Math.ceil(Math.log2(Math.max(1, Math.sqrt(isl + osl)))));
     autoBlockSize = Math.max(8, Math.min(512, autoBlockSize));
 
