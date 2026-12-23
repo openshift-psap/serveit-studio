@@ -132,7 +132,7 @@ def test_config_persists_image(client):
 
 def test_set_state(client):
     resp = client.post('/api/set_state',
-        data=json.dumps({'current_step': 7, 'running': True}),
+        data=json.dumps({'current_step': 8, 'running': True}),
         content_type='application/json')
     assert resp.status_code == 200
 

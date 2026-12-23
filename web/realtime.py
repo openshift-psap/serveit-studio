@@ -275,7 +275,7 @@ def handle_save_config(data):
     Args:
         data: Dictionary containing:
             - config: User configuration (model, isl, osl, etc.)
-            - current_step: Current wizard step (0-4)
+            - current_step: Current wizard step (1-8)
     """
     try:
         config = dict(data.get('config', {}))
@@ -353,9 +353,9 @@ def handle_load_config():
                 config = json.loads(row['config_json']) if row['config_json'] else {}
                 current_step = row['current_step']
 
-                # If there's a running optimization, force step to 6 (monitoring)
+                # If there's a running optimization, force step to Review (monitoring)
                 if is_running:
-                    current_step = 7
+                    current_step = 8
 
                 emit('load_config_result', {
                     'success': True,
@@ -366,7 +366,7 @@ def handle_load_config():
                 })
             else:
                 # No saved session - check if there's a running optimization
-                current_step = 7 if is_running else 1
+                current_step = 8 if is_running else 1
 
                 emit('load_config_result', {
                     'success': True,
@@ -472,7 +472,7 @@ def handle_start_optimization(data):
                     current_step = excluded.current_step,
                     updated_at = excluded.updated_at
             ''', (json.dumps(redact_config(_sync)), datetime.now().isoformat()))
-        socketio.emit('config_updated', {'config': redact_config(_sync), 'current_step': 6})
+        socketio.emit('config_updated', {'config': redact_config(_sync), 'current_step': 8})
     except Exception as e:
         print(f"Warning: session-state sync on start failed: {e}")
 

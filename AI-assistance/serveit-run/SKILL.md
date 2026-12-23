@@ -1435,12 +1435,12 @@ If the optimization does NOT auto-start, proceed to Step 7 to start it manually.
 
 ## Step 7: Start Optimization
 
-Set the UI to step 7 (Review & Run) and start the optimization. Use `/api/set_state` which persists to the database — not `/api/config` which only updates in-memory state.
+Set the UI to step 8 (Review & Run) and start the optimization. Use `/api/set_state` which persists to the database — not `/api/config` which only updates in-memory state.
 
 ```bash
 curl -sk -b /tmp/serveit-cookies.txt -X POST "$URL/api/set_state" \
   -H 'Content-Type: application/json' \
-  -d '{"current_step": 7, "running": true}'
+  -d '{"current_step": 8, "running": true}'
 
 curl -sk -b /tmp/serveit-cookies.txt -X POST "$URL/api/start_optimization" \
   -H 'Content-Type: application/json' \
@@ -1528,7 +1528,7 @@ curl -sk -b /tmp/serveit-cookies.txt "$URL/api/run/$RUN_ID/config/<CONFIG_NAME>/
 ```bash
 curl -sk -b /tmp/serveit-cookies.txt -X POST "$URL/api/config/lock"
 curl -sk -b /tmp/serveit-cookies.txt -X POST "$URL/api/set_state" \
-  -H 'Content-Type: application/json' -d '{"current_step":7,"running":true}'
+  -H 'Content-Type: application/json' -d '{"current_step":8,"running":true}'
 ```
 
 ---
@@ -1548,7 +1548,7 @@ curl -sk -b /tmp/serveit-cookies.txt -X POST "$URL/api/resume_optimization" \
   -d '{"run_id": <RUN_ID>, "hf_token": ""}'
 # Set UI back to running
 curl -sk -b /tmp/serveit-cookies.txt -X POST "$URL/api/set_state" \
-  -H 'Content-Type: application/json' -d '{"current_step": 7, "running": true}'
+  -H 'Content-Type: application/json' -d '{"current_step": 8, "running": true}'
 
 # Sync code updates
 git add -A && git commit -m "updates" && git push

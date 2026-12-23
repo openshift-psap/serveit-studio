@@ -60,10 +60,10 @@ available.
 Set the UI wizard step and optimization running state. Persists to database.
 
 ```bash
-# Set UI to running (step 7)
+# Set UI to running (step 8)
 curl -s -X POST $BASE_URL/api/set_state \
   -H 'Content-Type: application/json' \
-  -d '{"current_step": 7, "running": true}'
+  -d '{"current_step": 8, "running": true}'
 
 # Set UI to stopped
 curl -s -X POST $BASE_URL/api/set_state \
@@ -71,7 +71,7 @@ curl -s -X POST $BASE_URL/api/set_state \
   -d '{"running": false}'
 ```
 
-**Request body:** `{"current_step": int (0-7), "running": bool}` — both optional, only provided fields are updated.
+**Request body:** `{"current_step": int (1-8), "running": bool}` — both optional, only provided fields are updated.
 
 **Response:** `{"success": true}`
 

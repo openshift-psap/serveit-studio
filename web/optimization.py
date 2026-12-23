@@ -433,7 +433,7 @@ def run_optimization_background(data):
     try:
         with get_db() as conn:
             conn.execute(
-                "UPDATE ui_session_state SET optimization_running = 1, current_step = 7, updated_at = ? WHERE id = 1",
+                "UPDATE ui_session_state SET optimization_running = 1, current_step = 8, updated_at = ? WHERE id = 1",
                 (datetime.now().isoformat(),),
             )
     except Exception:
