@@ -55,18 +55,11 @@ logger = logging.getLogger(__name__)
 
 # --- SocketIO Events ---
 
+from core.lru_ttl_cache import TtlCache, token_fingerprint as _token_fp
+
 _PREVIEW_SCAN_CACHE = {}
-_PREVIEW_MODEL_CACHE = {}
-_PREVIEW_RESULT_CACHE = {}
-
-
-def _lru_put(cache, key, value, cap):
-    """Insert with simple LRU eviction. Mutates and returns the same dict."""
-    cache.pop(key, None)
-    cache[key] = value
-    while len(cache) > cap:
-        cache.pop(next(iter(cache)), None)
-    return cache
+_PREVIEW_MODEL_CACHE = TtlCache(32, 300)
+_PREVIEW_RESULT_CACHE = TtlCache(64, 120)
 
 @socketio.on('connect')
 def handle_connect():
@@ -2068,15 +2061,13 @@ def handle_preview_test_plan(data):
         from core.model_config import load_model_config
 
         # Cache the whole preview by config hash + scan; debounce absorbs keystroke storms.
-        global _PREVIEW_SCAN_CACHE, _PREVIEW_MODEL_CACHE, _PREVIEW_RESULT_CACHE
+        global _PREVIEW_SCAN_CACHE
         ns = TARGET_NAMESPACE
         now = time.time()
 
         # Prefer the caller's own token (browser wizard holds it in memory);
         # fall back to the instance token only for org-owned public models.
         hf_token = (payload.get('hf_token') or '').strip() or os.environ.get('HF_TOKEN') or None
-        import hashlib
-        token_fingerprint = hashlib.sha256((hf_token or '').encode()).hexdigest()[:16]
         cache_key = json.dumps({k: payload.get(k) for k in (
             'model', 'isl', 'osl', 'isl_stdev', 'osl_stdev', 'isl_min', 'isl_max',
             'osl_min', 'osl_max', 'turns', 'users', 'num_users', 'duration',
@@ -2090,11 +2081,11 @@ def handle_preview_test_plan(data):
             'concurrency_sweep_enabled', 'concurrency_sweep_count', 'concurrency_sweep_levels',
             'cache_sweep_enabled', 'cache_sweep_count', 'cache_sweep_levels', 'cache_sweep_use_calibrated',
             'advanced_vllm')},
-            sort_keys=True, default=str) + f'|tok:{token_fingerprint}'
+            sort_keys=True, default=str) + f'|tok:{_token_fp(hf_token)}'
         scan_key = ns if _PREVIEW_SCAN_CACHE.get('ns') == ns and now - _PREVIEW_SCAN_CACHE.get('ts', 0) < 120 else None
-        hit = _PREVIEW_RESULT_CACHE.get(cache_key)
-        if hit and scan_key and hit.get('scan_key') == ns and now - hit.get('ts', 0) < 120:
-            emit('preview_test_plan_result', hit['preview'])
+        cached = _PREVIEW_RESULT_CACHE.get(cache_key)
+        if cached and scan_key:
+            emit('preview_test_plan_result', cached)
             return
 
         if scan_key:
@@ -2105,32 +2096,25 @@ def handle_preview_test_plan(data):
 
         # Model config cache is token-fingerprinted — never share a gated-repo
         # resolution across callers holding different tokens
-        import hashlib
         model_name = payload.get('model') or (payload.get('model_name') if isinstance(payload, dict) else None)
-        _model_cache_key = f"{model_name}#{hashlib.sha256((hf_token or '').encode()).hexdigest()[:16]}" if model_name else None
+        _model_cache_key = f"{model_name}#{_token_fp(hf_token)}" if model_name else None
         model_config = None
         if model_name:
-            if _model_cache_key in _PREVIEW_MODEL_CACHE:
-                entry = _PREVIEW_MODEL_CACHE[_model_cache_key]
-                ttl = 300 if entry.get('config') is not None else 30
-                if now - entry.get('ts', 0) < ttl:
-                    model_config = entry['config']
-                else:
-                    _PREVIEW_MODEL_CACHE.pop(_model_cache_key, None)
-                    entry = None
+            cached_cfg = _PREVIEW_MODEL_CACHE.get(_model_cache_key)
+            if cached_cfg == 'NEGATIVE':
+                model_config = None
+            elif cached_cfg is not None:
+                model_config = cached_cfg
             else:
-                entry = None
-            if entry is None and model_config is None:
                 try:
                     model_config = load_model_config(model_name, token=hf_token)
-                    _PREVIEW_MODEL_CACHE = _lru_put(_PREVIEW_MODEL_CACHE, _model_cache_key,
-                                                   {'config': model_config, 'ts': now}, 32)
+                    _PREVIEW_MODEL_CACHE.put(_model_cache_key, model_config)
                 except Exception as e:
                     # Short negative cache (30s): prevents a hot loop from
                     # hammering the HF API; does not wedge the wizard
                     print(f"preview_test_plan: model config unavailable for {model_name}: {e}")
-                    _PREVIEW_MODEL_CACHE = _lru_put(_PREVIEW_MODEL_CACHE, _model_cache_key,
-                                                   {'config': None, 'ts': now}, 32)
+                    _PREVIEW_MODEL_CACHE.put(_model_cache_key, 'NEGATIVE', ttl=30)
+                    model_config = None
 
         # Recipe config wants total_gpus from the cluster, not the wizard default
         if resources and resources.total_gpus:
@@ -2178,8 +2162,7 @@ def handle_preview_test_plan(data):
             cfg=cfg, resources=resources, model_config=model_config,
             model_size_gb=model_size_gb, model_dtype=model_dtype,
             is_moe=is_moe, num_experts=num_experts, model_name=model_name or '')
-        _PREVIEW_RESULT_CACHE = _lru_put(_PREVIEW_RESULT_CACHE, cache_key,
-                                         {'preview': preview, 'scan_key': ns, 'ts': now}, 64)
+        _PREVIEW_RESULT_CACHE.put(cache_key, preview)
         emit('preview_test_plan_result', preview)
     except Exception:
         import traceback

@@ -171,9 +171,9 @@ function _renderChartsImpl(data, runId, content) {
     // GOAL BANNER — what was this run optimizing for
     // ============================================================
     if (rec && rec.goal_info) {
-        const gColors = window.GOAL_COLORS || { ttft: '#3b82f6', throughput: '#f59e0b', full_coverage: '#10b981', balanced: '#10b981' };
-        const gIcons = window.GOAL_ICONS || { ttft: '&#9201;', throughput: '&#9889;', full_coverage: '&#9878;', balanced: '&#9878;' };
-        const gc = gColors[rec.goal] || '#10b981';
+        const gColors = window.GOAL_COLORS;
+        const gIcons = window.GOAL_ICONS;
+        const gc = (gColors && gColors[rec.goal]) || '#10b981';
         html += `<div class="chart-card" style="border: 3px solid ${gc}; border-left: 8px solid ${gc};">`;
         html += `<div class="chart-card-header" style="background: ${gc}; color: white; font-size: 1.3em;">`;
         html += `Deployment Recommendation <span style="font-size:0.7em;font-weight:400;opacity:0.85;">&mdash; ${rec.goal_info.name}</span></div>`;

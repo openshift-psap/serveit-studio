@@ -1,0 +1,35 @@
+"""Shared bounded TTL/LRU cache used by the instance API + realtime layer."""
+
+import hashlib
+import threading
+import time
+from typing import Optional
+
+
+def token_fingerprint(token: Optional[str]) -> str:
+    return hashlib.sha256((token or '').encode()).hexdigest()[:16]
+
+
+class TtlCache:
+    def __init__(self, cap: int, ttl_s: int):
+        self.cap = cap
+        self.ttl_s = ttl_s
+        self._data = {}
+        self._lock = threading.Lock()
+
+    def get(self, key):
+        with self._lock:
+            entry = self._data.get(key)
+            if not entry:
+                return None
+            ttl = entry.get('ttl', self.ttl_s)
+            if time.time() - entry['ts'] >= ttl:
+                self._data.pop(key, None)
+                return None
+            return entry['value']
+
+    def put(self, key, value, ttl=None):
+        with self._lock:
+            if len(self._data) >= self.cap and key not in self._data:
+                self._data.pop(next(iter(self._data)), None)
+            self._data[key] = {'value': value, 'ts': time.time(), 'ttl': ttl if ttl is not None else self.ttl_s}

@@ -1094,33 +1094,16 @@ def get_run_report(run_id):
         return jsonify({'error': str(e)}), 500
 
 
-# Cache for /api/model-info — bounded, TTL'd. Only successes are cached:
-# failures stay retryable (a transient HF hiccup must not wedge the wizard).
-import threading
-import time
-_model_info_cache = {}
-_model_info_lock = threading.Lock()
-_MODEL_INFO_TTL_S = 300
-_MODEL_INFO_MAX = 128
+# Cache for /api/model-info — bounded, TTL'd, token-fingerprinted.
+# Only successes are cached: failures stay retryable (a transient HF hiccup
+# must not wedge the wizard).
+from core.lru_ttl_cache import TtlCache, token_fingerprint
+
+_model_info_cache = TtlCache(128, 300)
 
 def _model_info_key(model, token):
-    import hashlib
-    return f"{model}#{hashlib.sha256((token or '').encode()).hexdigest()[:16]}"
+    return f"{model}#{token_fingerprint(token)}"
 
-
-def _model_info_get(model, token):
-    with _model_info_lock:
-        entry = _model_info_cache.get(_model_info_key(model, token))
-        if entry and time.time() - entry['ts'] < _MODEL_INFO_TTL_S:
-            return entry['value']
-        return None
-
-def _model_info_put(model, token, value):
-    with _model_info_lock:
-        key = _model_info_key(model, token)
-        if len(_model_info_cache) >= _MODEL_INFO_MAX and key not in _model_info_cache:
-            _model_info_cache.pop(next(iter(_model_info_cache)), None)
-        _model_info_cache[key] = {'value': value, 'ts': time.time()}
 
 @app.route('/api/model-info')
 def get_model_info():
@@ -1133,7 +1116,7 @@ def get_model_info():
         return jsonify({'known': False})
 
     hf_token = request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN')
-    cached = _model_info_get(model, hf_token)
+    cached = _model_info_cache.get(_model_info_key(model, hf_token))
     if cached is not None:
         return jsonify(cached)
 
@@ -1155,7 +1138,7 @@ def get_model_info():
         result = {'known': False, 'model': model}
 
     if result.get('known'):
-        _model_info_put(model, hf_token, result)
+        _model_info_cache.put(_model_info_key(model, hf_token), result)
     return jsonify(result)
 
 
