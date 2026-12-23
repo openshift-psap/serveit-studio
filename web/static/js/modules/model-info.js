@@ -188,6 +188,7 @@
     window.refreshModelInfo = function () {
         var model = config.model;   // stale cap handled by modelMax() via the model stamp
         if (!model) {
+            fetchSeq++;   // invalidate any in-flight fetch for the removed model
             info = null;
             if (typeof window.applyModelMaxClamps === 'function') window.applyModelMaxClamps(true);
             renderDetected();
