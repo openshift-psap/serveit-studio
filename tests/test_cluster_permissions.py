@@ -263,3 +263,50 @@ def test_scoped_manifest_grants_read_only_monitoring_access():
     assert bindings[0]['subjects'][0]['name'] == 'system:serviceaccount:dedicated:client'
     # the rest of the manifest is unchanged in shape
     assert sum(1 for i in items if i['kind'] == 'ClusterRoleBinding') == 1
+
+
+def test_monitoring_discovery_falls_back_to_namespace_scope(monkeypatch):
+    import json as _json
+    from core.orchestrator import runner as runner_mod
+
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if '-A' in cmd:
+            return subprocess.CompletedProcess(cmd, 1, '', 'forbidden cluster-scope')
+        payload = {'items': [
+            {'metadata': {'name': 'thanos-querier', 'namespace': 'openshift-monitoring'},
+             'spec': {'ports': [{'port': 9091, 'name': 'https'}]}},
+            {'metadata': {'name': 'prometheus-user-workload', 'namespace': 'openshift-user-workload-monitoring'},
+             'spec': {'ports': [{'port': 9090, 'name': 'web'}]}},
+        ]}
+        return subprocess.CompletedProcess(cmd, 0, _json.dumps(payload), '')
+
+    monkeypatch.setattr(runner_mod.subprocess, 'run', run)
+    services, warnings = runner_mod._discover_monitoring_services({})
+    assert ('openshift-monitoring', 'thanos-querier', 9091, 'https') in services
+    assert ('openshift-user-workload-monitoring', 'prometheus-user-workload', 9090, 'web') in services
+    assert any('falling back' in w for w in warnings)
+    assert '-A' in calls[0] and any('-n' in c and 'openshift-monitoring' in c for c in calls[1:])
+
+
+def test_monitoring_discovery_prefers_cluster_scope(monkeypatch):
+    import json as _json
+    from core.orchestrator import runner as runner_mod
+
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        payload = {'items': [
+            {'metadata': {'name': 'thanos-querier', 'namespace': 'openshift-monitoring'},
+             'spec': {'ports': [{'port': 9091, 'name': 'https'}]}},
+        ]}
+        return subprocess.CompletedProcess(cmd, 0, _json.dumps(payload), '')
+
+    monkeypatch.setattr(runner_mod.subprocess, 'run', run)
+    services, warnings = runner_mod._discover_monitoring_services({})
+    assert services == [('openshift-monitoring', 'thanos-querier', 9091, 'https')]
+    assert warnings == []
+    assert len(calls) == 1 and '-A' in calls[0]
