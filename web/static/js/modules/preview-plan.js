@@ -113,6 +113,11 @@
                 fused: config.goal, mode: config.workload_mode,
                 pd: config.pd_search_mode, asym: !!config.allow_asymmetric_tp,
                 epp: [config.epp_benchmark, config.epp_max_evals, config.epp_calibrate_affinity, config.epp_preset],
+                pf: config.prefix_tokens, pc: config.prefix_count,
+                pth: config.prefix_cache_hit_pct, pmc: config.prefix_cache_mode, pgc: config.prefix_cache_groups,
+                lat: [config.latency_constraint_enabled, config.latency_constraint_ms, config.latency_constraint_percentile],
+                loraOn: !!config.lora_enabled,
+                loraMode: config.lora_benchmark_mode,
                 skip16: config.skip_tp16 !== false,
                 // Jobs-morph + advanced-vLLM sizing knobs
                 sta: config.single_test_architecture, stp: config.single_test_tp,
@@ -162,11 +167,13 @@
         'turns-input', 'turns-input-mt',
         'users-input', 'duration-input',
         'prefix-cache-slider', 'prefix-cache-slider-mt',
+        'prefix-tokens-input', 'prefix-count-input',
         'skip-tp16', 'pd-search-smart', 'pd-search-exhaustive',
         'single-test-tp', 'single-test-replicas', 'single-test-prefill-tp', 'single-test-decode-tp',
         'single-test-prefill-pods', 'single-test-decode-pods',
         'long-run-cycles',
         'lora-sweep-count', 'lora-sweep-levels', 'concurrency-sweep-count', 'cache-sweep-count',
+        'lora-enabled', 'latency-constraint-enabled',
     ].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) {
@@ -177,6 +184,8 @@
     if (typeof socket !== 'undefined') {
         // Node re-scan invalidates the cluster-sized enumeration
         socket.on('cluster_scan_result', function () {
+            // Re-scan: force recompute — server may still hold a stale 120s entry
+            _lastKey = null;
             window.refreshTestPlanPreview();
         });
     }

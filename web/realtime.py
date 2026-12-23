@@ -356,9 +356,9 @@ def handle_load_config():
             if row:
                 config = json.loads(row['config_json']) if row['config_json'] else {}
                 current_step = row['current_step']
-                # Wizard was renumbered 7→8 steps in ecefe58. Sessions saved on/after
-                # that commit use new numbering even without the marker — trust them.
-                # Only sessions from before the renumber are remapped once.
+                # Wizard was renumbered 7→8 steps in ecefe58. Sessions carrying the
+                # wizard_step_schema marker use new numbering; anything without it is
+                # pre-renumber and gets remapped once here (then stamped).
                 # Gate solely on the wizard_step_schema marker: if it is absent we
                 # assume the session was written before the renumber and remap once.
                 # Narrow same-day window is accepted — new sessions always carry the marker.
@@ -2065,8 +2065,9 @@ def handle_preview_test_plan(data):
         ns = TARGET_NAMESPACE
         now = time.time()
 
-        # Prefer the caller's own token (browser wizard holds it in memory);
-        # fall back to the instance token only for org-owned public models.
+        # Prefer the caller's own token (browser wizard holds it in memory).
+        # Fallback to the instance token trusts the instance to read anything
+        # it can reach — fine for a single-admin instance.
         hf_token = (payload.get('hf_token') or '').strip() or os.environ.get('HF_TOKEN') or None
         cache_key = json.dumps({k: payload.get(k) for k in (
             'model', 'isl', 'osl', 'isl_stdev', 'osl_stdev', 'isl_min', 'isl_max',
@@ -2081,7 +2082,11 @@ def handle_preview_test_plan(data):
             'inferencex_sweep_enabled', 'concurrency_sweep_enabled',
             'concurrency_sweep_count', 'concurrency_sweep_levels',
             'cache_sweep_enabled', 'cache_sweep_count', 'cache_sweep_levels', 'cache_sweep_use_calibrated',
-            'advanced_vllm')},
+            'advanced_vllm',
+            'prefix_tokens', 'prefix_count', 'prefix_cache_hit_pct',
+            'prefix_cache_mode', 'prefix_cache_groups',
+            'latency_constraint_enabled', 'latency_constraint_ms', 'latency_constraint_percentile',
+            'lora_enabled', 'lora_benchmark_mode')},
             sort_keys=True, default=str) + f'|tok:{_token_fp(hf_token)}'
         scan_key = ns if _PREVIEW_SCAN_CACHE.get('ns') == ns and now - _PREVIEW_SCAN_CACHE.get('ts', 0) < 120 else None
         cached = _PREVIEW_RESULT_CACHE.get(cache_key)

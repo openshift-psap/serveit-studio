@@ -1115,6 +1115,9 @@ def get_model_info():
     if not model or len(model) > 512:
         return jsonify({'known': False})
 
+    # Prefer the caller's token; fall back to the instance token. NOTE: the
+    # instance token authenticates whatever repos it can reach — do not serve
+    # model-info to non-admin tenants in multi-tenant deployments.
     hf_token = request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN')
     cached = _model_info_cache.get(_model_info_key(model, hf_token))
     if cached is not None:
