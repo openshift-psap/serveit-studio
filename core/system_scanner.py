@@ -127,7 +127,7 @@ class ClusterResources:
 
     def get_multi_node_tp_options(self) -> List[int]:
         """Get TP options that span multiple nodes (powers of 2 from 2*gpus_per_node up to total_gpus)."""
-        if self.gpu_node_count < 2:
+        if self.gpu_node_count < 2 or self.max_gpus_per_node <= 0:
             return []
         options = []
         tp = self.max_gpus_per_node * 2

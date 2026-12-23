@@ -55,6 +55,9 @@ logger = logging.getLogger(__name__)
 
 # --- SocketIO Events ---
 
+_PREVIEW_SCAN_CACHE = {}
+_PREVIEW_MODEL_CACHE = {}
+
 @socketio.on('connect')
 def handle_connect():
     """Handle client connection — enforce single active UI tab."""
@@ -2021,6 +2024,90 @@ def handle_generate_test_plan(data):
             'can_proceed': False,
             'error_message': error_msg
         })
+
+@socketio.on('preview_test_plan')
+def handle_preview_test_plan(data):
+    """Compute the grouped test-plan preview (read-only). Emits
+    'preview_test_plan_result'. Never blocks the UI on failure."""
+    try:
+        payload = dict(data or {})
+        from core.system_scanner import SystemScanner
+        from core.recipe_executor import build_optimizer_config
+        from core.test_plan_preview import build_preview
+        from core.model_estimate import estimate_weight_memory_gb
+        from core.model_config import load_model_config
+
+        # Cluster resources: short-lived cache (preview can be recomputed on every keystroke)
+        global _PREVIEW_SCAN_CACHE
+        ns = TARGET_NAMESPACE
+        now = time.time()
+        if _PREVIEW_SCAN_CACHE.get('ns') == ns and now - _PREVIEW_SCAN_CACHE.get('ts', 0) < 120:
+            resources = _PREVIEW_SCAN_CACHE['resources']
+        else:
+            resources = SystemScanner(namespace=ns).scan_cluster()
+            _PREVIEW_SCAN_CACHE = {'ns': ns, 'ts': now, 'resources': resources}
+
+        # Model config: cached per model name (config.json is tiny)
+        model_name = payload.get('model') or (payload.get('model_name') if isinstance(payload, dict) else None)
+        model_config = None
+        if model_name:
+            if model_name in _PREVIEW_MODEL_CACHE:
+                model_config = _PREVIEW_MODEL_CACHE[model_name]
+            else:
+                try:
+                    hf_token = None
+                    saved_row = None
+                    try:
+                        with get_db() as conn:
+                            saved_row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
+                        if saved_row and saved_row[0]:
+                            hf_token = (json.loads(saved_row[0]).get('hf_token') or '').strip() or None
+                    except Exception:
+                        hf_token = None
+                    model_config = load_model_config(model_name, token=hf_token)
+                    _PREVIEW_MODEL_CACHE[model_name] = model_config
+                except Exception as e:
+                    print(f"preview_test_plan: model config unavailable for {model_name}: {e}")
+
+        # Recipe config wants total_gpus from the cluster, not the wizard default
+        if resources and resources.total_gpus:
+            payload['max_gpus'] = resources.total_gpus
+
+        cfg = build_optimizer_config(payload)
+        cfg.total_gpus = resources.total_gpus if resources else cfg.total_gpus
+
+        # Model traits for sizing/enumeration
+        num_experts = 0
+        is_moe = False
+        model_dtype = 'fp16'
+        model_size_gb = 8.0
+        if model_config:
+            num_experts = (model_config.get('n_routed_experts')
+                           or model_config.get('num_local_experts')
+                           or model_config.get('num_experts')
+                           or 0)
+            is_moe = num_experts > 1
+            qcfg = (model_config.get('quantization_config') or {}) if isinstance(model_config.get('quantization_config'), dict) else {}
+            quant = str(qcfg.get('quant_method') or '').lower()
+            if 'fp8' in quant:
+                model_dtype = 'fp8'
+            elif any(x in quant for x in ('nvfp4', 'fp4', 'w4a4', 'int4')):
+                model_dtype = 'int4'
+            try:
+                model_size_gb = estimate_weight_memory_gb(model_config)
+            except Exception:
+                model_size_gb = 8.0
+
+        preview = build_preview(
+            cfg=cfg, resources=resources, model_config=model_config,
+            model_size_gb=model_size_gb, model_dtype=model_dtype,
+            is_moe=is_moe, num_experts=num_experts, model_name=model_name or '')
+        emit('preview_test_plan_result', preview)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        emit('preview_test_plan_result', {'stages': None, 'error': str(e)})
+
 
 @socketio.on('list_pvcs')
 def handle_list_pvcs(data):
