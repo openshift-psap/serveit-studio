@@ -736,6 +736,8 @@ class EPPTuningMixin:
             storage_class=getattr(base_cfg, "storage_class", None) or getattr(self.config, "storage_class", None),
             pvc_size=getattr(base_cfg, "pvc_size", None) or getattr(self.config, "pvc_size", None),
             local_disk_path=getattr(base_cfg, "local_disk_path", None) or getattr(self.config, "local_disk_path", None),
+            warmup_enabled=getattr(base_cfg, "warmup_enabled", None) if getattr(base_cfg, "warmup_enabled", None) is not None else getattr(self.config, "warmup_enabled", True),
+            warmup_duration_s=getattr(base_cfg, "warmup_duration_s", None) if getattr(base_cfg, "warmup_duration_s", None) is not None else getattr(self.config, "warmup_duration_s", None),
             rdma_network_annotation=getattr(base_cfg, "rdma_network_annotation", None)
             or getattr(self.config, "rdma_network_annotation", None),
             exclusive_pf=getattr(base_cfg, "exclusive_pf", False) or getattr(self.config, "exclusive_pf", False),

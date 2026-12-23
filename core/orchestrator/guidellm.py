@@ -14,6 +14,54 @@ from core.config_generator import TestConfig
 logger = logging.getLogger(__name__)
 
 
+def _warmup_auto_default(config) -> float:
+    """Historic automatic warmup horizon (seconds) when the user sets nothing."""
+    td = getattr(config, 'test_duration', None)
+    try:
+        td = float(td)
+    except (TypeError, ValueError):
+        td = None
+    if getattr(config, 'dataset_source_mode', 'synthetic') == 'wekatrace' and bool(getattr(config, 'wekatrace_native', False)):
+        return 0.0
+    if getattr(config, 'workload_mode', 'synthetic') == 'dataset':
+        return 0.0
+    return min(60.0, max(0.0, ((td - 30) if td is not None else 60.0)))
+
+
+def _resolve_warmup_seconds(config) -> float:
+    """GuideLLM warmup horizon in seconds, honoring explicit user config.
+
+    Precedence:
+      warmup_enabled: false       -> 0 (warmup disabled)
+      warmup_duration_s: <seconds> -> clamped to [0, test_duration - 5]
+      otherwise                     -> auto default
+    BLIS does not model a warmup phase and ignores this entirely.
+    """
+    if getattr(config, 'warmup_enabled', True) is False:
+        return 0.0
+    td = getattr(config, 'test_duration', None)
+    try:
+        td = float(td)
+    except (TypeError, ValueError):
+        td = None
+    cap = max(0.0, td - 5.0) if td is not None else 86400.0
+    explicit = getattr(config, 'warmup_duration_s', None)
+    if explicit is not None:
+        try:
+            explicit = float(explicit)
+        except (TypeError, ValueError):
+            explicit = None
+        if explicit is not None and explicit == explicit:
+            return min(max(explicit, 0.0), cap)
+    auto = _warmup_auto_default(config)
+    return min(auto, cap) if td is not None else auto
+
+
+def _fmt_warmup(value: float) -> str:
+    value = float(value)
+    return str(int(value)) if value.is_integer() else f'{value:g}'
+
+
 def build_wekatrace_data_arg(config, source_path: str) -> str:
     """JSON data args for guidellm's native Weka trace replay (`kind=weka`).
 
@@ -450,7 +498,7 @@ class GuidellmMixin:
 
         # Profile argument (rate type + rate)
         request_format = ("/v1/chat/completions" if (_native_weka or turns > 1) else "/v1/completions")
-        warmup = min(60, max(0, config.test_duration - 30)) if hasattr(config, "test_duration") else 60
+        warmup = _resolve_warmup_seconds(config)
         # Dataset mode: warmup consumes requests from the SAME file — a
         # dataset smaller than the warmup count completes with zero
         # measured requests (14 servable WekaTrace rows vs warmup 60).
@@ -471,28 +519,29 @@ class GuidellmMixin:
                         _rows = int(_r.stdout.strip())
             except Exception:
                 _rows = 0
-            if _rows:
+            if _rows and getattr(config, 'warmup_duration_s', None) is None:
                 # guidellm's warmup phase consumes requests from the SAME
                 # dataset file and breaks small json_file benchmarks
                 # entirely (measured: warmup=0 serves all rows, warmup>=1
                 # completes with zero requests). Trace/corpus rows are the
-                # measurement — never warmup fodder.
+                # measurement — never warmup fodder. An explicit
+                # warmup_duration_s is the user's call and is honored.
                 warmup = 0
         if _native_weka:
             _st = getattr(config, "wekatrace_schedule_turn", "idle_gap") or "idle_gap"
-            profile_arg = f"kind=replay,schedule_turn={_st},warmup=0"
+            profile_arg = f"kind=replay,schedule_turn={_st},warmup={_fmt_warmup(warmup)}"
         elif request_profile in ("concurrent",):
-            profile_arg = f"kind=concurrent,streams={request_rate},warmup={warmup}"
+            profile_arg = f"kind=concurrent,streams={request_rate},warmup={_fmt_warmup(warmup)}"
         elif request_profile == "sweep":
-            profile_arg = f"kind=sweep,warmup={warmup}"
+            profile_arg = f"kind=sweep,warmup={_fmt_warmup(warmup)}"
         elif request_profile == "throughput":
-            profile_arg = f"kind=throughput,warmup={warmup}"
+            profile_arg = f"kind=throughput,warmup={_fmt_warmup(warmup)}"
         elif request_profile == "synchronous":
-            profile_arg = f"kind=synchronous,warmup={warmup}"
+            profile_arg = f"kind=synchronous,warmup={_fmt_warmup(warmup)}"
         elif request_profile == "poisson":
-            profile_arg = f"kind=poisson,rate={request_rate},warmup={warmup}"
+            profile_arg = f"kind=poisson,rate={request_rate},warmup={_fmt_warmup(warmup)}"
         else:
-            profile_arg = f"kind=constant,rate={request_rate},warmup={warmup}"
+            profile_arg = f"kind=constant,rate={request_rate},warmup={_fmt_warmup(warmup)}"
 
         # Constraint argument (stop condition)
         # Use max_requests when set — multi-turn workloads have unpredictable duration
@@ -975,7 +1024,7 @@ class GuidellmMixin:
 
         turns = getattr(config, "turns", 1) or 1
         request_format = "/v1/chat/completions" if turns > 1 else "/v1/completions"
-        warmup = min(60, max(0, config.test_duration - 30))
+        warmup = _resolve_warmup_seconds(config)
         max_requests = getattr(config, "max_requests", None)
         if max_requests:
             constraint_arg = f"kind=max_requests,count={max_requests}"
@@ -1086,11 +1135,11 @@ class GuidellmMixin:
             rate = shaped.request_rate
             rtype = getattr(shaped, "request_type", "constant")
             if rtype == "concurrent":
-                profile_arg = f"kind=concurrent,streams={rate},warmup={warmup}"
+                profile_arg = f"kind=concurrent,streams={rate},warmup={_fmt_warmup(warmup)}"
             elif rtype == "poisson":
-                profile_arg = f"kind=poisson,rate={rate},warmup={warmup}"
+                profile_arg = f"kind=poisson,rate={rate},warmup={_fmt_warmup(warmup)}"
             else:
-                profile_arg = f"kind=constant,rate={rate},warmup={warmup}"
+                profile_arg = f"kind=constant,rate={rate},warmup={_fmt_warmup(warmup)}"
 
             output_path = f"/mnt/storage/tmp/guidellm-{config.test_id}-w{i}.json"
             seed = 42 + i  # decorrelate prompt sampling across workloads
@@ -1540,24 +1589,24 @@ class GuidellmMixin:
                             data_arg += f",prompt_tokens_max={prompt_max}"
 
             request_format = ("/v1/chat/completions" if (_native_weka or turns > 1) else "/v1/completions")
-            warmup = min(60, max(0, config.test_duration - 30)) if hasattr(config, "test_duration") else 60
+            warmup = _resolve_warmup_seconds(config)
 
             # Profile
             if _native_weka:
                 _st = getattr(config, "wekatrace_schedule_turn", "idle_gap") or "idle_gap"
-                profile_arg = f"kind=replay,schedule_turn={_st},warmup=0"
+                profile_arg = f"kind=replay,schedule_turn={_st},warmup={_fmt_warmup(warmup)}"
             elif request_profile == "concurrent":
-                profile_arg = f"kind=concurrent,streams={request_rate},warmup={warmup}"
+                profile_arg = f"kind=concurrent,streams={request_rate},warmup={_fmt_warmup(warmup)}"
             elif request_profile == "sweep":
-                profile_arg = f"kind=sweep,warmup={warmup}"
+                profile_arg = f"kind=sweep,warmup={_fmt_warmup(warmup)}"
             elif request_profile == "throughput":
-                profile_arg = f"kind=throughput,warmup={warmup}"
+                profile_arg = f"kind=throughput,warmup={_fmt_warmup(warmup)}"
             elif request_profile == "synchronous":
-                profile_arg = f"kind=synchronous,warmup={warmup}"
+                profile_arg = f"kind=synchronous,warmup={_fmt_warmup(warmup)}"
             elif request_profile == "poisson":
-                profile_arg = f"kind=poisson,rate={request_rate},warmup={warmup}"
+                profile_arg = f"kind=poisson,rate={request_rate},warmup={_fmt_warmup(warmup)}"
             else:
-                profile_arg = f"kind=constant,rate={request_rate},warmup={warmup}"
+                profile_arg = f"kind=constant,rate={request_rate},warmup={_fmt_warmup(warmup)}"
 
             # Constraint — use max_requests when set, fall back to duration
             max_requests = getattr(config, "max_requests", None)

@@ -87,6 +87,26 @@ def test_engine_block_node_nfs_pvcs_rejected_without_pvc_name():
     assert 'node_nfs_pvcs' in str(excinfo.value)
 
 
+def test_engine_block_warmup_applied():
+    doc = _doc()
+    doc['recipe']['engine'] = {'warmup_enabled': False, 'warmup_duration_s': 45}
+    req = load_request(doc)
+    cfg = executor.build_optimizer_config(req)
+    assert cfg.warmup_enabled is False
+    assert cfg.warmup_duration_s == 45
+    assert not [w for w in req.warnings if 'warmup' in w]
+
+
+def test_top_level_warmup_keys_applied():
+    doc = _doc()
+    doc['recipe']['warmup_enabled'] = False
+    doc['recipe']['warmup_duration_s'] = 0
+    req = load_request(doc)
+    cfg = executor.build_optimizer_config(req)
+    assert cfg.warmup_enabled is False
+    assert cfg.warmup_duration_s == 0
+
+
 def test_engine_block_per_node_storage_applied():
     doc = _doc()
     doc['recipe']['engine'] = {

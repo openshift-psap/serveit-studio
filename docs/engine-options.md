@@ -6,7 +6,7 @@ truth shared with the UI (Advanced vLLM settings), the API
 (`GET /api/engine-options`), the MCP tools (`list_engine_options`), and the
 recipe validator. Adding a new option there registers it everywhere.
 
-Counts: 65 options across 10 categories.
+Counts: 67 options across 10 categories.
 
 Semantics:
 
@@ -64,6 +64,8 @@ Hyphenated spellings are accepted and normalized (e.g. `max-model-len` ==
 | `node_nfs_pvcs` | internal | nfs-pvcs | ServeIt Sizing | auto | Explicit per-node NFS PVCs (list of {suffix, pvc_name}). Skips auto-discovery; use when nfs-<suffix> storage classes are absent but per-node PVCs already exist. |
 | `per_node_storage` | internal | bool | ServeIt Sizing | auto | Per-node NFS model cache: create one PVC per GPU node (model-cache-<node-suffix>) and symlink it into pods instead of a single shared PVC. The model is downloaded once per node. Pass an nfs storage_class to choose the class; without one ServeIt auto-detects nfs-<suffix> classes. |
 | `skip_asymmetric_mla_tp` | internal | bool | ServeIt Sizing | auto | Skip asymmetric P/D TP pairs for MLA models (upstream vLLM crashes on first KV transfer). Set true to skip such pairs. |
+| `warmup_duration_s` | internal | float | ServeIt Sizing | auto | Warmup horizon in seconds. Clamped to [0, test_duration - 5]. Default when unset: min(60, test_duration - 30) for synthetic workloads, 0 for dataset/weka-replay. Explicit 0 disables. Real GPU benchmarks only; ignored by BLIS. |
+| `warmup_enabled` | internal | bool | ServeIt Sizing | auto | GuideLLM warmup phase (default on). Warmup requests run before the measurement window and are excluded from the reported metric percentiles. Set false to disable warmup entirely. Real GPU benchmarks only; ignored by BLIS. |
 | `chat_template_content_format` | value | str | Serving & App Integration | default | How chat message content is formatted before templating. Some models (GLM) require 'string'. |
 | `http_timeout_keep_alive` | value | int | Serving & App Integration | default | HTTP keep-alive timeout (seconds). Raise for long agentic requests that idle between tool calls. |
 | `override_generation_config` | value | json | Serving & App Integration | off | JSON overriding model generation params (temperature, top_p, ...). Disabled by default. |

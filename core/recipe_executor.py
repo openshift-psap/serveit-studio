@@ -255,6 +255,8 @@ def build_optimizer_config(request: RecipeRequest,
         single_test_prefill_pods=_gi(wizard, 'single_test_prefill_pods'),
         single_test_decode_pods=_gi(wizard, 'single_test_decode_pods'),
         long_run_cycles=_gi(wizard, 'long_run_cycles', 10),
+        warmup_enabled=_gb(wizard, 'warmup_enabled', True),
+        warmup_duration_s=_gf(wizard, 'warmup_duration_s'),
     )
 
 

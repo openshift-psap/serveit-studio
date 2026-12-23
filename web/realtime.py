@@ -2548,6 +2548,7 @@ def handle_setup_storage(data):
                      'isl_min', 'isl_max', 'osl_min', 'osl_max',
                      'users', 'num_users', 'qps', 'rate_type',
                      'goal', 'optimization_goal', 'max_gpus', 'duration', 'stop_mode',
+                     'warmup_enabled', 'warmup_duration_s',
                      'storage_class', 'per_node_storage', 'local_disk_path',
                      'advanced_vllm_custom_enabled', 'epp_custom_enabled', 'epp_preset',
                      'epp_benchmark', 'epp_max_evals', 'parallel_workloads',

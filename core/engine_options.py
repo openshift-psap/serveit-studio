@@ -170,6 +170,10 @@ REGISTRY: List[OptionSpec] = [
        'Per-node NFS model cache: create one PVC per GPU node (model-cache-<node-suffix>) and symlink it into pods instead of a single shared PVC. The model is downloaded once per node. Pass an nfs storage_class to choose the class; without one ServeIt auto-detects nfs-<suffix> classes.', 'bool'),
     _i('node_nfs_pvcs', 'ServeIt Sizing',
        'Explicit per-node NFS PVCs (list of {suffix, pvc_name}). Skips auto-discovery; use when nfs-<suffix> storage classes are absent but per-node PVCs already exist.', 'nfs-pvcs'),
+    _i('warmup_enabled', 'ServeIt Sizing',
+       'GuideLLM warmup phase (default on). Warmup requests run before the measurement window and are excluded from the reported metric percentiles. Set false to disable warmup entirely. Real GPU benchmarks only; ignored by BLIS.', 'bool'),
+    _i('warmup_duration_s', 'ServeIt Sizing',
+       'Warmup horizon in seconds. Clamped to [0, test_duration - 5]. Default when unset: min(60, test_duration - 30) for synthetic workloads, 0 for dataset/weka-replay. Explicit 0 disables. Real GPU benchmarks only; ignored by BLIS.', 'float'),
 
     # ── Context parallelism ───────────────────────────────────────────────
     _v('context_parallel_size', 'Context Parallelism', 'int',

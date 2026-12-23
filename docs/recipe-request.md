@@ -135,6 +135,8 @@ rates; internal `_*` keys dropped) and then applied on top of engine defaults.
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `test_duration` / `duration` | int | 300 | steady-state benchmark seconds |
+| `warmup_enabled` | bool | true | GuideLLM warmup phase before measurement. Warmup requests are excluded from the reported metric percentiles. Real GPU runs only; ignored by BLIS |
+| `warmup_duration_s` | number | `min(60, test_duration - 30)` | warmup horizon in seconds. `0` disables. Clamped to `test_duration - 5`. Defaults to `0` for dataset/weka-replay workloads. Real GPU runs only; ignored by BLIS |
 | `stop_mode` | string | `duration` | `duration` \| `max_requests` |
 | `max_requests` | int | — | stop condition for `max_requests` mode |
 | `max_model_len` | int | 8192 | engine max model len |
@@ -183,7 +185,8 @@ rates; internal `_*` keys dropped) and then applied on top of engine defaults.
 storage table above) also accepts these internal sizing options, discoverable in
 `GET /api/engine-options` / `list_engine_options`: `headroom` (float),
 `memory_reserve_pct` (float), `skip_asymmetric_mla_tp` (bool),
-`per_node_storage` (bool) and `node_nfs_pvcs` (list).
+`per_node_storage` (bool), `node_nfs_pvcs` (list),
+`warmup_enabled` (bool) and `warmup_duration_s` (float).
 
 **Advanced vLLM (`advanced_vllm`)**
 

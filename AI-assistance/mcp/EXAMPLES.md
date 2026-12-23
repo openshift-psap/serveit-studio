@@ -55,7 +55,7 @@ REST:
 
 ```bash
 curl -s "$URL/api/engine-options" -H "Authorization: Bearer $KEY"
-# → serveit.engine-options v1: 65 options, 10 categories (Core Engine, MoE &
+# → serveit.engine-options v1: 67 options, 10 categories (Core Engine, MoE &
 #   Expert Parallelism, Per-Role Overrides, Memory & Offloading, …)
 ```
 

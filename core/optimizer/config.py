@@ -137,6 +137,8 @@ class RecipeOptimizerConfig:
     storage_class: Optional[str] = None  # Storage class for per-node PVCs
     pvc_size: Optional[str] = None  # PVC size for per-node storage
     local_disk_path: Optional[str] = None  # hostPath for local-disk storage
+    warmup_enabled: bool = True  # GuideLLM warmup phase (excluded from reported metric windows)
+    warmup_duration_s: Optional[float] = None  # Warmup horizon in seconds; None = auto (min(60, test_duration - 30); 0 for dataset/weka)
 
     # Resources (auto-calculated if not set)
     memory_per_pod: Optional[str] = None  # e.g., '191Gi', auto-calculated from cluster resources
