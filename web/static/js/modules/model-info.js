@@ -197,24 +197,31 @@
             .then(function (d) {
                 if (seq !== fetchSeq) return;   // stale response
                 info = d || { known: false };
-                if (info && info.known) {
-                    var mm = info.max_position_embeddings || null;
-                    if (mm && (config.model_max_tokens !== mm || config.model_max_tokens_model !== model)) {
+                var mm = (info && info.known) ? (info.max_position_embeddings || null) : null;
+                if (mm) {
+                    if (config.model_max_tokens !== mm || config.model_max_tokens_model !== model) {
                         config.model_max_tokens = mm;
                         config.model_max_tokens_model = model;
                         if (typeof saveConfig === 'function') saveConfig();
                     }
-                } else {
-                    // Never carry a stale cap into a model that has no readable config.json
-                    if (config.model_max_tokens) { config.model_max_tokens = null; delete config.model_max_tokens_model; }
+                } else if (config.model_max_tokens || config.model_max_tokens_model) {
+                    // Never carry a stale cap into a model with no readable
+                    // max_position_embeddings (unknown or unparsable config.json)
+                    config.model_max_tokens = null;
+                    delete config.model_max_tokens_model;
+                    if (typeof saveConfig === 'function') saveConfig();
                 }
                 applyModelMaxClamps();
                 renderDetected();
+                // The async clamp may tighten DOM+config after the restore-time
+                // preview was emitted — recompute it or the preview lies.
+                if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
             })
             .catch(function () {
                 if (seq !== fetchSeq) return;
                 info = { known: false };
                 renderDetected();
+                if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
             });
     };
 })();
