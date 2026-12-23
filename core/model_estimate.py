@@ -12,6 +12,9 @@ import math
 def estimate_weight_memory_gb(model_config: dict) -> float:
     """Estimate weight memory in GB from a Hugging Face config.json dict."""
     cfg = model_config or {}
+    # Multimodal models nest the LLM config under text_config
+    if isinstance(cfg.get('text_config'), dict):
+        cfg = dict(cfg, **cfg['text_config'])
     hidden = cfg.get('hidden_size') or 0
     vocab = cfg.get('vocab_size') or 0
     layers = cfg.get('num_hidden_layers') or 0
