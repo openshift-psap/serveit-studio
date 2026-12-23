@@ -668,6 +668,7 @@ class DatabaseManager:
             'vllm_fixed_overhead_gb': getattr(test_result, 'vllm_fixed_overhead_gb', None),
             'vllm_gpu_blocks': getattr(test_result, 'vllm_gpu_blocks', None),
             'nixl_errors': getattr(test_result, 'nixl_errors', 0),
+            'warmup_probe_errors': getattr(test_result, 'warmup_probe_errors', None),
             'guidellm_retries': getattr(test_result, 'guidellm_retries', 0),
             'model_load_time_s': getattr(test_result, 'model_load_time_s', None),
             'pod_timings': getattr(test_result, 'pod_timings', None),

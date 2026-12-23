@@ -408,12 +408,13 @@ class ParserMixin:
             # inflate error rates or trigger bogus retries. The count is
             # computed in the guidellm merge step (the merged metrics drop
             # the per-request data the check needs).
-            _warmup_errs = bench.get("warmup_probe_errors") or 0
-            if _warmup_errs and (result.request_errored or 0) > _warmup_errs:
+            _warmup_errs = int(bench.get("warmup_probe_errors") or 0)
+            if _warmup_errs:
                 logger.info(
                     f"Excluding {_warmup_errs} bodiless warmup-probe errors from the error count"
                 )
-                result.request_errored = (result.request_errored or 0) - _warmup_errs
+                result.warmup_probe_errors = _warmup_errs
+                result.request_errored = max(0, (result.request_errored or 0) - _warmup_errs)
 
             # --- Benchmark Timing ---
             result.benchmark_duration_s = bench.get("duration")

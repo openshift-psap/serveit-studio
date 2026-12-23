@@ -211,6 +211,31 @@ def test_guidellm_job_preserves_warmup_count_and_total_bucket_p99(monkeypatch):
         Path(out).unlink(missing_ok=True)
 
 
+def test_all_probe_errors_are_filtered(monkeypatch):
+    from pathlib import Path
+    from core.orchestrator.parser import ParserMixin
+    from core.orchestrator.result import TestResult as Result
+
+    monkeypatch.setattr(guidellm_module.subprocess, 'run', lambda *a, **k: _CP(0, json.dumps({
+        'ttft_ms': {}, 'request_totals': {'total': 5, 'successful': 4, 'errored': 1}})))
+    monkeypatch.setattr(guidellm_module.time, 'sleep', lambda _: None)
+    h = Harness(FakeKubectl(poll_results=['0']))
+    monkeypatch.setattr(h, '_extract_guidellm_totals', lambda *a: {
+        'bodiless_errored': 1, 'ttft_total': {'count': 1}})
+    ok, out, _ = h._run_guidellm_job('http://gw.example', make_config(test_id='all-probe-test'),
+                                      collect_metrics=False)
+    assert ok
+    try:
+        result = Result(test_id='t', architecture='aggregated', deployment_success=True,
+                        deployment_ready=True, guidellm_success=True, metrics_collected=False,
+                        deployment_start_time='now')
+        ParserMixin._parse_guidellm_results(out, result)
+        assert result.request_errored == 0
+        assert result.warmup_probe_errors == 1
+    finally:
+        Path(out).unlink(missing_ok=True)
+
+
 def test_dataset_mode_without_source_uses_synthetic_workload(monkeypatch):
     monkeypatch.setattr(guidellm_module.time, 'sleep', lambda _: None)
     monkeypatch.setattr(guidellm_module.subprocess, 'run',

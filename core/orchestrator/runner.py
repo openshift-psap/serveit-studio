@@ -1878,6 +1878,21 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                 # so the Deployment Timing tab shows all tests (not just fresh deploys)
                 result.model_load_time_s = 0
 
+            # The bundle must archive the EPP ConfigMap the run actually used.
+            # Skipped/reused prereq deploys never capture one, so record the
+            # live ConfigMap instead of omitting the entry.
+            if getattr(config, "_epp_configmap_yaml", None) is None:
+                try:
+                    _arch = (config.architecture or "aggregated").lower()
+                    _name = {"pd": "gaie-pd-epp", "ep": "gaie-ep-epp"}.get(_arch, "gaie-aggregated-epp")
+                    _cm = self.deployment_manager.kubectl.run(
+                        ["get", "configmap", _name, "-n", self.namespace, "-o", "yaml"],
+                        check=False, timeout=20)
+                    if _cm.returncode == 0 and _cm.stdout and _cm.stdout.strip():
+                        config._epp_configmap_yaml = _cm.stdout
+                except Exception:
+                    pass
+
             if not skip_deploy:
                 if log_callback:
                     log_callback("")
