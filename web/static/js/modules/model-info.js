@@ -184,7 +184,7 @@
                 if (seq !== fetchSeq) return;   // stale response
                 info = d || { known: false };
                 if (info && info.known) {
-                    var mm = info.max_position_embeddings_scaled || info.max_position_embeddings || null;
+                    var mm = info.max_position_embeddings || null;
                     if (mm && config.model_max_tokens !== mm) {
                         config.model_max_tokens = mm;
                         if (typeof saveConfig === 'function') saveConfig();

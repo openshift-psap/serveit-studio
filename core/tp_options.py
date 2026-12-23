@@ -48,12 +48,17 @@ def _is_block_quantized(model_config: Optional[dict], model_name: str) -> bool:
 _PP_SUPPORTED_CACHE: List[str] = []
 
 
-def effective_isl(isl, turns, prefix_tokens=0):
-    """Multi-turn context accumulation — same formula as core/test_planner.py and the UI preview."""
+def effective_isl(isl, turns, prefix_tokens=0, osl=None):
+    """Multi-turn context accumulation — same formula as core/test_planner.py.
+
+    effective_total = turns × ISL + (turns−1) × OSL + prefix + 500
+    """
     t = max(1, int(turns or 1))
     i = int(isl or 0)
     p = int(prefix_tokens or 0)
-    return i * t + p
+    o = int(osl or 0)
+    overhead = 500
+    return i * t + (t - 1) * o + p + overhead
 
 
 def pp_supported_architectures() -> List[str]:

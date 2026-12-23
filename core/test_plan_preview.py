@@ -247,7 +247,7 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
     isl = getattr(cfg, 'isl', 3000)
     osl = getattr(cfg, 'osl', 100)
     # Multi-turn context accumulation — same formula as core/test_planner.py
-    eff = _effective_isl(isl, turns, getattr(cfg, 'prefix_tokens', 0))
+    eff = _effective_isl(isl, turns, getattr(cfg, 'prefix_tokens', 0), osl)
     test_duration = getattr(cfg, 'test_duration', 300) or 300
     skip_tp16 = getattr(cfg, 'skip_tp16', True)
     memory_reserve_pct = getattr(cfg, 'memory_reserve_pct', 0.0)

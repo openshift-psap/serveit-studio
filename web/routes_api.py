@@ -1147,25 +1147,12 @@ def get_model_info():
         cfg = load_model_config(model, token=hf_token)
         text = cfg.get('text_config') if isinstance(cfg.get('text_config'), dict) else cfg
         archs = text.get('architectures') or cfg.get('architectures') or []
-        base_max = text.get('max_position_embeddings')
-        rope = text.get('rope_scaling') if isinstance(text.get('rope_scaling'), dict) else cfg.get('rope_scaling')
-        scaled = None
-        if isinstance(rope, dict) and base_max:
-            factor = rope.get('factor') or rope.get('scale_factor') or 1
-            try:
-                factor = float(factor)
-            except (TypeError, ValueError):
-                factor = 1.0
-            if factor and factor > 1:
-                scaled = int(base_max * factor)
         result = {
             'known': True,
             'model': model,
             'architecture': archs[0] if archs else None,
             'model_type': text.get('model_type'),
-            'max_position_embeddings': base_max,
-            'max_position_embeddings_scaled': scaled,
-            'rope_scaling': rope,
+            'max_position_embeddings': text.get('max_position_embeddings'),
         }
     except Exception as e:
         # Unknown config.json / gated model / network hiccup → wizard continues unclamped.
