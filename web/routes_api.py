@@ -1131,7 +1131,7 @@ def get_model_info():
         return jsonify(cached)
 
     try:
-        hf_token = os.environ.get('HF_TOKEN')
+        hf_token = request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN')
         from core.model_config import load_model_config
         cfg = load_model_config(model, token=hf_token)
         text = cfg.get('text_config') if isinstance(cfg.get('text_config'), dict) else cfg

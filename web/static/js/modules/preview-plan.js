@@ -97,6 +97,7 @@
                 d: config.duration, tp_top_n: config.tp_pair_top_n,
                 fused: config.goal, mode: config.workload_mode,
                 pd: config.pd_search_mode, asym: !!config.allow_asymmetric_tp,
+                epp: [config.epp_benchmark, config.epp_max_evals, config.epp_calibrate_affinity, config.epp_preset],
                 skip16: config.skip_tp16 !== false,
                 // Jobs-morph + advanced-vLLM sizing knobs
                 sta: config.single_test_architecture, stp: config.single_test_tp,

@@ -126,7 +126,9 @@
             return;
         }
         var seq = ++fetchSeq;
-        fetch('/api/model-info?model=' + encodeURIComponent(model))
+        var headers = {};
+        if (config.hf_token) headers['X-HuggingFace-Token'] = config.hf_token;
+        fetch('/api/model-info?model=' + encodeURIComponent(model), { headers: headers })
             .then(function (r) { return r.json(); })
             .then(function (d) {
                 if (seq !== fetchSeq) return;   // stale response

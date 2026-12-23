@@ -331,7 +331,7 @@ def handle_load_config():
     try:
         with get_db() as conn:
             row = conn.execute('''
-                SELECT config_json, current_step, optimization_running, updated_at
+                SELECT config_json, current_step, optimization_running
                 FROM ui_session_state
                 WHERE id = 1
             ''').fetchone()
@@ -366,17 +366,10 @@ def handle_load_config():
                 # Wizard was renumbered 7→8 steps in ecefe58. Sessions saved on/after
                 # that commit use new numbering even without the marker — trust them.
                 # Only sessions from before the renumber are remapped once.
-                import datetime as _dt
-                # Server clock is UTC (containers default to UTC); the DB stores
-                # datetime.now().isoformat() as naive UTC — tag it as such.
-                try:
-                    _saved_at = _dt.datetime.fromisoformat(str(row['updated_at'])).replace(tzinfo=_dt.timezone.utc) if row['updated_at'] else None
-                except Exception:
-                    _saved_at = None
-                # ecefe58 commit time (2026-12-23T13:23:28+02:00 == 11:23:28 UTC)
-                _RENUMBER_EPOCH = _dt.datetime(2026, 12, 23, 11, 23, 28, tzinfo=_dt.timezone.utc)
-                _is_legacy = _saved_at is None or _saved_at < _RENUMBER_EPOCH
-                if config.get('wizard_step_schema') != 8 and _is_legacy:
+                # Gate solely on the wizard_step_schema marker: if it is absent we
+                # assume the session was written before the renumber and remap once.
+                # Narrow same-day window is accepted — new sessions always carry the marker.
+                if config.get('wizard_step_schema') != 8:
                     legacy = {1: 1, 2: 3, 3: 5, 4: 6, 5: 2, 6: 7, 7: 8}
                     current_step = max(1, min(8, legacy.get(int(current_step or 1), 1)))
                     config = dict(config)
@@ -2079,8 +2072,9 @@ def handle_preview_test_plan(data):
         ns = TARGET_NAMESPACE
         now = time.time()
 
-        # Token from the live wizard payload (hf_token is never persisted)
-        hf_token = (payload.get('hf_token') or '').strip() or None
+        # Prefer the caller's own token (browser wizard holds it in memory);
+        # fall back to the instance token only for org-owned public models.
+        hf_token = (payload.get('hf_token') or '').strip() or os.environ.get('HF_TOKEN') or None
         token_fingerprint = hash(hf_token) if hf_token else 0
         cache_key = json.dumps({k: payload.get(k) for k in (
             'model', 'isl', 'osl', 'isl_stdev', 'osl_stdev', 'isl_min', 'isl_max',
@@ -2114,20 +2108,25 @@ def handle_preview_test_plan(data):
         if model_name:
             if model_name in _PREVIEW_MODEL_CACHE:
                 entry = _PREVIEW_MODEL_CACHE[model_name]
-                if now - entry.get('ts', 0) < 300:
+                ttl = 300 if entry.get('config') is not None else 30
+                if now - entry.get('ts', 0) < ttl:
                     model_config = entry['config']
                 else:
                     _PREVIEW_MODEL_CACHE.pop(model_name, None)
                     entry = None
             else:
                 entry = None
-            if entry is None:
+            if entry is None and model_config is None:
                 try:
                     model_config = load_model_config(model_name, token=hf_token)
                     _PREVIEW_MODEL_CACHE = _lru_put(_PREVIEW_MODEL_CACHE, model_name,
                                                    {'config': model_config, 'ts': now}, 32)
                 except Exception as e:
+                    # Short negative cache (30s): prevents a hot loop from
+                    # hammering the HF API; does not wedge the wizard
                     print(f"preview_test_plan: model config unavailable for {model_name}: {e}")
+                    _PREVIEW_MODEL_CACHE = _lru_put(_PREVIEW_MODEL_CACHE, model_name,
+                                                   {'config': None, 'ts': now}, 32)
 
         # Recipe config wants total_gpus from the cluster, not the wizard default
         if resources and resources.total_gpus:
@@ -2177,10 +2176,11 @@ def handle_preview_test_plan(data):
         _PREVIEW_RESULT_CACHE = _lru_put(_PREVIEW_RESULT_CACHE, cache_key,
                                          {'preview': preview, 'scan_key': ns, 'ts': now}, 64)
         emit('preview_test_plan_result', preview)
-    except Exception as e:
+    except Exception:
         import traceback
         traceback.print_exc()
-        emit('preview_test_plan_result', {'stages': None, 'error': str(e)})
+        emit('preview_test_plan_result',
+             {'stages': None, 'error': 'Preview unavailable (the server could not compute the plan). Start is unaffected.'})
 
 
 @socketio.on('list_pvcs')

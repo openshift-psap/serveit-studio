@@ -46,6 +46,13 @@ def valid_tp_options(*, resources, model_size_gb, model_config, model_dtype, is_
     )[0]
 
 
+def _pair_kwargs(cfg):
+    return dict(tp_pair_top_n=max(1, int(getattr(cfg, 'tp_pair_top_n', 4) or 4)),
+                allow_asymmetric=getattr(cfg, 'allow_asymmetric_tp', False),
+                allow_decode_gt_prefill=getattr(cfg, 'asymmetric_allow_decode_gt_prefill', True),
+                allow_prefill_gt_decode=getattr(cfg, 'asymmetric_allow_prefill_gt_decode', True))
+
+
 def _tp_pairs(valid_tp, *, tp_pair_top_n, allow_asymmetric,
               allow_decode_gt_prefill, allow_prefill_gt_decode):
     """Top-N per side (proxy: largest TP = best throughput) cross product.
@@ -125,35 +132,43 @@ def _pp_variants(tp_options, *, total_gpus, resources, model_config):
     return items
 
 
+def _sweep_items(cfg, prefix):
+    items = []
+    levels = getattr(cfg, prefix + '_levels', None)
+    if not (isinstance(levels, list) and levels):
+        levels = list(range(1, int(getattr(cfg, prefix + '_count', 7) or 7) + 1))
+    for i, _ in enumerate(levels, start=1):
+        items.append({'label': f'{prefix.replace("_", " ")} level {i}'})
+    return items
+
+
 def _lora_sweep_items(cfg):
     items = []
     if getattr(cfg, 'lora_sweep_enabled', False):
-        n = int(getattr(cfg, 'lora_sweep_count', 5) or 5)
-        for i in range(1, n + 1):
-            items.append({'label': f'LoRA adapter-count sweep level {i}'})
+        items.extend(_sweep_items(cfg, 'lora_sweep'))
     if getattr(cfg, 'lora_enabled', False) or getattr(cfg, 'lora_benchmark_mode', ''):
         items.append({'label': 'LoRA benchmark run (enabled sweeps)'})
     return items
 
 
 def _concurrency_sweep_items(cfg):
+    if not getattr(cfg, 'concurrency_sweep_enabled', False):
+        return []
+    return _sweep_items(cfg, 'concurrency_sweep')
+
+
+def _latency_items(cfg):
     items = []
-    if getattr(cfg, 'concurrency_sweep_enabled', False):
-        levels = getattr(cfg, 'concurrency_sweep_levels', None)
-        n = len(levels) if isinstance(levels, list) and levels else int(getattr(cfg, 'concurrency_sweep_count', 7) or 7)
-        for i in range(n):
-            items.append({'label': f'Concurrency sweep level {i + 1}'})
+    if getattr(cfg, 'latency_constraint_enabled', False):
+        items.append({'label': (f'Latency-bounded throughput search ({getattr(cfg, "latency_constraint_ms", 500)}ms '
+                                f'{getattr(cfg, "latency_constraint_percentile", "p90")} SLA)')})
     return items
 
 
 def _cache_sweep_items(cfg):
-    items = []
-    if getattr(cfg, 'cache_sweep_enabled', False) or getattr(cfg, 'cache_sweep_use_calibrated', False):
-        levels = getattr(cfg, 'cache_sweep_levels', None)
-        n = len(levels) if isinstance(levels, list) and levels else int(getattr(cfg, 'cache_sweep_count', 7) or 7)
-        for i in range(n):
-            items.append({'label': f'Cache-hit sweep level {i + 1}'})
-    return items
+    if not (getattr(cfg, 'cache_sweep_enabled', False) or getattr(cfg, 'cache_sweep_use_calibrated', False)):
+        return []
+    return _sweep_items(cfg, 'cache_sweep')
 
 
 def _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_experts):
@@ -170,11 +185,7 @@ def _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_exper
     for item in _pp_variants(tp_options, total_gpus=total_gpus, resources=resources, model_config=model_config):
         items.append({'label': f"manifest · PP{item['pp']} · TP{item['tp']} · {item['replicas']}×{item['tp']} · {item['gpus']} GPU",
                       'tp': item['tp'], 'gpus': item['gpus']})
-    pairs = _tp_pairs(tp_options,
-                      tp_pair_top_n=max(1, int(getattr(cfg, 'tp_pair_top_n', 4) or 4)),
-                      allow_asymmetric=allow_asymmetric,
-                      allow_decode_gt_prefill=getattr(cfg, 'asymmetric_allow_decode_gt_prefill', True),
-                      allow_prefill_gt_decode=getattr(cfg, 'asymmetric_allow_prefill_gt_decode', True))
+    pairs = _tp_pairs(tp_options, **_pair_kwargs(cfg))
     for p, d in pairs:
         items.append({'label': f'manifest · PD · PTP{p} / DTP{d}',
                       'prefill_tp': p, 'decode_tp': d, 'gpus': min(p, d) * 2})
@@ -261,6 +272,9 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
         objective=objective, role='prefill')
     tp_options = tp_agg
 
+    # No RDMA: PD/EP are not valid — only aggregated configs are tested
+    has_rdma = getattr(resources, 'has_rdma', False) if resources else False
+
     stages = []
 
     # Jobs morph early: single_test / long_run / config_gen collapse the plan
@@ -306,13 +320,9 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                        'detail': f'{len(agg_items)} aggregated configurations × {test_duration}s'})
 
     # PD candidate pairs — splits adapt after calibration
-    include_pd = objective in ('full_coverage', 'balanced', 'ttft', 'pd_only')
+    include_pd = objective in ('full_coverage', 'balanced', 'ttft', 'pd_only') and has_rdma
     if include_pd:
-        pairs = _tp_pairs(tp_options,
-                          tp_pair_top_n=getattr(cfg, 'tp_pair_top_n', 4),
-                          allow_asymmetric=getattr(cfg, 'allow_asymmetric_tp', False),
-                          allow_decode_gt_prefill=getattr(cfg, 'asymmetric_allow_decode_gt_prefill', True),
-                          allow_prefill_gt_decode=getattr(cfg, 'asymmetric_allow_prefill_gt_decode', True))
+        pairs = _tp_pairs(tp_options, **_pair_kwargs(cfg))
         pair_items = [{'label': f'PTP{p}/DTP{d} · split up to {MAX_PD_SPLITS_PER_PAIR}× (est.)',
                        'prefill_tp': p, 'decode_tp': d,
                        'gpus': min(p, d) * 2} for p, d in pairs]
@@ -322,8 +332,8 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                        'detail': (f'{len(pair_items)} TP pairs × up to {MAX_PD_SPLITS_PER_PAIR} splits each — '
                                   f'splits adapt after calibration')})
 
-    # EP search — MoE only
-    include_ep = objective in ('full_coverage', 'balanced', 'throughput', 'ep_only', 'dpep_only')
+    # EP search — MoE only, and only with RDMA
+    include_ep = objective in ('full_coverage', 'balanced', 'throughput', 'ep_only', 'dpep_only') and has_rdma
     if is_moe and include_ep:
         ep_configs = _ep_grid(tp_options, total_gpus=total_gpus,
                               num_experts=num_experts,
@@ -338,7 +348,7 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
 
     # 3-way compare — no new deployments
     staged = sum(1 for s in stages)
-    if staged >= 3:
+    if staged >= 3 and has_rdma:
         stages.append({'name': '3-way compare (Aggregated vs PD vs EP)', 'kind': 'compare',
                        'exactness': 'exact', 'items': [], 'count': 0,
                        'est_duration_s': 0,
@@ -361,7 +371,8 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
     # Sweeps — adaptive, one stage each
     for name, items in (('Concurrency sweep', _concurrency_sweep_items(cfg)),
                         ('Cache-hit sweep', _cache_sweep_items(cfg)),
-                        ('LoRA adapter-count sweep', _lora_sweep_items(cfg))):
+                        ('LoRA adapter-count sweep', _lora_sweep_items(cfg)),
+                        ('Latency-bounded search', _latency_items(cfg))):
         if items:
             stages.append({'name': name, 'kind': name.lower().replace(' ', '_').replace('-', '_'),
                            'exactness': 'estimate', 'items': items,
