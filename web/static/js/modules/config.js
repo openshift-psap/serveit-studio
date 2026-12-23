@@ -96,6 +96,7 @@ function updateUIFromConfig() {
         }
     }
 
+    if (typeof applyModelMaxClamps === 'function') applyModelMaxClamps();
     if (typeof refreshModelInfo === 'function') refreshModelInfo();
     if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
 
@@ -1221,12 +1222,7 @@ function validateNodeSelection() {
 
 // Restore Configuration Summary in Review & Run (step 8)
 function restoreConfigSummary() {
-    const goalNames = {
-        'full_coverage': 'Full Benchmark', 'balanced': 'Full Benchmark',
-        'config_gen': 'Generate Configs',
-        'single_test': 'Single Test',
-        'long_run': 'Soak Test'
-    };
+    const goalNames = window.GOAL_NAMES || {};
 
     const storageClassSelect = document.getElementById('storage-class-select');
 

@@ -24,6 +24,10 @@
         if (info && info.known && info.max_position_embeddings) {
             return info.max_position_embeddings;
         }
+        // Persisted by refreshModelInfo() for synchronous clamps on restore
+        if (config && config.model_max_tokens) {
+            return config.model_max_tokens;
+        }
         return null;
     }
 
@@ -126,6 +130,12 @@
             .then(function (d) {
                 if (seq !== fetchSeq) return;   // stale response
                 info = d || { known: false };
+                if (info && info.known && info.max_position_embeddings) {
+                    if (config.model_max_tokens !== info.max_position_embeddings) {
+                        config.model_max_tokens = info.max_position_embeddings;
+                        if (typeof saveConfig === 'function') saveConfig();
+                    }
+                }
                 applyModelMaxClamps();
                 renderDetected();
             })

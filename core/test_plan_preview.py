@@ -125,13 +125,7 @@ def _pp_variants(tp_options, *, total_gpus, resources, model_config):
     return items
 
 
-def _pp_supported(model_config):
-    archs = (model_config or {}).get('architectures') or []
-    from core.tp_options import pp_supported_architectures
-    return any(a in pp_supported_architectures() for a in archs)
-
-
-def _lora_sweep_items(cfg, test_duration):
+def _lora_sweep_items(cfg):
     items = []
     if getattr(cfg, 'lora_sweep_enabled', False):
         n = int(getattr(cfg, 'lora_sweep_count', 5) or 5)
@@ -142,7 +136,7 @@ def _lora_sweep_items(cfg, test_duration):
     return items
 
 
-def _concurrency_sweep_items(cfg, test_duration):
+def _concurrency_sweep_items(cfg):
     items = []
     if getattr(cfg, 'concurrency_sweep_enabled', False):
         levels = getattr(cfg, 'concurrency_sweep_levels', None)
@@ -152,7 +146,7 @@ def _concurrency_sweep_items(cfg, test_duration):
     return items
 
 
-def _cache_sweep_items(cfg, test_duration):
+def _cache_sweep_items(cfg):
     items = []
     if getattr(cfg, 'cache_sweep_enabled', False) or getattr(cfg, 'cache_sweep_use_calibrated', False):
         levels = getattr(cfg, 'cache_sweep_levels', None)
@@ -283,8 +277,9 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                           allow_asymmetric=getattr(cfg, 'allow_asymmetric_tp', False),
                           allow_decode_gt_prefill=getattr(cfg, 'asymmetric_allow_decode_gt_prefill', True),
                           allow_prefill_gt_decode=getattr(cfg, 'asymmetric_allow_prefill_gt_decode', True))
-        pair_items = [{'label': f'PTP{p}/DTP{d}', 'prefill_tp': p, 'decode_tp': d,
-                       'gpus': (abs(p - d) + min(p, d) * 2)} for p, d in pairs]
+        pair_items = [{'label': f'PTP{p}/DTP{d} · split up to {MAX_PD_SPLITS_PER_PAIR}× (est.)',
+                       'prefill_tp': p, 'decode_tp': d,
+                       'gpus': min(p, d) * 2} for p, d in pairs]
         stages.append({'name': 'PD search (candidate pairs)', 'kind': 'pd',
                        'exactness': 'estimate', 'items': pair_items, 'count': len(pair_items),
                        'est_duration_s': len(pair_items) * MAX_PD_SPLITS_PER_PAIR * test_duration,
@@ -328,9 +323,9 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                        'detail': f'{len(epp_items)} EPP configurations × {test_duration}s'})
 
     # Sweeps — adaptive, one stage each
-    for name, items in (('Concurrency sweep', _concurrency_sweep_items(cfg, test_duration)),
-                        ('Cache-hit sweep', _cache_sweep_items(cfg, test_duration)),
-                        ('LoRA adapter-count sweep', _lora_sweep_items(cfg, test_duration))):
+    for name, items in (('Concurrency sweep', _concurrency_sweep_items(cfg)),
+                        ('Cache-hit sweep', _cache_sweep_items(cfg)),
+                        ('LoRA adapter-count sweep', _lora_sweep_items(cfg))):
         if items:
             stages.append({'name': name, 'kind': name.lower().replace(' ', '_').replace('-', '_'),
                            'exactness': 'estimate', 'items': items,

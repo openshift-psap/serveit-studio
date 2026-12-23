@@ -61,7 +61,7 @@ _PREVIEW_RESULT_CACHE = {}
 
 
 def _lru_put(cache, key, value, cap):
-    cache = dict(cache or {})
+    """Insert with simple LRU eviction. Mutates and returns the same dict."""
     cache.pop(key, None)
     cache[key] = value
     while len(cache) > cap:
@@ -2068,13 +2068,22 @@ def handle_preview_test_plan(data):
         ns = TARGET_NAMESPACE
         now = time.time()
 
+        # Token from the live wizard payload (hf_token is never persisted)
+        hf_token = (payload.get('hf_token') or '').strip() or None
+        token_fingerprint = hash(hf_token) if hf_token else 0
         cache_key = json.dumps({k: payload.get(k) for k in (
             'model', 'isl', 'osl', 'isl_stdev', 'osl_stdev', 'isl_min', 'isl_max',
             'osl_min', 'osl_max', 'turns', 'users', 'num_users', 'duration',
             'workload_mode', 'goal', 'max_gpus', 'tp_pair_top_n', 'pd_search_mode',
             'allow_asymmetric_tp', 'skip_tp16', 'image', 'scheduler_image',
-            'epp_benchmark', 'epp_max_evals', 'epp_calibrate_affinity', 'epp_preset')},
-            sort_keys=True, default=str)
+            'epp_benchmark', 'epp_max_evals', 'epp_calibrate_affinity', 'epp_preset',
+            'single_test_architecture', 'single_test_tp', 'single_test_replicas',
+            'single_test_pipeline_parallelism', 'single_test_prefill_tp', 'single_test_decode_tp',
+            'single_test_prefill_pods', 'single_test_decode_pods', 'long_run_cycles',
+            'lora_sweep_enabled', 'lora_sweep_count', 'lora_sweep_levels',
+            'concurrency_sweep_enabled', 'concurrency_sweep_count', 'concurrency_sweep_levels',
+            'cache_sweep_enabled', 'cache_sweep_count', 'cache_sweep_levels', 'cache_sweep_use_calibrated')},
+            sort_keys=True, default=str) + f'|tok:{token_fingerprint}'
         scan_key = ns if _PREVIEW_SCAN_CACHE.get('ns') == ns and now - _PREVIEW_SCAN_CACHE.get('ts', 0) < 120 else None
         hit = _PREVIEW_RESULT_CACHE.get(cache_key)
         if hit and scan_key and hit.get('scan_key') == ns and now - hit.get('ts', 0) < 120:
@@ -2087,19 +2096,24 @@ def handle_preview_test_plan(data):
             resources = SystemScanner(namespace=ns).scan_cluster()
             _PREVIEW_SCAN_CACHE = {'ns': ns, 'ts': now, 'resources': resources}
 
-        # Token from the live wizard payload (hf_token is never persisted)
-        hf_token = (payload.get('hf_token') or '').strip() or None
-
         # Model config: cached per model name (tiny config.json; HF/libcache does its own caching)
         model_name = payload.get('model') or (payload.get('model_name') if isinstance(payload, dict) else None)
         model_config = None
         if model_name:
             if model_name in _PREVIEW_MODEL_CACHE:
-                model_config = _PREVIEW_MODEL_CACHE[model_name]
+                entry = _PREVIEW_MODEL_CACHE[model_name]
+                if now - entry.get('ts', 0) < 300:
+                    model_config = entry['config']
+                else:
+                    _PREVIEW_MODEL_CACHE.pop(model_name, None)
+                    entry = None
             else:
+                entry = None
+            if entry is None:
                 try:
                     model_config = load_model_config(model_name, token=hf_token)
-                    _PREVIEW_MODEL_CACHE = _lru_put(_PREVIEW_MODEL_CACHE, model_name, model_config, 32)
+                    _PREVIEW_MODEL_CACHE = _lru_put(_PREVIEW_MODEL_CACHE, model_name,
+                                                   {'config': model_config, 'ts': now}, 32)
                 except Exception as e:
                     print(f"preview_test_plan: model config unavailable for {model_name}: {e}")
 
@@ -2125,19 +2139,22 @@ def handle_preview_test_plan(data):
         model_dtype = 'fp16'
         model_size_gb = 8.0
         if model_config:
-            num_experts = (model_config.get('n_routed_experts')
-                           or model_config.get('num_local_experts')
-                           or model_config.get('num_experts')
+            flat = model_config
+            if isinstance(flat.get('text_config'), dict):
+                flat = dict(flat, **flat['text_config'])
+            num_experts = (flat.get('n_routed_experts')
+                           or flat.get('num_local_experts')
+                           or flat.get('num_experts')
                            or 0)
             is_moe = num_experts > 1
-            qcfg = (model_config.get('quantization_config') or {}) if isinstance(model_config.get('quantization_config'), dict) else {}
+            qcfg = (flat.get('quantization_config') or {}) if isinstance(flat.get('quantization_config'), dict) else {}
             quant = str(qcfg.get('quant_method') or '').lower()
             if 'fp8' in quant:
                 model_dtype = 'fp8'
             elif any(x in quant for x in ('nvfp4', 'fp4', 'w4a4', 'int4')):
                 model_dtype = 'int4'
             try:
-                model_size_gb = estimate_weight_memory_gb(model_config)
+                model_size_gb = estimate_weight_memory_gb(flat)
             except Exception:
                 model_size_gb = 8.0
 

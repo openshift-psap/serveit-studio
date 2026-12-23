@@ -224,6 +224,7 @@ function updateAdvVllm() {
     adv._raw_text = config.advanced_vllm_raw || '';
     config.advanced_vllm = adv;
     saveConfig();
+    if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
 }
 
 function restoreAdvVllm() {
@@ -951,13 +952,7 @@ document.getElementById('next-step1').addEventListener('click', () => {
         logToConsole('❌ Please select an optimization goal', 'error');
         return;
     }
-    const goalNames = {
-        'full_coverage': 'Full Benchmark',
-        'config_gen': 'Generate Configs',
-        'single_test': 'Single Test',
-        'long_run': 'Soak Test',
-    };
-    logToConsole(`\n📋 Step 1 Complete: ${goalNames[config.goal]}`, 'success');
+    logToConsole(`\n📋 Step 1 Complete: ${(window.GOAL_NAMES || {})[config.goal] || config.goal}`, 'success');
     goToStep(2);
 });
 

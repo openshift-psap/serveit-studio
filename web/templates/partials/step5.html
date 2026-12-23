@@ -84,7 +84,7 @@
                             saveConfig();
                             if (typeof loadConfig === 'function') loadConfig();
                             var isl = config.isl, osl = config.osl;
-                            statusEl.innerHTML = '<span style="color:#059669;">Applied!' + (c.model ? ' Model: <strong>' + c.model + '</strong>,' : '') + ' ISL=' + isl + ', OSL=' + osl + (config.turns > 1 ? ', ' + config.turns + ' turns' : '') + (config.use_corpus ? ', corpus' : '') + (config.prefix_cache_hit_pct > 0 ? ', ' + config.prefix_cache_hit_pct + '% cache' : '') + '</span>';
+                            statusEl.innerHTML = '<span style="color:#059669;">Applied!' + (c.model ? ' Model: <strong>' + escapeHtml(c.model) + '</strong>,' : '') + ' ISL=' + escapeHtml(String(isl)) + ', OSL=' + escapeHtml(String(osl)) + (config.turns > 1 ? ', ' + escapeHtml(String(config.turns)) + ' turns' : '') + (config.use_corpus ? ', corpus' : '') + (config.prefix_cache_hit_pct > 0 ? ', ' + escapeHtml(String(config.prefix_cache_hit_pct)) + '% cache' : '') + '</span>';
                         }
                         </script>
 

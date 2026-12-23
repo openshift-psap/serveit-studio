@@ -1,6 +1,11 @@
                     <div class="step-section" id="step8-section">
                         <h3>Review & Start Optimization</h3>
-                        <p class="description">Review your configuration and start the intelligent optimization process.</p>
+                        <p class="description">Review your configuration and start the full benchmark. The Recommendation tab in the report shows the winner per criterion — throughput, TTFT and cost — so you can pick the deployment that fits your workload.</p>
+
+                        <div class="info-box" style="margin-bottom:16px;border:2px solid #10b981;background:#ecfdf5;padding:12px 16px;border-radius:12px;">
+                            <div style="font-weight:700;color:#047857;font-size:0.95em;">🏆 After the run finishes</div>
+                            <div style="color:#065f46;font-size:0.88em;margin-top:6px;line-height:1.6;">Open the <strong>Recommendation</strong> tab in the report to see the per-criterion winners — highest throughput, lowest TTFT/ITL, best throughput-per-GPU and the balanced point — each with its deployment configuration ready to copy.</div>
+                        </div>
 
                         <!-- Configuration Summary -->
                         <div class="info-box">
@@ -244,7 +249,7 @@
                                     <div class="step-content">
                                         <p><strong>What runs:</strong> Prefill-focused tests (aggregated architecture, ISL=target, OSL=1) at full user concurrency</p>
                                         <p><strong>Tests all valid TP values:</strong> Same set as Step 2</p>
-                                        <p><strong>Objective:</strong> Ranked by TTFT p90 (lower is better) when objective is "Response Time Priority", or by TPSG when objective is "Max Throughput"</p>
+                                        <p><strong>Objective:</strong> Ranked by TPSG for throughput, TTFT p90 for response time — the Recommendation tab in the report shows the per-criterion winners</p>
                                         <p><strong>Result:</strong> All TP values ranked — the top-2 feed into Step 5's TP pair selection. Prefill optimal TP often differs from decode optimal TP</p>
                                     </div>
                                 </div>

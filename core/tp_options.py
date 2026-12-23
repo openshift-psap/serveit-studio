@@ -45,8 +45,14 @@ def _is_block_quantized(model_config: Optional[dict], model_name: str) -> bool:
     return False
 
 
+_PP_SUPPORTED_CACHE: List[str] = []
+
+
 def pp_supported_architectures() -> List[str]:
     """Model architectures that support vLLM Pipeline Parallelism (from pp_supported_models.yaml)."""
+    global _PP_SUPPORTED_CACHE
+    if _PP_SUPPORTED_CACHE:
+        return _PP_SUPPORTED_CACHE
     import os
     import yaml
     path = os.path.join(os.path.dirname(__file__), 'optimizer', 'pp_supported_models.yaml')
@@ -54,11 +60,12 @@ def pp_supported_architectures() -> List[str]:
         with open(path) as f:
             config = yaml.safe_load(f) or {}
         supported = list(config.get('dense_models') or []) + list(config.get('moe_models') or [])
-        return supported
     except Exception:
-        return ['LlamaForCausalLM', 'MistralForCausalLM', 'QwenForCausalLM', 'Qwen3ForCausalLM',
-                'GemmaForCausalLM', 'GLMForCausalLM', 'GPT2LMHeadModel', 'DeepseekForCausalLM',
-                'DeepseekV4ForCausalLM', 'FalconForCausalLM', 'BloomForCausalLM']
+        supported = ['LlamaForCausalLM', 'MistralForCausalLM', 'QwenForCausalLM', 'Qwen3ForCausalLM',
+                     'GemmaForCausalLM', 'GLMForCausalLM', 'GPT2LMHeadModel', 'DeepseekForCausalLM',
+                     'DeepseekV4ForCausalLM', 'FalconForCausalLM', 'BloomForCausalLM']
+    _PP_SUPPORTED_CACHE = supported
+    return supported
 
 
 def compute_valid_tp_options(*, resources, model_size_gb, model_config, model_dtype,

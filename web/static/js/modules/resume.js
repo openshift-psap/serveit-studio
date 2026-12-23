@@ -33,31 +33,11 @@ function loadResumeRuns() {
                     hour: '2-digit', minute: '2-digit'
                 });
 
-                // Map goal to display name
-                let goalLabel = 'Unknown';
-                let goalClass = 'ttft';
-                const goal = (run.goal || '').toLowerCase();
-                if (goal === 'ttft' || goal.includes('response') || goal.includes('latency')) {
-                    goalLabel = 'Response Time';
-                    goalClass = 'ttft';
-                } else if (goal === 'throughput' || goal.includes('throughput')) {
-                    goalLabel = 'Throughput';
-                    goalClass = 'throughput';
-                } else if (goal === 'full_coverage' || goal === 'balanced') {
-                    goalLabel = 'Full Benchmark';
-                    goalClass = 'throughput';
-                } else if (goal === 'single_test') {
-                    goalLabel = 'Single Test';
-                    goalClass = 'throughput';
-                } else if (goal === 'long_run') {
-                    goalLabel = 'Soak Test';
-                    goalClass = 'throughput';
-                } else if (goal === 'config_gen') {
-                    goalLabel = 'Generate Configs';
-                    goalClass = 'throughput';
-                } else if (goal) {
-                    goalLabel = run.goal;
-                }
+                // Goal display name — single source of truth
+                const _goalNames = (typeof window !== 'undefined' && window.GOAL_NAMES) || {};
+                const _goalNorm = (run.goal || '').toLowerCase();
+                let goalLabel = _goalNames[_goalNorm] || run.goal || 'Unknown';
+                let goalClass = (_goalNorm === 'ttft' || _goalNorm === 'pd_only') ? 'ttft' : 'throughput';
 
                 const statusClass = escapeHtml(run.status || 'running');
                 const completed = run.completed_tests || 0;

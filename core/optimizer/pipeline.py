@@ -652,39 +652,9 @@ class RecipeOptimizer(
             self._load_completed_tests()
 
     def _load_pp_supported_architectures(self) -> List[str]:
-        """Load PP-supported model architectures from config file."""
-        config_path = os.path.join(os.path.dirname(__file__), "pp_supported_models.yaml")
-
-        try:
-            with open(config_path, "r") as f:
-                config = yaml.safe_load(f)
-                supported = []
-                if config.get("dense_models"):
-                    supported.extend(config["dense_models"])
-                if config.get("moe_models"):
-                    supported.extend(config["moe_models"])
-                return supported
-        except FileNotFoundError:
-            self.log(f"⚠️  PP config file not found at {config_path}, using fallback list", "warning")
-            return [
-                "LlamaForCausalLM",
-                "MistralForCausalLM",
-                "PhiForCausalLM",
-                "DeepseekForCausalLM",
-                "DeepseekV4ForCausalLM",
-                "QwenForCausalLM",
-                "GemmaForCausalLM",
-                "GLMForCausalLM",
-                "GPT2LMHeadModel",
-                "GPTNeoForCausalLM",
-                "GPTNeoXForCausalLM",
-                "BloomForCausalLM",
-                "Falcon",
-                "FalconForCausalLM",
-            ]
-        except Exception as e:
-            self.log(f"⚠️  Error loading PP config: {e}, using fallback list", "warning")
-            return []
+        """Load PP-supported model architectures from config file (memoized)."""
+        from core.tp_options import pp_supported_architectures
+        return pp_supported_architectures()
 
     def _should_stop(self) -> bool:
         """Check if optimization should stop."""
@@ -2676,7 +2646,6 @@ class RecipeOptimizer(
                 runner_scenario, "last_epp_config_name", None)
         # The Scenario document is the exact hardware input BLIS consumed;
         # scan summaries or requested node counts may differ from its placement.
-        import yaml
         try:
             with open(scenario, encoding='utf-8') as scenario_file:
                 blis_metrics['blis_scenario'] = scenario_file.read()

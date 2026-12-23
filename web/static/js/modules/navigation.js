@@ -194,17 +194,17 @@ function goToStep(step, skipSave) {
         // Check if cluster resources already scanned
         if (config.cluster_resources && document.getElementById('cluster-resources').style.display !== 'none') {
             // Resources already loaded - enable button immediately
-            const nextStep5Btn = document.getElementById('next-step2');
-            nextStep5Btn.disabled = false;
-            nextStep5Btn.textContent = 'Continue to Model →';
-            nextStep5Btn.style.opacity = '1';
+            const nextStep2Btn = document.getElementById('next-step2');
+            nextStep2Btn.disabled = false;
+            nextStep2Btn.textContent = 'Continue to Model →';
+            nextStep2Btn.style.opacity = '1';
         } else {
             // Auto-scan cluster resources when entering step 5
             // Disable next button and show scanning status
-            const nextStep5Btn = document.getElementById('next-step2');
-            nextStep5Btn.disabled = true;
-            nextStep5Btn.textContent = 'Continue to Model → (Scanning...)';
-            nextStep5Btn.style.opacity = '0.6';
+            const nextStep2Btn = document.getElementById('next-step2');
+            nextStep2Btn.disabled = true;
+            nextStep2Btn.textContent = 'Continue to Model → (Scanning...)';
+            nextStep2Btn.style.opacity = '0.6';
 
             // Hide cluster resources div and show scanning status
             document.getElementById('cluster-resources').style.display = 'none';
@@ -948,10 +948,10 @@ socket.on('cluster_scan_result', function(data) {
     document.getElementById('rescan-cluster-btn').style.display = 'inline-block';
 
     // Enable Continue to Model button
-    const nextStep5Btn = document.getElementById('next-step2');
-    nextStep5Btn.disabled = false;
-    nextStep5Btn.textContent = 'Continue to Model →';
-    nextStep5Btn.style.opacity = '1';
+    const nextStep2Btn = document.getElementById('next-step2');
+    nextStep2Btn.disabled = false;
+    nextStep2Btn.textContent = 'Continue to Model →';
+    nextStep2Btn.style.opacity = '1';
 
     // Store in config
     config.cluster_resources = data;

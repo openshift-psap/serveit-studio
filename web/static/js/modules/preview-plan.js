@@ -14,12 +14,6 @@
         return m + 'm';
     }
 
-    function _fmtGpuHours(s) {
-        if (s == null) return '—';
-        var hours = s / 3600;
-        return hours >= 10 ? hours.toFixed(0) : hours.toFixed(1);
-    }
-
     function _render(data) {
         var stagesEl = document.getElementById('preview-plan-stages');
         var emptyEl = document.getElementById('preview-plan-empty');

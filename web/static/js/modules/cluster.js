@@ -343,10 +343,10 @@ function rescanCluster() {
     document.getElementById('rescan-cluster-btn').style.display = 'none';
 
     // Disable Continue button during scan
-    const nextStep5Btn = document.getElementById('next-step2');
-    nextStep5Btn.disabled = true;
-    nextStep5Btn.textContent = 'Continue to Model → (Scanning...)';
-    nextStep5Btn.style.opacity = '0.6';
+    const nextStep2Btn = document.getElementById('next-step2');
+    nextStep2Btn.disabled = true;
+    nextStep2Btn.textContent = 'Continue to Model → (Scanning...)';
+    nextStep2Btn.style.opacity = '0.6';
 
     logToConsole('🔍 Re-scanning cluster resources...', 'info');
     socket.emit('scan_cluster', {});
