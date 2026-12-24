@@ -2064,15 +2064,22 @@ class RecipeOptimizer(
         for shape in getattr(test_config, 'parallel_workloads', None) or []:
             if shape.get('rate_type') not in (None, '', 'concurrent'):
                 unsupported.append('non-concurrent parallel workload')
-            if any(shape.get(k) is not None for k in ('osl_stdev', 'osl_min', 'osl_max')):
-                unsupported.append('distributed parallel output lengths')
         if getattr(test_config, 'request_type', 'concurrent') not in ('concurrent', None):
             unsupported.append('non-concurrent arrival profile')
         if unsupported:
-            msg = ('BLIS cannot faithfully simulate this expert-parallel/MoE configuration: '
-                   + ', '.join(unsupported)
-                   + ' (these are vLLM engine features BLIS does not model — unrelated to EPP/router configuration). '
-                   'Disable them in the recipe for a faithful simulation, or run on real GPUs.')
+            # Deterministic per-run failure — log the full reason once, then a one-liner
+            seen = getattr(self, '_blis_unsupported_reported', None)
+            if seen is None:
+                seen = self._blis_unsupported_reported = set()
+            first = not seen
+            seen.update(unsupported)
+            if first:
+                msg = ('BLIS cannot simulate these settings: '
+                       + ', '.join(unsupported)
+                       + '. Remove them from the workload/recipe, or run on real GPUs.')
+            else:
+                msg = ('BLIS: skipping — unsupported settings ('
+                       + ', '.join(unsupported) + ') — already reported')
             self.log(msg, 'warning')
             return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
                               deployment_success=False, deployment_ready=False,

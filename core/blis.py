@@ -981,12 +981,28 @@ pools:
         for sh in shapes:
             if sh.get('rate_type') not in (None, '', 'concurrent'):
                 raise ValueError('BLIS parallel workloads require concurrent arrival profiles')
-            if any(sh.get(k) is not None for k in ('osl_stdev', 'osl_min', 'osl_max')):
-                raise ValueError('BLIS parallel output distributions are not mapped')
             isl = int(sh.get("isl") or 4500)
             isl_min = sh.get("isl_min")
             isl_max = sh.get("isl_max")
             osl = int(sh.get("osl") or 200)
+            osl_stdev = sh.get('osl_stdev')
+            osl_min, osl_max = sh.get('osl_min'), sh.get('osl_max')
+            if osl_stdev is not None or (osl_min is not None and osl_max is not None):
+                out_std = int(osl_stdev) if osl_stdev is not None else max(1, (int(osl_max) - int(osl_min)) // 4)
+                if out_std < 0:
+                    raise ValueError('BLIS output standard deviation must be non-negative')
+                out_lo = int(osl_min) if osl_min is not None else max(1, osl - 2 * out_std)
+                out_hi = int(osl_max) if osl_max is not None else osl + 2 * out_std
+                out_lo = max(1, out_lo)
+                if out_hi < out_lo or not out_lo <= osl <= out_hi:
+                    raise ValueError('BLIS output mean must lie within its bounds')
+                output_dist = {"type": "gaussian",
+                               "params": {"mean": osl, "std_dev": out_std, "min": out_lo, "max": out_hi}}
+            elif (osl_min is not None) != (osl_max is not None):
+                raise ValueError('BLIS parallel output ranges need both bounds or an explicit standard deviation')
+            else:
+                output_dist = {"type": "constant", "params": {"value": osl}}
+            out_max = output_dist["params"].get("max", osl)
             conc = int(sh.get("concurrency") or 1)
             total_conc += conc
             # BLIS PREPENDS prefix_length ON TOP of the input
@@ -1020,7 +1036,7 @@ pools:
             # BLIS prepends the prefix, so the total prompt plus output must
             # fit the model window. Reject rather than alter the distribution.
             if max_model_len:
-                headroom = max(64, int(osl))
+                headroom = max(64, int(out_max))
                 allowed = max(2, int(max_model_len) - headroom - prefix_len)
                 if params["max"] > allowed:
                     raise ValueError('BLIS parallel input distribution exceeds max_model_len')
@@ -1035,8 +1051,7 @@ pools:
                 "closed_loop": True,
                 "prefix_length": prefix_len,
                 "input_distribution": {"type": "gaussian", "params": params},
-                "output_distribution": {
-                    "type": "constant", "params": {"value": osl}},
+                "output_distribution": output_dist,
             }
             if prefix_count > 1 and prefix_len > 0 and conc > 1:
                 groups = min(prefix_count, conc)

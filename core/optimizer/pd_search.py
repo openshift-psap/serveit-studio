@@ -930,6 +930,10 @@ class PDSearchMixin:
                 if self._is_memory_failure(result):
                     self.log(f"    ❌ OOM failure — skipping {test_id} (needs higher TP)", 'warning')
                     return None
+                if result and 'BLIS: skipping — unsupported settings' in str(result.error_message or ''):
+                    # Deterministic unsupported-config failure — infra restart cannot help
+                    self.log(f"    ⚠️  PD test {test_id} blocked by unsupported BLIS settings — skipping retry", 'warning')
+                    return None
                 self.log("    ⚠️  Test failed — restarting infra and retrying", 'warning')
                 self._restart_infra_pods()
                 import time as _time; _time.sleep(15)
