@@ -56,6 +56,10 @@
                             </div>
                         </div>
 
+                        <details class="advanced-section" id="testconfig-advanced" style="border:2px solid #e2e8f0;border-radius:12px;overflow:hidden;margin-bottom:20px;">
+                            <summary style="padding:14px 20px;background:#f1f5f9;cursor:pointer;font-weight:700;color:#334155;font-size:0.95em;user-select:none;">⚙️ Advanced settings — sweep breadth, LoRA, latency SLA, calibrated load, sweeps, profiling &amp; engine overrides</summary>
+                            <div style="padding:4px 20px 20px;">
+
                         <!-- TP Pair Breadth (collapsible) — hidden in single_test mode -->
                         <div id="sweep-tp-section" class="testing-only" style="border:2px solid #8b5cf6;border-radius:12px;overflow:hidden;margin-bottom:20px;">
                             <div style="background:linear-gradient(135deg,#f5f3ff,#ede9fe);padding:14px 20px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;" onclick="var b=document.getElementById('tp-search-body');var a=document.getElementById('tp-search-arrow');if(b.style.display==='none'){b.style.display='block';a.textContent='▾';}else{b.style.display='none';a.textContent='▸';}">
@@ -1096,6 +1100,9 @@
                                 </div><!-- end adv-vllm-custom-section -->
                             </div>
                         </div>
+
+                            </div>
+                        </details>
 
                         <button class="action-button" id="next-step6">Continue to EPP Config →</button>
                     </div>

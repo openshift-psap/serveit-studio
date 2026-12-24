@@ -295,3 +295,15 @@ Everywhere else it's noise.
 - The Step 2 entry logic re-renders from cache via `renderClusterResources()` on every visit instead of only toggling buttons.
 
 **Status:** FIXED (pending deploy).
+
+## 22. Test Configuration: the advanced sections should live under "Advanced settings"
+
+**Where:** Step 6 — Test Configuration.
+
+**What I see:** GPU Split Combinations, P/D Pod Balance, LoRA Adapters, Response Time Guarantee, Calibrated Load Testing, Cache Hit Sweep, Pod Profiling and Advanced vLLM Settings all shown as top-level cards, making the page overwhelming for the common case.
+
+**Requested change:** Collapse all of them under one "Advanced settings" section (same pattern as Step 5's Advanced settings).
+
+**Fix:** The eight sections now live inside one `<details id="testconfig-advanced">` (native collapse, no JS) — "⚙️ Advanced settings — sweep breadth, LoRA, latency SLA, calibrated load, sweeps, profiling & engine overrides". Benchmark Settings stays top-level; Continue button remains outside the wrapper.
+
+**Status:** FIXED (pending deploy).
