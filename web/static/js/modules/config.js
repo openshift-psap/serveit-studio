@@ -1507,8 +1507,14 @@ function updateBlisBlockVisibility() {
         if (row) row.style.display = 'none';
     }
 
+    // Adopt the visible GPU-model selection when the config never captured one
+    // (dropdown is preselected — onchange never fired, so config had null)
+    var gpuModelSel = document.getElementById('blis-gpu-model');
+    var gpuModel = config.blis_gpu_model || (gpuModelSel && gpuModelSel.value ? gpuModelSel.value : null);
+    if (gpuModel && !config.blis_gpu_model) config.blis_gpu_model = gpuModel;
+
     // Manual BLIS cluster is ready to go — enable Continue without a scan
-    var ready = !!(config.use_blis && config.blis_manual && config.blis_gpu_model && (parseInt(config.blis_gpus_per_node, 10) || 0) >= 1
+    var ready = !!(config.use_blis && config.blis_manual && gpuModel && (parseInt(config.blis_gpus_per_node, 10) || 0) >= 1
         && !((parseInt(config.blis_cluster_nodes, 10) || 0) >= 2 && !config.blis_fabric));
     var nextBtn = document.getElementById('next-step2');
     if (nextBtn && config.use_blis) {
