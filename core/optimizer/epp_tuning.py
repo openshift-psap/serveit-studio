@@ -760,17 +760,23 @@ class EPPTuningMixin:
 
         # Only skip deployment if model pods are actually running — after a
         # resume (previous EPP tuning cleaned up), the pods are gone and the
-        # variant gets 503 on the smoke test.
+        # variant gets 503 on the smoke test. The EPP phase reuses one PD
+        # winner deployment across variants, so look for ANY running sibling
+        # EPP deployment of this step's shape, not the PD-search candidate's
+        # test-id (that deployment is cleaned up before this phase runs, and
+        # variant test-ids differ per variant).
         _pods_running = False
         if not simulated:
             try:
-                _lbl = f"llm-d.ai/test-id={base_cfg.test_id}"
+                _lbl = f"architecture={arch},component=serveit-test"
                 _r = self.orchestrator.deployment_manager.kubectl.run(
                     ["get", "pods", "-n", self.orchestrator.namespace, "-l", _lbl, "-o",
-                     'jsonpath={.items[?(@.status.phase=="Running")].metadata.name}'],
+                     'jsonpath={.items[?(@.status.phase=="Running")].metadata.labels.test-id}'],
                     check=False, timeout=10,
                 )
-                _pods_running = bool(_r.returncode == 0 and _r.stdout.strip())
+                _names = (_r.stdout or "").split()
+                _prefix = '-'.join(str(epp_test_config.test_id).split('-')[:3]) + '-'
+                _pods_running = any(n.startswith(_prefix) for n in _names)
             except Exception:
                 pass
         if not _pods_running and not simulated:
