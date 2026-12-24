@@ -118,3 +118,21 @@ def execute_benchmark_job(job, run_id):
                          (status, error, now, request_id))
         with state_lock:
             state['optimization_running'] = False
+            state['_optimization_greenlet'] = None
+        try:
+            from web.database import save_state
+            save_state()
+        except Exception:
+            pass
+        try:
+            from web.app_context import socketio
+            socketio.emit('status_update', {'running': False,
+                                            'message': 'Benchmark job finished'})
+        except Exception:
+            pass
+        try:
+            with get_db() as conn:
+                conn.execute('UPDATE ui_session_state SET optimization_running = 0, updated_at = ? WHERE id = 1',
+                             (datetime.now(timezone.utc).isoformat(),))
+        except Exception:
+            pass
