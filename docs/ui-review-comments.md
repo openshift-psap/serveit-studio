@@ -273,3 +273,11 @@ Everywhere else it's noise.
 - BLIS manual mode: no scan required at all (skip preserved). BLIS auto mode: user runs the explicit cluster scan like everyone else; topology (GPUs, fabric) comes from it.
 
 **Status:** FIXED (pending deploy).
+
+## 20. Remove the read-only "Fabric (auto-detected from scan)" row
+
+**Where:** Step 1 — BLIS Simulation inputs card.
+
+**Requested change:** Remove it — it's information the user can't act on (fabric derives silently from the scan at run start); users not relying on auto-scan enter it manually anyway.
+
+**Status:** FIXED (pending deploy) — read-only row removed; editable dropdown remains for manual entry and when the scan can't resolve a fabric (heterogeneous/unknown NICs).

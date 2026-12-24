@@ -97,7 +97,6 @@
                             </div>
 
                             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-top:4px;">
-                                <div id="blis-fabric-auto-row" style="display:none;font-size:0.9em;color:#0369a1;font-weight:600;background:#e0f2fe;border:1px solid #7dd3fc;border-radius:8px;padding:8px 12px;">Fabric (auto-detected from scan): <span id="blis-fabric-detected">—</span></div>
                                 <div id="blis-fabric-row" style="display:none;align-items:center;gap:8px;">
                                     <label for="blis-fabric" style="font-weight:600;color:#0c4a6e;font-size:0.9em;">BLIS inter-node fabric</label>
                                     <select id="blis-fabric" onchange="config.blis_fabric=this.value||null;saveConfig();updateBlisBlockVisibility();" style="padding:6px 10px;border:2px solid #7dd3fc;border-radius:6px;">

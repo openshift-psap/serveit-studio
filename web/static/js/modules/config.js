@@ -1204,16 +1204,12 @@ function updateBlisBlockVisibility() {
     if (blisBanner) blisBanner.style.display = config.use_blis ? 'block' : 'none';
 
     var detected = detectBlisFabric(config.cluster_resources);
-    var auto = document.getElementById('blis-fabric-auto-row');
     var row = document.getElementById('blis-fabric-row');
-    var autoVal = document.getElementById('blis-fabric-detected');
-    if (config.blis_manual || !detected) {
-        if (auto) auto.style.display = 'none';
-        if (row) row.style.display = 'flex';
-    } else {
-        if (auto) { auto.style.display = 'block'; if (autoVal) autoVal.textContent = detected; }
-        if (row) row.style.display = 'none';
-    }
+    // Read-only display only made sense while auto-scan silently derived
+    // the fabric — removed: detection happens at run start regardless;
+    // show the editable dropdown only for manual entry or when detection
+    // cannot resolve a fabric from the scan (heterogeneous/unknown NICs).
+    if (row) row.style.display = (config.blis_manual || !detected) ? 'flex' : 'none';
 
     // Adopt the visible GPU-model selection when the config never captured one
     // (dropdown is preselected — onchange never fired, so config had null)
