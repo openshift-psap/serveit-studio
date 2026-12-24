@@ -908,6 +908,7 @@ class GuidellmMixin:
                 metrics_path = None
                 if collect_metrics:
                     try:
+                        self._ensure_metrics_port_forward(log_callback)
                         if self.metrics_collector:
                             results_dir = Path(f"/mnt/storage/results/{config.test_id}")
                             results_dir.mkdir(parents=True, exist_ok=True)

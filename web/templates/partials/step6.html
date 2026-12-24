@@ -172,6 +172,7 @@
                                             <select id="lora-max-loras-mode" onchange="var c=this.value==='custom'?document.getElementById('lora-max-loras-val'):null;if(c){c.disabled=false;}else{document.getElementById('lora-max-loras-val').disabled=true;document.getElementById('lora-max-loras-val').value='';config.lora_max_loras=null;}saveConfig();" style="flex:0 0 96px;">
                                                 <option value="auto">Auto</option>
                                                 <option value="custom">Custom</option>
+
                                             </select>
                                             <input type="number" id="lora-max-loras-val" disabled placeholder="auto" min="1" style="flex:1;min-width:0;" onchange="config.lora_max_loras=Math.max(1,parseInt(this.value)||1);this.value=config.lora_max_loras;saveConfig();">
                                         </div>

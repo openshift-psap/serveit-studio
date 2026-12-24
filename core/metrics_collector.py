@@ -59,6 +59,19 @@ class MetricsCollector:
     def __init__(self, config: MetricsConfig):
         self.config = config
         self.session = requests.Session()
+        from urllib.parse import urlparse
+        host = (urlparse(config.thanos_url).hostname or '').lower()
+        # Loopback port-forward into the target cluster's Thanos — the
+        # upstream probe does the same (CERT_NONE in runner.py). The
+        # serving cert is signed by the cluster CA, which is not in the
+        # instance CA bundle, so stock requests verification fails for
+        # every query. This requests build ignores Session.verify, so the
+        # flag is also passed explicitly on every request. Loopback only
+        # — remote URLs stay verified.
+        self.verify = host not in ('localhost', '127.0.0.1', '::1')
+        if not self.verify:
+            import urllib3
+            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         if config.token:
             self.session.headers["Authorization"] = f"Bearer {config.token}"
 
@@ -85,7 +98,7 @@ class MetricsCollector:
 
         try:
             logger.info(f"Querying: {query[:100]}...")
-            response = self.session.get(url, timeout=30)
+            response = self.session.get(url, timeout=30, verify=self.verify)
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
@@ -218,25 +231,40 @@ class MetricsCollector:
         logger.info("--- Collecting DCGM GPU metrics ---")
 
         metrics = {}
+        # New dcgm-exporter (v4.9+) names first, legacy names second —
+        # both are queried; each cluster answers exactly one of each pair.
         gpu_metric_names = [
-            # Basic device metrics
+            # Basic device metrics (new name, legacy name)
+            "DCGM_FI_DEV_GPU_UTIL_RATIO",
             "DCGM_FI_DEV_GPU_UTIL",
+            "DCGM_FI_DEV_MEMORY_UTIL_RATIO",
             "DCGM_FI_DEV_MEM_COPY_UTIL",
+            "DCGM_FI_DEV_FB_USED_BYTES",
             "DCGM_FI_DEV_FB_USED",
+            "DCGM_FI_DEV_BOARD_POWER_WATTS",
             "DCGM_FI_DEV_POWER_USAGE",
             # PROF grade — compute intensity & data movement
+            "DCGM_FI_PROF_TENSOR_UTIL_RATIO",
+            "DCGM_FI_PROF_PIPE_TENSOR_ACTIVE",
+            "DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO",
+            "DCGM_FI_PROF_GR_ENGINE_ACTIVE",
+            "DCGM_FI_PROF_DRAM_UTIL_RATIO",
+            "DCGM_FI_PROF_DRAM_ACTIVE",
+            "DCGM_FI_PROF_PCIE_TX_BYTES",
+            "DCGM_FI_PROF_PCIE_TX_DATA",
+            "DCGM_FI_PROF_PCIE_RX_BYTES",
+            "DCGM_FI_PROF_PCIE_RX_DATA",
+            # New-only: combined NVLink throughput (legacy splits TX/RX)
+            "DCGM_FI_PROF_NVLINK_THROUGHPUT_BYTES_PER_SECOND",
+            "DCGM_FI_DEV_NVLINK_THROUGHPUT_BYTES_PER_SECOND",
+            # Legacy-only PROF metrics — kept for older exporters
             "DCGM_FI_PROF_SM_ACTIVE",
             "DCGM_FI_PROF_SM_OCCUPANCY",
-            "DCGM_FI_PROF_PIPE_TENSOR_ACTIVE",
             "DCGM_FI_PROF_PIPE_FP16_ACTIVE",
             "DCGM_FI_PROF_PIPE_FP32_ACTIVE",
             "DCGM_FI_PROF_PIPE_FP64_ACTIVE",
-            "DCGM_FI_PROF_GR_ENGINE_ACTIVE",
-            "DCGM_FI_PROF_DRAM_ACTIVE",
             "DCGM_FI_PROF_NVLINK_TX_DATA",
             "DCGM_FI_PROF_NVLINK_RX_DATA",
-            "DCGM_FI_PROF_PCIE_TX_DATA",
-            "DCGM_FI_PROF_PCIE_RX_DATA",
         ]
 
         uuids = self._discover_pod_gpu_uuids()
@@ -251,7 +279,11 @@ class MetricsCollector:
             logger.info("DCGM using legacy exported_pod selector (no UUIDs discovered)")
 
         for metric_name in gpu_metric_names:
-            query = f"{metric_name}{{{selector}}}"
+            if metric_name == "DCGM_FI_DEV_FB_USED_BYTES":
+                # Exporter v4.9 exports bytes; scale to MB to match the legacy summary unit
+                query = f"DCGM_FI_DEV_FB_USED_BYTES{{{selector}}}/1e6"
+            else:
+                query = f"{metric_name}{{{selector}}}"
             result = self._query_prometheus(query, start_time, end_time)
             metrics[query] = result
 

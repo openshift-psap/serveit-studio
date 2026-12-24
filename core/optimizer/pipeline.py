@@ -3800,6 +3800,7 @@ spec:
         return tp_options
 
 
+
     def _estimate_params_from_config(self) -> float:
         """Estimate total parameter count (in billions) from loaded model config.
 

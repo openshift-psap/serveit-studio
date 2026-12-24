@@ -584,7 +584,7 @@ def run_optimization_background(data):
                 "⚠️ Prometheus auto-detect is disabled for remote targets — metrics collection will be DISABLED "
                 "(EPP tuning and the vLLM Metrics tab will be empty). Fix: set thanos_url in the run config "
                 "(or THANOS_URL / a thanos_url recipe key), or grant the workload kubeconfig monitoring RBAC "
-                "(see docs/security/monitoring-rbac.yaml).",
+                "(see docs/security/serveit-scoped-rbac-example.yaml).",
                 "warning",
             )
         if not thanos_url and not os.environ.get("KUBECONFIG"):
@@ -628,7 +628,8 @@ def run_optimization_background(data):
                 log_to_ui(
                     "⚠️ Prometheus auto-detect found nothing — metrics collection will be DISABLED "
                     "(EPP tuning and the vLLM Metrics tab will be empty). "
-                    "Fix: set thanos_url (run config / THANOS_URL env) or grant monitoring RBAC.",
+                    "Fix: set thanos_url (run config / THANOS_URL env) or grant monitoring RBAC "
+                    "(see docs/security/serveit-scoped-rbac-example.yaml).",
                     "warning",
                 )
         hf_token = _get("hf_token") or os.environ.get("HF_TOKEN")
