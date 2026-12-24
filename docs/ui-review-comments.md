@@ -108,3 +108,21 @@ Everywhere else it's noise.
 **Requested change:** These estimates may be correct for real benchmark runs but not for BLIS — BLIS deploys nothing and uses no GPUs; wall time is seconds per simulated config on the server pod.
 
 **Status:** FIXED in b23e764 — BLIS mode now reports per-test ~15–40s (observed 5–25s per simulated config), est. GPU·hours = 0.0, stage details labeled "(simulated)", and model-load contributions zeroed. Real-run estimates unchanged. Committed and pushed; NOT deployed yet.
+
+## 10. Workload selection must catch model-context overflow before launch
+
+**Where:** Step 5 — Workload (and multi-workload editor), any model with a finite max context.
+
+**Observed (run 494):** Launch failed at planner validation — `Workload exceeds model's maximum context length! Requested: 1 turns x ISL=46767 + 0 x OSL=1500 + prefix=0 + overhead=500 = 47267 tokens; Model max: 32768 tokens (Mixtral max_position_embeddings)`. The wizard knew the model cap (32,768) at selection time but let an effective ISL (base + stdev) that large through.
+
+**Root gaps:**
+- The model-max clamp clamped `isl` and `isl_stdev` independently (each against `mm - osl - 1`), so `isl + isl_stdev` could reach 2× the model context.
+- Workload presets write ISL/OSL/stdev straight into DOM+config without re-applying the clamp at all.
+- Extra (multi-workload) rows were never clamped against the model cap.
+
+**Fix (b23e764 follow-up, this commit):**
+- `applyModelMaxClamps` now also enforces the joint effective budget mirroring `core/test_planner.py`: `turns × (isl + σ_isl) + (turns−1) × (osl + σ_osl) + prefix + 500 ≤ mm`. Overflow trims stdev first, then ISL, then OSL; banner reports the clamp (or the unfit state when prefix alone exceeds the cap).
+- Applying a workload preset now re-applies the model-max clamps.
+- Extra (multi-workload) fields clamp against the same effective budget on edit.
+
+**Status:** FIXED (pending deploy — nothing pushed to the instance yet). The launch-time planner error remains as the final guard.

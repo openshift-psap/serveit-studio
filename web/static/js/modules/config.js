@@ -2349,6 +2349,10 @@ function applyWorkloadPreset(name) {
         descEl.style.display = 'block';
     }
 
+    // Presets write ISL/OSL/stdev straight into the DOM+config, bypassing the
+    // model-max clamps — re-apply them so a preset can't start an unlaunchable
+    // config (e.g. long_context on a 32k model).
+    if (typeof applyModelMaxClamps === 'function') applyModelMaxClamps(true);
     saveConfig();
     logToConsole('Applied workload preset: ' + name, 'success');
 }
@@ -2426,6 +2430,43 @@ function removeExtraWorkload(i) {
     saveConfig();
 }
 
+// Model-max stamp lookup (same trust rule as model-info.js modelMax()).
+function _extraWorkloadModelMax() {
+    if (config.model_max_tokens &&
+        (!config.model_max_tokens_model || config.model_max_tokens_model === config.model)) {
+        return config.model_max_tokens;
+    }
+    return null;
+}
+
+// Clamp one extra (multi-workload) row to the model context, mirroring the
+// joint effective-length budget in core/test_planner.py:
+// turns × (isl + isl_stdev) + (turns−1) × (osl + osl_stdev) + prefix + 500 ≤ mm.
+// Trims stdev → isl → osl greedily; no-ops when the model cap is unknown.
+function clampExtraWorkload(w) {
+    var mm = _extraWorkloadModelMax();
+    if (!mm || !w) return;
+    var multiturn = config.workload_type === 'multiturn';
+    var turns = multiturn ? Math.max(1, parseInt(config.turns) || 1) : 1;
+    var isl = parseInt(w.isl); if (isNaN(isl) || isl < 1) isl = 1;
+    var osl = parseInt(w.osl); if (isNaN(osl) || osl < 1) osl = 1;
+    var islS = parseInt(w.isl_stdev) || 0;
+    var oslS = parseInt(w.osl_stdev) || 0;
+    var prefix = parseInt(w.prefix_tokens) || 0;
+    var overhead = 500;
+    var total = function () { return turns * (isl + islS) + (turns - 1) * (osl + oslS) + prefix + overhead; };
+    var over = total() - mm;
+    if (over <= 0) return;
+    if (islS > 0) { islS = Math.max(0, islS - Math.ceil(over / turns)); over = total() - mm; }
+    if (over > 0 && turns > 1 && oslS > 0) { oslS = Math.max(0, oslS - Math.ceil(over / (turns - 1))); over = total() - mm; }
+    if (over > 0 && isl > 1) { isl = Math.max(1, isl - Math.ceil(over / turns)); over = total() - mm; }
+    if (over > 0) {
+        var red = turns > 1 ? Math.ceil(over / (turns - 1)) : over;
+        osl = Math.max(1, osl - red); over = total() - mm;
+    }
+    w.isl = isl; w.osl = osl; w.isl_stdev = islS; w.osl_stdev = oslS;
+}
+
 function setExtraWorkloadField(i, field, value) {
     if (!config.parallel_workloads || !config.parallel_workloads[i + 1]) return;
     if (field === 'name' || field === 'rate_type') {
@@ -2433,7 +2474,9 @@ function setExtraWorkloadField(i, field, value) {
     } else {
         config.parallel_workloads[i + 1][field] = value === '' || isNaN(value) ? null : parseInt(value);
     }
+    clampExtraWorkload(config.parallel_workloads[i + 1]);
     saveConfig();
+    renderExtraWorkloads();
 }
 
 function placeWorkload1Extras() {

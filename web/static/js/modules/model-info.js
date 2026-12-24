@@ -144,6 +144,61 @@
             clampInput('osl-min-input-mt', 'osl_min', 1, mm - isl0 - 1);
         }
 
+        // Joint effective-length budget — mirror of the blocking check in
+        // core/test_planner.py: turns × (isl + isl_stdev) + (turns−1) × (osl +
+        // osl_stdev) + prefix + overhead ≤ model max. The branches above clamp
+        // mean and stdev independently, which lets isl + isl_stdev exceed the
+        // model context (run 494 failed at launch with ISL=46767 on a 32k model).
+        // Tighten the pair here and surface it at selection time.
+        var jIds = mtActive
+            ? { isl: 'isl-input-mt', osl: 'osl-input-mt', islS: 'isl-stdev-input-mt', oslS: 'osl-stdev-input-mt' }
+            : { isl: 'isl-input', osl: 'osl-input', islS: 'isl-stdev-input', oslS: 'osl-stdev-input' };
+        var jIslS = _domInt(jIds.islS), jOslS = _domInt(jIds.oslS);
+        var jIsl = _domInt(jIds.isl), jOsl = _domInt(jIds.osl);
+        if (jIsl == null) jIsl = parseInt(config.isl) || 3000;
+        if (jOsl == null) jOsl = parseInt(config.osl) || 100;
+        if (jIslS == null) jIslS = parseInt(config.isl_stdev) || 0;
+        if (jOslS == null) jOslS = parseInt(config.osl_stdev) || 0;
+        var jSet = function (el, v) { if (el) el.value = v; };
+        var jIslEl = document.getElementById(jIds.isl);
+        var jOslEl = document.getElementById(jIds.osl);
+        var jIslSEl = document.getElementById(jIds.islS);
+        var jOslSEl = document.getElementById(jIds.oslS);
+        var jTotal = function () {
+            return turns * (jIsl + jIslS) + (turns - 1) * (jOsl + jOslS) + prefix + overhead;
+        };
+        var jOverflow = jTotal() - mm;
+        if (jOverflow > 0) {
+            if (jIslS > 0) {
+                jIslS = Math.max(0, jIslS - Math.ceil(jOverflow / turns));
+                jOverflow = jTotal() - mm;
+            }
+            if (jOverflow > 0 && turns > 1 && jOslS > 0) {
+                jOslS = Math.max(0, jOslS - Math.ceil(jOverflow / (turns - 1)));
+                jOverflow = jTotal() - mm;
+            }
+            if (jOverflow > 0 && jIsl > 1) {
+                jIsl = Math.max(1, jIsl - Math.ceil(jOverflow / turns));
+                jOverflow = jTotal() - mm;
+            }
+            if (jOverflow > 0) {
+                var jRed = turns > 1 ? Math.ceil(jOverflow / (turns - 1)) : jOverflow;
+                jOsl = Math.max(1, jOsl - jRed);
+                jOverflow = jTotal() - mm;
+            }
+            var jStillOver = jOverflow > 0;
+            jSet(jIslEl, jIsl); jSet(jOslEl, jOsl); jSet(jIslSEl, jIslS); jSet(jOslSEl, jOslS);
+            if (config.isl !== jIsl) config.isl = jIsl;
+            if (config.osl !== jOsl) config.osl = jOsl;
+            if (config.isl_stdev !== jIslS) config.isl_stdev = jIslS;
+            if (config.osl_stdev !== jOslS) config.osl_stdev = jOslS;
+            var jFit = jTotal().toLocaleString();
+            bannerText = jStillOver
+                ? '⚠ Workload cannot fit this model (' + mm.toLocaleString() + ' tokens max) — even with zero variation and ISL=1 it needs more; reduce ISL/OSL, turns, or prefix.'
+                : '⚠ Workload exceeds model max (' + mm.toLocaleString() + ' tokens) — clamped to ' + jFit +
+                    ' tokens (ISL ' + jIsl.toLocaleString() + ' + σ ' + jIslS.toLocaleString() + ').';
+        }
+
         // Advanced vLLM max-model-len custom value must fit the model too
         var mlInput = document.getElementById('adv-max-model-len-val');
         if (mlInput && mlInput.value) {
