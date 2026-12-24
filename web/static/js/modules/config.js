@@ -1486,10 +1486,6 @@ window.syncBlisCards = syncBlisCards;
 function updateBlisBlockVisibility() {
     var opts = document.getElementById('blis-options');
     if (opts) opts.style.display = config.use_blis ? 'block' : 'none';
-    var storageSection = document.getElementById('storage-section');
-    if (storageSection) storageSection.style.display = config.use_blis ? 'none' : 'block';
-    var imagesSection = document.getElementById('container-images-section');
-    if (imagesSection) imagesSection.style.display = config.use_blis ? 'none' : 'block';
 
     // BLIS: hide the Infrastructure step indicator entirely — it is skipped
     var step2Ind = document.getElementById('step2-indicator');
@@ -1519,18 +1515,6 @@ function updateBlisBlockVisibility() {
     var gpuModelSel = document.getElementById('blis-gpu-model');
     var gpuModel = config.blis_gpu_model || (gpuModelSel && gpuModelSel.value ? gpuModelSel.value : null);
     if (gpuModel && !config.blis_gpu_model) config.blis_gpu_model = gpuModel;
-
-    // Manual BLIS cluster is ready to go — enable Continue without a scan
-    var ready = !!(config.use_blis && config.blis_manual && gpuModel && (parseInt(config.blis_gpus_per_node, 10) || 0) >= 1
-        && !((parseInt(config.blis_cluster_nodes, 10) || 0) >= 2 && !config.blis_fabric));
-    var nextBtn = document.getElementById('next-step2');
-    if (nextBtn && config.use_blis) {
-        if (ready) {
-            nextBtn.disabled = false;
-            nextBtn.textContent = 'Continue to Model →';
-            nextBtn.style.opacity = '1';
-        }
-    }
 }
 window.updateBlisBlockVisibility = updateBlisBlockVisibility;
 

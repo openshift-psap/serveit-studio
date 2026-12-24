@@ -8,7 +8,7 @@
                         <p class="description">Select which llm-d version to deploy, configure cluster hardware, and set up model storage.</p>
 
                         <!-- Container Image Selection (hidden in BLIS mode — nothing is deployed) -->
-                        <div id="container-images-section" style="border:2px solid #0ea5e9;border-radius:12px;overflow:hidden;margin-bottom:20px;">
+                        <div style="border:2px solid #0ea5e9;border-radius:12px;overflow:hidden;margin-bottom:20px;">
                             <div style="background:linear-gradient(135deg,#f0f9ff,#e0f2fe);padding:14px 20px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;" onclick="var b=document.getElementById('image-select-body');var a=document.getElementById('image-select-arrow');if(b.style.display==='none'){b.style.display='block';a.textContent='▾';}else{b.style.display='none';a.textContent='▸';}">
                                 <div>
                                     <div style="font-weight:700;color:#0c4a6e;font-size:1.05em;">📦 Container Images</div>
@@ -138,7 +138,7 @@
                             </div>
 
                             <!-- Storage Section (hidden in BLIS simulation mode — no model is downloaded) -->
-                            <div id="storage-section" style="border:2px solid #22c55e;border-radius:12px;overflow:hidden;margin-bottom:20px;">
+                            <div style="border:2px solid #22c55e;border-radius:12px;overflow:hidden;margin-bottom:20px;">
                                 <div style="background:linear-gradient(135deg,#f0fdf4,#dcfce7);padding:16px 20px;">
                                     <div style="font-weight:700;color:#15803d;font-size:1.05em;">💾 Storage Configuration</div>
                                     <div style="color:#166534;font-size:0.92em;margin-top:4px;">Configure model storage. Use an existing PVC for air-gapped environments or create a new one.</div>

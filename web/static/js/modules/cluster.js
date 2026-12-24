@@ -48,11 +48,8 @@ document.getElementById('next-step2').addEventListener('click', () => {
         }
     }
 
-    var blisManualReady = !!config.use_blis && !!config.blis_manual
-        && !!config.blis_gpu_model && (parseInt(config.blis_gpus_per_node, 10) || 0) >= 1
-        && !((parseInt(config.blis_cluster_nodes, 10) || 0) >= 2 && !config.blis_fabric);
-    if (!maxGpus && !blisManualReady) {
-        logToConsole('❌ Please scan cluster resources first (or switch to a BLIS simulation with a manual cluster)', 'error');
+    if (!maxGpus) {
+        logToConsole('❌ Please scan cluster resources first', 'error');
         return;
     }
 
