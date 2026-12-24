@@ -160,6 +160,8 @@ def register_auth_routes():
             audit('instance.handoff', actor=row[0])
             session.clear()
             session.permanent = True
+            if 'session_expires_at' in payload:
+                session['_serveit_expires_at'] = payload['session_expires_at']
             session['user'] = row[0]
             if payload.get('session_token') and payload.get('user_id'):
                 session['launcher_session_token'] = payload['session_token']
@@ -172,8 +174,15 @@ def register_auth_routes():
 
     @app.before_request
     def require_auth():
-        if request.environ.get('serveit.proxy_identity') and request.endpoint not in _BACKUP_ENDPOINTS:
-            return
+        if request.environ.get('serveit.proxy_rejected'):
+            return jsonify({'error': 'invalid_proxy_identity'}), 403
+        if (os.environ.get('SERVEIT_TARGET_ONLY', '').lower() == 'true'
+                and not request.environ.get('serveit.proxy_identity')
+                and not (request.remote_addr in ('127.0.0.1', '::1')
+                         and request.path.startswith('/api/') and request.authorization
+                         and request.authorization.type.lower() == 'bearer')
+                and request.endpoint != 'healthz'):
+            return jsonify({'error': 'launcher_proxy_required'}), 403
         if request.endpoint in _BACKUP_ENDPOINTS:
             return _require_backup_auth()
         if request.path.startswith('/api/'):
@@ -190,6 +199,8 @@ def register_auth_routes():
                         and hmac.compare_digest(auth.token.encode(), expected.encode())):
                     return
                 return jsonify({'error': 'invalid_or_insufficient_credential'}), 403
+        if request.environ.get('serveit.proxy_identity'):
+            return
         if AUTH_DISABLED:
             return
         if request.endpoint in ('login', 'setup', 'auto_login', 'static', 'proxy_mcp', 'healthz'):

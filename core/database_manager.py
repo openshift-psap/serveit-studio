@@ -17,19 +17,40 @@ from .metrics_analyzer import MetricsAnalyzer
 from .secret_store import encrypt, decrypt, PREFIX
 
 
-def _attempt_is_better(p99_a, tps_a, p99_b, tps_b):
-    """True if attempt A beats attempt B.
+def _attempt_is_better(new_p99, new_tps, new_tput_p90, prev_p99, prev_tps, prev_tput_p90,
+                       goal='latency', percentile='p99', new_quality=None, prev_quality=None):
+    """True if attempt A (new) beats attempt B (previous best in the main table).
 
-    Criterion: lower TTFT p99 wins; exact tie broken by higher
-    window-exact tokens_per_second. A missing p99 never wins.
+    Throughput-objective runs keep the higher throughput_p90; latency runs keep
+    the lower TTFT at the configured percentile. A quality='discard' attempt
+    never displaces a trusted row. Missing measurements never win.
     """
-    if p99_a is None:
-        return p99_b is None and (tps_a or 0) > (tps_b or 0)
-    if p99_b is None:
-        return True
-    if abs(p99_a - p99_b) > 1e-9:
-        return p99_a < p99_b
-    return (tps_a or 0) > (tps_b or 0)
+    if new_quality == 'discard':
+        # A degraded attempt never displaces a trusted one.
+        return False
+    if prev_quality == 'discard' and new_quality != 'discard':
+        # An unmeasurable challenger never displaces a discarded row either —
+        # the replacement must carry evidence of its own.
+        if goal == 'throughput':
+            return (new_tput_p90 or 0) > 0
+        return (new_p99 is not None and new_p99 > 0)
+    if goal == 'throughput':
+        if (new_tput_p90 or 0) <= 0:
+            return False
+        if (prev_tput_p90 or 0) <= 0:
+            return True
+        if abs(new_tput_p90 - prev_tput_p90) > 1e-6:
+            return new_tput_p90 > prev_tput_p90
+        return (new_tps or 0) > (prev_tps or 0)
+    new_latency = new_p99  # caller passes the configured percentile column
+    prev_latency = prev_p99
+    if new_latency is None or new_latency <= 0:
+        return False  # missing or phantom measurement never wins
+    if prev_latency is None or prev_latency <= 0:
+        return True  # a real measurement beats an empty/phantom incumbent
+    if abs(new_latency - prev_latency) > 1e-9:
+        return new_latency < prev_latency
+    return (new_tps or 0) > (prev_tps or 0)
 
 
 class DatabaseManager:
@@ -140,6 +161,12 @@ class DatabaseManager:
                     architecture TEXT,
                     decode_tp INTEGER,
                     guidellm_raw_json TEXT,
+                    guidellm_command TEXT,
+                    test_config_json TEXT,
+                    lora_num_adapters INTEGER,
+                    lora_max_loras INTEGER,
+                    profiles_blob TEXT,
+                    quality TEXT DEFAULT 'ok',
                     FOREIGN KEY (run_id) REFERENCES optimization_runs (id),
                     UNIQUE(run_id, config_name)
                 )
@@ -173,6 +200,10 @@ class DatabaseManager:
                 ('test_configurations', 'guidellm_raw_json', 'TEXT'),
                 ('test_configurations', 'guidellm_command', 'TEXT'),
                 ('test_configurations', 'test_config_json', 'TEXT'),
+                ('test_configurations', 'lora_num_adapters', 'INTEGER'),
+                ('test_configurations', 'lora_max_loras', 'INTEGER'),
+                ('test_configurations', 'profiles_blob', 'TEXT'),
+                ('test_configurations', 'quality', "TEXT DEFAULT 'ok'"),
             ]
             for table, col, col_type in _migrations:
                 try:
@@ -427,10 +458,12 @@ class DatabaseManager:
         test_config: TestConfig,
         test_result: TestResult,
         metrics: Optional[Dict[str, Any]] = None,
-        manifests_yaml: Optional[str] = None
+        manifests_yaml: Optional[str] = None,
+        objective: Optional[str] = None,
+        percentile: Optional[str] = None,
+        quality: Optional[str] = None,
     ):
-        """
-        Insert test result immediately after test completes.
+        """Insert test result immediately after test completes.
 
         Analyzes metrics.json to fill in missing data and calculate per-GPU breakdowns.
 
@@ -439,6 +472,9 @@ class DatabaseManager:
             test_config: Test configuration
             test_result: Test result from orchestrator
             metrics: Additional metrics (guidellm + Thanos)
+            objective: 'latency' or 'throughput' — drives best-attempt selection
+            percentile: latency percentile used for latency objective (p50/p90/p95/p99)
+            quality: NIXL-derived quality flag for the attempt
         """
         # Extract architecture info
         architecture = test_config.architecture or 'aggregated'
@@ -451,9 +487,13 @@ class DatabaseManager:
             prefill_pods = test_config.replicas or 0
             decode_pods = 0
 
-        # Default metrics if not provided
-        if metrics is None:
-            metrics = {}
+        # Default metrics if not provided; never consume a caller's live object
+        quality = quality if quality is not None else ('discard' if (
+            (getattr(test_result, 'request_total', 0) or 0) > 0 and (
+                (getattr(test_result, 'nixl_errors', 0) or 0) / (getattr(test_result, 'request_total', 1) or 1) > 0.03
+                or (getattr(test_result, 'request_errored', 0) or 0) / (getattr(test_result, 'request_total', 1) or 1) > 0.03
+            )) else None)
+        metrics = dict(metrics or {})
 
         # Extract metrics from test_result if available
         status = 'completed' if test_result.guidellm_success else 'failed'
@@ -628,6 +668,7 @@ class DatabaseManager:
             'vllm_fixed_overhead_gb': getattr(test_result, 'vllm_fixed_overhead_gb', None),
             'vllm_gpu_blocks': getattr(test_result, 'vllm_gpu_blocks', None),
             'nixl_errors': getattr(test_result, 'nixl_errors', 0),
+            'warmup_probe_errors': getattr(test_result, 'warmup_probe_errors', None),
             'guidellm_retries': getattr(test_result, 'guidellm_retries', 0),
             'model_load_time_s': getattr(test_result, 'model_load_time_s', None),
             'pod_timings': getattr(test_result, 'pod_timings', None),
@@ -702,6 +743,9 @@ class DatabaseManager:
         test_config_json = json.dumps(tc_dict)
 
         with self.get_connection() as conn:
+            # Explicit atomic read-modify-write so concurrent savers serialize.
+            # SQLite tracks the explicit BEGIN and skips its implicit transaction.
+            conn.execute('BEGIN IMMEDIATE')
             cursor = conn.cursor()
             # Every attempt is preserved, and the main table keeps the BEST
             # result found for a config: min TTFT p99 (tie: max tok/s).
@@ -711,21 +755,46 @@ class DatabaseManager:
             _keep_old = False
             _prev_cols = None
             _prev_row = None
+            _prev_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations)")]
+            # Align history schema with the live table; on failure, fall back
+            # to saving without keep-best rather than losing the measurement.
             try:
                 cursor.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS test_configurations_history AS
-                    SELECT datetime('now') AS archived_at, * FROM test_configurations WHERE 0
-                    """
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_configurations_history'"
                 )
-                _prev_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations)")]
-                _prev = cursor.execute(
-                    "SELECT * FROM test_configurations WHERE run_id = ? AND config_name = ?",
-                    (run_id, test_config.test_id),
-                ).fetchone()
-                if _prev is not None:
-                    _prev_row = dict(zip(_prev_cols, _prev))
-                    if _prev_row.get("status") == "completed" and status == "completed":
+                if not cursor.fetchone():
+                    cursor.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS test_configurations_history AS
+                        SELECT datetime('now') AS archived_at, * FROM test_configurations WHERE 0
+                        """
+                    )
+                else:
+                    history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
+                    for col in cursor.execute("PRAGMA table_info(test_configurations)").fetchall():
+                        if col[1] not in history_cols:
+                            declared = col[2] if col[2] else 'TEXT'
+                            cursor.execute(f"ALTER TABLE test_configurations_history ADD COLUMN {col[1]} {declared}")
+                _history_cols = [r[1] for r in cursor.execute("PRAGMA table_info(test_configurations_history)")]
+                _shared = [c for c in _prev_cols if c in _history_cols]
+                _col_list = ', '.join(_shared) if _shared else None
+                if not _col_list:
+                    raise RuntimeError('test_configurations_history is missing shared columns')
+            except Exception as archive_exc:
+                import logging
+                logging.getLogger(__name__).warning(
+                    f"History archive setup failed; existing rows will not be overwritten: {archive_exc}"
+                )
+                _col_list = None
+            _prev = cursor.execute(
+                "SELECT * FROM test_configurations WHERE run_id = ? AND config_name = ?",
+                (run_id, test_config.test_id),
+            ).fetchone()
+            if _prev is not None:
+                _prev_row = dict(zip(_prev_cols, _prev))
+                _prev_quality = _prev_row.get('quality', 'ok') or 'ok'
+                if _prev_row.get("status") == "completed":
+                    if status == "completed":
                         try:
                             prev_tps = json.loads(_prev_row.get("metrics_json") or "{}").get("tokens_per_second")
                         except Exception:
@@ -734,23 +803,43 @@ class DatabaseManager:
                             new_tps = json.loads(metrics_json).get("tokens_per_second")
                         except Exception:
                             new_tps = None
-                        _keep_old = _attempt_is_better(
-                            _prev_row.get("ttft_p99"), prev_tps, test_result.ttft_p99, new_tps
-                        )
-                    if not _keep_old:
-                        # this attempt supersedes the previous one — preserve it
-                        cursor.execute(
-                            """
-                            INSERT INTO test_configurations_history
-                            SELECT datetime('now'), * FROM test_configurations
-                            WHERE run_id = ? AND config_name = ?
-                            """,
-                            (run_id, test_config.test_id),
-                        )
-            except Exception as e:
-                import logging
-
-                logging.getLogger(__name__).warning(f"Failed to archive previous result: {e}")
+                        goal = objective or 'latency'
+                        pctl = percentile or 'p99'
+                        # Pick the right latency column for the configured percentile
+                        prev_pct = {'p50': _prev_row.get('ttft_p50'), 'p90': _prev_row.get('ttft_p90'),
+                                    'p95': _prev_row.get('ttft_p95'), 'p99': _prev_row.get('ttft_p99')}.get(pctl)
+                        new_pct = {'p50': test_result.ttft_p50, 'p90': test_result.ttft_p90,
+                                   'p95': test_result.ttft_p95, 'p99': test_result.ttft_p99}.get(pctl)
+                        new_wins = _attempt_is_better(
+                            new_pct, new_tps, test_result.throughput_p90,
+                            prev_pct, prev_tps, _prev_row.get('throughput_p90'),
+                            goal=goal, percentile=pctl, new_quality=quality,
+                            prev_quality=_prev_quality)
+                        _keep_old = not new_wins
+                    else:
+                        # Never overwrite a trusted completed row with a failed attempt.
+                        _keep_old = True
+                if not _keep_old and _col_list:
+                    # this attempt supersedes the previous one — archive it
+                    # first, otherwise the INSERT OR REPLACE below destroys
+                    # it with no trace. On failure, roll back the whole save.
+                    cursor.execute(
+                        f"""
+                        INSERT INTO test_configurations_history (archived_at, {_col_list})
+                        SELECT datetime('now'), {_col_list} FROM test_configurations
+                        WHERE run_id = ? AND config_name = ?
+                        """,
+                        (run_id, test_config.test_id),
+                    )
+            if _col_list is None and _prev is not None:
+                # History is unavailable: either attempt of this config could
+                # be destroyed by the write below, and there is no archive to
+                # preserve it. Refuse loudly — the caller logs the failure and
+                # the incumbent measurement stays intact.
+                raise RuntimeError(
+                    'test_configurations_history is unavailable; refusing to overwrite '
+                    f'the existing measurement for config {test_config.test_id!r} without archiving it'
+                )
             cursor.execute('''
                 INSERT OR REPLACE INTO test_configurations
                 (run_id, config_name, prefill_pods, decode_pods, tensor_parallelism,
@@ -759,8 +848,8 @@ class DatabaseManager:
                  throughput_p50, throughput_p90, throughput_p95, throughput_p99,
                  gpu_utilization, kv_cache_usage, started_at, completed_at, metrics_json,
                  manifests_yaml, architecture, decode_tp, guidellm_command, test_config_json,
-                 lora_num_adapters, lora_max_loras, profiles_blob)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 lora_num_adapters, lora_max_loras, profiles_blob, quality)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 run_id,
                 test_config.test_id,
@@ -793,15 +882,21 @@ class DatabaseManager:
                 test_config.lora_num_adapters if getattr(test_config, 'lora_enabled', False) else None,
                 getattr(test_config, 'lora_max_loras', None),
                 profiles_blob,
+                quality or 'ok',
             ))
             if _keep_old and _prev_row is not None and _prev_cols:
-                # The previous attempt was better: preserve this new attempt
-                # in history and restore the winner to the main table.
+                # The previous attempt was better: the new attempt must be
+                # archived BEFORE the incumbent is restored, otherwise it is
+                # silently destroyed. On any failure the transaction rolls
+                # back, leaving the incumbent intact — the error propagates
+                # to the caller instead of vanishing with the measurement.
                 try:
+                    if not _col_list:
+                        raise RuntimeError('history archive is unavailable')
                     cursor.execute(
-                        """
-                        INSERT INTO test_configurations_history
-                        SELECT datetime('now'), * FROM test_configurations
+                        f"""
+                        INSERT INTO test_configurations_history (archived_at, {_col_list})
+                        SELECT datetime('now'), {_col_list} FROM test_configurations
                         WHERE run_id = ? AND config_name = ?
                         """,
                         (run_id, test_config.test_id),
@@ -812,10 +907,11 @@ class DatabaseManager:
                         f"INSERT OR REPLACE INTO test_configurations ({collist}) VALUES ({placeholders})",
                         tuple(_prev_row[c] for c in _prev_cols),
                     )
-                except Exception as e:
-                    import logging
-
-                    logging.getLogger(__name__).warning(f"Failed to restore best attempt: {e}")
+                except Exception as restore_exc:
+                    # Fail the whole save: rolling back preserves the incumbent
+                    # measurement rather than silently promoting a worse row.
+                    raise RuntimeError(f"Keep-best restore failed: {restore_exc}") from restore_exc
+            return {'kept_existing': _keep_old}
 
     def insert_optuna_trial(
         self,

@@ -250,12 +250,14 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             Users
         </button>
+    </div>
+    {% endif %}
+    <div style="padding:8px 8px 0;border-top:1px solid #E0E0E0;">
         <button class="nav-item" id="nav-settings" onclick="showSettings()">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             Settings
         </button>
     </div>
-    {% endif %}
     <div class="sidebar-footer">
         <div class="user-pill">
             <div class="user-avatar">{{ username[0]|upper }}</div>
@@ -288,7 +290,7 @@
         <div class="cluster-viz-header">
             <h3>Instances</h3>
             <div style="display:flex;gap:8px;align-items:center">
-                <button onclick="if(currentClusterId) loadInstances(currentClusterId, false, null, true);">Instance Rescan</button>
+                <button onclick="if(currentClusterId) loadInstances(currentClusterId, false, viewingUserId, true);">Instance Rescan</button>
                 <button class="btn btn-primary" id="new-instance-btn" onclick="showCreateModal()" {% if not clusters %}style="display:none"{% endif %} style="font-size:0.85em;padding:6px 14px;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                     New Instance
@@ -406,7 +408,7 @@
             <div id="cluster-kubeconfig-fields">
                 <label>Kubeconfig File</label>
                 <div class="file-upload" id="file-drop" tabindex="0" role="button" aria-label="Upload kubeconfig file">Drop kubeconfig file here or click to browse</div>
-                <input type="file" id="kubeconfig-input" accept=".yaml,.yml,.conf,.config,.kubeconfig,*" style="display:none" aria-hidden="true">
+                <input type="file" id="kubeconfig-input" style="display:none" aria-hidden="true">
             </div>
             <div id="cluster-password-fields" style="display:none;">
                 <label for="cluster-api-url">OpenShift API URL</label>
@@ -422,8 +424,9 @@
             </div>
             <label for="cluster-workload-namespace">Dedicated workload namespace <span style="color:#999;font-weight:400;">(pre-provisioned)</span></label>
             <input type="text" id="cluster-workload-namespace" placeholder="e.g. serveit-my-team" autocomplete="off">
-            <button type="button" class="btn btn-cancel" onclick="discoverClusterNamespaces()" style="margin-bottom:8px">Find eligible namespaces</button>
+            <button type="button" class="btn btn-cancel" id="cluster-discover-namespaces" onclick="discoverClusterNamespaces()" style="margin-bottom:8px">Find eligible namespaces</button>
             <select id="cluster-namespace-results" style="display:none" onchange="document.getElementById('cluster-workload-namespace').value=this.value"></select>
+            <div id="cluster-namespace-status" role="status" aria-live="polite" style="font-size:0.85em;color:#555;margin-bottom:8px"></div>
             <div style="font-size:0.8em;color:#666;margin-bottom:12px;">Use an administrator-prepared namespace for least-privilege access. One instance is supported per namespace.</div>
             <label for="cluster-proxy" style="margin-top:10px;">HTTPS Proxy <span style="color:#999;font-weight:400;">(optional)</span></label>
             <input type="text" id="cluster-proxy" placeholder="http://proxy.example.com:3128" autocomplete="off" style="margin-bottom:0;">
@@ -669,6 +672,7 @@ var selectedIcon = '📦';
 })();
 
 function showClusterModal(){
+    namespaceDiscoveryGeneration++;
     clusterWizardStep=0; showWizardStep('cluster',0);
     document.getElementById('cluster-modal').classList.add('active');
     document.getElementById('new-cluster-name').value='';
@@ -681,6 +685,9 @@ function showClusterModal(){
     document.getElementById('cluster-insecure-tls').checked=false;
     document.getElementById('cluster-namespace-results').style.display='none';
     document.getElementById('cluster-namespace-results').replaceChildren();
+    document.getElementById('cluster-namespace-status').textContent='';
+    document.getElementById('cluster-discover-namespaces').disabled=false;
+    document.getElementById('kubeconfig-input').value='';
     toggleClusterAuth();
     kubeconfigContent=null;
     var drop=document.getElementById('file-drop');
@@ -691,12 +698,19 @@ function showClusterModal(){
     loadStorageClasses();
 }
 function hideClusterModal(){
+    namespaceDiscoveryGeneration++;
     document.getElementById('cluster-password').value='';
     document.getElementById('cluster-modal').classList.remove('active');
 }
 
 function discoverClusterNamespaces(){
     var passwordAuth = document.getElementById('cluster-auth-method').value === 'password';
+    var status = document.getElementById('cluster-namespace-status');
+    var button = document.getElementById('cluster-discover-namespaces');
+    if(!passwordAuth && !kubeconfigContent){status.textContent='Choose a kubeconfig file first.';return;}
+    if(passwordAuth && (!document.getElementById('cluster-api-url').value.trim() || !document.getElementById('cluster-username').value.trim() || !document.getElementById('cluster-password').value)){
+        status.textContent='Enter the API URL, username, and password first.';return;
+    }
     var body = {kubeconfig:passwordAuth ? null : kubeconfigContent,
         login:passwordAuth ? {server:document.getElementById('cluster-api-url').value.trim(),
             username:document.getElementById('cluster-username').value.trim(),
@@ -706,21 +720,27 @@ function discoverClusterNamespaces(){
         proxy:document.getElementById('cluster-proxy').value.trim() || null,
         api_server_ip:document.getElementById('cluster-api-ip').value.trim() || null};
     var result = document.getElementById('cluster-namespace-results');
-    result.style.display='block'; result.innerHTML='<option>Checking permissions…</option>';
+    var generation=++namespaceDiscoveryGeneration;
+    button.disabled=true; status.textContent='Checking cluster access and namespace permissions…';
+    result.style.display='none'; result.replaceChildren();
     fetch('/api/clusters/discover-namespaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     .then(function(r){return r.json().then(function(d){if(!r.ok) throw new Error(d.error || 'Discovery failed');return d;});})
     .then(function(data){
+        if(generation !== namespaceDiscoveryGeneration)return;
         showNamespaceChoices(data);
-    }).catch(function(e){result.replaceChildren(new Option(e.message,''));});
+    }).catch(function(e){if(generation === namespaceDiscoveryGeneration)status.textContent='Namespace discovery failed: ' + e.message;})
+    .finally(function(){if(generation === namespaceDiscoveryGeneration)button.disabled=false;});
 }
 
 function showNamespaceChoices(data){
     var result = document.getElementById('cluster-namespace-results');
+    var status = document.getElementById('cluster-namespace-status');
     result.style.display='block';
     result.replaceChildren();
-    if(!data.namespaces.length){result.add(new Option('No eligible namespaces found',''));return;}
+    if(!data.namespaces.length){result.add(new Option('No eligible namespaces found',''));status.textContent='Checked ' + (data.candidates_checked || 0) + ' namespace(s). None passed all required permission checks. Enter a namespace manually to see missing permissions when connecting.';return;}
     if(data.namespaces.length > 1) result.add(new Option('Select a namespace',''));
     data.namespaces.forEach(function(n){result.add(new Option(n.name,n.name));});
+    status.textContent='Found ' + data.namespaces.length + ' eligible namespace(s) out of ' + data.candidates_checked + ' checked.';
     document.getElementById('cluster-workload-namespace').value=result.value;
 }
 
@@ -794,7 +814,7 @@ function saveCluster(){
 
 function showConfirm(title, msg, warn, btnText, onConfirm, showBackup){
     document.getElementById('confirm-backup-option').style.display = showBackup ? 'block' : 'none';
-    if(showBackup) document.getElementById('confirm-backup-cb').checked = false;
+    if(showBackup) document.getElementById('confirm-backup-cb').checked = true;
     document.getElementById('confirm-title').textContent = title;
     document.getElementById('confirm-msg').textContent = msg;
     document.getElementById('confirm-warn').innerHTML = warn;
@@ -978,6 +998,7 @@ var _lastLoadedClusterId = null;
 var _instancesAbort = null;
 var _instancesLoading = false;
 var _instancesHtmlCache = {};
+var _instanceCacheSubject = null;
 function loadInstances(clusterId, isRefresh, userId, forceRefresh){
     if(!clusterId) return;
     var list = document.getElementById('instance-list');
@@ -986,6 +1007,8 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
     if(document.querySelector('#nav-users.active, #nav-restore.active, #nav-settings.active')) return;
     // Skip refresh if a full load is already in progress
     if(isRefresh && _instancesLoading) return;
+    var cacheSubject = userId || 'self';
+    if(_instanceCacheSubject !== cacheSubject){_instancesHtmlCache={};_lastLoadedClusterId=null;_instanceCacheSubject=cacheSubject;}
     // Cancel any previous in-flight request
     if(_instancesAbort) { try { _instancesAbort.abort(); } catch(e){} }
     _instancesAbort = new AbortController();
@@ -1036,7 +1059,19 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                         status.textContent = ps;
                         status.className = 'status status-'+cls;
                     }
+                    if(inst.status === 'error' && !card.querySelector('.delete-error-banner')) {
+                        loadInstances(currentClusterId, false, userId, false);
+                        return;
+                    }
+                    if(inst.status !== 'error') {
+                        var banner = card.querySelector('.delete-error-banner');
+                        if(banner) banner.remove();
+                    }
                 }
+            });
+            var returnedIds = new Set(instances.map(function(i){return 'instance-' + i.id;}));
+            list.querySelectorAll('.card[id^="instance-"]').forEach(function(card){
+                if(!returnedIds.has(card.id)) card.remove();
             });
             return;
         }
@@ -1047,7 +1082,15 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
         }
         list.innerHTML = '';
         instances.forEach(function(inst){
-            if(inst.status === 'deleting') return;
+            if(inst.status === 'deleting') {
+                var deletingCard = document.createElement('div');
+                deletingCard.className = 'card';
+                deletingCard.id = 'instance-' + inst.id;
+                deletingCard.style.cssText = 'position:relative;opacity:0.65;pointer-events:none;';
+                deletingCard.innerHTML = '<div class="card-body"><div class="card-name">'+escapeHtml(inst.display_name||inst.name)+'</div><span class="status status-creating">Deleting…</span></div>';
+                list.appendChild(deletingCard);
+                return;
+            }
             var ps = inst.pod_status || inst.status;
             var cls = ps==='Running'?'running':(ps==='Pending'||ps==='Creating'||ps==='Starting'?'creating':(ps==='Error'||ps==='CrashLoopBackOff'||ps==='Failed'||ps==='Deleted'?'error':'unknown'));
             var targetHosted = inst.hosted_on === 'target';
@@ -1085,7 +1128,10 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                 created: inst.created_at||'',
                 status: ps
             });
-            card.innerHTML = '<div class="card-body">' +
+            var errorBanner = inst.status === 'error'
+                ? '<div class="delete-error-banner" style="margin:0 0 10px;padding:8px 10px;border-radius:6px;background:#fef2f2;color:#991b1b;font-size:0.78em;line-height:1.4;">'+escapeHtml(inst.creation_error || 'Deletion or cleanup failed; open logs for details.')+'</div>'
+                : '';
+            card.innerHTML = '<div class="card-body">' + errorBanner +
                 '<button onclick="showInstanceInfo(this)" data-info="'+escapeHtml(infoData)+'" title="Instance properties" style="position:absolute;top:8px;right:8px;background:none;border:none;cursor:pointer;font-size:16px;color:#94a3b8;padding:4px;border-radius:4px;line-height:1;z-index:1;" onmouseover="this.style.color=\'#2A7B88\';this.style.background=\'#f0fdfa\'" onmouseout="this.style.color=\'#94a3b8\';this.style.background=\'none\'">&#9432;</button>' +
                 '<div class="card-header">' +
                 '<div class="card-icon" style="background:'+iconBg+'"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="'+iconColor+'" stroke-width="1.5"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12.01l8.73-5.05M12 22.08V12"/></svg></div>' +
@@ -1104,7 +1150,7 @@ function loadInstances(clusterId, isRefresh, userId, forceRefresh){
                 '<button class="btn" style="background:#f59e0b;color:white;font-size:0.75em;padding:5px 8px;width:100%" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="event.stopPropagation();cleanupInstance('+inst.id+',this.dataset.name)">&#128465; Cleanup</button>' +
                 '<button class="btn btn-danger" style="font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="deleteInstance('+inst.id+',this.dataset.name)">&#9888; Delete</button>' +
                 (IS_ADMIN ? '<button class="btn btn-cancel" style="font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" data-name="'+escapeHtml(inst.display_name||inst.name)+'" onclick="showAssignModal('+inst.id+',this.dataset.name)">&#128101; Users</button>' : '') +
-                (inst.api_key_available ? '<button class="btn" style="background:#0f766e;color:white;font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" onclick="event.stopPropagation();copyInstanceApiKey(this,'+inst.id+')">&#128273; Copy 1h Read Key</button>' : '')) +
+                (inst.api_key_available ? '<button class="btn" style="background:#0f766e;color:white;font-size:0.75em;padding:5px 8px;width:100%;display:flex;align-items:center;justify-content:center;gap:3px" onclick="event.stopPropagation();copyInstanceApiKey(this,'+inst.id+')">&#128273; Copy API Key</button>' : '')) +
                 '</div>' +
                 connectBar;
             list.appendChild(card);
@@ -1244,12 +1290,18 @@ function toggleRemote(){
 }
 
 function toggleClusterAuth(){
+    namespaceDiscoveryGeneration++;
+    document.getElementById('cluster-discover-namespaces').disabled=false;
+    document.getElementById('cluster-namespace-results').style.display='none';
+    document.getElementById('cluster-namespace-status').textContent='';
+    document.getElementById('cluster-workload-namespace').value='';
     var password = document.getElementById('cluster-auth-method').value === 'password';
     document.getElementById('cluster-password-fields').style.display = password ? 'block' : 'none';
     document.getElementById('cluster-kubeconfig-fields').style.display = password ? 'none' : 'block';
 }
 
 var kubeconfigContent=null;
+var namespaceDiscoveryGeneration=0;
 (function(){
     var drop=document.getElementById('file-drop'),input=document.getElementById('kubeconfig-input');
     drop.addEventListener('click',function(e){e.preventDefault();input.click();});
@@ -1258,7 +1310,18 @@ var kubeconfigContent=null;
     drop.addEventListener('dragover',function(e){e.preventDefault();drop.style.borderColor='#2A7B88';});
     drop.addEventListener('dragleave',function(){drop.style.borderColor='';});
     drop.addEventListener('drop',function(e){e.preventDefault();drop.style.borderColor='';if(e.dataTransfer.files[0])readF(e.dataTransfer.files[0]);});
-    function readF(f){var r=new FileReader();r.onload=function(ev){kubeconfigContent=ev.target.result;drop.textContent=f.name;drop.classList.add('has-file');};r.readAsText(f);}
+    function readF(f){
+        var generation=++namespaceDiscoveryGeneration;
+        kubeconfigContent=null;drop.classList.remove('has-file');
+        document.getElementById('cluster-discover-namespaces').disabled=true;
+        document.getElementById('cluster-namespace-results').style.display='none';
+        document.getElementById('cluster-workload-namespace').value='';
+        document.getElementById('cluster-namespace-status').textContent='Reading kubeconfig…';
+        var r=new FileReader();
+        r.onload=function(ev){if(generation !== namespaceDiscoveryGeneration)return;kubeconfigContent=ev.target.result;drop.textContent=f.name;drop.classList.add('has-file');document.getElementById('cluster-namespace-status').textContent='Kubeconfig loaded. Find eligible namespaces or enter one manually.';document.getElementById('cluster-discover-namespaces').disabled=false;};
+        r.onerror=function(){if(generation !== namespaceDiscoveryGeneration)return;drop.textContent='Unable to read kubeconfig; choose another file';document.getElementById('cluster-namespace-status').textContent='Unable to read the kubeconfig file.';document.getElementById('cluster-discover-namespaces').disabled=false;};
+        r.readAsText(f);
+    }
 })();
 
 function createInstance(e){
@@ -1339,7 +1402,7 @@ function createInstance(e){
                         clearInterval(pollInterval);
                         overlay.remove();
                         hideCreateModal();
-                        if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, null, true);
+                        if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, viewingUserId, true);
                         loadClusters();
                     } else if(ps === 'Error' || ps === 'CrashLoopBackOff' || ps === 'Failed' || inst.status === 'error'){
                         clearInterval(pollInterval);
@@ -1353,14 +1416,14 @@ function createInstance(e){
                     clearInterval(pollInterval);
                     overlay.remove();
                     hideCreateModal();
-                    if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, null, true);
+                    if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, viewingUserId, true);
                     loadClusters();
                 }
                 if(pollCount > 120){
                     clearInterval(pollInterval);
                     overlay.remove();
                     hideCreateModal();
-                    if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, null, true);
+                    if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, viewingUserId, true);
                     loadClusters();
                 }
             }).catch(function(){
@@ -1368,7 +1431,7 @@ function createInstance(e){
                     clearInterval(pollInterval);
                     overlay.remove();
                     hideCreateModal();
-                    if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, null, true);
+                    if(currentClusterId === pollClusterId) loadInstances(pollClusterId, false, viewingUserId, true);
                 }
             });
         }, 3000);
@@ -1452,11 +1515,18 @@ function deleteInstance(id,name){
 }
 function _doDeleteInstance(id, name, backup){
     var card=document.getElementById('instance-'+id);
-    if(card){card.style.transition='opacity 0.3s';card.style.opacity='0';setTimeout(function(){card.remove()},300);}
+    if(card){
+        var overlay=document.createElement('div');
+        overlay.className='delete-overlay';
+        overlay.textContent='Deleting…';
+        card.appendChild(overlay);
+        card.style.opacity='0.55';
+        card.style.pointerEvents='none';
+    }
     fetch('/api/instances/'+id+'?backup='+(backup?'1':'0'),{method:'DELETE'}).then(function(r){return r.json()}).then(function(data){
-        if(data.ok){loadClusters();if(currentClusterId)loadInstances(currentClusterId);}
-        else{showCreateError(data.error||'Failed');}
-    });
+        if(data.ok){showInfoAlert?.('Deletion requested — progress will appear after the cleanup finishes.', 'info'); if(currentClusterId)loadInstances(currentClusterId, false, viewingUserId, true);}
+        else{var o=card&&card.querySelector('.delete-overlay');if(o)o.remove();if(card){card.style.opacity='1';card.style.pointerEvents='auto';}showCreateError(data.error||'Failed');}
+    }).catch(function(e){var o=card&&card.querySelector('.delete-overlay');if(o)o.remove();if(card){card.style.opacity='1';card.style.pointerEvents='auto';}showCreateError(e.message||'Deletion request failed');});
 }
 
 function loadClusters(){
@@ -1704,7 +1774,7 @@ function restoreBackup(path, instanceName, hasDb, hasArtifacts){
                     document.getElementById('backup-modal-content').innerHTML =
                         '<div style="font-size:2.5em;margin-bottom:12px">&#10060;</div>' +
                         '<div style="font-weight:700;font-size:1.1em;color:#dc2626;margin-bottom:6px">Restore Failed</div>' +
-                        '<div style="color:#64748b;font-size:0.88em">'+escapeHtml(data.error||'Unknown error')+'</div>' +
+                        '<div style="color:#64748b;font-size:0.88em">'+escapeHtml((data.results||[]).concat(data.error||'Unknown error').join('; '))+'</div>' +
                         '<button class="btn" style="margin-top:16px;background:#64748b;color:white;padding:8px 24px" onclick="document.getElementById(\'backup-modal\').classList.remove(\'active\')">Close</button>';
                 }
             }).catch(function(e){
@@ -1788,11 +1858,21 @@ function showSettings(){
     list.style.display = 'block';
     list.innerHTML = '<div style="text-align:center;padding:40px;color:#999">Loading settings&hellip;</div>';
 
-    fetch('/api/settings').then(function(r){return r.json()}).then(function(settings){
+    Promise.all([fetch('/api/user/settings').then(function(r){if(!r.ok)throw new Error('User settings unavailable');return r.json()}),
+        {% if is_admin %}fetch('/api/settings').then(function(r){if(!r.ok)throw new Error('Settings unavailable');return r.json()}){% else %}Promise.resolve(null){% endif %}
+    ]).then(function(values){
+        var userSettings = values[0], settings = values[1];
+        var lifetime = userSettings.credential_lifetime;
+        var html = '<div style="padding:0;max-width:500px;"><h3 style="color:#1e293b;font-size:1em;margin:0 0 20px">Settings</h3>';
+        html += '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:20px;margin-bottom:16px;">';
+        html += '<label for="credential-lifetime" style="font-weight:600;color:#1e293b;">My login and API key lifetime</label>';
+        html += '<div style="font-size:0.8em;color:#64748b;margin:6px 0 12px;">Applies to new keys and sessions. Choose at least one day.</div>';
+        html += '<select id="credential-lifetime" onchange="toggleLifetimeDays()" style="padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;"><option value="days" '+(lifetime !== 'unlimited'?'selected':'')+'>Days</option><option value="unlimited" '+(lifetime === 'unlimited'?'selected':'')+'>No limit</option></select> ';
+        html += '<input type="number" id="credential-lifetime-days" aria-label="Credential lifetime in days" min="1" step="1" value="'+(lifetime === 'unlimited'?1:Math.max(1,Math.ceil(lifetime/86400)))+'" '+(lifetime === 'unlimited'?'disabled':'')+' style="width:80px;padding:6px 10px;"> ';
+        html += '<button class="btn" onclick="saveUserSettings()">Save</button></div>';
+        if(!settings){list.innerHTML = html + '</div>';return;}
         var autoRescan = (settings.auto_rescan || 'true') === 'true';
         var interval = parseInt(settings.rescan_interval_min || '10');
-        var html = '<div style="padding:0;max-width:500px;">';
-        html += '<h3 style="color:#1e293b;font-size:1em;margin:0 0 20px">Settings</h3>';
 
         html += '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:20px;margin-bottom:16px;">';
         html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">';
@@ -1829,7 +1909,21 @@ function showSettings(){
 
         html += '</div>';
         list.innerHTML = html;
-    });
+    }).catch(function(e){list.textContent = e.message;});
+}
+
+function toggleLifetimeDays(){
+    document.getElementById('credential-lifetime-days').disabled = document.getElementById('credential-lifetime').value === 'unlimited';
+}
+
+function saveUserSettings(){
+    var unlimited = document.getElementById('credential-lifetime').value === 'unlimited';
+    var days = Number(document.getElementById('credential-lifetime-days').value);
+    if(!unlimited && (!Number.isSafeInteger(days) || days < 1)){showWarn('Invalid lifetime','Choose at least one whole day.');return;}
+    fetch('/api/user/settings', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({credential_lifetime:unlimited?'unlimited':days*86400})})
+        .then(function(r){return r.json().then(function(data){if(!r.ok)throw new Error(data.error || 'Unable to save');return data;});})
+        .then(function(){showSettings();}).catch(function(e){showWarn('Error',escapeHtml(e.message));});
 }
 
 function saveSettings(){
@@ -1854,11 +1948,12 @@ function _applyStatusInterval(sec){
     if(!sec || sec <= 0) return;
     sec = Math.max(60, sec);
     _statusIntervalId = setInterval(function(){
+        if(document.hidden) return;
         if(document.getElementById('session-expired-overlay')) return;
         if(currentClusterId && !document.querySelector('#nav-users.active, #nav-restore.active, #nav-settings.active')) {
             loadInstances(currentClusterId, true, viewingUserId);
         }
-        fetch('/api/clusters')
+        fetch('/api/session/status')
         .then(function(r){
             if(r.status === 401 || r.status === 302 || r.type === 'opaqueredirect'){
                 _showSessionExpiredOverlay();
@@ -2036,7 +2131,7 @@ function revokeUser(instId, userId){
 
 // Auto-refresh (status only, no flicker) + session health check
 // Load saved interval from settings, fallback to 60s
-fetch('/api/settings').then(function(r){return r.json()}).then(function(s){
+fetch('/api/status-refresh-settings').then(function(r){if(!r.ok)throw new Error('Settings unavailable');return r.json()}).then(function(s){
     var enabled = (s.status_refresh_enabled || 'true') === 'true';
     _applyStatusInterval(enabled ? parseInt(s.status_refresh_sec || '60') : 0);
 }).catch(function(){ _applyStatusInterval(60); });
@@ -2093,11 +2188,17 @@ function showInstanceInfo(btn) {
 <script>
 // Load cluster viz after cluster-viz.js is loaded
 if(currentClusterId) {
-    var _cachedScans = { {% for g in clusters %}{% if g.scan_data %}{{ g.id }}: {{ g.scan_data | safe }}{% if not loop.last %},{% endif %}{% endif %}{% endfor %} };
+    var _cachedScans = { {% for g in clusters if g.scan_data and g.is_cluster_owner %}{{ g.id }}: {{ g.scan_data | replace('</', '<\\/') | safe }}{% if not loop.last %},{% endif %}{% endfor %} };
     if(_cachedScans[currentClusterId]) {
         renderClusterDiagram(document.getElementById('cluster-viz'), _cachedScans[currentClusterId]);
     } else {
-        scanAndRenderCluster(currentClusterId, document.getElementById('cluster-viz'), true);
+        var viz = document.getElementById('cluster-viz');
+        var _ownerMap = { {% for g in clusters %}{{ g.id }}: {{ '1' if g.is_cluster_owner else '0' }}{% if not loop.last %},{% endif %}{% endfor %} };
+        if (viz && !_ownerMap[currentClusterId]) {
+            viz.innerHTML = '<div style="padding:16px;color:#64748b;font-size:0.85em">Hardware scan available to the cluster owner.</div>';
+        } else {
+            scanAndRenderCluster(currentClusterId, viz, true);
+        }
     }
 }
 </script>

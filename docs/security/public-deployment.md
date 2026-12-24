@@ -34,8 +34,8 @@ public DNS name, TLS certificate, ingress and identity-provider settings.
   per-instance management service accounts, and the rotating-token workflow
   in [least-privilege.md](least-privilege.md). Remove unused credential Secrets
   and revoke credentials at their issuer where possible.
-- Instance MCP credentials expire after at most one hour and have `read`,
-  `benchmark`, or `operate` scope. The internal signing key remains a powerful
+- Instance MCP credentials have a user-selected lifetime of at least one day
+  or no expiry, and have `read`, `benchmark`, or `operate` scope. The internal signing key remains a powerful
   Secret; rotate it if exposed. Legacy static bearer keys are rejected unless
   `SERVEIT_ALLOW_LEGACY_MCP_TOKEN=true` is explicitly enabled.
 - Restrict launcher Secret and deployment access to its management namespace.

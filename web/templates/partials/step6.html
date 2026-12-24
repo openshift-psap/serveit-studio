@@ -116,7 +116,6 @@
                                         </select>
                                         <div id="gpu-usage-info" style="margin-top: 12px; padding: 12px; background: #fef3c7; border-left: 4px solid #f59e0b; border-radius: 6px; display: none; font-size: 14px; color: #92400e;"></div>
                                     </div>
-
                                     <!-- Node Selection toggle -->
                                     <div id="node-select-group" style="margin-bottom: 0; display: none; border-top: 1px solid #e2e8f0; margin-top: 12px; padding-top:12px;">
                                         <div class="vllm-toggle" id="node-select-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');var cb=document.getElementById('enable-node-select');cb.checked=on;cb.dispatchEvent(new Event('change'));var inner=document.getElementById('node-select-list');inner.style.opacity=on?'1':'0.5';inner.style.pointerEvents=on?'auto':'none';document.getElementById('node-select-body').style.display=on?'block':'none';">

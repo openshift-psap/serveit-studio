@@ -39,6 +39,7 @@ class RecipeOptimizerConfig:
 
     # Resources
     total_gpus: int = 16
+    gpu_wait_interval_seconds: int = 300  # configurable rescan interval while capacity is busy
     max_model_len: int = 8192
     gpu_memory_utilization: float = 0.95  # Dynamic, calculated based on max_model_len
     test_duration: int = 300
@@ -136,6 +137,8 @@ class RecipeOptimizerConfig:
     storage_class: Optional[str] = None  # Storage class for per-node PVCs
     pvc_size: Optional[str] = None  # PVC size for per-node storage
     local_disk_path: Optional[str] = None  # hostPath for local-disk storage
+    warmup_enabled: bool = True  # GuideLLM warmup phase (excluded from reported metric windows)
+    warmup_duration_s: Optional[float] = None  # Warmup horizon in seconds; None = auto (min(60, test_duration - 30); 0 for dataset/weka)
 
     # Resources (auto-calculated if not set)
     memory_per_pod: Optional[str] = None  # e.g., '191Gi', auto-calculated from cluster resources
@@ -228,6 +231,7 @@ class RecipeOptimizerConfig:
     dataset_source_mode: str = "synthetic"  # 'synthetic' | 'corpus' | 'wekatrace'
     use_blis: bool = False  # run tests in BLIS simulation instead of on GPUs
     blis_cluster_nodes: int = 0  # fleet size override for simulation (capacity planning)
+    blis_fabric: Optional[str] = None  # explicitly supplied BLIS network catalog identity
     wekatrace_source: str = "/app/traces/cc-traces-weka.jsonl"
     wekatrace_max_traces: int = 0
     # Native guidellm trace replay (kind=weka): conversation graphs, session

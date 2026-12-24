@@ -217,6 +217,8 @@ class ConfigBuilderMixin:
             storage_class=getattr(self.config, "storage_class", None),
             pvc_size=getattr(self.config, "pvc_size", None),
             local_disk_path=getattr(self.config, "local_disk_path", None),
+            warmup_enabled=getattr(self.config, "warmup_enabled", True),
+            warmup_duration_s=getattr(self.config, "warmup_duration_s", None),
             nccl_ib_hca=self.config.nccl_ib_hca,
             max_model_len=self.config.max_model_len,
             gpu_memory_utilization=gpu_memory_utilization,
@@ -252,7 +254,8 @@ class ConfigBuilderMixin:
             dataset_source=None if is_calibration else self.config.dataset_source,
             dataset_column=None if is_calibration else self.config.dataset_column,
             dataset_max_output=self.config.dataset_max_output or 256,
-            epp_config=self._build_epp_config(),            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
+            epp_config=self._build_epp_config("aggregated"),
+            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
             wekatrace_max_traces=int(getattr(self.config, "wekatrace_max_traces", 0) or 0),
             wekatrace_native=(getattr(self.config, "dataset_source_mode", "synthetic") == "wekatrace"
                               and bool(getattr(self.config, "wekatrace_native", False))),
@@ -752,6 +755,12 @@ class ConfigBuilderMixin:
 
         # Raw text mode: parse flags from text, set known ones on TestConfig,
         # put unknown ones in extra_vllm_args. Skip form fields entirely.
+        _raw_flags = adv.get("_raw_flags") or []
+        if _raw_flags:
+            _joiner = ' \\\n                  '
+            joined = _joiner.join(str(f).strip() for f in _raw_flags if str(f).strip())
+            cfg.extra_vllm_args = ((cfg.extra_vllm_args + _joiner + joined) if getattr(cfg, 'extra_vllm_args', None) else joined)
+
         if adv.get("_mode") == "raw" and adv.get("_raw_text"):
             return self._apply_raw_vllm_args(cfg, adv["_raw_text"])
 
@@ -1237,9 +1246,13 @@ class ConfigBuilderMixin:
             storage_class=getattr(self.config, "storage_class", None),
             pvc_size=getattr(self.config, "pvc_size", None),
             local_disk_path=getattr(self.config, "local_disk_path", None),
+            warmup_enabled=getattr(self.config, "warmup_enabled", True),
+            warmup_duration_s=getattr(self.config, "warmup_duration_s", None),
             nccl_ib_hca=self.config.nccl_ib_hca,
             optimization_goal="ttft",
             test_duration=self.config.test_duration,
+            stop_mode=self.config.stop_mode,
+            max_requests=self.config.max_requests,
             network_type=self.config.network_type,
             rdma_device_resources=self.config.rdma_device_resources or [],
             rdma_nics_per_node=self.config.rdma_nics_per_node or 0,
@@ -1263,7 +1276,8 @@ class ConfigBuilderMixin:
             dataset_source=self.config.dataset_source,
             dataset_column=self.config.dataset_column,
             dataset_max_output=self.config.dataset_max_output or 256,
-            epp_config=self._build_epp_config(),            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
+            epp_config=self._build_epp_config("pd"),
+            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
             wekatrace_max_traces=int(getattr(self.config, "wekatrace_max_traces", 0) or 0),
             wekatrace_native=(getattr(self.config, "dataset_source_mode", "synthetic") == "wekatrace"
                               and bool(getattr(self.config, "wekatrace_native", False))),
@@ -1526,6 +1540,8 @@ class ConfigBuilderMixin:
             storage_class=getattr(self.config, "storage_class", None),
             pvc_size=getattr(self.config, "pvc_size", None),
             local_disk_path=getattr(self.config, "local_disk_path", None),
+            warmup_enabled=getattr(self.config, "warmup_enabled", True),
+            warmup_duration_s=getattr(self.config, "warmup_duration_s", None),
             nccl_ib_hca=self.config.nccl_ib_hca,
             optimization_goal="throughput",
             test_duration=self.config.test_duration,
@@ -1554,7 +1570,8 @@ class ConfigBuilderMixin:
             dataset_source=self.config.dataset_source,
             dataset_column=self.config.dataset_column,
             dataset_max_output=self.config.dataset_max_output or 256,
-            epp_config=self._build_epp_config(),            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
+            epp_config=self._build_epp_config("ep"),
+            wekatrace_source=getattr(self.config, "wekatrace_source", "/app/traces/cc-traces-weka.jsonl"),
             wekatrace_max_traces=int(getattr(self.config, "wekatrace_max_traces", 0) or 0),
             wekatrace_native=(getattr(self.config, "dataset_source_mode", "synthetic") == "wekatrace"
                               and bool(getattr(self.config, "wekatrace_native", False))),

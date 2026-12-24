@@ -22,7 +22,6 @@ class EPPTuningMixin:
     def _get_best_result_prom(self, arch: str) -> Optional[Dict]:
         """Get Prometheus metrics dict from the best Step 6/7 result from the database."""
         import json as _json
-
         if not self.db_manager or not self.run_id:
             return None
 
@@ -65,6 +64,10 @@ class EPPTuningMixin:
 
     def _extract_cache_hit_rate(self, arch: str) -> Optional[float]:
         """Extract actual prefix cache hit rate from Prometheus metrics."""
+        if getattr(self.config, 'use_blis', False):
+            for cfg, result in reversed(self.all_test_results):
+                if getattr(cfg, 'architecture', None) == arch and getattr(result, 'cache_hit_pct', None) is not None:
+                    return result.cache_hit_pct
         prom = self._get_best_result_prom(arch)
         if not prom:
             return None
@@ -353,7 +356,12 @@ class EPPTuningMixin:
         # Get pod count for damping
         num_pods = 1
         if arch == "pd" and self.pareto_results:
-            best_split = min(self.pareto_results, key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1e9)[0]
+            from core.orchestrator.parser import objective_percentile
+            _epp_pctl = objective_percentile(self.config)
+            if _epp_pctl == 'throughput':
+                best_split = max(self.pareto_results, key=lambda x: x[1].throughput_mean or x[1].throughput_p90 or 0)[0]
+            else:
+                best_split = min(self.pareto_results, key=lambda x: getattr(x[1], f"ttft_{_epp_pctl}", None) or 1e9)[0]
             num_pods = best_split.prefill_pods + best_split.decode_pods
         elif arch == "aggregated" and self.aggregated_tp:
             num_pods = self.config.total_gpus // (self.aggregated_tp * (self.aggregated_pp or 1))
@@ -444,6 +452,60 @@ class EPPTuningMixin:
 
         return result
 
+    def _objective_label(self) -> str:
+        if getattr(self.config, "objective", None) == "throughput":
+            return "throughput"
+        if getattr(self.config, "lora_enabled", False):
+            return "p99"
+        if getattr(self.config, "latency_constraint_enabled", False):
+            from core.orchestrator.parser import objective_percentile
+            return objective_percentile(self.config)
+        return "p90"
+
+    def _objective_display(self, value: float) -> float:
+        return -value if getattr(self.config, "objective", None) == "throughput" else value
+
+    def _result_quality_ok(self, result) -> bool:
+        """A result flagged quality='discard' is never trusted."""
+        # Prefer the in-memory attempt — this is what _save_*_test_to_database
+        # restores or archives. If the attempt is degraded (>3% NIXL or HTTP
+        # errors) it is not usable as a winner, independently of what the
+        # main-table row ended up holding after the keep-best restore.
+        total = getattr(result, 'request_total', None) or 0
+        nixl = getattr(result, 'nixl_errors', 0) or 0
+        errored = getattr(result, 'request_errored', 0) or 0
+        if total and (nixl / total > 0.03 or errored / total > 0.03):
+            self.log(f"  ⚠️ EPP candidate rejected: degraded request/NIXL errors ({nixl}/{total}, {errored}/{total})", "warning")
+            return False
+        test_id = getattr(result, 'test_id', None)
+        if not test_id or not getattr(self, 'db_manager', None) or not getattr(self, 'run_id', None):
+            return True
+        try:
+            with self.db_manager.get_connection() as conn:
+                has_quality = conn.execute(
+                    "SELECT 1 FROM pragma_table_info('test_configurations') WHERE name='quality'"
+                ).fetchone() is not None
+                if not has_quality:
+                    return True
+                row = conn.execute(
+                    "SELECT quality FROM test_configurations WHERE run_id = ? AND config_name = ?",
+                    (self.run_id, test_id)).fetchone()
+        except Exception:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.warning('Unable to verify quality for %s — treating as untrusted', test_id)
+            return False
+        if not row:
+            return False
+        try:
+            quality = row['quality'] if hasattr(row, 'keys') else row[0]
+        except (IndexError, KeyError, TypeError):
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.warning('Unable to read quality for %s — treating as untrusted', test_id)
+            return False
+        return (quality or 'ok') != 'discard'
+
     def _epp_objective(self, test_result) -> float:
         """Objective for comparing EPP variants.
 
@@ -461,16 +523,20 @@ class EPPTuningMixin:
         if not test_result:
             return float("inf")
 
+        if getattr(self.config, "objective", None) == "throughput":
+            throughput = getattr(test_result, "throughput_p90", None)
+            return -float(throughput) if throughput and throughput > 0 else float("inf")
         if getattr(self.config, "lora_enabled", False):
-            ttft = test_result.ttft_p99 or test_result.ttft_p90
+            ttft = getattr(test_result, "ttft_p99", None)
             if not ttft or ttft <= 0:
-                ttft = self._prom_ttft_fallback(test_result)
+                ttft = self._prom_ttft_fallback(test_result, 'p99')
             return ttft or float("inf")
         if getattr(self.config, "latency_constraint_enabled", False):
-            pct = getattr(self.config, "latency_constraint_percentile", "p90") or "p90"
-            ttft = getattr(test_result, f"ttft_{pct}", None) or test_result.ttft_p90
+            from core.orchestrator.parser import objective_percentile
+            pct = objective_percentile(self.config)
+            ttft = getattr(test_result, f"ttft_{pct}", None)
             if not ttft or ttft <= 0:
-                ttft = self._prom_ttft_fallback(test_result)
+                ttft = self._prom_ttft_fallback(test_result, pct)
             return ttft or float("inf")
         ttft = test_result.ttft_p90
         if not ttft or ttft <= 0:
@@ -514,8 +580,8 @@ class EPPTuningMixin:
         except Exception:
             return None
 
-    def _prom_ttft_fallback(self, test_result) -> Optional[float]:
-        """Read the Prometheus TTFT p90 (seconds) from a variant's own metrics.
+    def _prom_ttft_fallback(self, test_result, percentile='p90') -> Optional[float]:
+        """Read the requested Prometheus TTFT percentile from a variant's own metrics.
 
         Returns milliseconds or None. Used when guidellm's TTFT is broken
         (count=0) so the search still ranks on real latency.
@@ -534,7 +600,7 @@ class EPPTuningMixin:
             if not row or not row[0]:
                 return None
             prom = _json.loads(row[0]).get("prometheus_metrics", {})
-            val = prom.get("vllm_ttft_p90")
+            val = prom.get(f"vllm_ttft_{percentile}")
             if isinstance(val, dict):
                 val = val.get("avg")
             if val and val > 0:
@@ -594,7 +660,11 @@ class EPPTuningMixin:
 
         epp_cfg = spec.to_epp_config()
 
-        success = prereq_mgr.update_epp_config(
+        simulated = bool(getattr(self.config, 'use_blis', False))
+        if simulated and getattr(base_cfg, 'stop_mode', 'duration') == 'max_requests':
+            self.log('BLIS: EPP variants cannot preserve max-request stopping during screening', 'warning')
+            return None
+        success = simulated or prereq_mgr.update_epp_config(
             architecture=arch, epp_config=epp_cfg, log_callback=lambda msg: self.log(msg, "info")
         )
         if not success:
@@ -666,39 +736,47 @@ class EPPTuningMixin:
             storage_class=getattr(base_cfg, "storage_class", None) or getattr(self.config, "storage_class", None),
             pvc_size=getattr(base_cfg, "pvc_size", None) or getattr(self.config, "pvc_size", None),
             local_disk_path=getattr(base_cfg, "local_disk_path", None) or getattr(self.config, "local_disk_path", None),
+            warmup_enabled=getattr(base_cfg, "warmup_enabled", None) if getattr(base_cfg, "warmup_enabled", None) is not None else getattr(self.config, "warmup_enabled", True),
+            warmup_duration_s=getattr(base_cfg, "warmup_duration_s", None) if getattr(base_cfg, "warmup_duration_s", None) is not None else getattr(self.config, "warmup_duration_s", None),
             rdma_network_annotation=getattr(base_cfg, "rdma_network_annotation", None)
             or getattr(self.config, "rdma_network_annotation", None),
             exclusive_pf=getattr(base_cfg, "exclusive_pf", False) or getattr(self.config, "exclusive_pf", False),
             scheduler_image=getattr(base_cfg, "scheduler_image", None) or getattr(self.config, "scheduler_image", None),
         )
+        if simulated:
+            # Preserve the exact deployment and workload shape being compared.
+            # The hand-built real-run config above intentionally predates many
+            # engine options and would silently discard them in simulation.
+            import copy
+            epp_test_config = copy.deepcopy(base_cfg)
+            epp_test_config.test_id = test_id
+            epp_test_config.epp_config = epp_cfg
+            epp_test_config.num_users = concurrency
+            epp_test_config.request_rate = concurrency
+            epp_test_config.test_duration = duration
+            epp_test_config.stop_mode = 'duration'
+            epp_test_config.max_requests = None
+        epp_test_config.epp_baseline_test_id = base_cfg.test_id
 
         # Only skip deployment if model pods are actually running — after a
         # resume (previous EPP tuning cleaned up), the pods are gone and the
         # variant gets 503 on the smoke test.
         _pods_running = False
-        try:
-            _lbl = f"llm-d.ai/test-id={base_cfg.test_id}"
-            _r = self.orchestrator.deployment_manager.kubectl.run(
-                [
-                    "get",
-                    "pods",
-                    "-n",
-                    self.orchestrator.namespace,
-                    "-l",
-                    _lbl,
-                    "-o",
-                    'jsonpath={.items[?(@.status.phase=="Running")].metadata.name}',
-                ],
-                check=False,
-                timeout=10,
-            )
-            _pods_running = bool(_r.returncode == 0 and _r.stdout.strip())
-        except Exception:
-            pass
-        if not _pods_running:
+        if not simulated:
+            try:
+                _lbl = f"llm-d.ai/test-id={base_cfg.test_id}"
+                _r = self.orchestrator.deployment_manager.kubectl.run(
+                    ["get", "pods", "-n", self.orchestrator.namespace, "-l", _lbl, "-o",
+                     'jsonpath={.items[?(@.status.phase=="Running")].metadata.name}'],
+                    check=False, timeout=10,
+                )
+                _pods_running = bool(_r.returncode == 0 and _r.stdout.strip())
+            except Exception:
+                pass
+        if not _pods_running and not simulated:
             self.log(f"  📦 No running pods for {base_cfg.test_id} — deploying for EPP variant", "info")
 
-        result = self.orchestrator.run_test(
+        result = self._execute_test(
             epp_test_config,
             cleanup=False,
             skip_deploy=_pods_running,
@@ -709,28 +787,38 @@ class EPPTuningMixin:
         if not (result and result.guidellm_success):
             self.log(f"  ❌ {spec.name}: benchmark failed", "error")
             return None
+        result.epp_test_config = epp_test_config
 
         obj = self._epp_objective(result)
-        obj_label = "p99" if getattr(self.config, "lora_enabled", False) else "p90"
+        obj_label = self._objective_label()
+        obj_display = self._objective_display(obj)
         tput = result.throughput_p90 or 0
         tps = self._epp_tokens_per_second(result) or 0
         if baseline_ttft:
-            if obj > baseline_ttft * 1.5:
+            baseline_display = self._objective_display(baseline_ttft)
+            unit = "req/s" if getattr(self.config, "objective", None) == "throughput" else "ms"
+            if getattr(self.config, "objective", None) == "throughput":
+                degraded = obj_display < baseline_display * (2.0 / 3.0)
+                improvement = ((obj_display - baseline_display) / baseline_display * 100) if baseline_display else 0
+            else:
+                degraded = obj > baseline_ttft * 1.5
+                improvement = ((baseline_ttft - obj) / baseline_ttft * 100) if baseline_ttft else 0
+            if degraded:
                 self.log(
-                    f"  ⚠️  {spec.name}: TTFT {obj:.0f}ms is {obj / baseline_ttft:.1f}x worse than "
-                    f"baseline ({baseline_ttft:.0f}ms) — routing degraded performance",
+                    f"  ⚠️  {spec.name}: objective {obj_display:.3g}{unit} is materially worse than "
+                    f"baseline ({baseline_display:.3g}{unit}) — routing degraded performance",
                     "warning",
                 )
             else:
-                improvement = ((baseline_ttft - obj) / baseline_ttft * 100) if baseline_ttft else 0
                 self.log(
-                    f"  ✅ {spec.name}: TTFT {obj_label}={obj:.1f}ms ({improvement:+.1f}% vs baseline), "
+                    f"  ✅ {spec.name}: {obj_label}={obj_display:.3g}{unit} ({improvement:+.1f}% vs baseline), "
                     f"{tps:.0f} tok/s, {tput:.2f} req/s, duration={duration}s",
                     "success",
                 )
         else:
+            unit = "req/s" if getattr(self.config, "objective", None) == "throughput" else "ms"
             self.log(
-                f"  ✅ {spec.name}: TTFT {obj_label}={obj:.1f}ms, {tps:.0f} tok/s, {tput:.2f} req/s, duration={duration}s",
+                f"  ✅ {spec.name}: {obj_label}={obj_display:.3g}{unit}, {tps:.0f} tok/s, {tput:.2f} req/s, duration={duration}s",
                 "success",
             )
 
@@ -751,7 +839,7 @@ class EPPTuningMixin:
             )
             if ctx:
                 cm_yaml = tmgr.render_template(f"prereq/gaie-configmap-{arch}.yaml.j2", **ctx)
-                manifests = {"epp-configmap": cm_yaml}
+                manifests = {"epp-configmap": getattr(epp_test_config, '_epp_configmap_yaml', None) or cm_yaml}
                 lws_manifests = tmgr.render_config(base_cfg)
                 for mk, mv in lws_manifests.items():
                     if "service" not in mk:
@@ -1033,14 +1121,18 @@ class EPPTuningMixin:
 
         ctx, peak = self._epp_search_context(arch, arch_pods, base_cfg=base_cfg)
         base_epp = ctx.base_epp
+        baseline_result = None
         baseline_ttft = None
         if arch == "aggregated" and self.aggregated_result:
-            baseline_ttft = self.aggregated_result.ttft_p90
+            baseline_result = self.aggregated_result
         elif arch == "pd" and self.pareto_results:
-            best_pd = min(self.pareto_results, key=lambda x: x[1].ttft_p99 or x[1].ttft_p90 or 1e9)
-            baseline_ttft = best_pd[1].ttft_p90
+            best_pd = min(self.pareto_results,
+                          key=lambda x: self._epp_objective(x[1]))
+            baseline_result = best_pd[1]
         elif arch == "ep" and getattr(self, "best_ep_result", None):
-            baseline_ttft = self.best_ep_result.ttft_p90
+            baseline_result = self.best_ep_result
+        if baseline_result is not None:
+            baseline_ttft = self._epp_objective(baseline_result)
 
         max_evals = self._epp_max_evals()
         evals = 0
@@ -1113,6 +1205,8 @@ class EPPTuningMixin:
                 _run(spec)
 
         winner_entry = _best_so_far() or winner_entry
+        # Final runs supersede screening only at final selection, never while
+        # choosing the best candidate to validate.
         winner_spec = es.EPPSpec.from_dict(winner_entry[1]["spec"])
 
         # -- Phase 3: weight / parameter moves -----------------------------
@@ -1210,6 +1304,14 @@ class EPPTuningMixin:
         """
         if not self.config.epp_benchmark:
             return
+        if (getattr(self.config, 'use_blis', False)
+                and getattr(self.config, 'stop_mode', 'duration') == 'max_requests'):
+            self.log('BLIS: EPP search cannot preserve max-request stopping during screening; skipping', 'warning')
+            return
+        if (getattr(self.config, 'use_blis', False)
+                and getattr(self.config, 'dataset_source_mode', '') == 'wekatrace'):
+            self.log('BLIS: EPP search on WekaTrace is unavailable because screening changes trace pacing', 'warning')
+            return
 
         self.log("\n" + "=" * 80, "info")
         self.log("STEP 9: EPP Tuning (Routing Architecture Search)", "decision")
@@ -1225,8 +1327,23 @@ class EPPTuningMixin:
         default_concurrency = int(self.config.qps)
         if hasattr(self, "effective_concurrency") and self.effective_concurrency:
             default_concurrency = self.effective_concurrency
+        if getattr(self.config, 'use_blis', False) and getattr(self.config, 'parallel_workloads', None):
+            default_concurrency = sum(int(shape.get('concurrency') or 1)
+                                      for shape in self.config.parallel_workloads)
+            self.log(f'  BLIS mixed workload: fixed per-shape concurrency totals {default_concurrency}', 'info')
 
         import json as _json
+
+        def _saved_blis_baseline(row):
+            """Use the benchmarked test config, not a newly derived approximation."""
+            from dataclasses import fields
+            raw = _json.loads(row['test_config_json'] or '{}')
+            allowed = {field.name for field in fields(TestConfig)}
+            baseline = TestConfig(**{key: value for key, value in raw.items() if key in allowed})
+            baseline.test_id = row['config_name']
+            baseline.selected_nodes = list(getattr(self.config, 'selected_nodes', None) or [])
+            baseline.rdma_device_resources = list(getattr(self.config, 'rdma_device_resources', None) or [])
+            return baseline
 
         def _best_from_db(arch, step_prefix):
             """Find best config for an architecture from DB test results."""
@@ -1234,19 +1351,65 @@ class EPPTuningMixin:
                 return None
             try:
                 with self.db_manager.get_connection() as conn:
-                    rows = conn.execute(
-                        """
+                    has_quality = conn.execute(
+                        "SELECT 1 FROM pragma_table_info('test_configurations') WHERE name='quality'"
+                    ).fetchone() is not None
+                    quality_clause = "AND (quality IS NULL OR quality != 'discard')" if has_quality else ""
+                    rows = conn.execute(f"""
                         SELECT config_name, tensor_parallelism, decode_tp, prefill_pods, decode_pods,
-                               ttft_p90, ttft_p99, throughput_p90, test_config_json
+                               ttft_p90, ttft_p99, throughput_p90, test_config_json, metrics_json,
+                               ttft_p50, ttft_p95
                         FROM test_configurations
                         WHERE run_id = ? AND architecture = ? AND status = 'completed'
-                          AND config_name LIKE ? AND ttft_p90 IS NOT NULL AND ttft_p90 > 0
-                        ORDER BY ttft_p90 ASC
-                        LIMIT 1
+                          AND config_name LIKE ?
+                          {quality_clause}
+                          AND (? = 0 OR (json_valid(test_config_json) AND
+                               COALESCE(json_extract(test_config_json, '$.enable_dbo'), 0) = 0))
                     """,
-                        (self.run_id, arch, f"{step_prefix}%"),
+                        (self.run_id, arch, f"{step_prefix}%", int(bool(getattr(self.config, 'use_blis', False)))),
                     ).fetchall()
-                return rows[0] if rows else None
+                columns = ('config_name', 'tensor_parallelism', 'decode_tp', 'prefill_pods',
+                           'decode_pods', 'ttft_p90', 'ttft_p99', 'throughput_p90',
+                           'test_config_json', 'metrics_json', 'ttft_p50', 'ttft_p95')
+                rows = [dict(zip(columns, row)) for row in rows]
+                if arch == 'ep' and getattr(self.config, 'use_blis', False):
+                    rows = [row for row in rows
+                            if isinstance(_json.loads(row['test_config_json'] or '{}'), dict)
+                            and _json.loads(row['test_config_json'] or '{}').get('enable_dbo') is False]
+                from core.orchestrator.parser import objective_percentile
+                _pct = objective_percentile(self.config)
+
+                def _row_objective(row):
+                    if _pct == 'throughput':
+                        value = row.get('throughput_p90')
+                        return -float(value) if value and value > 0 else float('inf')
+                    value = row.get(f'ttft_{_pct}')
+                    return value if value and value > 0 else float('inf')
+                winner = (getattr(self, 'aggregated_result', None) if arch == 'aggregated'
+                          else getattr(self, 'best_ep_result', None) if arch == 'ep'
+                          else min(getattr(self, 'pareto_results', []) or [],
+                                   key=lambda item: self._epp_objective(item[1]),
+                                   default=(None, None))[1])
+                if getattr(self.config, 'use_blis', False):
+                    from core.blis import blis_evidence_trusted
+                    rows = [row for row in rows
+                            if blis_evidence_trusted(row['metrics_json'], row['test_config_json'])]
+                else:
+                    from core.orchestrator.parser import full_duration_evidence
+                    rows = [row for row in rows
+                            if full_duration_evidence(row['metrics_json'], row['test_config_json'])]
+                winner_id = getattr(winner, 'test_id', None)
+                if winner_id:
+                    matches = [row for row in rows if row['config_name'] == winner_id]
+                    if not matches:
+                        self.log(f'  ⚠️ EPP tuning skipped for {arch}: selected baseline is unavailable or unsupported', 'warning')
+                    return matches[0] if matches else None
+                if not rows:
+                    return None
+                obj = getattr(self.config, 'objective', '')
+                if (arch == 'ep' and obj == 'throughput') or ((arch == 'aggregated' or arch == 'pd') and obj == 'throughput'):
+                    return max(rows, key=lambda row: row['throughput_p90'] or 0)
+                return min(rows, key=_row_objective)
             except Exception:
                 return None
 
@@ -1254,19 +1417,26 @@ class EPPTuningMixin:
         # one config under a single-* id — fall back to it)
         pd_row = _best_from_db("pd", "step7-") or _best_from_db("pd", "single-")
         if pd_row:
-            tc_raw = pd_row[8]
+            tc_raw = pd_row['test_config_json']
             tc = _json.loads(tc_raw) if tc_raw else {}
             split = FeasibleSplit(
-                prefill_pods=tc.get("prefill_replicas", pd_row[3]),
-                decode_pods=tc.get("decode_replicas", pd_row[4]),
-                prefill_tp=tc.get("prefill_tp", pd_row[1]),
-                decode_tp=tc.get("decode_tp", pd_row[2] or pd_row[1]),
-                prefill_gpus=tc.get("prefill_replicas", pd_row[3]) * tc.get("prefill_tp", pd_row[1]),
-                decode_gpus=tc.get("decode_replicas", pd_row[4]) * tc.get("decode_tp", pd_row[2] or pd_row[1]),
+                prefill_pods=tc.get("prefill_replicas", pd_row['prefill_pods']),
+                decode_pods=tc.get("decode_replicas", pd_row['decode_pods']),
+                prefill_tp=tc.get("prefill_tp", pd_row['tensor_parallelism']),
+                decode_tp=tc.get("decode_tp", pd_row['decode_tp'] or pd_row['tensor_parallelism']),
+                prefill_gpus=tc.get("prefill_replicas", pd_row['prefill_pods']) * tc.get("prefill_tp", pd_row['tensor_parallelism']),
+                decode_gpus=tc.get("decode_replicas", pd_row['decode_pods']) * tc.get("decode_tp", pd_row['decode_tp'] or pd_row['tensor_parallelism']),
                 total_gpus=self.config.total_gpus,
                 prefill_pct=0,
             )
-            pd_cfg = self._create_pd_config(split)
+            try:
+                pd_cfg = (_saved_blis_baseline(pd_row) if getattr(self.config, 'use_blis', False)
+                          else self._create_pd_config(split))
+            except (TypeError, ValueError, KeyError):
+                self.log('  ⚠️ PD EPP tuning skipped: saved baseline configuration is incomplete', 'warning')
+                pd_cfg = None
+        if pd_row and pd_cfg:
+            pd_cfg.test_id = pd_row['config_name']
             configs_to_test.append(("pd", pd_cfg, default_concurrency))
             self.log(
                 f"  PD: {split.prefill_pods}P×TP{split.prefill_tp} + {split.decode_pods}D×TP{split.decode_tp} at c={default_concurrency}",
@@ -1276,10 +1446,10 @@ class EPPTuningMixin:
         # Best Aggregated config from step6 DB results (single-test fallback)
         agg_row = _best_from_db("aggregated", "step6-") or _best_from_db("aggregated", "single-")
         if agg_row:
-            agg_tp = agg_row[1]
+            agg_tp = agg_row['tensor_parallelism']
             agg_pp = None
             agg_num_gpus = self.config.total_gpus
-            tc_raw = agg_row[8]
+            tc_raw = agg_row['test_config_json']
             if tc_raw:
                 try:
                     _tc = _json.loads(tc_raw)
@@ -1291,15 +1461,20 @@ class EPPTuningMixin:
                         agg_num_gpus = int(_reps) * int(agg_tp) * int(agg_pp or 1)
                 except Exception:
                     pass
-            agg_cfg = self._create_aggregated_config(
+            try:
+                agg_cfg = (_saved_blis_baseline(agg_row) if getattr(self.config, 'use_blis', False) else self._create_aggregated_config(
                 tp=agg_tp,
                 num_gpus=agg_num_gpus,
                 isl=self.config.isl,
                 osl=self.config.osl,
-                test_id="step11-epp-aggregated",
+                test_id=agg_row['config_name'],
                 use_concurrency=True,
                 pipeline_parallel_size=agg_pp or 1,
-            )
+                ))
+            except (TypeError, ValueError, KeyError):
+                self.log('  ⚠️ Aggregated EPP tuning skipped: saved baseline configuration is incomplete', 'warning')
+                agg_cfg = None
+        if agg_row and agg_cfg:
             configs_to_test.append(("aggregated", agg_cfg, default_concurrency))
             pp_str = f"xPP={agg_pp} " if agg_pp and agg_pp > 1 else ""
             self.log(
@@ -1310,19 +1485,28 @@ class EPPTuningMixin:
         # Best EP config from step7-ep DB results (single-test fallback)
         ep_row = _best_from_db("ep", "step7-ep-") or _best_from_db("ep", "single-")
         if ep_row:
-            tc_raw = ep_row[8]
+            tc_raw = ep_row['test_config_json']
             tc = _json.loads(tc_raw) if tc_raw else {}
             ep_split = FeasibleSplit(
-                prefill_pods=tc.get("prefill_replicas", ep_row[3]),
-                decode_pods=tc.get("decode_replicas", ep_row[4]),
-                prefill_tp=tc.get("prefill_tp", ep_row[1]),
-                decode_tp=tc.get("decode_tp", ep_row[2] or ep_row[1]),
-                prefill_gpus=tc.get("prefill_replicas", ep_row[3]) * tc.get("prefill_tp", ep_row[1]),
-                decode_gpus=tc.get("decode_replicas", ep_row[4]) * tc.get("decode_tp", ep_row[2] or ep_row[1]),
+                prefill_pods=tc.get("prefill_replicas", ep_row['prefill_pods']),
+                decode_pods=tc.get("decode_replicas", ep_row['decode_pods']),
+                prefill_tp=tc.get("prefill_tp", ep_row['tensor_parallelism']),
+                decode_tp=tc.get("decode_tp", ep_row['decode_tp'] or ep_row['tensor_parallelism']),
+                prefill_gpus=tc.get("prefill_replicas", ep_row['prefill_pods']) * tc.get("prefill_tp", ep_row['tensor_parallelism']),
+                decode_gpus=tc.get("decode_replicas", ep_row['decode_pods']) * tc.get("decode_tp", ep_row['decode_tp'] or ep_row['tensor_parallelism']),
                 total_gpus=self.config.total_gpus,
                 prefill_pct=0,
             )
-            ep_cfg = self._create_ep_config(ep_split)
+            if getattr(self, 'best_ep_config', None):
+                ep_split = self.best_ep_config
+            try:
+                ep_cfg = (_saved_blis_baseline(ep_row) if getattr(self.config, 'use_blis', False)
+                          else self._create_ep_config(ep_split))
+            except (TypeError, ValueError, KeyError):
+                self.log('  ⚠️ EP EPP tuning skipped: saved baseline configuration is incomplete', 'warning')
+                ep_cfg = None
+        if ep_row and ep_cfg:
+            ep_cfg.test_id = ep_row['config_name']
             configs_to_test.append(("ep", ep_cfg, default_concurrency))
             self.log(
                 f"  EP: {ep_split.prefill_pods}P+{ep_split.decode_pods}D "
@@ -1335,12 +1519,11 @@ class EPPTuningMixin:
         for arch, cfg, conc in configs_to_test:
             total_pods = 1
             if arch == "aggregated" and agg_row:
-                agg_tp = agg_row[1]
-                total_pods = self.config.total_gpus // agg_tp if agg_tp else 1
+                total_pods = int(getattr(cfg, 'replicas', 1) or 1)
             elif arch == "pd" and pd_row:
-                total_pods = pd_row[3] + pd_row[4]
+                total_pods = pd_row['prefill_pods'] + pd_row['decode_pods']
             elif arch == "ep" and ep_row:
-                total_pods = ep_row[3] + ep_row[4]
+                total_pods = int(cfg.prefill_replicas or 0) + int(cfg.decode_replicas or 0)
             if total_pods <= 1:
                 self.log(f"  ⏩ Skipping {arch.upper()} EPP tuning — single pod, nothing to route", "info")
                 if not self.epp_benchmark_results:
@@ -1410,17 +1593,17 @@ class EPPTuningMixin:
             # Compute per-architecture pod count from DB rows (resume-safe)
             arch_pods = 1
             if arch == "pd" and pd_row:
-                arch_pods = pd_row[3] + pd_row[4]
+                arch_pods = pd_row['prefill_pods'] + pd_row['decode_pods']
             elif arch == "aggregated" and agg_row:
-                agg_tp_val = agg_row[1]
+                agg_tp_val = agg_row['tensor_parallelism']
                 arch_pods = self.config.total_gpus // agg_tp_val if agg_tp_val else 1
                 if agg_cfg is not None:
                     arch_pods = max(1, (agg_cfg.replicas or arch_pods))
             elif arch == "ep" and ep_row:
-                arch_pods = ep_row[3] + ep_row[4]
+                arch_pods = int(base_cfg.prefill_replicas or 0) + int(base_cfg.decode_replicas or 0)
 
             prom_data = self._get_best_result_prom(arch)
-            if not prom_data:
+            if not prom_data and not getattr(self.config, 'use_blis', False):
                 self.log(
                     f"  ⚠️  Skipping {arch.upper()} EPP tuning — no Prometheus metrics available from Step 6/7",
                     "warning",
@@ -1430,7 +1613,7 @@ class EPPTuningMixin:
                 continue
 
             # For ≤3 pods, smart weight derivation adds noise — use preset as-is
-            if arch_pods <= 3:
+            if arch_pods <= 3 and not getattr(self.config, 'use_blis', False):
                 self.log(
                     f"  ✅ {arch.upper()}: {arch_pods} pods — using preset weights (too few pods for smart derivation)",
                     "success",
@@ -1438,19 +1621,21 @@ class EPPTuningMixin:
                 self.epp_benchmark_results[arch] = [("_skipped_few_pods", self._get_user_baseline_weights(), None)]
                 continue
 
-            self.epp_benchmark_results[arch] = self._run_epp_search(prereq_mgr, arch, base_cfg, concurrency, arch_pods)
-
-            # Clean up the reused deployment after all variants for this arch
-            self.log("  🧹 Cleaning up deployment after EPP tuning variants", "info")
             try:
-                self.orchestrator.deployment_manager.delete_deployment(
-                    base_cfg.test_id, base_cfg.architecture, log_callback=lambda msg: self.log(msg, "info")
-                )
-                self.orchestrator.deployment_manager.wait_for_pods_terminated(
-                    base_cfg.test_id, timeout=300, log_callback=lambda msg: self.log(msg, "info")
-                )
-            except Exception:
-                pass
+                self.epp_benchmark_results[arch] = self._run_epp_search(prereq_mgr, arch, base_cfg, concurrency, arch_pods)
+            finally:
+                # Clean up the reused deployment after all variants for this arch
+                if not getattr(self.config, 'use_blis', False):
+                    self.log("  🧹 Cleaning up deployment after EPP tuning variants", "info")
+                    try:
+                        self.orchestrator.deployment_manager.delete_deployment(
+                            base_cfg.test_id, base_cfg.architecture, log_callback=lambda msg: self.log(msg, "info")
+                        )
+                        self.orchestrator.deployment_manager.wait_for_pods_terminated(
+                            base_cfg.test_id, timeout=300, log_callback=lambda msg: self.log(msg, "info")
+                        )
+                    except Exception as e:
+                        self.log(f"  ⚠️  Post-EPP cleanup failed: {e}", "warning")
 
     def _epp_tuned_config_for(self, arch: str, best_weights: Dict) -> Dict:
         """Rebuild the tuned epp_config for later steps (step 10 re-tests).
@@ -1481,6 +1666,24 @@ class EPPTuningMixin:
                 scorers[key] = w
         return EPPSpec(name="tuned", arch=arch, phase="final", scorers=scorers).to_epp_config()
 
+    def _persist_tuned_epp(self, arch: str, epp_config: dict):
+        """Persist the winning profile on the run config for subsequent tests."""
+        if not getattr(self.config, "epp_apply_tuned", True):
+            self.log(
+                "  ⏩ Tuned profile NOT persisted (disabled by user) — "
+                "subsequent tests will re-derive auto weights",
+                "info",
+            )
+            return
+        if not hasattr(self, '_tuned_epp_by_arch'):
+            self._tuned_epp_by_arch = {}
+        self._tuned_epp_by_arch[arch] = epp_config
+        self.log(
+            "  💾 Tuned EPP profile persisted — subsequent tests will use "
+            "it instead of re-deriving auto weights",
+            "success",
+        )
+
     def _apply_best_epp_config(self):
         """After EPP tuning, deploy the best-performing EPP config for subsequent steps.
         Only applies if the best EPP result beats the Step 6/7 baseline."""
@@ -1489,29 +1692,55 @@ class EPPTuningMixin:
         from core.optimizer.epp_search import EPPSpec
 
         for arch, results in self.epp_benchmark_results.items():
-            valid = [r for r in results if r[2] is not None]
+            from core.orchestrator.parser import full_duration_evidence
+            from core.blis import blis_evidence_trusted
+            valid = []
+            for result in results:
+                if result[2] is None or (result[1] or {}).get('phase') != 'final':
+                    continue
+                epp_test_config = getattr(result[2], 'epp_test_config', None)
+                if epp_test_config is None:
+                    continue
+                if getattr(self.config, 'use_blis', False):
+                    candidate = {
+                        'duration_exceeded': getattr(result[2], 'duration_exceeded', None),
+                        'configured_duration_s': getattr(result[2], 'configured_duration_s', None),
+                        'additional_metrics': getattr(result[2], 'blis_metrics', None) or {},
+                    }
+                    if (getattr(result[2], 'guidellm_success', False)
+                            and blis_evidence_trusted(candidate, epp_test_config)
+                            and self._epp_objective(result[2]) != float('inf')
+                            and self._result_quality_ok(result[2])):
+                        valid.append(result)
+                elif (full_duration_evidence(result[2], epp_test_config)
+                      and self._epp_objective(result[2]) != float('inf')
+                      and self._result_quality_ok(result[2])):
+                    valid.append(result)
             if not valid:
+                self.log(f'  ⚠️ Keeping original EPP config for {arch}: no successful full-duration validation', 'warning')
                 continue
             best_name, best_weights, best_result = self._epp_best_entry(valid)
 
             # Compare against Step 6/7 baseline — only apply if EPP result is better
-            baseline_ttft = None
+            baseline_result = None
             if arch == "aggregated" and self.aggregated_result:
-                baseline_ttft = self.aggregated_result.ttft_p90
+                baseline_result = self.aggregated_result
             elif arch == "pd" and self.pareto_results:
-                best_pd = min(self.pareto_results, key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1e9)
-                baseline_ttft = best_pd[1].ttft_p90
+                best_pd = min(self.pareto_results, key=lambda x: self._epp_objective(x[1]))
+                baseline_result = best_pd[1]
             elif arch == "ep" and getattr(self, "best_ep_result", None):
-                baseline_ttft = self.best_ep_result.ttft_p90
-            if not baseline_ttft:
-                prom = self._get_best_result_prom(arch)
-                if not prom:
-                    baseline_ttft = self._epp_objective(best_result)
+                baseline_result = self.best_ep_result
+            baseline_ttft = self._epp_objective(baseline_result)
+            if baseline_ttft == float('inf'):
+                self.log(f'  ⚠️ Keeping original EPP config for {arch}: baseline objective is unavailable', 'warning')
+                continue
 
             epp_ttft = self._epp_objective(best_result)
-            if baseline_ttft and epp_ttft >= baseline_ttft:
+            if epp_ttft >= baseline_ttft:
                 self.log(
-                    f"  ⏩ Keeping original preset for {arch} — tuned TTFT {epp_ttft:.0f}ms >= baseline {baseline_ttft:.0f}ms",
+                    f"  ⏩ Keeping original preset for {arch} — tuned {self._objective_label()} "
+                    f"{self._objective_display(epp_ttft):.3g} is not better than baseline "
+                    f"{self._objective_display(baseline_ttft):.3g}",
                     "info",
                 )
                 continue
@@ -1550,51 +1779,28 @@ class EPPTuningMixin:
                 "success",
             )
 
-            # PERSIST the winning profile on the run config so all
-            # subsequent tests (sweeps, calibrated load) use the tuned
-            # config. Without this, the next test's deploy_prereqs
-            # re-derives auto weights from scratch and overwrites the
-            # EPP tuning result. User can disable via epp_apply_tuned.
-            if getattr(self.config, "epp_apply_tuned", getattr(self.config, "concurrency_sweep_use_epp_tuned", True)):
-                self.config.epp_preset = "custom"
-                self.config.epp_custom_enabled = True
-                self.config.epp_config = epp_config
-                auto_w = dict(getattr(self.config, "epp_auto_weights", None) or {})
-                auto_w.update(
-                    {
-                        "prefix_cache_weight": best_weights.get("prefix_cache_weight", 3.0) or 0,
-                        "kv_cache_weight": best_weights.get("kv_cache_weight", 0) or 0,
-                        "kv_cache_enabled": (best_weights.get("kv_cache_weight", 0) or 0) > 0,
-                        "queue_weight": best_weights.get("queue_weight", 2.0) or 0,
-                        "active_request_weight": best_weights.get("active_request_weight", 0) or 0,
-                        "active_request_enabled": (best_weights.get("active_request_weight", 0) or 0) > 0,
-                        "lora_affinity_enabled": bool(best_weights.get("lora_affinity_weight")),
-                        "lora_affinity_weight": best_weights.get("lora_affinity_weight", 0) or 0,
-                    }
-                )
-                if spec_dict:
-                    auto_w["spec"] = spec_dict
-                    if spec.affinity_filter:
-                        auto_w["prefix_cache_affinity_enabled"] = True
-                        auto_w["peak_prefill_throughput"] = spec.affinity_filter.get("peakPrefillThroughput")
-                self.config.epp_auto_weights = auto_w
-                self.log(
-                    "  💾 Tuned EPP profile persisted — subsequent tests will use "
-                    "it instead of re-deriving auto weights",
-                    "success",
-                )
+            if getattr(self.config, 'use_blis', False):
+                self._blis_epp_docs = {}
+                self._blis_epp_doc = None
+                self._persist_tuned_epp(arch, epp_config)
             else:
-                self.log(
-                    "  ⏩ Tuned profile NOT persisted (disabled by user) — "
-                    "subsequent tests will re-derive auto weights",
-                    "info",
+                from core import PrereqManager
+                mgr = PrereqManager(
+                    namespace=self.config.namespace,
+                    kubectl_runner=self.orchestrator.deployment_manager.kubectl,
+                    scheduler_image=getattr(self.config, "scheduler_image", None),
                 )
-
-            from core import PrereqManager
-
-            mgr = PrereqManager(
-                namespace=self.config.namespace,
-                kubectl_runner=self.orchestrator.deployment_manager.kubectl,
-                scheduler_image=getattr(self.config, "scheduler_image", None),
-            )
-            mgr.update_epp_config(arch, epp_config, log_callback=self.log)
+                apply_ok = mgr.update_epp_config(arch, epp_config, log_callback=self.log)
+                if apply_ok:
+                    self._persist_tuned_epp(arch, epp_config)
+                    self.log(
+                        "  ✓ Live EPP router updated to the tuned profile",
+                        "success",
+                    )
+                else:
+                    self.log(
+                        "  ⚠️ Live EPP apply failed — the ConfigMap was not updated or "
+                        "existing router pods were not reloaded; subsequent tests will NOT use "
+                        "the tuned profile until the live apply succeeds",
+                        "warning",
+                    )

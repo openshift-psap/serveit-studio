@@ -6,7 +6,8 @@ Scans Kubernetes cluster for available resources (GPUs, RDMA NICs, nodes).
 
 import json
 import logging
-from typing import Dict, List, Optional
+import re
+from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, asdict
 from core.k8s_utils import KubectlRunner
 from core.utils import next_power_of_2
@@ -17,6 +18,23 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+_STORAGE_MULT = {'Ki': 2**10, 'Mi': 2**20, 'Gi': 2**30, 'Ti': 2**40, 'Pi': 2**50, 'Ei': 2**60,
+                 'K': 1000, 'M': 1000**2, 'G': 1000**3, 'T': 1000**4, 'P': 1000**5, 'E': 1000**6}
+
+
+def _storage_gib(quantity) -> int:
+    """Parse a Kubernetes storage quantity (Ki/Mi/Gi/Ti/.../bytes) into GiB."""
+    import re as _re
+    m = _re.match(r'^([0-9]+(?:\.[0-9]+)?)([KMGTPE]i?)?$', str(quantity or '').strip())
+    if not m:
+        return 0
+    value = float(m.group(1))
+    unit = m.group(2) or ''
+    mult = _STORAGE_MULT.get(unit, 1)
+    gib = (value * mult) / (2**30)
+    return int(gib + 0.5)
+
 
 
 @dataclass
@@ -48,6 +66,7 @@ class NodeResources:
     labels: Dict[str, str]
     status: str = 'Unknown'  # Ready, NotReady, Unknown
     numa_nodes: int = 1  # Number of NUMA nodes
+    gpu_memory_source: str = 'unknown'  # nvidia-label, coreweave-label, estimated, or no-gpu
 
 
 @dataclass
@@ -91,6 +110,7 @@ class ClusterResources:
     host_model: str = 'unknown'  # Host/instance type
     nic_models: List[str] = None  # List of NIC model names
     nic_speeds: Dict[str, float] = None  # NIC name -> speed in Gbps
+    persistent_volume_claims: Optional[Dict[str, Any]] = None  # PVCs in the scanner's namespace
 
     def get_max_tp(self) -> int:
         """Get maximum tensor parallelism value based on max GPUs per node."""
@@ -122,7 +142,8 @@ class ClusterResources:
                                         seq_len: int = 0,
                                         min_concurrency: int = 4,
                                         extra_reserve_pct: float = 0.0,
-                                        gpu_memory_utilization: float = 0.80) -> int:
+                                        gpu_memory_utilization: float = 0.80,
+                                        gpu_memory_per_gpu_mb: Optional[int] = None) -> int:
         """
         Estimate minimum number of GPUs needed to load a model AND serve
         a workload with reasonable concurrency.
@@ -145,7 +166,8 @@ class ClusterResources:
         Returns:
             Minimum number of GPUs required (power of 2)
         """
-        gpu_memory_gb = self.gpu_memory_per_gpu_mb / 1024
+        gpu_memory_gb = (gpu_memory_per_gpu_mb if gpu_memory_per_gpu_mb is not None
+                         else self.gpu_memory_per_gpu_mb) / 1024
 
         # Framework/CUDA overhead: ~5% of VRAM
         overhead_gb = gpu_memory_gb * 0.05
@@ -453,12 +475,8 @@ class SystemScanner:
                 # Detect actual physical NIC count
                 physical_count = self._count_physical_nics(node_data, interface_name, interface_type)
 
-                # Estimate speed for InfiniBand based on GPU family
+                # Unknown until a negotiated rate can be read.
                 speed = 0.0
-                if interface_type == 'InfiniBand' and model == 'ConnectX-7':
-                    gpu_family = labels.get('nvidia.com/gpu.family', '')
-                    if gpu_family in ('hopper', 'blackwell'):
-                        speed = 400.0  # NDR 400Gbps per port
 
                 interfaces.append(NetworkInterface(
                     name=interface_name,
@@ -471,6 +489,61 @@ class SystemScanner:
                 ))
 
         return interfaces
+
+    @staticmethod
+    def _read_rdma_port_rates(runner, pod):
+        meta = pod['metadata']
+        result = runner.run(['exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
+            'for f in /sys/class/infiniband/*/ports/*/rate; do [ -r "$f" ] && cat "$f"; done'],
+            check=False, timeout=15)
+        if result.returncode:
+            return []
+        return [float(m.group(1)) for line in result.stdout.splitlines()
+                if (m := re.match(r'\s*(\d+(?:\.\d+)?)\s+Gb/sec\b', line))]
+
+    @staticmethod
+    def _uniform_port_rate(measured, expected):
+        if measured and len(measured) == expected and len(set(measured)) == 1:
+            return measured[0]
+        return None
+
+    def _rdma_port_rates(self, kubectl=None):
+        """Read negotiated IB port rates visible to existing workload pods.
+
+        No probe pods or GPU allocations are created. Missing permissions or
+        inaccessible sysfs leave rates unknown rather than guessing a speed.
+        """
+        rates = {}
+        runner = kubectl or self.kubectl
+        try:
+            # Prefer ServeIt's own workload pod: target-cluster credentials
+            # may not have exec access to the GPU operator namespace.
+            pods = runner.run_json(['get', 'pods', '-n', self.namespace])
+            for pod in pods.get('items', []):
+                node = pod.get('spec', {}).get('nodeName')
+                if not node or pod.get('status', {}).get('phase') != 'Running':
+                    continue
+                meta = pod['metadata']
+                if (meta.get('namespace') != self.namespace
+                        or meta.get('labels', {}).get('app') != 'serveit-workload'):
+                    continue
+                values = self._read_rdma_port_rates(runner, pod)
+                if values:
+                    rates[node] = values
+        except Exception as exc:
+            logger.debug('RDMA port-rate discovery unavailable: %s', exc)
+        return rates
+
+    def enrich_rdma_port_rates(self, nodes, kubectl=None):
+        """Enrich scanned DRA NICs from the authorized workload pod only."""
+        rates = self._rdma_port_rates(kubectl)
+        for node in nodes:
+            measured = rates.get(node.name, [])
+            nics = [nic for nic in node.network_interfaces if nic.type.lower() in ('roce', 'infiniband', 'rdma')]
+            rate = self._uniform_port_rate(measured, sum(nic.count for nic in nics))
+            if rate is not None and all(not nic.speed_gbps for nic in nics):
+                for nic in nics:
+                    nic.speed_gbps = rate
 
     def _count_physical_nics(self, node_data: Dict, resource_name: str, interface_type: str) -> int:
         """
@@ -701,31 +774,15 @@ class SystemScanner:
             except ValueError:
                 pass
 
-        # Fall back to model-based estimation
-        gpu_model = node_labels.get('nvidia.com/gpu.product', '').lower()
+        # Fall back to the SKU catalog — exact product match, no guessing
+        from core.gpu_catalog import match_gpu
+        sku = match_gpu(node_labels.get('nvidia.com/gpu.product', ''))
+        if sku is not None:
+            logger.info(f"GPU SKU match ({sku.id}, {sku.source}): {sku.vram_mb} MB per GPU")
+            return sku.vram_mb * gpu_count
 
-        gpu_vram_map = {
-            'h200': 141000,
-            'h100': 80000,
-            'a100': 80000,
-            'a10': 24000,
-            'v100': 32000,
-            'l4': 24000,
-            'l40': 48000,
-            'l40s': 48000,
-            't4': 16000,
-            'b200': 192000,
-            'b100': 192000,
-            'mi300x': 192000,
-            'mi300': 192000,
-            'mi250': 128000,
-        }
-
-        for key, vram in gpu_vram_map.items():
-            if key in gpu_model:
-                return vram * gpu_count
-
-        logger.warning(f"Unknown GPU type {gpu_type}, assuming 80GB VRAM per GPU")
+        logger.warning(f"Unrecognized GPU product {node_labels.get('nvidia.com/gpu.product')!r}; "
+                       f"assuming 80GB per GPU")
         return 80000 * gpu_count
 
     def scan_nodes(self) -> List[NodeResources]:
@@ -740,6 +797,44 @@ class SystemScanner:
 
         nodes_data = self.kubectl.run_json(['get', 'nodes'])
         nodes = []
+        # DRA exposes node-local NIC identities even when allocatable RDMA
+        # resources are zero. Speed is used only when advertised explicitly.
+        dra_nics = {}
+        port_rates = self._rdma_port_rates()
+        try:
+            slices = self.kubectl.run_json(['get', 'resourceslices'])
+            for item in slices.get('items', []):
+                spec = item.get('spec', {})
+                if spec.get('driver') != 'dra.net' or not spec.get('nodeName'):
+                    continue
+                for device in spec.get('devices', []):
+                    attrs = device.get('attributes', {})
+                    if not attrs.get('dra.net/rdma', {}).get('bool'):
+                        continue
+                    def value(key, default=''):
+                        field = attrs.get('dra.net/' + key, {})
+                        return field.get('string', field.get('int', default))
+                    speed = value('speedGbps', 0) or 0
+                    try:
+                        speed = float(speed)
+                    except (ValueError, TypeError):
+                        speed = 0
+                    encap = value('encapsulation').lower()
+                    if encap == 'ether':
+                        nic_type = 'RoCE'
+                    elif encap in ('infiniband', 'ib', 'ibu'):
+                        nic_type = 'InfiniBand'
+                    else:
+                        # Unrecognized encapsulation — cannot distinguish RoCE from IB
+                        nic_type = 'RDMA'
+                    dra_nics.setdefault(spec['nodeName'], []).append({
+                        'type': nic_type,
+                        'vendor': value('pciVendor', 'unknown'),
+                        'model': value('pciDevice', 'unknown'),
+                        'numa': value('numaNode', None), 'speed': speed,
+                    })
+        except Exception as exc:
+            logger.debug('DRA ResourceSlice discovery unavailable: %s', exc)
 
         for node_data in nodes_data.get('items', []):
             node_name = node_data['metadata']['name']
@@ -751,8 +846,36 @@ class SystemScanner:
             cpu_cores, memory_gb = self._get_cpu_memory(node_data)
             cpu_model = self._get_cpu_model(node_data)
             gpu_memory_mb = self._estimate_gpu_memory(gpu_type, gpu_count, labels)
+            memory_source = 'no-gpu' if gpu_count == 0 else 'estimated'
+            if gpu_count > 0:
+                for key, source in (('nvidia.com/gpu.memory', 'nvidia-label'),
+                                    ('gpu.nvidia.com/vram', 'coreweave-label')):
+                    try:
+                        if int(labels.get(key, 0)) > 0:
+                            memory_source = source
+                            break
+                    except (ValueError, TypeError):
+                        pass
             has_rdma, rdma_devices = self._check_rdma_support(node_data)
             network_interfaces = self._detect_network_interfaces(node_data)
+            numa_nodes = 1
+            if dra_nics.get(node_name):
+                discovered = dra_nics[node_name]
+                groups = {}
+                measured = port_rates.get(node_name, [])
+                rate = self._uniform_port_rate(measured, len(discovered))
+                if rate is not None and all(not nic['speed'] for nic in discovered):
+                    for nic in discovered:
+                        nic['speed'] = rate
+                for nic in discovered:
+                    key = (nic['type'], nic['vendor'], nic['model'], nic['speed'])
+                    groups[key] = groups.get(key, 0) + 1
+                network_interfaces += [NetworkInterface(name='dra.net', type=k[0], vendor=k[1],
+                                                        model=k[2], count=count, speed_gbps=k[3])
+                                       for k, count in groups.items()]
+                has_rdma = True
+                numa = {nic['numa'] for nic in discovered if nic['numa'] is not None}
+                numa_nodes = len(numa) or 1
 
             # Extract node status from conditions
             node_status = 'Unknown'
@@ -768,10 +891,11 @@ class SystemScanner:
                 gpu_vendor=gpu_vendor,
                 gpu_model=gpu_model,
                 gpu_memory_mb=gpu_memory_mb,
+                gpu_memory_source=memory_source,
                 cpu_cores=cpu_cores,
                 cpu_model=cpu_model,
                 memory_gb=memory_gb,
-                numa_nodes=1,
+                numa_nodes=numa_nodes,
                 has_rdma=has_rdma,
                 rdma_devices=rdma_devices,
                 network_interfaces=network_interfaces,
@@ -928,6 +1052,58 @@ class SystemScanner:
             logger.warning(f"Failed to scan storage classes: {e}")
             return []
 
+    def scan_pvcs(self) -> Dict[str, Any]:
+        """Scan PVCs in the scanner's namespace.
+
+        Returns a summary dict with total counts, per-phase/per-class
+        breakdowns, aggregate capacity, and a bounded item list. Always
+        returns a dict (on error the dict carries an 'error' key) so callers
+        never have to special-case failure.
+        """
+        namespace = self.namespace or 'default'
+        logger.info(f"Scanning persistent volume claims in namespace {namespace!r}...")
+        summary: Dict[str, Any] = {'namespace': namespace, 'total': 0, 'by_phase': {},
+                                   'by_storage_class': {}, 'total_capacity_gib': 0,
+                                   'items': []}
+        try:
+            data = self.kubectl.run_json(['get', 'pvc', '-n', namespace])
+        except Exception as exc:
+            logger.warning(f"Could not scan PVCs in {namespace}: {exc}")
+            summary['error'] = str(exc)[:300]
+            return summary
+
+        total_capacity = 0
+        for item in data.get('items', []):
+            meta = item.get('metadata', {}) or {}
+            spec = item.get('spec', {}) or {}
+            status = item.get('status', {}) or {}
+            name = meta.get('name', 'unknown')
+            phase = status.get('phase') or 'Unknown'
+            sc = spec.get('storageClassName') or '(default)'
+            capacity_raw = ((status.get('capacity') or {}).get('storage')
+                            or ((spec.get('resources') or {}).get('requests') or {}).get('storage')
+                            or '0')
+            capacity_gib = _storage_gib(capacity_raw)
+            total_capacity += capacity_gib
+            summary['by_phase'][phase] = summary['by_phase'].get(phase, 0) + 1
+            summary['by_storage_class'][sc] = summary['by_storage_class'].get(sc, 0) + 1
+            summary['items'].append({
+                'name': name,
+                'phase': phase,
+                'capacity': capacity_raw,
+                'capacity_gib': capacity_gib,
+                'storage_class': sc,
+                'volume': spec.get('volumeName') or '',
+                'access_modes': spec.get('accessModes') or [],
+            })
+
+        summary['total'] = len(summary['items'])
+        summary['total_capacity_gib'] = total_capacity
+        summary['items'].sort(key=lambda item: item['name'])
+        summary['items_truncated'] = len(summary['items']) > 200
+        summary['items'] = summary['items'][:200]
+        return summary
+
     def scan_cluster(self) -> ClusterResources:
         """
         Scan entire cluster and aggregate resource information.
@@ -941,6 +1117,7 @@ class SystemScanner:
 
         nodes = self.scan_nodes()
         storage_classes = self.scan_storage_classes()
+        persistent_volume_claims = self.scan_pvcs()
 
         if not nodes:
             logger.warning("No nodes found in cluster!")
@@ -965,7 +1142,8 @@ class SystemScanner:
                 network_interfaces_by_vendor={},
                 storage_classes=storage_classes,
                 nodes=[],
-                cloud_provider=CloudProvider.UNKNOWN
+                cloud_provider=CloudProvider.UNKNOWN,
+                persistent_volume_claims=persistent_volume_claims
             )
 
         total_gpus = sum(node.gpus for node in nodes if node.status == 'Ready')
@@ -1073,7 +1251,8 @@ class SystemScanner:
             cpu_model=cpu_model,
             host_model=host_model,
             nic_models=nic_models,
-            nic_speeds=nic_speeds
+            nic_speeds=nic_speeds,
+            persistent_volume_claims=persistent_volume_claims
         )
 
         logger.info("=" * 60)
@@ -1135,7 +1314,14 @@ def main():
     )
     parser.add_argument(
         '--output',
-        help='Output JSON file path (optional)'
+        help='Output file path (format follows --format; default: stdout)'
+    )
+    parser.add_argument(
+        '--format',
+        choices=['json', 'yaml'],
+        default='json',
+        help='Output format for the full cluster document (default: json). '
+             'yaml emits the serveit.cluster-scan v1 document.'
     )
     parser.add_argument(
         '--verbose',
@@ -1153,14 +1339,38 @@ def main():
     resources = scanner.scan_cluster()
 
     # Output results
-    output_json = scanner.to_json(resources)
+    if args.format == 'yaml':
+        from core.cluster_scan_yaml import cluster_scan_yaml
+        from core.cluster_scan_service import (
+            count_gpus_in_use, get_infra_warnings,
+            scan_versions_safe, zero_gpu_warning)
+        envelope = {}
+        gpus_in_use = count_gpus_in_use(scanner.kubectl)
+        envelope['gpus_in_use'] = gpus_in_use
+        envelope['gpus_available'] = (max(0, resources.total_gpus - gpus_in_use)
+                                      if gpus_in_use is not None else None)
+        warnings = get_infra_warnings(scanner.kubectl)
+        if warnings:
+            envelope['infra_warnings'] = warnings
+        versions = scan_versions_safe(scanner.kubectl)
+        if versions:
+            envelope['infra_versions'] = versions
+        gpu_warning = zero_gpu_warning(resources.total_gpus, versions)
+        if gpu_warning:
+            envelope['gpu_warning'] = gpu_warning
+        output = cluster_scan_yaml(resources,
+                                   envelope=envelope,
+                                   target={'cluster': 'unknown', 'namespace': args.namespace},
+                                   namespace=args.namespace)
+    else:
+        output = scanner.to_json(resources)
 
     if args.output:
         with open(args.output, 'w') as f:
-            f.write(output_json)
+            f.write(output)
         logger.info(f"Results saved to {args.output}")
     else:
-        print(output_json)
+        print(output)
 
 
 if __name__ == '__main__':

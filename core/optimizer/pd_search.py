@@ -520,16 +520,17 @@ class PDSearchMixin:
             # cleanup and leaves the LWS running. The next iteration deploys a
             # different test_id, so the pre-deploy check doesn't find or remove
             # the old deployment. Delete all serveit-test resources to start clean.
-            self.orchestrator.deployment_manager.kubectl.run(
-                ['delete', 'leaderworkerset', '-l', 'component=serveit-test',
-                 '-n', self.config.namespace, '--ignore-not-found=true'],
-                check=False
-            )
-            self.orchestrator.deployment_manager.kubectl.run(
-                ['delete', 'service', '-l', 'component=serveit-test',
-                 '-n', self.config.namespace, '--ignore-not-found=true'],
-                check=False
-            )
+            if not getattr(self.config, 'use_blis', False):
+                self.orchestrator.deployment_manager.kubectl.run(
+                    ['delete', 'leaderworkerset', '-l', 'component=serveit-test',
+                     '-n', self.config.namespace, '--ignore-not-found=true'],
+                    check=False
+                )
+                self.orchestrator.deployment_manager.kubectl.run(
+                    ['delete', 'service', '-l', 'component=serveit-test',
+                     '-n', self.config.namespace, '--ignore-not-found=true'],
+                    check=False
+                )
 
             replicas = total_gpus // tp
             if replicas < 1:
@@ -553,7 +554,7 @@ class PDSearchMixin:
                     use_concurrency=True
                 )
 
-                result = self.orchestrator.run_test(
+                result = self._execute_test(
                     test_config,
                     cleanup=True,
                     log_callback=lambda msg: self.log(msg, 'info'),
@@ -568,7 +569,7 @@ class PDSearchMixin:
 
                 if not result or not result.guidellm_success:
                     self.log("    ⚠️  Test failed — retrying", 'warning')
-                    result = self.orchestrator.run_test(
+                    result = self._execute_test(
                         test_config, cleanup=True,
                         log_callback=lambda msg: self.log(msg, 'info'),
                         stop_check=self._should_stop
@@ -628,7 +629,7 @@ class PDSearchMixin:
                                 pipeline_parallel_size=pp
                             )
 
-                            result = self.orchestrator.run_test(
+                            result = self._execute_test(
                                 test_config,
                                 cleanup=True,
                                 log_callback=lambda msg: self.log(msg, 'info'),
@@ -643,7 +644,7 @@ class PDSearchMixin:
 
                             if not result or not result.guidellm_success:
                                 self.log("    ⚠️  Test failed — retrying", 'warning')
-                                result = self.orchestrator.run_test(
+                                result = self._execute_test(
                                     test_config, cleanup=True,
                                     log_callback=lambda msg: self.log(msg, 'info'),
                                     stop_check=self._should_stop
@@ -693,7 +694,7 @@ class PDSearchMixin:
                     test_config.replicas = dp_size  # one pod per DP rank
                     test_config.enable_expert_parallel = True
 
-                    result = self.orchestrator.run_test(
+                    result = self._execute_test(
                         test_config, cleanup=True,
                         log_callback=lambda msg: self.log(msg, 'info'),
                         stop_check=self._should_stop
@@ -712,7 +713,9 @@ class PDSearchMixin:
             return
 
         # Select best based on optimization objective
-        if self.config.objective == 'throughput':
+        from core.orchestrator.parser import objective_percentile
+        _pctl = objective_percentile(self.config)
+        if _pctl == 'throughput':
             best_tp, best_pp, best_result = max(
                 self.aggregated_search_results,
                 key=lambda x: x[2].throughput_p90 if x[2].throughput_p90 else 0.0
@@ -721,9 +724,9 @@ class PDSearchMixin:
         else:
             best_tp, best_pp, best_result = min(
                 self.aggregated_search_results,
-                key=lambda x: x[2].ttft_p90 if x[2].ttft_p90 else 1000000.0
+                key=lambda x: getattr(x[2], f"ttft_{_pctl}", None) or 1000000.0
             )
-            criterion = "lowest TTFT"
+            criterion = f"lowest TTFT {_pctl}"
 
         self.aggregated_result = best_result
         self.aggregated_tp = best_tp
@@ -911,7 +914,7 @@ class PDSearchMixin:
         else:
             test_config = self._create_pd_config(split)
 
-            result = self.orchestrator.run_test(
+            result = self._execute_test(
                 test_config,
                 cleanup=True,
                 log_callback=lambda msg: self.log(msg, 'info'),
@@ -930,7 +933,7 @@ class PDSearchMixin:
                 self.log("    ⚠️  Test failed — restarting infra and retrying", 'warning')
                 self._restart_infra_pods()
                 import time as _time; _time.sleep(15)
-                result = self.orchestrator.run_test(
+                result = self._execute_test(
                     test_config, cleanup=True,
                     log_callback=lambda msg: self.log(msg, 'info'),
                     stop_check=self._should_stop
@@ -1118,11 +1121,19 @@ class PDSearchMixin:
             self.log("⚠️  No aggregated results to compare — skipping Step 8", 'warning')
             return
 
-        # Best PD by TTFT
-        best_split, best_pd_result = min(
-            self.pareto_results,
-            key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1000000.0
-        )
+        # Best PD by the selected objective
+        from core.orchestrator.parser import objective_percentile
+        if objective_percentile(self.config) == 'throughput':
+            best_split, best_pd_result = max(
+                self.pareto_results,
+                key=lambda x: x[1].throughput_mean or x[1].throughput_p90 or 0
+            )
+        else:
+            _pctl = objective_percentile(self.config)
+            best_split, best_pd_result = min(
+                self.pareto_results,
+                key=lambda x: getattr(x[1], f"ttft_{_pctl}", None) or 1000000.0
+            )
 
         best_pd_ttft = best_pd_result.ttft_p90 or best_pd_result.ttft_p50 or 0
         best_pd_tput = best_pd_result.throughput_mean or best_pd_result.throughput_p90 or 0
@@ -1159,4 +1170,3 @@ class PDSearchMixin:
         else:
             self.log("", 'info')
             self.log("✅ PD CONFIRMED — PD has equal or better TTFT than Aggregated", 'decision')
-

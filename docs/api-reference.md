@@ -1417,3 +1417,26 @@ curl -s -X POST $BASE_URL/api/config/unlock
 ```
 
 **Response:** `{"success": true, "locked": false}`
+
+
+#### `POST /api/recipe/apply`
+
+Applies a `serveit.recipe-request` v1 document (YAML or JSON body) on this
+instance's cluster. `?dry_run=1` returns a feasibility report without
+deploying. Real runs return `202` with a `run_id` — monitor with the usual
+`/api/runs` endpoints. Only this instance's own cluster is supported; for
+other clusters use the launcher API. See
+[docs/recipe-request.md](recipe-request.md) and
+[examples](examples/recipe/).
+
+
+#### Instance MCP/REST scopes
+
+Launcher-issued instance MCP credentials carry a scope (`read`, `benchmark`,
+`configiq`, `operate`). The default scope permits `GET` inventory endpoints,
+`POST /api/scan` (including `?format=yaml`), `POST /api/recipe/apply`,
+`POST /api/resume_optimization`, `POST /api/stop_optimization`,
+and the benchmark-jobs endpoints — the same rules for the hosted MCP endpoint
+and the regular `/api/*` surface.
+See [docs/launcher-api-reference.md](launcher-api-reference.md#mcp-credentials)
+and [docs/cluster-scan.md](cluster-scan.md).

@@ -226,7 +226,7 @@ class ReportRenderer:
         <div class="stat-card"><h3>Broken Tests</h3><div class="stat-value" style="color: #f39c12;">{stats.get('broken_tests', 0)}</div><div class="stat-label">Completed with zero metrics</div></div>
 ''')
 
-        if 'best_configs' in stats:
+        if 'best_configs' in stats and 'most_efficient' in (stats.get('best_configs') or {}):
             best = stats['best_configs']['most_efficient']
             html_parts.append(f'''
         <div class="stat-card"><h3>Best Efficiency</h3><div class="stat-value">{best['efficiency']:.3f}</div><div class="stat-label">req/s/GPU</div><div class="stat-label"><code>{best['name']}</code></div></div>
@@ -321,7 +321,7 @@ class ReportRenderer:
         lines.append(f"- **Broken Tests** (completed with zero metrics): {stats.get('broken_tests', 0)}")
         lines.append("")
 
-        if 'best_configs' in stats:
+        if 'best_configs' in stats and 'lowest_latency' in (stats.get('best_configs') or {}):
             lines.append("### Best Configurations\n")
             best = stats['best_configs']
 

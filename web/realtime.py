@@ -514,7 +514,7 @@ def handle_start_optimization(data):
                 pass
             merged = {**saved_cfg, **data}
             has_model = merged.get('model')
-            has_infra = merged.get('storage_class') or merged.get('existing_pvc_name')
+            has_infra = merged.get('use_blis') or merged.get('storage_class') or merged.get('existing_pvc_name')
 
             if has_model and has_infra:
                 log_to_ui('🔄 No test plan found — auto-generating (cluster scan + test plan)...', 'info')
@@ -1439,7 +1439,8 @@ def handle_generate_test_plan(data):
         num_users = _cfg('num_users', _cfg('users', 100))
         use_existing_pvc = data.get('use_existing_pvc', False)
         existing_pvc_name = data.get('existing_pvc_name')
-        hf_token = data.get('hf_token')
+        use_blis = bool(data.get('use_blis', saved_cfg.get('use_blis', False)))
+        hf_token = data.get('hf_token') or os.environ.get('HF_TOKEN')
 
         if not model:
             log_to_ui('❌ Cannot generate test plan: no model specified. Please run a cluster scan first.', 'error')
@@ -1452,6 +1453,14 @@ def handle_generate_test_plan(data):
 
         # Use VRAM from cluster scan instead of UI default
         gpu_vram_gb = cluster_resources.gpu_memory_per_gpu_mb / 1024 if cluster_resources.gpu_memory_per_gpu_mb > 0 else 80
+        if use_blis:
+            from core.blis_cluster import resolve_cluster_profile
+            profile = resolve_cluster_profile(cluster_resources, _cfg('selected_nodes', []))
+            memory_mb = profile.get('gpu_memory_per_gpu_mb')
+            if not memory_mb:
+                raise ValueError('BLIS GPU nodes lack verified per-GPU memory')
+            gpu_vram_gb = memory_mb / 1024
+            max_gpus_per_node = profile['gpus_per_node']
         log_to_ui(f'   GPU VRAM per GPU: {gpu_vram_gb:.0f} GB (from cluster scan)', 'info')
 
         log_to_ui(f'🧪 Generating test plan for {model}...', 'info')
@@ -1463,7 +1472,7 @@ def handle_generate_test_plan(data):
         model_config = None
 
         # Priority 1: Use explicitly specified PVC
-        if use_existing_pvc and existing_pvc_name:
+        if not use_blis and use_existing_pvc and existing_pvc_name:
             log_to_ui(f'📦 Checking existing PVC: {existing_pvc_name}', 'info')
             model_config = read_config_from_pvc(existing_pvc_name, model, quiet=True)
             if model_config:
@@ -1472,7 +1481,7 @@ def handle_generate_test_plan(data):
                 log_to_ui(f'ℹ️  Model not cached in {existing_pvc_name} — checking other caches', 'info')
 
         # Priority 2: Auto-detect PVC from session state
-        if not model_config:
+        if not use_blis and not model_config:
             try:
                 with get_db() as conn:
                     row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
@@ -1493,7 +1502,7 @@ def handle_generate_test_plan(data):
                 pass
 
         # Priority 3: List all PVCs and try to find one with the model
-        if not model_config:
+        if not use_blis and not model_config:
             try:
                 log_to_ui('📦 Searching for PVCs with model cache...', 'info')
                 scanner_ns = TARGET_NAMESPACE
@@ -2521,6 +2530,16 @@ def handle_setup_storage(data):
         emit('error', {'message': 'A benchmark handoff is already running'})
         return
 
+    if data.get('use_blis'):
+        log_to_ui('🔬 BLIS: skipping model storage and download setup', 'info')
+        optimization_data = dict(data)
+        if data.get('optimization_goal') is not None:
+            optimization_data['optimization_metric'] = data['optimization_goal']
+        if data.get('duration') is not None:
+            optimization_data['test_duration'] = data['duration']
+        handle_start_optimization(optimization_data)
+        return
+
     try:
         from core import TemplateManager
 
@@ -2529,6 +2548,7 @@ def handle_setup_storage(data):
                      'isl_min', 'isl_max', 'osl_min', 'osl_max',
                      'users', 'num_users', 'qps', 'rate_type',
                      'goal', 'optimization_goal', 'max_gpus', 'duration', 'stop_mode',
+                     'warmup_enabled', 'warmup_duration_s',
                      'storage_class', 'per_node_storage', 'local_disk_path',
                      'advanced_vllm_custom_enabled', 'epp_custom_enabled', 'epp_preset',
                      'epp_benchmark', 'epp_max_evals', 'parallel_workloads',
@@ -2740,6 +2760,7 @@ def handle_setup_storage(data):
                 'single_test_decode_pods': data.get('single_test_decode_pods'),
                 'use_blis': bool(data.get('use_blis', False)),
                 'blis_cluster_nodes': int(data.get('blis_cluster_nodes', 0) or 0),
+                'blis_fabric': data.get('blis_fabric'),
             }
             if resume_run_id:
                 optimization_data['resume_run_id'] = resume_run_id
@@ -2768,7 +2789,9 @@ def handle_setup_storage(data):
                 scc_yaml = json.dumps({
                     "apiVersion": "security.openshift.io/v1",
                     "kind": "SecurityContextConstraints",
-                    "metadata": {"name": scc_name},
+                    "metadata": {"name": scc_name,
+                                 "labels": {"component": "serveit-prereq",
+                                            "serveit.io/workload-namespace": namespace}},
                     "allowHostDirVolumePlugin": True,
                     "allowPrivilegedContainer": True,
                     "allowedCapabilities": ["IPC_LOCK", "SYS_RAWIO", "SYS_RESOURCE"],
@@ -3489,6 +3512,8 @@ def upload_database():
                 src_conn.close()
                 return jsonify({'success': False, 'error': 'Not a valid ServeIt Studio database (missing required tables)'}), 400
 
+            has_history = 'test_configurations_history' in src_tables
+
             src_runs = src_conn.execute('SELECT * FROM optimization_runs ORDER BY id').fetchall()
             if not src_runs:
                 src_conn.close()
@@ -3551,6 +3576,51 @@ def upload_database():
                             test_values
                         )
                         imported_tests += 1
+
+                    if has_history:
+                        import re as _re
+                        _ident = _re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+
+                        def _quote_ident(name: str) -> str:
+                            if not _ident.match(name):
+                                raise ValueError(f'unsafe column name in history table: {name!r}')
+                            return f'"{name}"'
+
+                        # Ensure the destination history table exists with the
+                        # live schema so migrated history rows land intact.
+                        dst_conn.execute(
+                            """
+                            CREATE TABLE IF NOT EXISTS test_configurations_history AS
+                            SELECT datetime('now') AS archived_at, * FROM test_configurations WHERE 0
+                            """
+                        )
+                        history_dst_cols = [r[1] for r in dst_conn.execute(
+                            'PRAGMA table_info(test_configurations_history)').fetchall()]
+                        for col in dst_conn.execute('PRAGMA table_info(test_configurations)').fetchall():
+                            if col[1] not in history_dst_cols:
+                                declared = col[2] if col[2] else 'TEXT'
+                                dst_conn.execute(
+                                    f'ALTER TABLE test_configurations_history ADD COLUMN {_quote_ident(col[1])} {declared}'
+                                )
+                        history_src_cols = [r['name'] for r in src_conn.execute(
+                            'PRAGMA table_info(test_configurations_history)').fetchall()]
+                        history_dst_cols = [r[1] for r in dst_conn.execute(
+                            'PRAGMA table_info(test_configurations_history)').fetchall()]
+                        common_hist_cols = [c for c in history_src_cols
+                                            if c in history_dst_cols and c not in ('id', 'run_id')]
+                        src_history = src_conn.execute(
+                            'SELECT * FROM test_configurations_history WHERE run_id = ? ORDER BY id',
+                            (old_run_id,)
+                        ).fetchall()
+                        for src_hist in src_history:
+                            src_hist_dict = dict(src_hist)
+                            hist_values = [new_run_id] + [src_hist_dict.get(c) for c in common_hist_cols]
+                            hist_col_str = ', '.join(_quote_ident(c) for c in ['run_id', *common_hist_cols])
+                            hist_placeholders = ', '.join(['?'] * (len(common_hist_cols) + 1))
+                            dst_conn.execute(
+                                f'INSERT INTO test_configurations_history ({hist_col_str}) VALUES ({hist_placeholders})',
+                                hist_values
+                            )
 
             src_conn.close()
             return jsonify({

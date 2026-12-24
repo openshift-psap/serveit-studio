@@ -133,11 +133,32 @@ for explicitly assessed aggregate and P/D subsets.
 | POST | `/api/instances/{id}/api-key` | Issue an owner-only scoped MCP credential |
 | POST | `/api/instances/{id}/backup` | Back up an instance (administrator) |
 
-MCP credentials default to `read` scope and expire after one hour. To issue a
-different scope, POST JSON such as `{"scope":"benchmark","ttl_seconds":1800}`.
-Scopes are `read`, `benchmark`, and `operate`; TTL is 60–3600 seconds. Existing
-static instance MCP keys no longer authenticate by default. Refresh an expired
-credential through this endpoint; its value is shown once in the response.
+MCP credentials default to `configiq` scope and use the issuing user's configured
+lifetime (one day by default). Each user can update it in Settings or via
+`GET`/`POST /api/user/settings` with `{"credential_lifetime":"unlimited"}` or
+an integer number of seconds of at least 86400. The setting also applies to new
+launcher and instance sessions; saving it updates the current launcher session.
+Issue a different scope or lifetime with, for example,
+`{"scope":"benchmark","ttl_seconds":604800}`; `"ttl_seconds":"unlimited"`
+creates a key with no expiry. Scopes are `read`, `benchmark`, `operate`, and
+`configiq`. Existing static instance MCP keys remain disabled by default. Keys
+are signed with the instance credential: rotating that signing key revokes all
+issued keys.
+
+Scope summary:
+
+| Scope | REST permissions | MCP tools |
+|---|---|---|
+| `read` | GET `/api/version`, `/api/status`, `/api/config`, `/api/runs`, `/api/logs`, `/api/recipes`, `/api/runs/{id}/measurements|charts`, `/api/benchmark-jobs/{id}/measurements` | `version`, `status`, `get_config`, `list_runs`, `get_logs`, `get_measurements`, `get_report`, `list_recipes`, `get_benchmark_job`, `get_benchmark_job_measurements` |
+| `benchmark` | everything in `read` plus POST/DELETE `/api/benchmark-jobs[/{id}[/start]]` and `/api/benchmark-jobs/validate` | everything in `read` plus `validate_benchmark_job`, `prepare_benchmark_job`, `start_benchmark_job`, `delete_benchmark_job` |
+| `configiq` (default) | everything in `benchmark` plus `POST /api/scan`, `POST /api/recipe/apply`, `POST /api/resume_optimization`, `POST /api/stop_optimization` | everything in `benchmark` plus `scan_cluster`, `apply_recipe`, `resume_optimization`, `stop_optimization` |
+| `operate` | all `/api/*` | all tools |
+
+The `configiq` scope is the launcher's default instance key: it serves
+integration callers — scan a cluster, execute recipe requests, and drive
+benchmark jobs — without delete rights outside benchmark jobs, and without
+config, cleanup, backup, or admin access. Pass `{"scope": "read"}` when you
+want a narrower inventory-only key for other consumers.
 
 Example creation payload: `{"cluster_id":17,"name":"validation","preset_gpus":8,"preset_nodes":["worker-name"],"storage_size":50}`.
 Creation returns `{"ok":true,"status":"creating",...}` before completion;
@@ -160,3 +181,26 @@ value as `Authorization: Bearer <session-cookie-value>` to every MCP request.
 The endpoint applies the same user ownership checks as the REST API. Available
 tools include cluster listing, registration, reconnect and scanning, plus instance
 listing, creation and cleanup. See [AI assistance instructions](../AI-assistance/mcp/README.md).
+
+
+## Cluster scan (YAML)
+
+`GET /api/clusters/{id}/scan?format=yaml` performs a live scan and returns the
+full `serveit.cluster-scan` v1 document as `application/yaml` (same exposure as
+`?format=json`, which stays the default and returns the cached summary). `POST`
+accepts `{"format": "yaml"}` to get YAML back while still refreshing
+`scan_data`. See [docs/cluster-scan.md](cluster-scan.md).
+
+## Recipe request
+
+`POST /api/clusters/{id}/apply-recipe` applies a `serveit.recipe-request` v1
+document (YAML or JSON body) to the target cluster. `?dry_run=1` returns the
+feasibility report without deploying. Real runs return `202` with a `run_id`;
+poll `GET /api/clusters/{id}/apply-recipe/{request_id}` and download results
+with `GET /api/clusters/{id}/apply-recipe/{run_id}/measurements`. Remote
+targets pass a scoped permission precheck (403 on failure). Results land in
+`$RECIPE_DB_PATH` (default `/mnt/storage/recipe-runs.db`). See
+[docs/recipe-request.md](recipe-request.md).
+
+Example: `serveit apply request.yaml --dry-run` or see
+`docs/examples/recipe/`.

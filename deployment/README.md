@@ -20,6 +20,14 @@ Pin the Launcher `GIT_COMMIT` and `INFTUNE_IMAGE` to the intended release. For
 staged upgrades, `SERVEIT_INSTANCE_GIT_COMMIT` and `SERVEIT_INSTANCE_IMAGE` can
 override the code revision and image used for newly created target instances.
 Both the Launcher and instance must support the same proxy protocol.
+The signed proxy assertion binds the HTTP method, path, query, bearer credential
+body and content type. Target-only instances require a valid assertion for HTTP and Socket.IO
+requests; `/healthz` remains available for probes and the local MCP bridge can
+use its scoped bearer over loopback. Existing target instances
+created before `SERVEIT_TARGET_ONLY` was added need that environment variable set
+to `true` on their instance Deployment and must be restarted after both sides
+have been upgraded. Upgrade Launcher and target instances as a coordinated
+rollout: older instances cannot verify the strengthened request binding.
 
 Deployment script for ServeIt Studio Optimizer.
 

@@ -75,6 +75,8 @@ def _safe_content(value, path='$', depth=0, budget=None):
             _safe_content(item, f'{path}[{index}]', depth + 1, budget)
     elif isinstance(value, float) and not math.isfinite(value):
         raise ContractError(f'{path} must be finite')
+    elif isinstance(value, str) and any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+        raise ContractError(f'{path} must contain valid Unicode')
     elif isinstance(value, str) and (re.search(r'(?i)\b(bearer\s+\S+|hf_[A-Za-z0-9]{12,}|sk-[A-Za-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)', value)
                                    or re.search(r'https?://[^\s/@:]+:[^\s/@]+@', value)
                                    or re.search(r'(?i)(?:[?&]|\b)(?:token|password|secret|api[_-]?key|credential|authorization)\s*[=:]\s*\S+', value)):
@@ -294,8 +296,7 @@ def assess_job(document):
             else:
                 add(path, 'mapped', f'Preserved {field["source"]} value; deployment fidelity must be verified')
             if name in ('replicas', 'tensor_parallel_size', 'pipeline_parallel_size', 'max_model_len',
-                        'max_num_seqs', 'max_num_batched_tokens', 'block_size', 'gpu_memory_utilization',
-                        'enable_prefix_caching', 'enable_chunked_prefill') and field['value'] is None:
+                        'max_num_seqs', 'max_num_batched_tokens', 'block_size') and field['value'] is None:
                 add(path, 'blocker', 'An explicit value is required for exact execution')
         if role['pipeline_parallel_size']['value'] != 1:
             add(f'engine.{role_name}.pipeline_parallel_size', 'blocker', 'Only single-node pipeline size 1 is supported')
@@ -328,9 +329,6 @@ def assess_job(document):
         if (engine['prefill']['data_parallel_size']['value'] or 1) > 1 and (
                 engine['prefill']['tensor_parallel_size']['value'] != engine['decode']['tensor_parallel_size']['value']):
             add('engine.tensor_parallel_size', 'blocker', 'P/D roles with DP > 1 require equal TP for GPU allocation')
-        for field in ('enable_prefix_caching', 'enable_chunked_prefill'):
-            if any(engine[role][field]['value'] is None for role in ('prefill','decode')):
-                add('engine.' + field, 'blocker', 'Both P/D roles must explicitly state this setting')
         if runtime.get('kv_connector') != 'NixlConnector':
             add('runtime.kv_connector', 'blocker', 'P/D requires the explicit NixlConnector')
         if not re.search(r'@sha256:[0-9a-f]{64}$', runtime.get('sidecar_image') or ''):

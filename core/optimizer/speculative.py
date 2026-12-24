@@ -50,10 +50,18 @@ class SpeculativeMixin:
             configs_to_test.append(('aggregated', agg_cfg, self.aggregated_result))
 
         if self.pareto_results:
-            best_split, best_pd_result = min(
-                self.pareto_results,
-                key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1e9
-            )
+            from core.orchestrator.parser import objective_percentile
+            _spec_pctl = objective_percentile(self.config)
+            if _spec_pctl == 'throughput':
+                best_split, best_pd_result = max(
+                    self.pareto_results,
+                    key=lambda x: x[1].throughput_mean or x[1].throughput_p90 or 0
+                )
+            else:
+                best_split, best_pd_result = min(
+                    self.pareto_results,
+                    key=lambda x: getattr(x[1], f"ttft_{_spec_pctl}", None) or 1e9
+                )
             pd_cfg = self._create_pd_config(best_split)
             pd_cfg.test_id = f"step12-spec-pd-{method}"
             configs_to_test.append(('pd', pd_cfg, best_pd_result))
@@ -75,7 +83,7 @@ class SpeculativeMixin:
             baseline_tput = baseline_result.throughput_p90 or 0
             self.log(f"  Baseline: TTFT p90={baseline_ttft:.1f}ms, Throughput p90={baseline_tput:.2f} req/s", 'info')
 
-            result = self.orchestrator.run_test(
+            result = self._execute_test(
                 cfg,
                 cleanup=True,
                 log_callback=lambda msg: self.log(msg, 'info'),

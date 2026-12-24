@@ -14,7 +14,9 @@ document.getElementById('next-step5').addEventListener('click', () => {
     const useExistingPvc = document.getElementById('use-existing-pvc').checked;
     const maxGpus = config.max_gpus || config.cluster_resources?.total_gpus;
 
-    if (useExistingPvc) {
+    if (config.use_blis) {
+        logToConsole('\n🔬 Starting BLIS simulation without model storage setup...', 'info');
+    } else if (useExistingPvc) {
         // Validate existing PVC is selected
         const existingPvcName = document.getElementById('existing-pvc-select').value;
         if (!existingPvcName) {
@@ -140,7 +142,9 @@ document.getElementById('start-optimization').addEventListener('click', () => {
         return;
     }
 
-    if (useExistingPvc) {
+    if (config.use_blis) {
+        logToConsole('\n🔬 Starting BLIS simulation without model storage setup...', 'info');
+    } else if (useExistingPvc) {
         logToConsole('\n📦 Using existing PVC...', 'info');
     } else {
         logToConsole('\n📦 Setting up storage and downloading model...', 'info');
@@ -229,6 +233,8 @@ document.getElementById('start-optimization').addEventListener('click', () => {
         per_node_storage: !!config.per_node_storage,
         node_nfs_pvcs: config.node_nfs_pvcs || [],
         local_disk_path: config.local_disk_path || null,
+        warmup_enabled: config.warmup_enabled === undefined ? true : !!config.warmup_enabled,
+        warmup_duration_s: (config.warmup_duration_s === undefined || config.warmup_duration_s === null) ? null : config.warmup_duration_s,
         calibrated_load_enabled: !!config.calibrated_load_enabled,
         inferencex_sweep_enabled: !!config.inferencex_sweep_enabled,
         concurrency_sweep_levels: config.concurrency_sweep_levels || null,
@@ -239,6 +245,7 @@ document.getElementById('start-optimization').addEventListener('click', () => {
         concurrency_sweep_mode: config.concurrency_sweep_mode || 'architecture_aware',
         concurrency_sweep_use_epp_tuned: !!config.concurrency_sweep_use_epp_tuned,
         use_blis: !!config.use_blis,
+        blis_fabric: config.blis_fabric || null,
         blis_cluster_nodes: config.blis_cluster_nodes || null
     });
 });
@@ -344,4 +351,3 @@ function rescanCluster() {
     logToConsole('🔍 Re-scanning cluster resources...', 'info');
     socket.emit('scan_cluster', {});
 }
-

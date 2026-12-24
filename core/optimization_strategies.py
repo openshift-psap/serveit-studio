@@ -41,11 +41,26 @@ class OptimizationStrategy(ABC):
 
     def _run_epp_tuning_if_enabled(self):
         """Step 9: EPP Tuning — runs before Step 10 so latency search uses optimal EPP weights."""
-        if not getattr(self.opt.config, 'epp_custom_enabled', True):
+        if not getattr(self.opt.config, 'use_blis', False) and not getattr(self.opt.config, 'epp_custom_enabled', True):
             return
         if self.opt.config.epp_benchmark and not self.opt._should_stop():
             self.opt._benchmark_epp_strategies()
             self.opt._apply_best_epp_config()
+
+    def _single_disaggregated_split(self):
+        """Build the exact prefill/decode topology selected for a single run."""
+        from core.optimizer.config import FeasibleSplit
+        cfg = self.opt.config
+        prefill_tp = cfg.single_test_prefill_tp or cfg.single_test_tp or 4
+        decode_tp = cfg.single_test_decode_tp or cfg.single_test_tp or 8
+        prefill_pods = cfg.single_test_prefill_pods or 1
+        decode_pods = cfg.single_test_decode_pods or 1
+        return FeasibleSplit(
+            prefill_pods=prefill_pods, decode_pods=decode_pods,
+            prefill_tp=prefill_tp, decode_tp=decode_tp,
+            prefill_gpus=prefill_tp * prefill_pods, decode_gpus=decode_tp * decode_pods,
+            total_gpus=prefill_tp * prefill_pods + decode_tp * decode_pods,
+            prefill_pct=prefill_pods / (prefill_pods + decode_pods))
 
     def _run_speculative_if_enabled(self):
         """Step 12: Speculative decoding comparison."""
@@ -57,6 +72,9 @@ class OptimizationStrategy(ABC):
         if (getattr(self.opt.config, 'lora_enabled', False)
                 and getattr(self.opt.config, 'lora_sweep_enabled', False)
                 and not self.opt._should_stop()):
+            if getattr(self.opt.config, 'use_blis', False):
+                self.opt.log('BLIS: LoRA adapter sweep is not modeled; skipping', 'warning')
+                return
             try:
                 self.opt._run_lora_adapter_sweep()
             except Exception as e:
@@ -69,7 +87,13 @@ class OptimizationStrategy(ABC):
         if (self.opt.config.cache_sweep_enabled or self.opt.config.cache_sweep_use_calibrated) and not self.opt._should_stop():
             self.opt.log("STEP 13: Cache Hit Sweep", 'decision')
             self.opt.log("-" * 80, 'info')
-            self.opt._run_cache_hit_sweep()
+            try:
+                self.opt._run_cache_hit_sweep()
+            except Exception as e:
+                self.opt.log(f"  ⚠️  Cache sweep failed; continuing with remaining steps: {e}", 'warning')
+                if not hasattr(self.opt, '_skipped_tests'):
+                    self.opt._skipped_tests = 0
+                self.opt._skipped_tests += 1
             self.opt.log("", 'info')
 
 
@@ -224,6 +248,10 @@ class ThroughputStrategy(OptimizationStrategy):
         """
         from .optimizer.config import FeasibleSplit
 
+        if not getattr(self.opt, '_is_moe', False):
+            self.opt.ep_configs = []
+            self.opt.log('EP requires a MoE model; skipping EP configurations', 'info')
+            return
         total_gpus = self.opt.config.total_gpus
         valid_tp = self.opt._get_valid_tp_options()
         # Add multi-node TP options for EP (e.g., TP16 across 2 nodes).
@@ -357,14 +385,16 @@ class ThroughputStrategy(OptimizationStrategy):
                          f"PTP={split.prefill_tp} DTP={split.decode_tp}, "
                          f"{split.prefill_pods}P+{split.decode_pods}D ({split.total_gpus} GPUs)", 'info')
 
-            if test_id in self.opt.completed_tests:
+            resumed = test_id in self.opt.completed_tests
+            row = None
+            if resumed:
                 row = self.opt.completed_tests[test_id]
                 result = self.opt._make_test_result_from_db(row)
                 self.opt.log("    ⏩ Resuming from DB (already completed)", 'info')
             else:
                 test_config = self.opt._create_ep_config(split)
 
-                result = self.opt.orchestrator.run_test(
+                result = self.opt._execute_test(
                     test_config,
                     cleanup=True,
                     log_callback=lambda msg: self.opt.log(msg, 'info'),
@@ -384,13 +414,33 @@ class ThroughputStrategy(OptimizationStrategy):
             throughput = result.throughput_mean or result.throughput_p90 or 0.0
 
             self.opt.log(f"    ✅ TTFT p90: {ttft:.1f}ms, Throughput mean: {throughput:.2f} req/s", 'success')
+            if getattr(self.opt.config, 'use_blis', False):
+                if resumed:
+                    import json as _json
+                    try:
+                        _tc = _json.loads(row.get('test_config_json') or '{}') if row else {}
+                        _dbo_ok = isinstance(_tc, dict) and _tc.get('enable_dbo') is False
+                    except Exception:
+                        _dbo_ok = False
+                else:
+                    _dbo_ok = getattr(test_config, 'enable_dbo', None) is False
+                if not _dbo_ok:
+                    self.opt.log("    ⚠️  EP row used DBO (or DBO state unverifiable) — skipping from BLIS ranking", 'warning')
+                    continue
             self.opt.ep_results.append((split, result))
 
         if self.opt.ep_results:
-            best_split, best_result = max(
-                self.opt.ep_results,
-                key=lambda x: x[1].throughput_p90 if x[1].throughput_p90 else 0.0
-            )
+            from core.orchestrator.parser import objective_percentile
+            _ep_pctl = objective_percentile(self.opt.config)
+            if _ep_pctl == 'throughput':
+                best_split, best_result = max(
+                    self.opt.ep_results, key=lambda x: x[1].throughput_p90 if x[1].throughput_p90 else 0.0
+                )
+            else:
+                best_split, best_result = min(
+                    self.opt.ep_results,
+                    key=lambda x: getattr(x[1], f"ttft_{_ep_pctl}", None) or 1000000.0
+                )
             self.opt.best_ep_config = best_split
             self.opt.best_ep_result = best_result
 
@@ -495,7 +545,7 @@ class ThroughputStrategy(OptimizationStrategy):
             ep_config.num_users = int(calibrated_concurrency)
             ep_config.request_rate = int(calibrated_concurrency)
 
-            ep_result = self.opt.orchestrator.run_test(
+            ep_result = self.opt._execute_test(
                 ep_config,
                 cleanup=True,
                 log_callback=lambda msg: self.opt.log(msg, 'info')
@@ -547,7 +597,7 @@ class ThroughputStrategy(OptimizationStrategy):
             agg_config.num_users = int(calibrated_concurrency)
             agg_config.request_rate = int(calibrated_concurrency)
 
-            agg_result = self.opt.orchestrator.run_test(
+            agg_result = self.opt._execute_test(
                 agg_config,
                 cleanup=True,
                 log_callback=lambda msg: self.opt.log(msg, 'info')
@@ -719,13 +769,21 @@ class BalancedStrategy(OptimizationStrategy):
             self.opt.log("⚠️  No aggregated results — skipping Step 8", 'warning')
             return
 
-        # Get best PD config
+        # Get best PD config for the selected objective
         best_pd_split = None
         if has_pd:
-            best_pd_split, best_pd_result = min(
-                self.opt.pareto_results,
-                key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1000000.0
-            )
+            from core.orchestrator.parser import objective_percentile
+            _pd_pctl = objective_percentile(self.opt.config)
+            if _pd_pctl == 'throughput':
+                best_pd_split, best_pd_result = max(
+                    self.opt.pareto_results,
+                    key=lambda x: x[1].throughput_mean or x[1].throughput_p90 or 0
+                )
+            else:
+                best_pd_split, best_pd_result = min(
+                    self.opt.pareto_results,
+                    key=lambda x: getattr(x[1], f"ttft_{_pd_pctl}", None) or 1000000.0
+                )
             pd_ttft = best_pd_result.ttft_p90 or best_pd_result.ttft_p50 or 0
             pd_tput = best_pd_result.throughput_mean or best_pd_result.throughput_p90 or 0
             self.opt.log(f"Best PD: {best_pd_split.prefill_pods}P×TP{best_pd_split.prefill_tp} + "
@@ -804,6 +862,9 @@ class SingleTestStrategy(OptimizationStrategy):
         # fall back to slow eth0) — only aggregated configs are tested.
         has_rdma = bool(self.opt.cluster_resources and self.opt.cluster_resources.has_rdma)
         if not has_rdma and arch in ('pd', 'ep'):
+            if getattr(cfg, 'use_blis', False):
+                self.opt.log(f"⛔ No RDMA detected — cannot run requested {arch.upper()} simulation", 'error')
+                return
             self.opt.log(f"⛔ No RDMA detected — architecture '{arch}' is not valid "
                          f"without RDMA; forcing aggregated instead", 'warning')
             arch = 'aggregated'
@@ -829,44 +890,15 @@ class SingleTestStrategy(OptimizationStrategy):
                 pipeline_parallel_size=pp,
             )
 
-        elif arch == 'pd':
-            from core.optimizer.config import FeasibleSplit
-            prefill_tp = cfg.single_test_prefill_tp or cfg.single_test_tp or 4
-            decode_tp = cfg.single_test_decode_tp or cfg.single_test_tp or 8
-            prefill_pods = cfg.single_test_prefill_pods or 1
-            decode_pods = cfg.single_test_decode_pods or 1
-            total_gpus = (prefill_tp * prefill_pods) + (decode_tp * decode_pods)
-
-            self.opt.log(f"Prefill: {prefill_pods} pods × TP{prefill_tp}, "
-                         f"Decode: {decode_pods} pods × TP{decode_tp} "
-                         f"({total_gpus} GPUs)", 'info')
-
-            split = FeasibleSplit(
-                prefill_pods=prefill_pods,
-                decode_pods=decode_pods,
-                prefill_tp=prefill_tp,
-                decode_tp=decode_tp,
-                prefill_gpus=prefill_tp * prefill_pods,
-                decode_gpus=decode_tp * decode_pods,
-                total_gpus=total_gpus,
-                prefill_pct=prefill_pods / (prefill_pods + decode_pods),
-            )
-            test_config = self.opt._create_pd_config(split)
-            test_config.test_id = f"single-pd-{prefill_pods}p{decode_pods}d-ptp{prefill_tp}-dtp{decode_tp}"
-
-        elif arch == 'ep':
-            tp = cfg.single_test_tp or 1
-            replicas = cfg.single_test_replicas or 1
-            num_gpus = tp * replicas
-            self.opt.log(f"TP={tp}, {replicas} replicas ({num_gpus} GPUs)", 'info')
-
-            test_config = self.opt._create_ep_config(
-                tp=tp,
-                num_gpus=num_gpus,
-                isl=cfg.isl,
-                osl=cfg.osl,
-                test_id=f"single-ep-tp{tp}-{replicas}r",
-            )
+        elif arch in ('pd', 'ep'):
+            split = self._single_disaggregated_split()
+            self.opt.log(f"Prefill: {split.prefill_pods} pods × TP{split.prefill_tp}, "
+                         f"Decode: {split.decode_pods} pods × TP{split.decode_tp} "
+                         f"({split.total_gpus} GPUs)", 'info')
+            test_config = (self.opt._create_pd_config(split) if arch == 'pd'
+                           else self.opt._create_ep_config(split))
+            test_config.test_id = (f"single-{arch}-{split.prefill_pods}p{split.decode_pods}d-"
+                                   f"ptp{split.prefill_tp}-dtp{split.decode_tp}")
 
         else:
             self.opt.log(f"❌ Unknown architecture: {arch}", 'error')
@@ -916,6 +948,8 @@ class SingleTestStrategy(OptimizationStrategy):
             elif arch == 'ep':
                 if not getattr(self.opt, 'best_ep_result', None):
                     self.opt.best_ep_result = result
+                    self.opt.best_ep_config = split
+                self.opt.ep_results = [(split, result)]
             else:
                 if not self.opt.aggregated_result:
                     self.opt.aggregated_tp = tp
@@ -933,7 +967,8 @@ class SingleTestStrategy(OptimizationStrategy):
             if cfg.calibrated_load_enabled and result:
                 # Clean up the single test deployment before sweep deploys new pods
                 self.opt.log("🧹 Cleaning up single test deployment before sweep...", 'info')
-                self.opt.orchestrator.cleanup_deployment(test_config, log_callback=lambda msg: self.opt.log(msg, 'info'))
+                if not getattr(cfg, 'use_blis', False):
+                    self.opt.orchestrator.cleanup_deployment(test_config, log_callback=lambda msg: self.opt.log(msg, 'info'))
                 self.opt.log("", 'info')
                 self.opt.log("STEP 11: Calibrated Load / Concurrency Sweep", 'decision')
                 self.opt.log("-" * 80, 'info')
@@ -945,9 +980,8 @@ class SingleTestStrategy(OptimizationStrategy):
                 elif arch == 'pd':
                     self.opt.pareto_results = [(split, result)]
                 elif arch == 'ep':
-                    self.opt.aggregated_tp = tp
-                    self.opt.aggregated_gpus = num_gpus
-                    self.opt.aggregated_result = result
+                    self.opt.best_ep_config = split
+                    self.opt.best_ep_result = result
                 self.opt._validate_at_calibrated_load()
 
             # LoRA adapter sweep (Step 14): re-test this configuration at
@@ -957,8 +991,11 @@ class SingleTestStrategy(OptimizationStrategy):
             if (getattr(cfg, 'lora_enabled', False)
                     and getattr(cfg, 'lora_sweep_enabled', False)
                     and not self.opt._should_stop()):
-                self.opt.log("", 'info')
-                self.opt._run_lora_adapter_sweep()
+                if getattr(cfg, 'use_blis', False):
+                    self.opt.log('BLIS: LoRA adapter sweep is not modeled; skipping', 'warning')
+                else:
+                    self.opt.log("", 'info')
+                    self.opt._run_lora_adapter_sweep()
         else:
             self.opt.log("❌ Test failed", 'error')
 
@@ -1621,6 +1658,9 @@ class LongRunStrategy(OptimizationStrategy):
         arch = cfg.single_test_architecture or 'aggregated'
         has_rdma = bool(self.opt.cluster_resources and self.opt.cluster_resources.has_rdma)
         if not has_rdma and arch in ('pd', 'ep'):
+            if getattr(cfg, 'use_blis', False):
+                self.opt.log(f"⛔ No RDMA detected — cannot run requested {arch.upper()} simulation", 'error')
+                return
             self.opt.log(f"⛔ No RDMA — architecture '{arch}' not valid; forcing aggregated", 'warning')
             arch = 'aggregated'
             cfg.single_test_architecture = 'aggregated'
@@ -1635,30 +1675,15 @@ class LongRunStrategy(OptimizationStrategy):
                 test_id=f"longrun-agg-tp{tp}-pp{pp}-{replicas}r",
                 use_concurrency=True, pipeline_parallel_size=pp,
             )
-        elif arch == 'pd':
-            from core.optimizer.config import FeasibleSplit
-            prefill_tp = cfg.single_test_prefill_tp or cfg.single_test_tp or 4
-            decode_tp = cfg.single_test_decode_tp or cfg.single_test_tp or 8
-            prefill_pods = cfg.single_test_prefill_pods or 1
-            decode_pods = cfg.single_test_decode_pods or 1
-            split = FeasibleSplit(
-                prefill_pods=prefill_pods, decode_pods=decode_pods,
-                prefill_tp=prefill_tp, decode_tp=decode_tp,
-                prefill_gpus=prefill_tp * prefill_pods,
-                decode_gpus=decode_tp * decode_pods,
-                total_gpus=(prefill_tp * prefill_pods) + (decode_tp * decode_pods),
-                prefill_pct=prefill_pods / (prefill_pods + decode_pods),
-            )
-            base = self.opt._create_pd_config(split)
-            base.test_id = f"longrun-pd-{prefill_pods}p{decode_pods}d-ptp{prefill_tp}-dtp{decode_tp}"
+        elif arch in ('pd', 'ep'):
+            split = self._single_disaggregated_split()
+            base = (self.opt._create_pd_config(split) if arch == 'pd'
+                    else self.opt._create_ep_config(split))
+            base.test_id = (f"longrun-{arch}-{split.prefill_pods}p{split.decode_pods}d-"
+                            f"ptp{split.prefill_tp}-dtp{split.decode_tp}")
         else:
-            tp = cfg.single_test_tp or 1
-            replicas = cfg.single_test_replicas or 1
-            num_gpus = tp * replicas
-            base = self.opt._create_ep_config(
-                tp=tp, num_gpus=num_gpus, isl=cfg.isl, osl=cfg.osl,
-                test_id=f"longrun-ep-tp{tp}-{replicas}r",
-            )
+            self.opt.log(f"❌ Unknown architecture: {arch}", 'error')
+            return
 
         # All cycles share one deployment identity
         base.deploy_key = base.test_id
@@ -1671,8 +1696,8 @@ class LongRunStrategy(OptimizationStrategy):
             import os
             import shutil
             import time as _t
-            _art = glob.glob(f"/mnt/storage/test-artifacts/{base.test_id}-c*")
-            _res = glob.glob(f"/mnt/storage/results/{base.test_id}-c*")
+            _art = [] if getattr(cfg, 'use_blis', False) else glob.glob(f"/mnt/storage/test-artifacts/{base.test_id}-c*")
+            _res = [] if getattr(cfg, 'use_blis', False) else glob.glob(f"/mnt/storage/results/{base.test_id}-c*")
             if _art or _res:
                 _stamp = _t.strftime('%Y%m%d-%H%M%S')
                 _adir = f"/mnt/storage/test-artifacts/run-archive-{_stamp}"
@@ -1763,14 +1788,15 @@ class LongRunStrategy(OptimizationStrategy):
                 self.opt.log(f"  ↻ Cycle {cycle} did not complete — retrying once", 'info')
 
             # Leak signal: pod RSS/CPU right after this cycle
-            try:
-                result.resource_snapshot = self._resource_snapshot(base.deploy_key)
-                if result.resource_snapshot:
-                    rss = sum(v["rss_mb"] for v in result.resource_snapshot.values())
-                    self.opt.log(f"   📊 Pod resources: {len(result.resource_snapshot)} pods, "
-                                 f"{rss} MiB total RSS", 'info')
-            except Exception:
-                pass
+            if not getattr(cfg, 'use_blis', False):
+                try:
+                    result.resource_snapshot = self._resource_snapshot(base.deploy_key)
+                    if result.resource_snapshot:
+                        rss = sum(v["rss_mb"] for v in result.resource_snapshot.values())
+                        self.opt.log(f"   📊 Pod resources: {len(result.resource_snapshot)} pods, "
+                                     f"{rss} MiB total RSS", 'info')
+                except Exception:
+                    pass
 
             try:
                 self.opt._save_test_to_database(cycle_cfg, result)
@@ -1790,27 +1816,28 @@ class LongRunStrategy(OptimizationStrategy):
             # workload pod — they hold GiBs of RSS across cycles and
             # eventually exhaust the pod (fork failures starve the next
             # cycle's benchmark). Zombies are reaped by the pod's PID 1.
-            try:
-                import subprocess as _sp
-                import os as _os
-                _wp = getattr(self.opt.orchestrator, "_guidellm_pod_name", None)
-                if not _wp:
-                    _r = _sp.run(
-                        ["kubectl", "get", "pods", "-n", self.opt.orchestrator.namespace,
-                         "-l", "app=serveit-workload",
-                         "-o", "jsonpath={.items[0].metadata.name}"],
-                        capture_output=True, text=True, timeout=15,
-                        env=dict(_os.environ))
-                    _wp = _r.stdout.strip() if _r.returncode == 0 else ""
-                if _wp:
-                    _sp.run(
-                        ["kubectl", "exec", _wp, "-n", self.opt.orchestrator.namespace,
-                         "--", "bash", "-c",
-                         "pkill -f guidellm 2>/dev/null; pkill -f pt_data_worker 2>/dev/null; true"],
-                        capture_output=True, timeout=30,
-                        env=dict(_os.environ))
-            except Exception:
-                pass
+            if not getattr(cfg, 'use_blis', False):
+                try:
+                    import subprocess as _sp
+                    import os as _os
+                    _wp = getattr(self.opt.orchestrator, "_guidellm_pod_name", None)
+                    if not _wp:
+                        _r = _sp.run(
+                            ["kubectl", "get", "pods", "-n", self.opt.orchestrator.namespace,
+                             "-l", "app=serveit-workload",
+                             "-o", "jsonpath={.items[0].metadata.name}"],
+                            capture_output=True, text=True, timeout=15,
+                            env=dict(_os.environ))
+                        _wp = _r.stdout.strip() if _r.returncode == 0 else ""
+                    if _wp:
+                        _sp.run(
+                            ["kubectl", "exec", _wp, "-n", self.opt.orchestrator.namespace,
+                             "--", "bash", "-c",
+                             "pkill -f guidellm 2>/dev/null; pkill -f pt_data_worker 2>/dev/null; true"],
+                            capture_output=True, timeout=30,
+                            env=dict(_os.environ))
+                except Exception:
+                    pass
 
             # Fixed settle pause between cycles (not after the last) —
             # identical every cycle so cross-cycle timing is comparable

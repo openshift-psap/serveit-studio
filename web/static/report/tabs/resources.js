@@ -25,6 +25,7 @@
 
     function entries(data) {
         return (data.all_results || []).filter(function(r) {
+            if (r.quality === 'discard' || r.usable === false) return false;
             return hasSeries(r) || mj(r).resource_snapshot;
         });
     }

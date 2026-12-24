@@ -72,13 +72,50 @@ def _get_secret_key():
 
 
 app = Flask(__name__, template_folder='templates')
+from core.session_lifetime import UserSessionInterface
+app.session_interface = UserSessionInterface()
 
 
 def _trusted_launcher_proxy(environ):
+    import hashlib
+    import tempfile
     from core.proxy_identity import verify_proxy_identity
     key = os.environ.get('AUTO_LOGIN_TOKEN', '')
-    identity = verify_proxy_identity(key, environ.get('HTTP_X_SERVEIT_PROXY_AUTH', ''),
-                                     environ.get('REQUEST_METHOD', ''), environ.get('PATH_INFO', ''))
+    token = environ.get('HTTP_X_SERVEIT_PROXY_AUTH', '')
+    authorization = environ.get('HTTP_X_SERVEIT_INSTANCE_AUTHORIZATION', '')
+    method, path = environ.get('REQUEST_METHOD', ''), environ.get('PATH_INFO', '')
+    query = environ.get('QUERY_STRING', '')
+    content_type = environ.get('CONTENT_TYPE', '')
+    body_sha256 = hashlib.sha256(b'').hexdigest()
+    # Authenticate the assertion before consuming a potentially large body,
+    # then verify the body streamed into a spooled file.
+    identity = verify_proxy_identity(key, token, method, path, authorization=authorization,
+                                     query=query, content_type=content_type, check_body=False)
+    if identity:
+        try:
+            length = int(environ.get('CONTENT_LENGTH') or 0)
+        except (ValueError, TypeError):
+            length = -1
+        if length < 0 or length > 256 * 1024 * 1024:
+            identity = None
+        else:
+            stream = tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode='w+b')
+            digest = hashlib.sha256()
+            remaining = length
+            while remaining:
+                chunk = environ['wsgi.input'].read(min(remaining, 64 * 1024))
+                if not chunk:
+                    break
+                stream.write(chunk)
+                digest.update(chunk)
+                remaining -= len(chunk)
+            body_sha256 = digest.hexdigest()
+            stream.seek(0)
+            environ['wsgi.input'] = stream
+            environ['serveit.proxy_spooled_input'] = True
+            if remaining or not verify_proxy_identity(key, token, method, path,
+                    authorization=authorization, query=query, body_sha256=body_sha256, content_type=content_type):
+                identity = None
     if identity:
         environ['serveit.proxy_identity'] = identity
         environ['SCRIPT_NAME'] = identity['prefix']
@@ -95,6 +132,8 @@ def _trusted_launcher_proxy(environ):
         # Never let untrusted callers supply the internal identity or bearer.
         environ.pop('serveit.proxy_identity', None)
         environ.pop('HTTP_X_SERVEIT_INSTANCE_AUTHORIZATION', None)
+        if token:
+            environ['serveit.proxy_rejected'] = True
     return identity
 
 
@@ -104,6 +143,28 @@ class LauncherProxyMiddleware:
 
     def __call__(self, environ, start_response):
         _trusted_launcher_proxy(environ)
+        # The local MCP bridge authenticates each scoped token itself and
+        # reaches the instance API over loopback without the Launcher proxy.
+        local_mcp = (environ.get('REMOTE_ADDR') in ('127.0.0.1', '::1')
+                     and environ.get('PATH_INFO', '').startswith('/api/')
+                     and environ.get('HTTP_AUTHORIZATION', '').lower().startswith('bearer '))
+        if (os.environ.get('SERVEIT_TARGET_ONLY', '').lower() == 'true'
+                and not environ.get('serveit.proxy_identity')
+                and not local_mcp
+                and environ.get('PATH_INFO') != '/healthz'):
+            from werkzeug.wrappers import Response
+            if environ.get('serveit.proxy_spooled_input'):
+                environ['wsgi.input'].close()
+            return Response('{"error":"launcher_proxy_required"}', status=403,
+                            content_type='application/json')(environ, start_response)
+        if environ.get('serveit.proxy_spooled_input'):
+            from werkzeug.wsgi import ClosingIterator
+            try:
+                response = self.application(environ, start_response)
+            except BaseException:
+                environ['wsgi.input'].close()
+                raise
+            return ClosingIterator(response, [environ['wsgi.input'].close])
         return self.application(environ, start_response)
 
 # ── Gzip JSON/HTML responses ─────────────────────────────────────────────

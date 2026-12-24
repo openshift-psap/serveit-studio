@@ -133,6 +133,8 @@ class TestConfig:
     storage_class: Optional[str] = None
     pvc_size: Optional[str] = None  # e.g. '50Gi'
     local_disk_path: Optional[str] = None  # hostPath mount for local-disk storage (e.g. '/mnt/local-storage')
+    warmup_enabled: bool = True  # GuideLLM warmup phase before measurement (excluded from reported windows)
+    warmup_duration_s: Optional[float] = None  # Warmup horizon in seconds; None = auto (min(60, test_duration - 30); 0 for dataset/weka-replay)
 
     # Benchmark load parameters
     request_type: str = "constant"  # 'constant', 'concurrent', 'throughput', 'poisson'
@@ -284,6 +286,7 @@ class TestConfig:
     # EPP configuration (passed to prereq_manager for configmap generation)
     epp_calibrate_affinity: bool = False
     epp_config: Optional[Dict] = None
+    epp_baseline_test_id: Optional[str] = None  # EPP evaluation's exact baseline test
     # Exact handoffs retain the producer's router bytes, including newlines.
     exact_router_content: Optional[str] = None
     exact_backend_version: Optional[str] = None

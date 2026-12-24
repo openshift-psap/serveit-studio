@@ -632,7 +632,7 @@ def run_optimization_background(data):
                     "(see docs/security/serveit-scoped-rbac-example.yaml).",
                     "warning",
                 )
-        hf_token = _get("hf_token")
+        hf_token = _get("hf_token") or os.environ.get("HF_TOKEN")
         max_gpus = _get("max_gpus", 16)
         use_achievable_qps = _get("use_achievable_qps", False)
         latency_constraint_enabled = _get("latency_constraint_enabled", False)
@@ -822,7 +822,7 @@ def run_optimization_background(data):
             )
 
         # Create/update HuggingFace token secret if provided
-        if hf_token and hf_token.strip():
+        if hf_token and hf_token.strip() and not _get('use_blis', False):
             try:
                 log_to_ui("🔑 Creating HuggingFace token secret...", "info")
                 import base64
@@ -1064,6 +1064,7 @@ data:
                 turn_delay_max=float(turn_delay_max) if turn_delay_max else None,
                 qps=float(num_users),
                 total_gpus=max_gpus,
+                gpu_wait_interval_seconds=max(1, int(_get("gpu_wait_interval_seconds", 300) or 300)),
                 max_model_len=8192,
                 test_duration=test_duration,
                 stop_mode=stop_mode,
@@ -1109,13 +1110,15 @@ data:
                 wekatrace_copies=int(_get("wekatrace_copies", 1) or 1),
                 use_blis=bool(_get("use_blis", False)),
                 blis_cluster_nodes=int(_get("blis_cluster_nodes", 0) or 0),
+                blis_fabric=_get("blis_fabric", None),
                 epp_max_evals=epp_max_evals,
                 epp_config=epp_config,
                 thanos_url=thanos_url,
                 image=vllm_image,
                 scheduler_image=scheduler_image,
-                pvc_name="serveit-cache",
+                pvc_name=_get('pvc_name', 'serveit-cache'),
                 nccl_ib_hca="mlx",
+                network_type=network_type,
                 hf_token=hf_token,
                 tp_options=tp_options,  # Dynamic based on cluster hardware
                 objective=optimization_goal,  # 'ttft' selects TP by lowest latency
@@ -1208,6 +1211,10 @@ data:
                 with state_lock:
                     return state.get("_stop_requested", False)
 
+            if not recipe_config.use_blis:
+                from web.realtime import read_config_from_pvc
+                recipe_config._model_config_loader = lambda: read_config_from_pvc(
+                    recipe_config.pvc_name, recipe_config.model_name, namespace=recipe_config.namespace, quiet=True)
             optimizer = RecipeOptimizer(
                 config=recipe_config, log_callback=log_to_ui, run_id=run_id, db_path=DB_PATH, stop_check=check_stopped
             )
@@ -1554,7 +1561,7 @@ data:
                     gpu_memory_utilization=test_plan.model_requirements.gpu_memory_utilization,
                     memory_request=memory_per_pod,
                     memory_limit=memory_per_pod,
-                    pvc_name="serveit-cache",
+                    pvc_name=_get('pvc_name', 'serveit-cache'),
                     optimization_goal=optimization_goal,
                     test_duration=test_duration,
                     cpu_request=cpu_request,
@@ -1576,7 +1583,7 @@ data:
                     gpu_memory_utilization=test_plan.model_requirements.gpu_memory_utilization,
                     memory_request=memory_per_pod,
                     memory_limit=memory_per_pod,
-                    pvc_name="serveit-cache",
+                    pvc_name=_get('pvc_name', 'serveit-cache'),
                     optimization_goal=optimization_goal,
                     test_duration=test_duration,
                     cpu_request=cpu_request,

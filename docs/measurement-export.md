@@ -22,6 +22,15 @@ The serving image, EPP config digest and plugins, when present, come from captur
 data; the raw configuration is not exported. Stop conditions distinguish the
 configured duration from actual duration and trace exhaustion.
 
+The parser now uses the actual GuideLLM `p99` percentile. Historical rows created
+before this correction may contain `p999` in fields labelled `p99`; a missing
+`p99` is reported as null rather than substituted with `p999`.
+
+An exact benchmark job can complete with some errored or incomplete requests;
+inspect `measurements.requests` before interpreting its performance. A job that
+fails before a test result is stored can have an empty measurement bundle; its
+job status and error remain available through the benchmark-job API.
+
 The bundle excludes raw prompts, logs, manifests, node names and credentials.
 Model names, image references, run and row IDs and measurement values are still
 potentially sensitive; review them before sharing. Missing data is null, not an

@@ -1,0 +1,55 @@
+# Recipe request — DPEP (Data Parallel + Expert Parallel) optimization.
+# GLM-5.3-class MLA MoE on an RDMA cluster. TP=1, DP per node, EP across nodes.
+contract: serveit.recipe-request
+version: 1
+request_id: example-dpep-optimization
+
+target:
+  cluster: fire-athena
+  namespace: serveit-recipe
+
+run:
+  mode: optimization
+  objective: dpep_only
+  max_gpus: 32
+  cleanup: true
+  dry_run: false
+
+requires:
+  min_gpus: 16
+  gpu_memory_gb: 140
+  network: [rdma]
+
+recipe:
+  model: zai-org/GLM-5.3
+  goal: dpep_only
+  isl: 2500
+  osl: 300
+  isl_stdev: 500
+  osl_stdev: 300
+  num_users: 5
+  workload_mode: synthetic
+  test_duration: 300
+  stop_mode: duration
+  max_gpus: 32
+  tp_pair_top_n: 2
+  pd_search_mode: smart
+  skip_tp16: false
+  allow_asymmetric_tp: true
+  image: quay.io/bbenshab/vllm:llm-d-cuda-asym-mla-v12
+  scheduler_image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v0.11.0
+  epp_preset: cache_optimized
+  advanced_vllm:
+    all2all_backend: {mode: custom, value: deepep_low_latency}
+    cpu_offload_gb: {mode: custom, value: '200'}
+  advanced_vllm_custom_enabled: true
+  prefix_cache_hit_pct: 50
+  prefix_cache_mode: shared_prefix
+  prefix_cache_groups: 10
+  prefix_tokens: 10000
+  network_type: shared_device
+  selected_shared_device: rdma/ib
+  storage_class: serveit-local
+  per_node_storage: true
+  local_disk_path: /mnt/local/serveit-model-cache
+  speculative_preset: glm53

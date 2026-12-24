@@ -557,25 +557,36 @@ class MetricsAnalyzer:
             "num_preemptions_total": "vllm_preemptions_rate",
             "request_prompt_tokens_bucket": "vllm_prompt_tokens_dist",
             "request_generation_tokens_bucket": "vllm_generation_tokens_dist",
-            # GPU (DCGM)
+            # GPU (DCGM — v4.9+ names first)
+            "DCGM_FI_DEV_GPU_UTIL_RATIO": "gpu_utilization",
             "DCGM_FI_DEV_GPU_UTIL": "gpu_utilization",
+            "DCGM_FI_DEV_MEMORY_UTIL_RATIO": "gpu_mem_copy_util",
             "DCGM_FI_DEV_MEM_COPY_UTIL": "gpu_mem_copy_util",
+            "DCGM_FI_DEV_FB_USED_BYTES": "gpu_fb_used_mb",
             "DCGM_FI_DEV_FB_USED": "gpu_fb_used_mb",
+            "DCGM_FI_DEV_BOARD_POWER_WATTS": "gpu_power_watts",
             "DCGM_FI_DEV_POWER_USAGE": "gpu_power_watts",
             # GPU (DCGM PROF) — compute intensity & data movement.
             # Availability varies by exporter config; absent metrics
             # surface as None.
+            "DCGM_FI_PROF_TENSOR_UTIL_RATIO": "gpu_tensor_active",
+            "DCGM_FI_PROF_PIPE_TENSOR_ACTIVE": "gpu_tensor_active",
+            "DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO": "gpu_gr_engine_active",
+            "DCGM_FI_PROF_GR_ENGINE_ACTIVE": "gpu_gr_engine_active",
+            "DCGM_FI_PROF_DRAM_UTIL_RATIO": "gpu_dram_active",
+            "DCGM_FI_PROF_DRAM_ACTIVE": "gpu_dram_active",
+            "DCGM_FI_PROF_NVLINK_THROUGHPUT_BYTES_PER_SECOND": "gpu_nvlink_throughput_bps",
+            "DCGM_FI_DEV_NVLINK_THROUGHPUT_BYTES_PER_SECOND": "gpu_nvlink_throughput_bps",
             "DCGM_FI_PROF_SM_ACTIVE": "gpu_sm_active",
             "DCGM_FI_PROF_SM_OCCUPANCY": "gpu_sm_occupancy",
-            "DCGM_FI_PROF_PIPE_TENSOR_ACTIVE": "gpu_tensor_active",
             "DCGM_FI_PROF_PIPE_FP16_ACTIVE": "gpu_fp16_active",
             "DCGM_FI_PROF_PIPE_FP32_ACTIVE": "gpu_fp32_active",
             "DCGM_FI_PROF_PIPE_FP64_ACTIVE": "gpu_fp64_active",
-            "DCGM_FI_PROF_GR_ENGINE_ACTIVE": "gpu_gr_engine_active",
-            "DCGM_FI_PROF_DRAM_ACTIVE": "gpu_dram_active",
             "DCGM_FI_PROF_NVLINK_TX_DATA": "gpu_nvlink_tx",
             "DCGM_FI_PROF_NVLINK_RX_DATA": "gpu_nvlink_rx",
+            "DCGM_FI_PROF_PCIE_TX_BYTES": "gpu_pcie_tx",
             "DCGM_FI_PROF_PCIE_TX_DATA": "gpu_pcie_tx",
+            "DCGM_FI_PROF_PCIE_RX_BYTES": "gpu_pcie_rx",
             "DCGM_FI_PROF_PCIE_RX_DATA": "gpu_pcie_rx",
             # Pod resources
             "container_cpu_usage_seconds_total": "pod_cpu_rate",
@@ -733,7 +744,8 @@ class MetricsAnalyzer:
             # Extract values from query result
             result_data = query_result.get("data", {}).get("result", [])
             if not result_data:
-                summaries[short_name] = None
+                if short_name not in summaries or summaries[short_name] is None:
+                    summaries[short_name] = None
                 continue
 
             # Rate metrics that should be summed across pods (not averaged)
@@ -787,7 +799,8 @@ class MetricsAnalyzer:
                             continue
 
             if not all_values:
-                summaries[short_name] = None
+                if short_name not in summaries or summaries[short_name] is None:
+                    summaries[short_name] = None
                 continue
 
             summaries[short_name] = {

@@ -152,10 +152,32 @@ def cmd_cluster_scan(args):
     """Scan cluster resources."""
     _ensure_launcher_db()
     import json as _json
-    from launcher.cluster_scanner import scan_cluster_resources
+    from launcher.cluster_scanner import scan_cluster_resources, scan_full_resources
     from launcher.database import get_db
 
     cluster = _resolve_cluster(args.name)
+    fmt = getattr(args, 'format', 'json')
+    out_path = getattr(args, 'output', None)
+
+    if fmt == 'yaml':
+        from core.cluster_scan_yaml import cluster_scan_yaml
+        print(f"Scanning cluster '{args.name}' (live, full document)...")
+        resources, envelope, error = scan_full_resources(cluster, args.namespace)
+        if error:
+            print(f"Error: {error}")
+            return 1
+        output = cluster_scan_yaml(
+            resources, envelope=envelope,
+            target={'cluster': cluster.get('name') or args.name,
+                    'namespace': args.namespace},
+            namespace=args.namespace)
+        if out_path:
+            with open(out_path, 'w') as f:
+                f.write(output)
+            print(f"Wrote {out_path}")
+        else:
+            print(output)
+        return 0
 
     print(f"Scanning cluster '{args.name}'...")
     try:
@@ -238,6 +260,86 @@ def _is_oc():
         return r.returncode == 0 and 'Route' in r.stdout
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return False
+
+
+def _resolve_cluster_ref(ref):
+    """Look up a cluster by integer id or name. Returns cluster dict or None."""
+    _ensure_launcher_db()
+    owner_id = _get_cli_owner_id()
+    from launcher.database import get_db
+    with get_db() as conn:
+        if isinstance(ref, int) or (isinstance(ref, str) and ref.isdigit()):
+            row = conn.execute('SELECT * FROM clusters WHERE owner_id = ? AND id = ?',
+                               (owner_id, int(ref))).fetchone()
+        else:
+            row = conn.execute('SELECT * FROM clusters WHERE owner_id = ? AND name = ?',
+                               (owner_id, ref)).fetchone()
+    if not row:
+        print(f"Error: cluster {ref!r} not found. Run 'serveit cluster list' to see registered clusters.")
+        return None
+    return dict(row)
+
+
+def cmd_apply(args):
+    """Execute a serveit.recipe-request document against a target cluster."""
+    _setup_paths()
+    import json as _json
+    from core.recipe_request import load_request_file, RequestError
+    from core.recipe_executor import execute_recipe_request
+
+    try:
+        request = load_request_file(args.file)
+    except FileNotFoundError:
+        print(f'Error: {args.file} not found')
+        return 1
+    except RequestError as exc:
+        print(f'Error: {exc} (code={exc.code})')
+        return 1
+
+    if args.dry_run:
+        request.run['dry_run'] = True
+
+    kubeconfig_path = args.kubeconfig or request.target.get('kubeconfig')
+    temp_kubeconfig = None
+    if request.target.get('cluster') is not None:
+        cluster = _resolve_cluster_ref(request.target['cluster'])
+        if cluster is None:
+            return 1
+        try:
+            temp_kubeconfig = _get_cluster_kubeconfig(cluster)
+        except SystemExit:
+            return 1
+        kubeconfig_path = temp_kubeconfig
+
+    def _log(message):
+        if not args.quiet:
+            print(message, flush=True)
+
+    try:
+        result = execute_recipe_request(request,
+                                        db_path=args.db,
+                                        run_name=args.name,
+                                        kubeconfig=kubeconfig_path,
+                                        log=_log)
+    finally:
+        if temp_kubeconfig:
+            try:
+                os.unlink(temp_kubeconfig)
+            except OSError:
+                pass
+
+    summary = _json.dumps(result, indent=2, default=str)
+    if args.output:
+        with open(args.output, 'w') as f:
+            f.write(summary + '\n')
+    print(summary)
+
+    status = result.get('status')
+    if status == 'ok':
+        return 0
+    if status == 'blocked':
+        return 2
+    return 1
 
 
 # ── Run command ──────────────────────────────────────────────────────────────
@@ -1067,6 +1169,26 @@ def main():
     scan_p.add_argument('name', help='Cluster name to scan')
     scan_p.add_argument('--namespace', type=str, default='serveit',
                         help='Namespace (default: serveit)')
+    scan_p.add_argument('--format', choices=['json', 'yaml'], default='json',
+                        help='Output format: json summary (cached) or full serveit.cluster-scan v1 YAML (live)')
+    scan_p.add_argument('--output', type=str, default=None,
+                        help='Write the scan document to a file instead of stdout (yaml mode)')
+
+    # ── apply ────────────────────────────────────────────────────────────
+    apply_p = sub.add_parser('apply',
+                             help='Execute a serveit.recipe-request document (YAML/JSON) on a target cluster')
+    apply_p.add_argument('file', help='Path to the recipe-request document (serveit.recipe-request v1)')
+    apply_p.add_argument('--db', type=str, default='/mnt/storage/serveit.db',
+                         help='SQLite DB for the run record (default: /mnt/storage/serveit.db)')
+    apply_p.add_argument('--name', type=str, default=None,
+                         help='Run name (default: recipe-<request_id>)')
+    apply_p.add_argument('--kubeconfig', type=str, default=None,
+                         help='Kubeconfig path (overrides the document target)')
+    apply_p.add_argument('--dry-run', action='store_true',
+                         help='Validate + scan + feasibility only; nothing is deployed')
+    apply_p.add_argument('--output', type=str, default=None,
+                         help='Write the result summary JSON to this file')
+    apply_p.add_argument('--quiet', action='store_true', help='Only print the final JSON summary')
 
     # ── run ──────────────────────────────────────────────────────────────
     run_parser = sub.add_parser('run', help='Run an optimization',
@@ -1092,6 +1214,9 @@ def main():
             return cmd_cluster_remove(args)
         elif args.cluster_action == 'scan':
             return cmd_cluster_scan(args)
+
+    elif args.command == 'apply':
+        return cmd_apply(args)
 
     elif args.command == 'run':
         return cmd_run(args)

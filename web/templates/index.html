@@ -86,6 +86,10 @@
                     <div class="recipes-icon">🧪</div>
                     <div class="step-label">Recipes</div>
                 </div>
+                <div class="step-indicator" id="benchmark-job-indicator" style="cursor:pointer;">
+                    <div class="recipes-icon">📥</div>
+                    <div class="step-label">Benchmark job</div>
+                </div>
                 <div class="step-indicator report-indicator" id="report-indicator">
                     <div class="report-icon">📊</div>
                     <div class="step-label">Analytics</div>
@@ -223,6 +227,7 @@
     <script src="{{ url_for('static', filename='js/modules/navigation.js') }}?v={{ range(10000,99999) | random }}"></script>
     <script src="{{ url_for('static', filename='js/modules/resume.js') }}?v={{ range(10000,99999) | random }}"></script>
     <script src="{{ url_for('static', filename='js/modules/recipes.js') }}?v={{ range(10000,99999) | random }}"></script>
+    <script src="{{ url_for('static', filename='js/modules/benchmark-job.js') }}?v={{ range(10000,99999) | random }}"></script>
     <script src="{{ url_for('static', filename='report/core/registry.js') }}?v={{ range(10000,99999) | random }}"></script>
     <script src="{{ url_for('static', filename='report/core/helpers.js') }}?v={{ range(10000,99999) | random }}"></script>
     <script src="{{ url_for('static', filename='report/core/context.js') }}?v={{ range(10000,99999) | random }}"></script>

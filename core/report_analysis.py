@@ -7,11 +7,83 @@ recommendations, chart data preparation.
 """
 
 import logging
+import json
 from typing import List, Dict, Any
 
 from core.report_data import TestResult, ParetoPoint
 
 logger = logging.getLogger(__name__)
+
+
+def _report_ranking_ok(row):
+    """Rankings accept only rows whose content can be trusted."""
+    return _report_row_usable(row)
+
+
+def _report_row_usable(row):
+    """Exclude BLIS results that lack zero-failure/horizon evidence from rankings."""
+    if not row.is_successful:
+        return False
+    if getattr(row, 'status', '') == 'skipped':
+        return False
+    if getattr(row, 'quality', 'ok') == 'discard':
+        return False
+    try:
+        cfg = json.loads(row.test_config_json) if isinstance(row.test_config_json, str) else row.test_config_json
+    except (ValueError, TypeError):
+        cfg = {}
+    if isinstance(cfg, dict) and cfg.get('use_blis'):
+        from core.blis import blis_evidence_trusted
+        # BLIS only ranks EP rows with explicit enable_dbo=False; anything else is untrusted.
+        arch = (cfg.get('architecture') or '').lower()
+        is_ep = arch in ('ep', 'dpep')
+        if is_ep and cfg.get('enable_dbo') is not False:
+            return False
+        if not is_ep and cfg.get('enable_dbo'):
+            return False
+        return blis_evidence_trusted(
+            row.metrics_json, row.test_config_json)
+    try:
+        metrics = json.loads(row.metrics_json) if isinstance(row.metrics_json, str) else row.metrics_json
+    except (ValueError, TypeError, AttributeError):
+        return False
+    if not isinstance(metrics, dict):
+        return False
+    extra = metrics.get('additional_metrics') or {}
+    if not isinstance(extra, dict):
+        return False
+    # Mixed BLIS/tracker rows may carry fate without blis=true
+    if 'fate' in extra:
+        from core.blis import blis_evidence_trusted
+        return blis_evidence_trusted(metrics, row.test_config_json)
+    return True
+
+
+def _validated_epp_winner(entry, manifest, current, percentile='p90'):
+    """Only full-duration final evaluations may expose a deployable router."""
+    if percentile == 'throughput':
+        throughput = entry.get('throughput_p90')
+        objective = -float(throughput) if throughput and throughput > 0 else None
+    else:
+        latency = entry.get(f'ttft_{percentile}')
+        objective = float(latency) if latency and latency > 0 else None
+    if (entry.get('phase') != 'final' or not entry.get('validated')
+            or objective is None or not manifest):
+        return current
+    import json
+    import yaml
+    try:
+        configmap = json.loads(manifest).get('epp-configmap', '')
+        document = yaml.safe_load(configmap) or {}
+        data = document.get('data') or {}
+        body = yaml.safe_load(next(iter(data.values())))
+        if not isinstance(body, dict):
+            return current
+        if current is None or objective < current[0]:
+            return (objective, body, entry['name'])
+    except (ValueError, TypeError, StopIteration, yaml.YAMLError, AttributeError):
+        pass
+    return current
 
 
 class ReportAnalyzer:
@@ -27,7 +99,7 @@ class ReportAnalyzer:
         A configuration is on the Pareto frontier if no other configuration
         is strictly better in all objectives (lower latency, higher throughput, lower cost).
         """
-        successful = [r for r in results if r.is_successful]
+        successful = [r for r in results if _report_ranking_ok(r)]
 
         if not successful:
             logger.warning("No successful test results for Pareto analysis")
@@ -39,7 +111,7 @@ class ReportAnalyzer:
             throughput = getattr(config, throughput_metric)
             cost = config.total_gpus
 
-            if ttft is None or throughput is None or cost == 0:
+            if ttft is None or throughput is None or cost == 0 or ttft <= 0:
                 continue
 
             efficiency = throughput / cost
@@ -79,14 +151,16 @@ class ReportAnalyzer:
 
     def get_summary_statistics(self, results: List[TestResult]) -> Dict[str, Any]:
         """Calculate summary statistics across all tests."""
-        successful = [r for r in results if r.is_successful]
+        successful = [r for r in results if _report_ranking_ok(r)]
+        completed = [r for r in results if r.is_successful]
         broken = [r for r in results if r.status == 'completed' and not r.is_successful]
 
-        if not successful:
+        if not completed:
             return {
                 'total_tests': len(results),
                 'successful_tests': 0,
                 'failed_tests': len([r for r in results if r.status == 'failed']),
+                'discarded_tests': sum(1 for r in results if r.quality == 'discard' or r.status == 'failed' or r.status == 'skipped'),
                 'broken_tests': len(broken),
                 'error': 'No successful tests'
             }
@@ -104,25 +178,42 @@ class ReportAnalyzer:
             if arch_results:
                 by_arch[arch] = {
                     'count': len(arch_results),
-                    'avg_ttft_p90': sum(r.ttft_p90 for r in arch_results) / len(arch_results),
-                    'avg_throughput_p90': sum(r.throughput_p90 for r in arch_results) / len(arch_results),
-                    'avg_throughput_mean': sum((r.throughput_mean or r.throughput_p90) for r in arch_results) / len(arch_results),
+                    'avg_ttft_p90': (sum(r.ttft_p90 for r in arch_results if r.ttft_p90 and r.ttft_p90 > 0) /
+                                     max(1, sum(1 for r in arch_results if r.ttft_p90 and r.ttft_p90 > 0))),
+                    'avg_throughput_p90': (sum(r.throughput_p90 for r in arch_results if r.throughput_p90 is not None) /
+                                           max(1, sum(1 for r in arch_results if r.throughput_p90 is not None))),
+                    'avg_throughput_mean': (sum((r.throughput_mean or r.throughput_p90 or 0) for r in arch_results) /
+                                            max(1, len(arch_results))),
                     'avg_gpus': sum(r.total_gpus for r in arch_results) / len(arch_results),
-                    'best_ttft': min(r.ttft_p90 for r in arch_results),
-                    'best_throughput': max((r.throughput_mean or r.throughput_p90) for r in arch_results),
+                    'best_ttft': (min(r.ttft_p90 for r in arch_results if r.ttft_p90 and r.ttft_p90 > 0)
+                                  if any(r.ttft_p90 and r.ttft_p90 > 0 for r in arch_results) else None),
+                    'best_throughput': (max((r.throughput_mean or r.throughput_p90 or 0) for r in arch_results)
+                                        if any((r.throughput_mean is not None or r.throughput_p90 is not None) for r in arch_results)
+                                        else None),
                 }
 
-        best_ttft_config = min(all_valid, key=lambda r: r.ttft_p90)
+        best_ttft_config = min((r for r in all_valid if r.ttft_p90 and r.ttft_p90 > 0), key=lambda r: r.ttft_p90, default=None)
         best_itl_valid = [r for r in all_valid if r.itl_p90 and r.itl_p90 > 0]
         best_itl_config = min(best_itl_valid, key=lambda r: r.itl_p90) if best_itl_valid else None
-        best_throughput_config = max(all_valid, key=lambda r: r.throughput_mean or r.throughput_p90 or 0)
-        best_efficiency_config = max(all_valid, key=lambda r: (r.throughput_mean or r.throughput_p90 or 0) / max(r.total_gpus, 1))
+        best_throughput_config = max((r for r in all_valid if r.throughput_mean is not None or r.throughput_p90 is not None), key=lambda r: r.throughput_mean or r.throughput_p90 or 0, default=None)
+        best_efficiency_config = max((r for r in all_valid if r.throughput_mean is not None or r.throughput_p90 is not None), key=lambda r: (r.throughput_mean or r.throughput_p90 or 0) / max(r.total_gpus, 1), default=None)
+        if best_ttft_config is None or best_throughput_config is None:
+            return {
+                'total_tests': len(results),
+                'successful_tests': len(completed),
+                'failed_tests': len([r for r in results if r.status == 'failed']),
+                'discarded_tests': sum(1 for r in results if r.quality == 'discard' or r.status == 'failed' or r.status == 'skipped'),
+                'broken_tests': len(broken),
+                'by_architecture': {},
+                'best_configs': {},
+                'discarded_only': True,
+            }
 
         return {
             'total_tests': len(results),
-            'successful_tests': len(successful),
+            'successful_tests': len(completed),
             'failed_tests': len([r for r in results if r.status == 'failed']),
-            'discarded_tests': len([r for r in results if r.quality == 'discard']) + len([r for r in results if r.status == 'failed']),
+            'discarded_tests': sum(1 for r in results if r.quality == 'discard' or r.status == 'failed' or r.status == 'skipped'),
             'broken_tests': len(broken),
             'by_architecture': by_arch,
             'best_configs': {
@@ -163,11 +254,12 @@ class ReportAnalyzer:
                     'efficiency': (best_efficiency_config.throughput_mean or best_efficiency_config.throughput_p90 or 0) / max(best_efficiency_config.total_gpus, 1),
                 },
                 'by_architecture': {arch.upper(): {
-                    'best_ttft_p90': min(r.ttft_p90 for r in arch_rs),
-                    'best_ttft_p95': min((r.ttft_p95 or 1e9) for r in arch_rs),
-                    'best_ttft_p99': min((r.ttft_p99 or 1e9) for r in arch_rs),
+                    'best_ttft_p90': (min((r.ttft_p90 for r in arch_rs if r.ttft_p90 and r.ttft_p90 > 0), default=None)),
+                    'best_ttft_p95': (min((r.ttft_p95 for r in arch_rs if r.ttft_p95 and r.ttft_p95 > 0), default=None)),
+                    'best_ttft_p99': (min((r.ttft_p99 for r in arch_rs if r.ttft_p99 and r.ttft_p99 > 0), default=None)),
                     'best_throughput_mean': max((r.throughput_mean or 0) for r in arch_rs),
-                    'best_name_ttft': min(arch_rs, key=lambda r: r.ttft_p90).display_label,
+                    'best_name_ttft': (min(arch_rs, key=lambda r: r.ttft_p90 if r.ttft_p90 and r.ttft_p90 > 0 else float('inf')).display_label
+                                       if any(r.ttft_p90 and r.ttft_p90 > 0 for r in arch_rs) else None),
                     'best_name_tput': max(arch_rs, key=lambda r: r.throughput_mean or 0).display_label,
                 } for arch in ['aggregated', 'pd', 'ep']
                   for arch_rs in [[r for r in all_valid if r.architecture == arch]]
@@ -454,7 +546,7 @@ class ReportAnalyzer:
         all_pd_tests = []
         all_ep_tests = []
         for r in results:
-            if not r.is_successful:
+            if not _report_ranking_ok(r):
                 continue
             if r.config_name.startswith('step2'):
                 step2_tests.append(r)
@@ -603,13 +695,13 @@ class ReportAnalyzer:
                 'prefill_tp': test_settings.get('prefill_tp') or r.tensor_parallelism,
                 'decode_tp': test_settings.get('decode_tp') or r.tensor_parallelism,
                 'ttft_p50': round(r.ttft_p50, 1) if r.ttft_p50 else None,
-                'ttft_p90': round(r.ttft_p90, 1),
+                'ttft_p90': round(r.ttft_p90, 1) if r.ttft_p90 is not None else None,
                 'ttft_p95': round(r.ttft_p95, 1) if r.ttft_p95 else None,
                 'ttft_p99': round(r.ttft_p99, 1) if r.ttft_p99 else None,
                 'itl_p90': round(r.itl_p90, 2) if r.itl_p90 else None,
                 'throughput_mean': round(r.throughput_mean, 2) if r.throughput_mean else None,
                 'throughput_p50': round(r.throughput_p50, 2) if r.throughput_p50 else None,
-                'throughput_p90': round(r.throughput_p90, 2),
+                'throughput_p90': round(r.throughput_p90, 2) if r.throughput_p90 is not None else None,
                 'throughput_p95': round(r.throughput_p95, 2) if r.throughput_p95 else None,
                 'throughput_p99': round(r.throughput_p99, 2) if r.throughput_p99 else None,
                 'gpus': r.total_gpus,
@@ -788,13 +880,13 @@ class ReportAnalyzer:
             tput_field = f'throughput_{pctl}'
             pctl_data = {}
             # Use comprehensive pools (all results except calibration/cache sweep)
-            valid_agg = [r for r in all_agg_tests if getattr(r, ttft_field, None)]
+            valid_agg = [r for r in all_agg_tests if (getattr(r, ttft_field, None) or 0) > 0]
             if valid_agg:
                 pctl_data['aggregated'] = _select_3(valid_agg, ttft_field, tput_field)
-            valid_pd = [r for r in all_pd_tests if getattr(r, ttft_field, None)]
+            valid_pd = [r for r in all_pd_tests if (getattr(r, ttft_field, None) or 0) > 0]
             if valid_pd:
                 pctl_data['pd'] = _select_3(valid_pd, ttft_field, tput_field)
-            valid_ep = [r for r in all_ep_tests if getattr(r, ttft_field, None)]
+            valid_ep = [r for r in all_ep_tests if (getattr(r, ttft_field, None) or 0) > 0]
             if valid_ep:
                 pctl_data['ep'] = _select_3(valid_ep, ttft_field, tput_field)
             if pctl_data:
@@ -900,18 +992,23 @@ class ReportAnalyzer:
         # --- EP vs Aggregated comparison data ---
         ep_vs_agg = None
         if best_ep_throughput and aggregated_baseline:
-            ep_ttft = best_ep_throughput['ttft_p90'] or 0
-            agg_ttft = aggregated_baseline['ttft_p90'] or 0
+            best_ep_ttft = min((r for r in all_ep_tests if r.ttft_p90 and r.ttft_p90 > 0),
+                               key=lambda r: r.ttft_p90, default=None)
+            agg_ep_ttft = aggregated_throughput if aggregated_throughput else aggregated_baseline
+            ep_ttft = (best_ep_ttft.ttft_p90 if best_ep_ttft else None)
+            agg_ttft_better = agg_ep_ttft['ttft_p90'] or 0
             ep_tput = best_ep_throughput['throughput_p90'] or 0
-            agg_tput = aggregated_baseline['throughput_p90'] or 0
-            ep_vs_agg = {
-                'ep': best_ep_throughput,
-                'aggregated': aggregated_baseline,
-                'ttft_winner': 'EP' if ep_ttft <= agg_ttft else 'Aggregated',
-                'ttft_diff_pct': round(abs(ep_ttft - agg_ttft) / max(agg_ttft, 0.01) * 100, 1),
-                'throughput_winner': 'EP' if ep_tput >= agg_tput else 'Aggregated',
-                'throughput_diff_pct': round(abs(ep_tput - agg_tput) / max(agg_tput, 0.01) * 100, 1),
-            }
+            agg_tput = agg_ep_ttft['throughput_p90'] or 0
+            if best_ep_ttft:
+                diff_pct = round(abs(ep_ttft - agg_ttft_better) / max(agg_ttft_better, 0.01) * 100, 1)
+                ep_vs_agg = {
+                    'ep': best_ep_throughput,
+                    'aggregated': agg_ep_ttft,
+                    'ttft_winner': 'EP' if ep_ttft <= agg_ttft_better else 'Aggregated',
+                    'ttft_diff_pct': diff_pct,
+                    'throughput_winner': 'EP' if ep_tput >= agg_tput else 'Aggregated',
+                    'throughput_diff_pct': round(abs(ep_tput - agg_tput) / max(agg_tput, 0.01) * 100, 1),
+                }
 
         # --- Constraint notes (from DB) ---
         # Asymmetric TP / NIXL constraints only apply to PD architecture.
@@ -989,7 +1086,7 @@ class ReportAnalyzer:
     def build_chart_data(self, results, pareto, stats,
                          calibration_results=None):
         """Build chart data dicts for the frontend (no Plotly dependency)."""
-        successful = [r for r in results if r.is_successful]
+        successful = [r for r in results if _report_ranking_ok(r)]
         arch_colors = {
             'aggregated': '#1f77b4',
             'pd': '#ff7f0e',
@@ -1579,6 +1676,7 @@ class ReportAnalyzer:
                 'nixl_degraded': False,
                 'cache_hit_pct': None,
                 'quality': getattr(r, 'quality', 'ok') or 'ok',
+                'usable': _report_ranking_ok(r),
                 'deploy_timing': None,
             })
             if r.metrics_json:
@@ -1640,6 +1738,16 @@ class ReportAnalyzer:
         Returns a dict with charts, summary, all_results, and recommendation.
         """
         self._sweep_config_keys = []
+        self._skipped_tests = 0
+        try:
+            _skip_row = loader.conn.execute(
+                'SELECT optimal_config FROM optimization_runs WHERE id = ?', (run_id,)
+            ).fetchone()
+            if _skip_row and _skip_row['optimal_config']:
+                import json as _json
+                self._skipped_tests = int((_json.loads(_skip_row['optimal_config']) or {}).get('skipped_tests') or 0)
+        except Exception:
+            pass
         results = loader.get_all_test_results(run_id)
         if not results:
             return None
@@ -1655,14 +1763,14 @@ class ReportAnalyzer:
         # Step 2/3 calibration results for the TP sweep Pareto chart
         calibration_results = [
             r for r in results
-            if r.config_name.startswith(('step2', 'step3')) and r.is_successful
+            if r.config_name.startswith(('step2', 'step3')) and _report_ranking_ok(r)
         ]
 
         # Step 10 calibrated QPS results + Step 11 EPP results (separate section)
         step10_results = [
             r for r in results
             if (r.config_name.startswith('step9-') or r.config_name.startswith('step10') or r.config_name.startswith('step11-epp-'))
-            and r.is_successful
+            and _report_ranking_ok(r)
         ]
 
         pareto = self.calculate_pareto_frontier(test_results)
@@ -1901,8 +2009,10 @@ class ReportAnalyzer:
 
         # Step 11: EPP tuning results (grouped by architecture)
         epp_tuning_data = None
+        from core.orchestrator.parser import objective_percentile
+        _winner_percentile = objective_percentile(_run_cfg)
         has_post_step9 = any(r.config_name.startswith(('step10', 'step11', 'step12', 'step13')) for r in results)
-        epp_results = [r for r in results if r.config_name.startswith('step11-epp-') and r.is_successful]
+        epp_results = [r for r in results if r.config_name.startswith('step11-epp-') and _report_ranking_ok(r)]
         def _prom_tokens_per_second(prom_dict):
             pt = prom_dict.get('vllm_prompt_tokens_rate')
             gn = prom_dict.get('vllm_generation_tokens_rate')
@@ -2019,25 +2129,28 @@ class ReportAnalyzer:
                 # Prometheus TTFT fallback: guidellm's TTFT measurement
                 # is broken for some EPP configs (count=0). Use Prometheus
                 # vllm_ttft_p90 (seconds→ms) when the guidellm value is 0.
-                _pr_all = {}
+                _prom_ttft = {}
                 try:
                     import json as _prj
-                    _pr_all = _prj.loads(r.metrics_json).get('prometheus_metrics', {}) if r.metrics_json else {}
+                    _prom_ttft = _prj.loads(r.metrics_json).get('prometheus_metrics', {}) if r.metrics_json else {}
                 except Exception:
                     pass
-                _prom_ttft_p90 = _pr_all.get('vllm_ttft_p90')
-                _prom_ttft_p90 = _prom_ttft_p90.get('avg') if isinstance(_prom_ttft_p90, dict) else _prom_ttft_p90
-                _prom_ttft_ms = round(_prom_ttft_p90 * 1000, 2) if _prom_ttft_p90 and _prom_ttft_p90 > 0 else None
+                def _prom_ttft_ms(percentile):
+                    val = _prom_ttft.get(f'vllm_ttft_{percentile}')
+                    val = val.get('avg') if isinstance(val, dict) else val
+                    return round(val * 1000, 2) if val and val > 0 else None
+                def _ttft(value, percentile):
+                    return round(value, 2) if value else _prom_ttft_ms(percentile)
                 entry = {
                     'name': name,
                     'phase': phase,
                     'structure': structure,
                     'test_id': r.config_name,
                     'config_name': r.display_label,
-                    'ttft_p50': round(r.ttft_p50, 2) if r.ttft_p50 else _prom_ttft_ms,
-                    'ttft_p90': round(r.ttft_p90, 2) if r.ttft_p90 else _prom_ttft_ms,
-                    'ttft_p95': round(r.ttft_p95, 2) if r.ttft_p95 else _prom_ttft_ms,
-                    'ttft_p99': round(r.ttft_p99, 2) if r.ttft_p99 else _prom_ttft_ms,
+                    'ttft_p50': _ttft(r.ttft_p50, 'p50'),
+                    'ttft_p90': _ttft(r.ttft_p90, 'p90'),
+                    'ttft_p95': _ttft(r.ttft_p95, 'p95'),
+                    'ttft_p99': _ttft(r.ttft_p99, 'p99'),
                     'throughput_mean': round(r.throughput_mean, 2) if r.throughput_mean else None,
                     'throughput_p50': round(r.throughput_p50, 2) if r.throughput_p50 else None,
                     'throughput_p90': round(r.throughput_p90, 2) if r.throughput_p90 else None,
@@ -2058,6 +2171,7 @@ class ReportAnalyzer:
                         entry['concurrency'] = _tc.get('num_users')
                         entry['duration'] = _tc.get('test_duration')
                         entry['epp_config'] = _tc.get('epp_config')
+                        entry['baseline_test_id'] = _tc.get('epp_baseline_test_id')
                         entry['tp'] = _tc.get('tensor_parallelism')
                         entry['prefill_tp'] = _tc.get('prefill_tp')
                         entry['decode_tp'] = _tc.get('decode_tp')
@@ -2075,21 +2189,21 @@ class ReportAnalyzer:
                                 pass
                     except Exception:
                         pass
+                entry['validated'] = False
+                if getattr(r, 'quality', 'ok') == 'discard':
+                    entry['validated'] = False
+                elif phase == 'final' and (_run_cfg.get('use_blis') or
+                                         (r.metrics_json and 'blis_simulation' in str(r.metrics_json))):
+                    from core.blis import blis_evidence_trusted
+                    entry['validated'] = blis_evidence_trusted(r.metrics_json, r.test_config_json)
+                elif phase == 'final':
+                    from core.orchestrator.parser import full_duration_evidence
+                    entry['validated'] = full_duration_evidence(r.metrics_json, r.test_config_json)
                 by_arch.setdefault(arch, []).append(entry)
                 # Track the winner's as-run configmap for a deployable spec
-                if entry.get('ttft_p90') is not None and r.manifests_yaml:
-                    try:
-                        import yaml as _yaml5
-                        _cm_w = _json2.loads(r.manifests_yaml).get('epp-configmap', '')
-                        if _cm_w:
-                            _cm_doc_w = _yaml5.safe_load(_cm_w)
-                            _body_w = _yaml5.safe_load(
-                                _cm_doc_w['data'][list(_cm_doc_w['data'].keys())[0]])
-                            cur = winner_specs.get(arch)
-                            if cur is None or (entry['ttft_p90'] or 1e18) < cur[0]:
-                                winner_specs[arch] = (entry['ttft_p90'], _body_w, name)
-                    except Exception:
-                        pass
+                winner = _validated_epp_winner(entry, r.manifests_yaml, winner_specs.get(arch), _winner_percentile)
+                if winner is not None:
+                    winner_specs[arch] = winner
 
             # Get run config for SLA target info
             target_ms = None
@@ -2107,14 +2221,16 @@ class ReportAnalyzer:
             non_epp = [r for r in results if not r.config_name.startswith('step11-epp-')
                        and not r.config_name.startswith(('step2', 'step3', 'step9', 'step10',
                                                          'step12', 'step13', 'step14'))
-                       and r.is_successful]
+                       and _report_ranking_ok(r)]
             for arch_key in by_arch:
-                if arch_key == 'pd':
-                    candidates = [r for r in non_epp if r.architecture == 'pd']
-                else:
-                    candidates = [r for r in non_epp if r.architecture == 'aggregated']
+                candidates = [r for r in non_epp if r.architecture == arch_key]
+                baseline_ids = {e['baseline_test_id'] for e in by_arch[arch_key] if e.get('baseline_test_id')}
+                if baseline_ids:
+                    candidates = [r for r in candidates if r.config_name in baseline_ids]
                 if candidates:
-                    best = min(candidates, key=lambda r: r.ttft_p99 or r.ttft_p90 or float('inf'))
+                    best = (max(candidates, key=lambda r: r.throughput_p90 or 0)
+                            if _run_goal == 'throughput'
+                            else min(candidates, key=lambda r: getattr(r, f'ttft_{_winner_percentile}', None) or float('inf')))
                     baselines[arch_key] = {
                         'config_name': best.display_label,
                         'ttft_p50': round(best.ttft_p50, 2) if best.ttft_p50 else None,
@@ -2338,14 +2454,15 @@ class ReportAnalyzer:
                 'baselines': baselines,
                 'target_ms': target_ms,
                 'target_percentile': target_pct,
+                'winner_percentile': _winner_percentile,
                 'winner_specs': {
-                    arch: {'name': w[2], 'ttft_p90': w[0], 'spec': w[1]}
+                    arch: {'name': w[2], 'ttft_objective': w[0], 'percentile': _winner_percentile, 'spec': w[1]}
                     for arch, w in winner_specs.items()
                 },
             }
         elif run_config and run_config.get('epp_benchmark') and has_post_step9:
             skipped = []
-            successful = [r for r in results if r.is_successful and not r.config_name.startswith(('step2', 'step3', 'step9', 'step10', 'step11'))]
+            successful = [r for r in results if _report_ranking_ok(r) and not r.config_name.startswith(('step2', 'step3', 'step9', 'step10', 'step11'))]
             for arch_key in ['pd', 'aggregated', 'ep']:
                 if any(r.architecture.lower() == arch_key for r in successful):
                     arch_results_for_key = [r for r in successful if r.architecture.lower() == arch_key]
@@ -2414,7 +2531,7 @@ class ReportAnalyzer:
         sweep = {}
         for r in results:
             m = re.match(r'step14-lora-(.+)-n(\d+)$', r.config_name or '')
-            if not m or not r.is_successful:
+            if not m or not _report_ranking_ok(r):
                 continue
             skey, n = m.group(1), int(m.group(2))
             gpu_resident = None

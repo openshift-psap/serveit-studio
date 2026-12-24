@@ -63,6 +63,9 @@ class TestResult:
     request_successful: Optional[int] = None
     request_incomplete: Optional[int] = None
     request_errored: Optional[int] = None
+    # Bodiless guidellm warmup probes that the gateway rejected (phantom errors).
+    # Counted in the raw request_totals but excluded from request_errored.
+    warmup_probe_errors: Optional[int] = None
 
     # Benchmark timing
     benchmark_duration_s: Optional[float] = None

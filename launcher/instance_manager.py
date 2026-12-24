@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import uuid
 import base64
 import subprocess
 import threading
@@ -16,7 +17,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -64,29 +65,90 @@ def _validated_backup_path(value: str) -> Path:
     return resolved
 
 
-def _kubectl(args: list, input_data: str = None, proxy: str = None) -> subprocess.CompletedProcess:
+_creation_state = threading.local()
+
+
+class _CreationCancelled(RuntimeError):
+    pass
+
+
+def _cancel_requested(instance_id):
+    # Fail closed: on DB failure or missing row, treat cancel as requested so a
+    # pending-delete instance is never marked running by mistake.
+    try:
+        with get_db() as conn:
+            row = conn.execute('SELECT delete_requested FROM instances WHERE id = ?', (instance_id,)).fetchone()
+        return not row or bool(row[0])
+    except Exception:
+        logger.warning('Unable to check deletion state for instance %s — treating as cancelled', instance_id)
+        return True
+
+
+def _namespace_has_other_instances(wl_ns: str, exclude_instance_id: int, exclude_cluster_id: int = None) -> bool:
+    """True if another active ServeIt instance shares the same workload namespace.
+
+    Rows that are already being deleted, are in error, or have exhausted their
+    delete attempts do not block sibling cleanup; only live instances count."""
+    if not wl_ns:
+        return True
+    try:
+        with get_db() as conn:
+            row = conn.execute(
+                """SELECT 1 FROM instances
+                   WHERE workload_namespace = ?
+                     AND id != ?
+                     AND (? IS NULL OR cluster_id = ?)
+                     AND status != 'deleting'
+                     AND (delete_requested IS NULL OR delete_requested = 0)
+                   LIMIT 1""",
+                (wl_ns, exclude_instance_id, exclude_cluster_id, exclude_cluster_id),
+            ).fetchone()
+    except Exception:
+        return True
+    return row is not None
+
+
+def _is_namespace_notfound(result, namespace: str) -> bool:
+    text = ((result.stdout or '') + (result.stderr or '')).lower()
+    wanted = re.escape((namespace or '').lower())
+    return re.search(rf'namespaces??\s+["\']{wanted}["\']\s+not found', text) is not None
+
+
+def _kubectl(args: list, input_data: str = None, proxy: str = None, timeout: int = 60) -> subprocess.CompletedProcess:
+    instance_id = getattr(_creation_state, 'id', None)
+    if instance_id is not None and not getattr(_creation_state, 'cleanup', False):
+        if _cancel_requested(instance_id):
+            raise _CreationCancelled(f'Instance {instance_id} creation was cancelled')
     env = None
     if proxy:
         env = os.environ.copy()
         env['HTTPS_PROXY'] = proxy
         env['https_proxy'] = proxy
-    return subprocess.run(['kubectl'] + args, input=input_data, capture_output=True, text=True, timeout=60, env=env)
+        env['HTTP_PROXY'] = proxy
+        env['http_proxy'] = proxy
+    return subprocess.run(['kubectl'] + args, input=input_data, capture_output=True, text=True, timeout=timeout, env=env)
 
 
-_is_oc_cached = None
-
+_is_oc_cache = {'value': None, 'ts': 0.0}
 
 def _is_oc() -> bool:
-    global _is_oc_cached
-    if _is_oc_cached is not None:
-        return _is_oc_cached
+    now = time.time()
+    if _is_oc_cache['value']:
+        # Positive probe valid for 5 minutes
+        if now - _is_oc_cache['ts'] < 300:
+            return True
+    elif _is_oc_cache['value'] is not None and now - _is_oc_cache['ts'] < 30:
+        # Negative probe re-checked after 30s
+        return False
     try:
         r = subprocess.run(['kubectl', 'api-resources', '--api-group=route.openshift.io'],
                           capture_output=True, text=True, timeout=10)
-        _is_oc_cached = r.returncode == 0 and 'Route' in r.stdout
+        value = r.returncode == 0 and 'Route' in r.stdout
     except (FileNotFoundError, subprocess.TimeoutExpired):
-        _is_oc_cached = False
-    return _is_oc_cached
+        value = False
+    _is_oc_cache['value'] = value
+    _is_oc_cache['ts'] = now
+    return value
 
 
 def _render(template_name: str, **ctx) -> str:
@@ -127,12 +189,12 @@ def _cluster_config(cluster: dict, management_namespace: str) -> str:
     return config
 
 
-def _remote_kubectl(config: str, args: list, proxy: str = None, input_data: str = None):
+def _remote_kubectl(config: str, args: list, proxy: str = None, input_data: str = None, timeout: int = 60):
     import tempfile
     with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig') as tmp:
         tmp.write(config)
         tmp.flush()
-        return _kubectl(['--kubeconfig', tmp.name] + args, input_data=input_data, proxy=proxy)
+        return _kubectl(['--kubeconfig', tmp.name] + args, input_data=input_data, proxy=proxy, timeout=timeout)
 
 
 def _instance_resource_name(username: str, name: str, cluster_name: str, namespace: str) -> str:
@@ -250,6 +312,8 @@ def _password_login_kubeconfig(server: str, username: str, password: str,
         if proxy:
             env['HTTPS_PROXY'] = proxy
             env['https_proxy'] = proxy
+            env['HTTP_PROXY'] = proxy
+            env['http_proxy'] = proxy
         try:
             login = subprocess.run(cmd, input=password + '\n', text=True, capture_output=True,
                                    timeout=40, env=env)
@@ -281,9 +345,9 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
                          allow_insecure_rewrite: bool = False, target_server: str = None) -> tuple:
     """Validate kubeconfig connectivity and return (cluster_url, cleaned_kubeconfig).
 
-    Tests each context in the kubeconfig to find one that connects to a
-    remote cluster (not the launcher's own cluster). Sets it as current-context
-    so the stored Secret always uses the correct context.
+    Uses the kubeconfig's selected context when present, preserving its cluster,
+    credentials and namespace. If none is selected, the first remote context is
+    used. The launcher's own cluster must use the local cluster option.
     """
     import yaml
     try:
@@ -332,14 +396,17 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
         selected = None
         if current:
             selected = next((ctx for ctx in kc.get('contexts', []) if ctx.get('name') == current), None)
-            if selected:
-                cluster_name = selected.get('context', {}).get('cluster')
-                selected_cluster = next((cl for cl in kc.get('clusters', []) if cl.get('name') == cluster_name), None)
-                selected_server = (selected_cluster or {}).get('cluster', {}).get('server', '')
-                if target_server and selected_server.rstrip('/') != target_server.rstrip('/'):
-                    raise ValueError('Authenticated kubeconfig points to a different cluster')
-                if target_server and local_server and selected_server.rstrip('/') == local_server.rstrip('/'):
-                    raise ValueError('Use the local cluster option for the launcher cluster')
+            if not selected:
+                raise ValueError('Kubeconfig current context was not found')
+            cluster_name = selected.get('context', {}).get('cluster')
+            selected_cluster = next((cl for cl in kc.get('clusters', []) if cl.get('name') == cluster_name), None)
+            selected_server = (selected_cluster or {}).get('cluster', {}).get('server', '')
+            if not selected_server:
+                raise ValueError('Kubeconfig current context has no cluster server')
+            if target_server and selected_server.rstrip('/') != target_server.rstrip('/'):
+                raise ValueError('Authenticated kubeconfig points to a different cluster')
+            if local_server and selected_server.rstrip('/') == local_server.rstrip('/'):
+                raise ValueError('Use the local cluster option for the launcher cluster')
         if target_server and selected is None:
             raise ValueError('Authenticated kubeconfig has no current context')
         # Build a map of cluster name → server URL
@@ -347,8 +414,8 @@ def _validate_kubeconfig(kubeconfig_data: str, proxy: str = None, api_server_ip:
         for cl in kc.get('clusters', []):
             cluster_servers[cl.get('name', '')] = cl.get('cluster', {}).get('server', '')
 
-        # Find the first context pointing to a non-local cluster
-        contexts = [selected] if target_server and current and selected else kc.get('contexts', [])
+        # Respect an explicit selection; only search when none is configured.
+        contexts = [selected] if selected else kc.get('contexts', [])
         for ctx in contexts:
             ctx_cluster = ctx.get('context', {}).get('cluster', '')
             server = cluster_servers.get(ctx_cluster, '')
@@ -546,6 +613,9 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
             raise ValueError('Invalid workload namespace')
         if not kubeconfig_data:
             raise ValueError('A dedicated workload namespace requires remote cluster credentials')
+        from launcher.cluster_permissions import reserved_namespace
+        if workload_namespace == namespace or reserved_namespace(workload_namespace):
+            raise ValueError('That namespace is reserved for the launcher or cluster components')
 
     if kubeconfig_data:
         target_cluster, kubeconfig_data = _validate_kubeconfig(kubeconfig_data, proxy=proxy, api_server_ip=api_server_ip,
@@ -555,7 +625,7 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
         if not workload_namespace:
             cluster_report = check_cluster_permissions(kubeconfig_data, proxy)
             if cluster_report['missing']:
-                discovery = discover_workload_namespaces(kubeconfig_data, proxy)
+                discovery = discover_workload_namespaces(kubeconfig_data, proxy, launcher_namespace=namespace)
                 if len(discovery['namespaces']) != 1:
                     raise NamespaceSelectionRequired(discovery)
                 workload_namespace = discovery['namespaces'][0]['name']
@@ -719,6 +789,9 @@ def reconnect_cluster(cluster_id: int, owner_id: int, namespace: str, login: dic
     selected = row['workload_namespace'] or login.get('workload_namespace')
     if not isinstance(selected, str) or len(selected) > 63 or not re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', selected):
         raise ValueError('Select an administrator-prepared workload namespace before reconnecting')
+    from launcher.cluster_permissions import reserved_namespace
+    if reserved_namespace(selected) or selected == namespace:
+        raise ValueError('That namespace is reserved for the launcher or cluster components')
     if row['workload_namespace'] and login.get('workload_namespace') and login['workload_namespace'] != selected:
         raise ValueError('Reconnect namespace must match the cluster dedicated namespace')
     config = _password_login_kubeconfig(server, login.get('username'), login.get('password'),
@@ -831,34 +904,35 @@ def list_instance_users(instance_id: int) -> List[Dict]:
 
 
 def assign_instance_user(instance_id: int, user_id: int, granted_by: int) -> bool:
-    with get_db() as conn:
-        inst = conn.execute('SELECT owner_id FROM instances WHERE id = ?', (instance_id,)).fetchone()
-        if not inst:
-            return False
-        if inst['owner_id'] == user_id:
-            return False
-        try:
-            conn.execute(
-                'INSERT INTO instance_access (user_id, instance_id, granted_at, granted_by) VALUES (?, ?, ?, ?)',
-                (user_id, instance_id, datetime.now().isoformat(), granted_by)
-            )
-            _invalidate_user_instances_cache(user_id)
-            return True
-        except Exception:
-            return False
+    with _instances_cache_lock:
+        with get_db() as conn:
+            inst = conn.execute('SELECT owner_id FROM instances WHERE id = ?', (instance_id,)).fetchone()
+            if not inst or inst['owner_id'] == user_id:
+                return False
+            try:
+                conn.execute(
+                    'INSERT INTO instance_access (user_id, instance_id, granted_at, granted_by) VALUES (?, ?, ?, ?)',
+                    (user_id, instance_id, datetime.now().isoformat(), granted_by)
+                )
+            except Exception:
+                return False
+        _invalidate_user_instances_cache_locked(user_id)
+    return True
 
 
 def revoke_instance_user(instance_id: int, user_id: int) -> bool:
-    with get_db() as conn:
-        cursor = conn.execute(
-            'DELETE FROM instance_access WHERE user_id = ? AND instance_id = ?',
-            (user_id, instance_id)
-        )
-        changed = cursor.rowcount > 0
+    with _instances_cache_lock:
+        with get_db() as conn:
+            cursor = conn.execute(
+                'DELETE FROM instance_access WHERE user_id = ? AND instance_id = ?',
+                (user_id, instance_id)
+            )
+            changed = cursor.rowcount > 0
+            if changed:
+                conn.execute('DELETE FROM instance_sessions WHERE user_id = ? AND instance_id = ?', (user_id, instance_id))
         if changed:
-            conn.execute('DELETE FROM instance_sessions WHERE user_id = ? AND instance_id = ?', (user_id, instance_id))
-            _invalidate_user_instances_cache(user_id)
-        return changed
+            _invalidate_user_instances_cache_locked(user_id)
+    return changed
 
 
 def get_user_assigned_instances(user_id: int) -> List[Dict]:
@@ -879,13 +953,24 @@ def get_user_assigned_instances(user_id: int) -> List[Dict]:
 
 # ── Instance CRUD ───────────────────────────────────────────────────────────
 
-def _instance_token(instance: dict, scope: str = 'token') -> str:
+def _instance_secret_exists(instance: dict, timeout: int = 10) -> bool:
+    """Existence check only — used for status displays; never reads material."""
+    name = instance.get('deployment_name')
+    namespace = instance.get('namespace')
+    if not name or not namespace:
+        return False
+    args = ['get', 'secret', f'{name}-auth', '-n', namespace, '-o', 'name']
+    result = _kubectl(args, timeout=timeout)
+    return result.returncode == 0 and result.stdout.strip().startswith('secret/')
+
+
+def _instance_token(instance: dict, scope: str = 'token', timeout: int = 60) -> str:
     """Read the instance credential from its Secret; support legacy records."""
     name = instance.get('deployment_name')
     namespace = instance.get('namespace')
     if name and namespace:
-        result = _kubectl(['get', 'secret', f'{name}-auth', '-n', namespace,
-                           '-o', f'jsonpath={{.data.{scope}}}'])
+        args = ['get', 'secret', f'{name}-auth', '-n', namespace, '-o', f'jsonpath={{.data.{scope}}}']
+        result = _kubectl(args, timeout=timeout)
         if result.returncode == 0 and result.stdout.strip():
             try:
                 return base64.b64decode(result.stdout.strip(), validate=True).decode()
@@ -898,6 +983,24 @@ def _backup_auth_headers(instance: dict) -> dict:
     """Authenticate launcher backup calls using the existing instance token."""
     token = _instance_token(instance, 'backup') or _instance_token(instance)
     return {'Authorization': f'Bearer {token}'} if token else {}
+
+
+def _finish_inflight_delete(instance_id: int, owner_id: int) -> bool:
+    """Complete a pending delete instead of racing it back to running."""
+    with get_db() as conn:
+        row = conn.execute('SELECT * FROM instances WHERE id = ? AND delete_requested = ?',
+                           (instance_id, 1)).fetchone()
+    if not row:
+        return False
+    row = dict(row)
+    with get_db() as conn:
+        users = [entry['user_id'] for entry in conn.execute(
+            'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
+    row['_affected_users'] = list({owner_id, *users})
+    if instance_id in _deletion_inflight:
+        # A worker is deleting; wait for it rather than redoing the work.
+        return True
+    return _start_delete_worker(row, bool(row.get('delete_backup_requested', 1)))
 
 
 def _create_target_instance(owner_id, username, name, cluster_id, management_namespace,
@@ -927,6 +1030,8 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
         instance_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
 
     created_namespace = False
+    _creation_state.id = instance_id
+    _creation_state.cleanup = False
     created = []
     mirror_created = False
     def remote(args, data=None):
@@ -953,12 +1058,55 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
                 conn.execute('UPDATE instances SET preprovisioned_namespace=0 WHERE id=?', (instance_id,))
 
         auth = {'token':secrets.token_urlsafe(32), 'backup':secrets.token_urlsafe(32), 'mcp':secrets.token_urlsafe(32)}
+        mirror_meta = {
+            'name': deployment + '-auth',
+            'namespace': management_namespace,
+            'labels': {
+                'app.kubernetes.io/part-of': 'serveit-launcher',
+                'serveit.io/mirror-of': safe_name,
+                'serveit.io/cluster': _sanitize(str(cluster['name'])),
+                'serveit.io/owner': str(owner_id),
+                'serveit.io/workload-namespace': ns,
+            },
+        }
+        # Adopt an existing mirror only when it belongs to this owner and this
+        # same dedicated workload namespace; otherwise refuse.
+        existing = _kubectl(['get', 'secret', deployment + '-auth', '-n', management_namespace,
+                             '-o', 'jsonpath={.metadata.labels.serveit\\.io/owner}:{.metadata.labels.serveit\\.io/workload-namespace}'])
+        if existing.returncode == 0:
+            marker = existing.stdout.strip()
+            if marker == f'{owner_id}:{ns}':
+                # Ours (same owner + dedicated namespace) — replace with fresh tokens.
+                _kubectl(['delete', 'secret', deployment + '-auth', '-n', management_namespace,
+                          '--ignore-not-found=true'])
+            else:
+                # Unlabeled or foreign mirror — fail closed rather than overwrite or brick it.
+                raise RuntimeError('An instance authentication Secret with this name is already in use')
         token_secret = {'apiVersion':'v1','kind':'Secret','type':'Opaque',
-                        'metadata':{'name':deployment+'-auth','namespace':ns},'stringData':auth}
-        mirror = dict(token_secret, metadata={'name':deployment+'-auth','namespace':management_namespace})
-        result = _kubectl(['create','-f','-','-n',management_namespace], input_data=json.dumps(mirror))
+                        'metadata':{'name':deployment+'-auth','namespace':ns,
+                                    'labels':{'serveit.io/mirror-of': safe_name,
+                                              'serveit.io/workload-namespace': ns,
+                                              'serveit.io/owner': str(owner_id),
+                                              'serveit.io/instance': safe_name}},
+                        'stringData':auth}
+        # Fence adoption of the in-namespace auth secret: only ours (same
+        # dedicated namespace + owner) may be replaced after a failed create.
+        existing_auth = _remote_kubectl(config, ['get', 'secret', deployment + '-auth', '-n', ns,
+                                                 '-o', 'jsonpath={.metadata.labels.serveit\\.io/owner}:{.metadata.labels.serveit\\.io/workload-namespace}'],
+                                        proxy)
+        if existing_auth.returncode == 0 and existing_auth.stdout.strip():
+            marker = existing_auth.stdout.strip()
+            owner_field, ns_field = (marker.split(':', 1) + ['', ''])[:2] if ':' in marker else ('', marker)
+            if owner_field == str(owner_id) and ns_field == ns:
+                remote(['delete', 'secret', deployment + '-auth', '-n', ns, '--ignore-not-found=true'])
+            else:
+                raise RuntimeError('An authentication Secret already exists for this instance')
+        mirror = dict(token_secret, metadata=dict(mirror_meta))
+        mirror_created = False
+        mirror_input = json.dumps(mirror)
+        result = _kubectl(['create','-f','-','-n',management_namespace], input_data=mirror_input)
         if result.returncode:
-            raise RuntimeError('Failed to create instance authentication Secret')
+            raise RuntimeError(f'Failed to create instance authentication Secret: {result.stderr[:200]}')
         mirror_created = True
         create_resource('serviceaccount', deployment, json.dumps({'apiVersion':'v1','kind':'ServiceAccount',
                         'metadata':{'name':deployment,'namespace':ns}}))
@@ -983,17 +1131,35 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
             scan_kubeconfig_secret='', service_account=deployment, preset_gpus=preset_gpus or '',
             preset_nodes=','.join(preset_nodes) if preset_nodes else '', auto_login_token=auth['token'],
             git_branch=os.environ.get('GIT_BRANCH','main'), git_commit=git_commit,
-            trusted_ca_configmap='', https_proxy=proxy or '')
+            trusted_ca_configmap='', https_proxy=proxy or '', target_only=True)
         create_resource('deployment', deployment, deploy)
         create_resource('service', service, _render('service.yaml.j2', name=deployment, namespace=ns,
                                                        is_openshift=False, target_only=True))
         with get_db() as conn:
-            conn.execute("UPDATE instances SET status='running',service_url=? WHERE id=?",
-                         (f'/instances/{instance_id}/',instance_id))
+            conn.execute("UPDATE instances SET service_url = ? WHERE id = ?",
+                         (f'/instances/{instance_id}/', instance_id))
+        if _finish_inflight_delete(instance_id, owner_id):
+            _creation_state.id = None
+            _creation_state.cleanup = True
+            return {'id': instance_id, 'name': name, 'deployment': deployment,
+                    'service_url': '', 'target_cluster': cluster['target_cluster'], 'status': 'deleting'}
+        with get_db() as conn:
+            updated = conn.execute("UPDATE instances SET status='running',service_url=? WHERE id=? AND status!='deleting'",
+                         (f'/instances/{instance_id}/',instance_id)).rowcount
+        if not updated:
+            # The delete worker may have already claimed and removed this row;
+            # queue deletion of whatever this attempt created.
+            _finish_inflight_delete(instance_id, owner_id)
+            _creation_state.id = None
+            _creation_state.cleanup = True
+            return {'id': instance_id, 'name': name, 'deployment': deployment,
+                    'service_url': '', 'target_cluster': cluster['target_cluster'], 'status': 'deleting'}
+        _creation_state.id = None
         _invalidate_user_instances_cache(owner_id)
         return {'id':instance_id,'name':name,'deployment':deployment,'service_url':f'/instances/{instance_id}/',
                 'target_cluster':cluster['target_cluster'],'status':'running'}
     except Exception as exc:
+        _creation_state.cleanup = True
         for kind, resource_name in reversed(created):
             remote(['delete',kind,resource_name,'-n',ns,'--ignore-not-found=true'])
         # Keep a namespace created by this attempt until explicit deletion; a
@@ -1002,6 +1168,18 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
             _kubectl(['delete','secret',deployment+'-auth','-n',management_namespace,'--ignore-not-found=true'])
         with get_db() as conn:
             conn.execute("UPDATE instances SET status='error',creation_error=? WHERE id=?", (str(exc)[:1000],instance_id))
+        with get_db() as conn:
+            row = conn.execute('SELECT * FROM instances WHERE id = ? AND delete_requested = ?',
+                               (instance_id, 1)).fetchone()
+        if row:
+            row = dict(row)
+            row['_affected_users'] = [owner_id]
+            with get_db() as conn:
+                conn.execute("UPDATE instances SET delete_backup_requested = 0 WHERE id = ?",
+                             (instance_id,))
+            row['delete_backup_requested'] = 0
+            _start_delete_worker(row, False)
+        _invalidate_user_instances_cache(owner_id)
         raise
 
 
@@ -1020,6 +1198,13 @@ def prepare_instance_namespace(owner_id: int, cluster_id: int, namespace: str,
         raise ValueError('Select a dedicated workload namespace before creating an instance')
     if not re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', selected) or len(selected) > 63:
         raise ValueError('Invalid workload namespace')
+    if selected == namespace:
+        # The instance itself is created outside the launcher's namespace;
+        # letting tenant test workloads in would break both the launcher and them.
+        raise ValueError('Select a dedicated workload namespace other than the launcher namespace')
+    from launcher.cluster_permissions import reserved_namespace
+    if reserved_namespace(selected):
+        raise ValueError('That namespace is reserved for cluster components')
     if requested_namespace and cluster.get('workload_namespace') and requested_namespace != selected:
         raise ValueError('Instance namespace must match the cluster dedicated namespace')
     secret = cluster.get('kubeconfig_secret')
@@ -1091,6 +1276,7 @@ def create_instance(owner_id: int, username: str, name: str,
         env = os.environ.copy()
         if cluster_proxy:
             env['HTTPS_PROXY'] = env['https_proxy'] = cluster_proxy
+            env['HTTP_PROXY'] = env['http_proxy'] = cluster_proxy
         result = subprocess.run(['kubectl', '--kubeconfig', tmp.name, 'get',
                                  'serviceaccount', 'default', '-n', workload_namespace],
                                 capture_output=True, text=True, timeout=30, env=env)
@@ -1124,6 +1310,8 @@ def create_instance(owner_id: int, username: str, name: str,
         instance_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
 
     sa_created = False
+    _creation_state.id = instance_id
+    _creation_state.cleanup = False
     try:
         sa = json.dumps({'apiVersion': 'v1', 'kind': 'ServiceAccount',
                          'metadata': {'name': instance_sa, 'namespace': namespace}})
@@ -1268,9 +1456,32 @@ def create_instance(owner_id: int, username: str, name: str,
             _seed_instance_user(deployment_name, namespace, username, password_hash)
 
         with get_db() as conn:
-            conn.execute('UPDATE instances SET status = ?, service_url = ? WHERE id = ?',
-                         ('running', service_url, instance_id))
+            conn.execute("UPDATE instances SET service_url = ? WHERE id = ?",
+                         (service_url, instance_id))
+        if _finish_inflight_delete(instance_id, owner_id):
+            _creation_state.id = None
+            _creation_state.cleanup = True
+            return {
+                'id': instance_id, 'name': name, 'deployment': deployment_name,
+                'service_url': '', 'target_cluster': target_cluster,
+                'status': 'deleting',
+            }
+        with get_db() as conn:
+            updated = conn.execute('UPDATE instances SET status = ?, service_url = ? WHERE id = ? AND status != ?',
+                         ('running', service_url, instance_id, 'deleting')).rowcount
+        if not updated:
+            # The delete worker may have already claimed and removed this row;
+            # queue deletion of whatever this attempt created.
+            _finish_inflight_delete(instance_id, owner_id)
+            _creation_state.id = None
+            _creation_state.cleanup = True
+            return {
+                'id': instance_id, 'name': name, 'deployment': deployment_name,
+                'service_url': '', 'target_cluster': target_cluster,
+                'status': 'deleting',
+            }
 
+        _creation_state.id = None
         return {
             'id': instance_id, 'name': name, 'deployment': deployment_name,
             'service_url': service_url, 'target_cluster': target_cluster,
@@ -1278,10 +1489,23 @@ def create_instance(owner_id: int, username: str, name: str,
         }
 
     except Exception as exc:
+        _creation_state.cleanup = True
         with get_db() as conn:
             conn.execute("UPDATE instances SET status='error', creation_error=? WHERE id=?",
                          (str(exc)[:1000], instance_id))
+        with get_db() as conn:
+            row = conn.execute('SELECT * FROM instances WHERE id = ? AND delete_requested = ?',
+                               (instance_id, 1)).fetchone()
+        if row:
+            row = dict(row)
+            row['_affected_users'] = [owner_id]
+            with get_db() as conn:
+                conn.execute("UPDATE instances SET delete_backup_requested = 0 WHERE id = ?",
+                             (instance_id,))
+            row['delete_backup_requested'] = 0
+            _start_delete_worker(row, False)
         if sa_created:
+            _kubectl(['delete', 'route', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'deployment', deployment_name, '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'svc', f'{deployment_name}-ui', '-n', namespace, '--ignore-not-found=true'])
             _kubectl(['delete', 'pvc', pvc_name, '-n', namespace, '--ignore-not-found=true'])
@@ -1356,7 +1580,34 @@ def delete_backup(backup_path: str) -> Dict:
         return {'ok': False, 'error': str(e)}
 
 
+_restore_lock = threading.Lock()
+_restore_inflight: set = set()
+_restore_lock_guard = threading.Lock()
+
+
+def _claim_restore(instance_id: int) -> bool:
+    with _restore_lock_guard:
+        if instance_id in _restore_inflight:
+            return False
+        _restore_inflight.add(instance_id)
+        return True
+
+
+def _release_restore(instance_id: int):
+    with _restore_lock_guard:
+        _restore_inflight.discard(instance_id)
+
+
 def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, restore_db: bool = True, restore_artifacts: bool = True) -> Dict:
+    if not _claim_restore(target_instance_id):
+        return {'ok': False, 'error': 'A restore is already in progress for this instance'}
+    try:
+        return _restore_backup_inner(backup_path, target_instance_id, owner_id, restore_db, restore_artifacts)
+    finally:
+        _release_restore(target_instance_id)
+
+
+def _restore_backup_inner(backup_path: str, target_instance_id: int, owner_id: int, restore_db: bool = True, restore_artifacts: bool = True) -> Dict:
     """Restore a backup to a target instance via its API."""
     import requests as _req
 
@@ -1374,33 +1625,41 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
         return {'ok': False, 'error': 'Target instance not found or not authorized'}
 
     row = dict(row)
+    if row.get('status') != 'running':
+        return {'ok': False,
+                'error': 'Restore requires the target instance to be running (current status: %s)' % (row.get('status') or 'unknown')}
     headers = _backup_auth_headers(row)
     if row.get('hosted_on') == 'target':
         from launcher.instance_proxy import request_instance
-        from core.proxy_identity import issue_proxy_identity
         failures, results = [], []
+        # Restore artifacts first so we never pair a new DB with stale artifacts.
+        # A missing backup file (old archives may lack artifacts) does not block the DB restore.
+        artifacts_failed = False
         for enabled, filename, endpoint, field in (
-            (restore_db, 'serveit.db.gz', '/api/upload_database', 'database'),
-            (restore_artifacts, 'serveit-artifacts.tar.gz', '/api/restore/artifacts', 'artifacts')):
+            (restore_artifacts, 'serveit-artifacts.tar.gz', '/api/restore/artifacts', 'artifacts'),
+            (restore_db, 'serveit.db.gz', '/api/upload_database', 'database')):
             if not enabled:
+                continue
+            if artifacts_failed:
+                failures.append(f'{filename}: skipped (artifacts restore failed)')
                 continue
             file_path = backup_dir / filename
             if not file_path.is_file():
                 failures.append(f'{filename}: backup file missing')
                 continue
             try:
-                signed = dict(headers, **{'X-ServeIt-Proxy-Auth': issue_proxy_identity(_instance_token(row),
-                    'POST', endpoint, f'/instances/{target_instance_id}', 'backup-service')})
                 with file_path.open('rb') as source:
-                    response = request_instance(row, 'POST', endpoint, headers=signed,
-                        files={field:(filename,source,'application/gzip')}, timeout=600)
+                    response = request_instance(row, 'POST', endpoint, headers=headers,
+                        files={field:(filename,source,'application/gzip')}, proxy_user='backup-service', timeout=600)
                 payload = response.json()
                 if response.ok and payload.get('success'):
                     results.append(f'{filename}: restored')
                 else:
                     failures.append(f'{filename}: restore failed')
+                    artifacts_failed = artifacts_failed or (field == 'artifacts')
             except Exception:
                 failures.append(f'{filename}: restore unavailable')
+                artifacts_failed = artifacts_failed or (field == 'artifacts')
         return {'ok':not failures, 'results':results+failures}
     deployment_name = row['deployment_name']
     namespace = row['namespace']
@@ -1438,24 +1697,7 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
     if not base_url:
         return {'ok': False, 'error': 'Cannot reach target instance — is it running?'}
 
-    if restore_db:
-        db_file = backup_dir / 'serveit.db.gz'
-        if db_file.exists():
-            try:
-                with open(db_file, 'rb') as f:
-                    resp = _req.post(f"{base_url}/api/upload_database",
-                                     files={'database': ('serveit.db.gz', f, 'application/gzip')},
-                                     timeout=120, proxies=proxies, headers=headers)
-                data = resp.json()
-                if data.get('success'):
-                    results.append(f"DB restored: {data.get('imported_runs', '?')} runs imported")
-                else:
-                    failures.append(f"DB restore failed: {data.get('error', 'unknown')}")
-            except Exception as e:
-                failures.append(f"DB restore error: {e}")
-        else:
-            failures.append("No database backup found (serveit.db.gz)")
-
+    artifacts_failed = False
     if restore_artifacts:
         art_file = backup_dir / 'serveit-artifacts.tar.gz'
         if art_file.exists():
@@ -1469,40 +1711,47 @@ def restore_backup(backup_path: str, target_instance_id: int, owner_id: int, res
                     results.append(f"Artifacts restored: {data.get('files_restored', '?')} files")
                 else:
                     failures.append(f"Artifacts restore failed: {data.get('error', 'unknown')}")
+                    artifacts_failed = True
             except Exception as e:
                 failures.append(f"Artifacts restore error: {e}")
+                artifacts_failed = True
         else:
-            failures.append("No artifacts backup found (serveit-artifacts.tar.gz)")
+            failures.append("No artifacts backup found (serveit-artifacts.tar.gz); continuing with DB restore only")
+
+    if restore_db:
+        if artifacts_failed:
+            failures.append("DB restore skipped (artifacts restore failed)")
+        else:
+            db_file = backup_dir / 'serveit.db.gz'
+            if db_file.exists():
+                try:
+                    with open(db_file, 'rb') as f:
+                        resp = _req.post(f"{base_url}/api/upload_database",
+                                         files={'database': ('serveit.db.gz', f, 'application/gzip')},
+                                         timeout=120, proxies=proxies, headers=headers)
+                    data = resp.json()
+                    if data.get('success'):
+                        results.append(f"DB restored: {data.get('imported_runs', '?')} runs imported")
+                    else:
+                        failures.append(f"DB restore failed: {data.get('error', 'unknown')}")
+                except Exception as e:
+                    failures.append(f"DB restore error: {e}")
+            else:
+                failures.append("No database backup found (serveit.db.gz)")
 
     return {'ok': not failures, 'results': results + failures}
 
 
-def _backup_instance_db(deployment_name: str, namespace: str, instance_name: str):
-    """Copy instance database to launcher storage before deletion."""
-    backup_dir = BACKUP_ROOT / instance_name
-    try:
-        _private_backup_dir(backup_dir)
-        r = _kubectl(['get', 'pod', '-l', f'app={deployment_name}', '-n', namespace,
-                      '-o', 'jsonpath={.items[0].metadata.name}'])
-        pod_name = r.stdout.strip() if r.returncode == 0 else ''
-        if not pod_name:
-            return
-        dest = str(backup_dir / 'serveit.db')
-        cmd = 'oc' if _is_oc() else 'kubectl'
-        subprocess.run(
-            [cmd, 'cp', f'{namespace}/{pod_name}:/mnt/storage/serveit.db', dest],
-            capture_output=True, timeout=60
-        )
-        if os.path.exists(dest):
-            os.chmod(dest, 0o600)
-        ts_file = backup_dir / 'backup_info.txt'
-        ts_file.write_text(f"Instance: {instance_name}\nBackup: {datetime.now().isoformat()}\nPod: {pod_name}\n")
-        os.chmod(ts_file, 0o600)
-    except Exception:
-        pass
-
-
 def backup_instance(instance_id: int, owner_id: int) -> Dict:
+    if not _claim_restore(instance_id):
+        return {'ok': False, 'error': 'A restore is already in progress for this instance'}
+    try:
+        return _backup_instance_inner(instance_id, owner_id)
+    finally:
+        _release_restore(instance_id)
+
+
+def _backup_instance_inner(instance_id: int, owner_id: int) -> Dict:
     """Back up instance database and artifacts using the instance's API.
 
     Calls /api/backup/database and /api/backup/artifacts on the instance,
@@ -1557,40 +1806,60 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
     service_name = row.get('service_name', f"{deployment_name}-ui")
     internal_url = f"http://{service_name}.{namespace}.svc.cluster.local:5000"
 
-    timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
-    backup_dir = BACKUP_ROOT / instance_name / timestamp
+    timestamp = datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
+    safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', instance_name or 'instance')
+    backup_dir = BACKUP_ROOT / safe_name / timestamp
+    resolved = backup_dir.resolve()
+    root_resolved = BACKUP_ROOT.resolve()
+    if not (resolved == root_resolved or root_resolved in resolved.parents):
+        return {'ok': False, 'error': 'Invalid backup path'}
     _private_backup_dir(backup_dir)
 
     errors = []
+    outcomes = {}
 
     def _download(endpoint, dest_filename, label):
+        http_codes = []
+        dest = None
         if row.get('hosted_on') == 'target':
             try:
                 from launcher.instance_proxy import request_instance
-                from core.proxy_identity import issue_proxy_identity
-                signed = dict(headers, **{'X-ServeIt-Proxy-Auth': issue_proxy_identity(_instance_token(row),
-                    'GET', endpoint, f'/instances/{instance_id}', 'backup-service')})
-                resp = request_instance(row, 'GET', endpoint, headers=signed, timeout=600)
-                if resp.status_code == 200:
-                    dest = backup_dir / dest_filename
-                    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                    with os.fdopen(fd, 'wb') as f:
-                        f.write(resp.content)
-                    expected = resp.headers.get('X-MD5')
-                    if not expected or hashlib.md5(resp.content).hexdigest() == expected:
-                        return True
+                dest = backup_dir / dest_filename
+                try:
+                    resp = request_instance(row, 'GET', endpoint, headers=headers,
+                                            proxy_user='backup-service', timeout=600,
+                                            to_path=str(dest))
+                except Exception:
                     dest.unlink(missing_ok=True)
+                    raise
+                http_codes.append(resp.status_code)
+                if resp.status_code == 200:
+                    expected = resp.headers.get('x-md5')
+                    if not expected:
+                        dest.unlink(missing_ok=True)
+                        errors.append(f'{label}: backup checksum unavailable')
+                        return 'fail'
+                    if not resp.md5 or resp.md5.lower() != expected.lower():
+                        dest.unlink(missing_ok=True)
+                        errors.append(f'{label}: MD5 mismatch')
+                        return 'fail'
+                    os.chmod(dest, 0o600)
+                    return 'ok'
             except Exception:
                 pass
+            if label == 'Artifacts' and http_codes and all(code == 404 for code in http_codes):
+                return 'absent'
             errors.append(f'{label}: target download failed')
-            return False
+            return 'fail'
         for base in [internal_url, service_url]:
+            dest = None
             try:
                 url = f"{base}{endpoint}"
                 use_proxies = proxies if base == service_url else None
                 resp = _req.get(url, timeout=600, stream=True, proxies=use_proxies,
                                 headers=headers)
                 if resp.status_code != 200:
+                    http_codes.append(resp.status_code)
                     continue
                 dest = backup_dir / dest_filename
                 md5 = hashlib.md5()
@@ -1600,19 +1869,28 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
                     for chunk in resp.iter_content(chunk_size=256 * 1024):
                         f.write(chunk)
                         md5.update(chunk)
-                expected_md5 = resp.headers.get('X-MD5')
-                if expected_md5 and md5.hexdigest() != expected_md5:
+                expected_md5 = resp.headers.get('X-MD5') or resp.headers.get('x-md5')
+                if not expected_md5:
+                    errors.append(f'{label}: backup checksum unavailable')
+                    dest.unlink(missing_ok=True)
+                elif md5.hexdigest().lower() != expected_md5.lower():
                     errors.append(f'{label}: MD5 mismatch (expected {expected_md5}, got {md5.hexdigest()})')
                     dest.unlink(missing_ok=True)
                 else:
-                    return True
-            except Exception:
+                    return 'ok'
+            except Exception as exc:
+                if dest is not None:
+                    dest.unlink(missing_ok=True)
+                errors.append(f'{label}: download error: {exc}')
                 continue
+        if label == 'Artifacts':
+            artifact_errors = [error for error in errors if error.startswith('Artifacts:')]
+            if http_codes and all(code == 404 for code in http_codes) and not artifact_errors:
+                return 'absent'
         errors.append(f'{label}: download failed from all URLs')
-        return False
-
-    _download('/api/backup/database', 'serveit.db.gz', 'Database')
-    _download('/api/backup/artifacts', 'serveit-artifacts.tar.gz', 'Artifacts')
+        return 'fail'
+    outcomes['Database'] = _download('/api/backup/database', 'serveit.db.gz', 'Database')
+    outcomes['Artifacts'] = _download('/api/backup/artifacts', 'serveit-artifacts.tar.gz', 'Artifacts')
 
     total_size = sum(f.stat().st_size for f in backup_dir.rglob('*') if f.is_file())
     size_mb = total_size / (1024 * 1024)
@@ -1627,6 +1905,8 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
     )
     if errors:
         info += f"Warnings: {'; '.join(errors)}\n"
+    if outcomes.get('Artifacts') == 'absent':
+        info += "Artifacts: none returned by the instance\n"
     (backup_dir / 'backup_info.txt').write_text(info)
     os.chmod(backup_dir / 'backup_info.txt', 0o600)
 
@@ -1639,12 +1919,14 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
         'size_mb': round(size_mb, 1),
         'has_db': (backup_dir / 'serveit.db.gz').exists(),
         'has_artifacts': (backup_dir / 'serveit-artifacts.tar.gz').exists(),
+        'artifacts': outcomes.get('Artifacts'),
+        'error': '; '.join(errors) if errors else None,
     }
     (backup_dir / 'metadata.json').write_text(json.dumps(metadata, indent=2))
     os.chmod(backup_dir / 'metadata.json', 0o600)
 
     return {
-        'ok': len(errors) == 0 or size_mb > 0,
+        'ok': outcomes.get('Database') == 'ok' and outcomes.get('Artifacts') != 'fail',
         'path': str(backup_dir),
         'size_mb': round(size_mb, 1),
         'timestamp': timestamp,
@@ -1652,12 +1934,160 @@ def backup_instance(instance_id: int, owner_id: int) -> Dict:
     }
 
 
-def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) -> dict:
-    """Clean up all workload resources in the instance's workload namespace.
+def _sweep_cluster_scoped_prereqs(_run, wl_ns, instance_id: int = None):
+    """Delete cluster-scoped ServeIt prereqs bound to this dedicated namespace.
 
-    Deletes LWS, deployments (EPP, gateway, workload), services, inference pools,
-    and any orphaned pods — everything except the instance pod itself.
-    For remote clusters, uses the cluster's kubeconfig secret and proxy.
+    Scoped strictly by the workload-namespace label stamped into the SCC and
+    EPP ClusterRole/ClusterRoleBinding at creation (plus the serveit-prereq
+    component label). Objects pre-dating the label are matched by their
+    deterministic per-namespace names. Objects carrying foreign labels are
+    never deleted. Skips deletion when other ServeIt instances share the namespace."""
+    if instance_id is not None and _namespace_has_other_instances(wl_ns, instance_id):
+        logger.warning('Skipping cluster-scoped prereq sweep in %s: other instances share this namespace', wl_ns)
+        # Return False so the delete path refuses to remove the row / report success;
+        # the sweep is retried once the other instance is deleted.
+        return False
+    selector = f'serveit.io/workload-namespace={wl_ns},component=serveit-prereq'
+    ok = True
+    for kind in ('clusterrolebindings', 'clusterroles', 'scc'):
+        r = _run(['delete', kind, '-l', selector, '--ignore-not-found=true'])
+        if r.returncode != 0:
+            out = ((r.stdout or '') + (r.stderr or '')).lower()
+            if re.search(r'(doesn\'t have a resource type|no matches for kind|could not find the requested resource|404)', out):
+                continue
+            logger.warning('Cluster-scoped prereq sweep (labelled) failed in %s: %s', wl_ns, r.stderr)
+            ok = False
+    # Legacy unlabeled objects (deterministic names)
+    legacy = [('scc', f'llm-d-modelserver-scc-{wl_ns}')]
+    for base in ('gaie-aggregated-epp', 'gaie-pd-epp', 'gaie-ep-epp'):
+        legacy.append(('clusterrolebinding', f'{base}-{wl_ns}-epp'))
+        legacy.append(('clusterrole', f'{base}-{wl_ns}-epp'))
+    for kind, name in legacy:
+        check = _run(['get', kind, name, '-o', 'jsonpath={.metadata.labels.component}'])
+        if check.returncode != 0:
+            continue
+        component = (check.stdout or '').strip()
+        if not component:
+            # Unlabeled legacy object — cannot prove it is ours; do not delete.
+            logger.warning('Skipping unlabeled %s %s in %s: ownership cannot be proven', kind, name, wl_ns)
+            continue
+        if component != 'serveit-prereq':
+            logger.warning('Skipping %s %s in %s: component label is %r', kind, name, wl_ns, component)
+            continue
+        r = _run(['delete', kind, name, '--ignore-not-found=true'])
+        if r.returncode != 0:
+            out = ((r.stdout or '') + (r.stderr or '')).lower()
+            if re.search(r'(doesn\'t have a resource type|no matches for kind|404|name not found|not found)', out):
+                continue
+            logger.warning('Cluster-scoped prereq sweep (legacy) failed for %s %s: %s', kind, name, r.stderr)
+            ok = False
+    # Verify label-based remnants are gone; non-zero reads are unverifiable,
+    # which must fail closed rather than pass silently.
+    for kind in ('clusterrolebindings', 'clusterroles', 'scc'):
+        r = _run(['get', kind, '-l', selector, '-o', 'name'])
+        if r.returncode == 0 and r.stdout.strip():
+            logger.warning('Cluster-scoped prereqs remain in %s: %s', wl_ns, r.stdout.strip())
+            ok = False
+        elif r.returncode != 0:
+            out = ((r.stdout or '') + (r.stderr or '')).lower()
+            if re.search(r"(doesn't have a resource type|no matches for kind|404|not found)", out):
+                continue
+            logger.warning('Cluster-scoped prereq verification failed in %s: %s', wl_ns, r.stderr)
+            ok = False
+    # Verify legacy remnants are gone; not-found is fine, other errors are not
+    for kind, name in legacy:
+        r = _run(['get', kind, name, '-o', 'name'])
+        if r.returncode == 0 and r.stdout.strip():
+            logger.warning('Cluster-scoped prereq %s %s remains in %s', kind, name, wl_ns)
+            ok = False
+        elif r.returncode != 0:
+            out = ((r.stdout or '') + (r.stderr or '')).lower()
+            if re.search(r"(doesn't have a resource type|no matches for kind|name not found|404|not found)", out):
+                # Kind absent on this cluster (e.g. plain k8s without SCCs) is
+                # indistinguishable from not-found — do not block on it.
+                continue
+            logger.warning('Cluster-scoped prereq verification failed for %s %s: %s', kind, name, r.stderr)
+            ok = False
+    return ok
+
+
+def _sweep_serveit_workloads(_run, wl_ns, instance_id: int = None):
+    """Delete ServeIt-owned test/prereq workloads in a namespace we cannot
+    delete outright (e.g. a dedicated namespace pre-provisioned for an
+    instance) — scoped strictly by ServeIt's component labels so foreign
+    objects are never removed. Returns True if nothing remains unswept.
+    Skips deletion when other ServeIt instances share the namespace."""
+    if instance_id is not None and _namespace_has_other_instances(wl_ns, instance_id):
+        logger.warning('Skipping ServeIt workload sweep in %s: other instances share this namespace', wl_ns)
+        # Return False so the delete path refuses to remove the row / report success;
+        # the sweep is retried once the other instance is deleted.
+        return False
+    selector = 'component in (serveit-test,serveit-prereq,serveit-benchmark,pd-disaggregation)'
+    resources = (
+        'leaderworkersets.leaderworkerset.x-k8s.io',
+        'deployments',
+        'services',
+        'inferencepools.inference.networking.k8s.io',
+        'inferencepools.inference.networking.x-k8s.io',
+        'httproutes.gateway.networking.k8s.io',
+        'gateways.gateway.networking.k8s.io',
+        'destinationrules.networking.istio.io',
+        # ServeIt benchmark jobs and their model PVCs carry serveit-benchmark;
+        # GAIE/prereq ConfigMaps carry serveit-prereq
+        'jobs',
+        'persistentvolumeclaims',
+        'configmaps',
+        'roles',
+        'rolebindings',
+        'serviceaccounts',
+    )
+    ok = True
+    for r in resources:
+        result = _run(['delete', r, '-n', wl_ns, '-l', selector, '--ignore-not-found=true'])
+        if result.returncode == 0:
+            continue
+        out = ((result.stdout or '') + (result.stderr or '')).lower()
+        if re.search(r'(doesn\'t have a resource type|no matches for kind|could not find the requested resource)', out):
+            continue
+        if _is_namespace_notfound(result, wl_ns):
+            # The namespace itself is gone; nothing left to sweep.
+            return True
+        logger.warning('ServeIt sweep delete failed in %s: %s', wl_ns, result.stderr)
+        ok = False
+    # Verify the namespace is actually clean of our labeled objects. Retry a
+    # few times to allow finalizer-bound objects to finish terminating.
+    for attempt in range(5):
+        remaining = {}
+        for r in resources:
+            result = _run(['get', r, '-n', wl_ns, '-l', selector, '-o', 'name'])
+            if result.returncode != 0:
+                out = ((result.stdout or '') + (result.stderr or '')).lower()
+                if re.search(r'(doesn\'t have a resource type|no matches for kind|could not find the requested resource)', out):
+                    continue
+                if _is_namespace_notfound(result, wl_ns):
+                    return True
+                logger.warning('ServeIt sweep verification failed in %s: %s', wl_ns, result.stderr)
+                remaining[r] = 'unverifiable'
+            elif result.stdout.strip():
+                remaining[r] = result.stdout.strip()
+        if not remaining:
+            return ok
+        time.sleep(1)
+    if ok:
+        logger.warning('ServeIt workloads remain after sweep in %s: %s', wl_ns, remaining)
+    return False
+
+
+def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) -> dict:
+    """Sweep ServeIt-owned test/prereq workloads in the instance's namespace.
+
+    Deletes objects carrying ServeIt's component labels (serveit-test,
+    serveit-prereq, serveit-benchmark, pd-disaggregation) in the workload
+    namespace — including instances' test deployments, services, GAIE
+    prereqs and routes/gateways. Foreign workloads without those labels are
+    never touched. For remote clusters, uses the cluster's kubeconfig secret
+    and proxy. Refuses to act when the namespace is unknown or (for
+    non-pre-provisioned namespaces) not verified as managed.
     """
     import base64
     import tempfile
@@ -1671,13 +2101,20 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
         return {'error': 'Instance not found or not owned by you'}
 
     inst = dict(row)
-    wl_ns = inst.get('workload_namespace') or f"serveit-{inst['name']}"
-    if not wl_ns or wl_ns == launcher_namespace:
-        wl_ns = f"serveit-{inst['name']}"
+    wl_ns = inst.get('workload_namespace') or ''
+    if not wl_ns:
+        # Never guess a namespace name from an instance name; it may belong to
+        # another instance. Refuse to act.
+        return {'ok': False, 'error': 'Instance has no associated workload namespace'}
+    if wl_ns == launcher_namespace:
+        # The launcher namespace holds the launcher itself and its secrets;
+        # an unscoped sweep must never touch it.
+        return {'ok': False, 'error': 'Refusing to clean the launcher namespace'}
 
     # Get cluster info for remote kubeconfig + proxy
     cluster_proxy = None
     kubeconfig_path = None
+    _tmp = None
     if inst.get('cluster_id'):
         with get_db() as conn:
             cluster = conn.execute('SELECT * FROM clusters WHERE id = ?', (inst['cluster_id'],)).fetchone()
@@ -1691,12 +2128,17 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
                     if r.returncode == 0 and r.stdout.strip():
                         try:
                             kc_data = base64.b64decode(r.stdout.strip()).decode()
-                            tmp = tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig', delete=False)
-                            tmp.write(kc_data)
-                            tmp.close()
-                            kubeconfig_path = tmp.name
+                            _tmp = tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig', delete=False)
+                            _tmp.write(kc_data)
+                            _tmp.close()
+                            kubeconfig_path = _tmp.name
                         except Exception:
-                            pass
+                            if _tmp is not None:
+                                try:
+                                    os.unlink(_tmp.name)
+                                except OSError:
+                                    pass
+                            kubeconfig_path = None
 
     if inst.get('target_cluster') not in (None, '', 'local') and not kubeconfig_path:
         return {'ok': False, 'error': 'Remote cluster credentials are unavailable'}
@@ -1712,71 +2154,245 @@ def cleanup_workloads(instance_id: int, owner_id: int, launcher_namespace: str) 
             env['https_proxy'] = cluster_proxy
         return subprocess.run(cmd + args, capture_output=True, text=True, timeout=60, env=env)
 
-    deleted = []
-    errors = []
+    if _namespace_has_other_instances(wl_ns, instance_id):
+        if kubeconfig_path:
+            try:
+                os.unlink(kubeconfig_path)
+            except OSError:
+                pass
+        return {'ok': False, 'skipped': True,
+                'error': 'Cleanup refused: another instance shares this dedicated namespace. Delete that instance first.'}
 
-    resource_types = [
-        ('leaderworkersets.leaderworkerset.x-k8s.io', 'LWS'),
-        ('deployments', 'Deployments'),
-        ('services', 'Services'),
-        ('inferencepools.inference.networking.k8s.io', 'InferencePools'),
-        ('inferencepools.inference.networking.x-k8s.io', 'InferencePools (legacy)'),
-        ('httproutes.gateway.networking.k8s.io', 'HTTPRoutes'),
-        ('gateways.gateway.networking.k8s.io', 'Gateways'),
-        ('destinationrules.networking.istio.io', 'DestinationRules'),
-    ]
+    ownership = _run(['get', 'namespace', wl_ns, '-o',
+                      'jsonpath={.metadata.labels.serveit\\.io/managed}'])
+    if not inst.get('preprovisioned_namespace'):
+        if ownership.returncode != 0 or ownership.stdout.strip() != 'true':
+            if kubeconfig_path:
+                try:
+                    os.unlink(kubeconfig_path)
+                except OSError:
+                    pass
+            return {'ok': False,
+                    'error': 'Refusing to clean an unverified namespace; ownership could not be established'}
 
     try:
-        for resource, label in resource_types:
-            try:
-                selector = ['-l', 'component!=serveit-instance'] if inst.get('hosted_on') == 'target' and resource in ('deployments', 'services') else ['--all']
-                r = _run(['delete', resource, '-n', wl_ns, '--ignore-not-found=true'] + selector)
-                if r.returncode == 0:
-                    output = r.stdout.strip()
-                    if output and 'deleted' in output:
-                        count = output.count('deleted')
-                        deleted.append(f"{count} {label}")
-                else:
-                    errors.append(f'{label}: deletion failed')
-            except Exception as e:
-                errors.append(f"{label}: {str(e)[:100]}")
+        # Use the same sweep semantics as the delete path — missing CRDs are not
+        # errors, and objects vanishing after delete is success.
+        sweep_ok = _sweep_serveit_workloads(_run, wl_ns, instance_id)
+        sweep_ok = _sweep_cluster_scoped_prereqs(_run, wl_ns, instance_id) and sweep_ok
+    except Exception as sweep_err:
+        logger.warning('ServeIt sweep failed in %s: %s', wl_ns, sweep_err)
+        sweep_ok = False
     finally:
         if kubeconfig_path:
-            os.unlink(kubeconfig_path)
+            try:
+                os.unlink(kubeconfig_path)
+            except OSError:
+                pass
+    if sweep_ok:
+        return {'ok': True, 'message': 'Deleted: ServeIt workloads', 'namespace': wl_ns}
+    return {'ok': False, 'error': 'Some ServeIt workloads could not be deleted (see log)', 'namespace': wl_ns}
 
-    msg_parts = []
-    if deleted:
-        msg_parts.append('Deleted: ' + ', '.join(deleted))
-    else:
-        msg_parts.append('No workload resources found')
-    if errors:
-        msg_parts.append('Errors: ' + '; '.join(errors))
 
-    return {'ok': not errors, 'message': '. '.join(msg_parts), 'namespace': wl_ns}
+_deletion_inflight = set()
+_deletion_inflight_lock = threading.Lock()
+
+
+def _delete_worker(instance_id: int, row: dict, backup: bool, release_restore: bool = False):
+    try:
+        _delete_instance_async(instance_id, row, backup)
+    finally:
+        with _deletion_inflight_lock:
+            _deletion_inflight.discard(instance_id)
+        if release_restore:
+            _release_restore(instance_id)
+
+
+def _start_delete_worker(row: dict, backup: bool, release_restore: bool = False) -> bool:
+    instance_id = row['id']
+    with _deletion_inflight_lock:
+        if instance_id in _deletion_inflight:
+            return False
+        _deletion_inflight.add(instance_id)
+    try:
+        threading.Thread(target=_delete_worker,
+                         args=(instance_id, row, backup, release_restore),
+                         daemon=True).start()
+    except Exception:
+        with _deletion_inflight_lock:
+            _deletion_inflight.discard(instance_id)
+        raise
+    return True
+
+
+def _claim_stalled_deletion(instance_id: int, expected_started_at: Optional[str]) -> bool:
+    with get_db() as conn:
+        row = conn.execute('SELECT delete_attempts FROM instances WHERE id = ?', (instance_id,)).fetchone()
+        if row and (row[0] or 0) >= 3:
+            conn.execute("UPDATE instances SET delete_requested = 0, status = 'error',"
+                         " creation_error = 'Deletion stopped after repeated failures' WHERE id = ?",
+                         (instance_id,))
+            return False
+        if expected_started_at is None:
+            cur = conn.execute(
+                "UPDATE instances SET delete_started_at = ?, delete_attempts = delete_attempts + 1 "
+                "WHERE id = ? AND status = 'deleting' AND delete_started_at IS NULL",
+                (datetime.now().isoformat(), instance_id))
+        else:
+            cur = conn.execute(
+                "UPDATE instances SET delete_started_at = ?, delete_attempts = delete_attempts + 1 "
+                "WHERE id = ? AND status IN ('deleting', 'error') AND delete_started_at = ?",
+                (datetime.now().isoformat(), instance_id, expected_started_at))
+        return cur.rowcount == 1
+
+
+def _resume_rows(rows):
+    """Re-queue stale deletion rows without duplicating live workers."""
+    now = datetime.now()
+    for row in rows:
+        row = dict(row)
+        if row['id'] in _deletion_inflight:
+            continue
+        try:
+            started = datetime.fromisoformat(row.get('delete_started_at') or row['created_at'])
+        except (TypeError, ValueError):
+            continue
+        if (now - started).total_seconds() < 900:
+            continue
+        started_at = row.get('delete_started_at')
+        if not _claim_stalled_deletion(row['id'], started_at):
+            continue
+        with get_db() as conn:
+            users = [entry['user_id'] for entry in conn.execute(
+                'SELECT user_id FROM instance_access WHERE instance_id = ?', (row['id'],)).fetchall()]
+        row['_affected_users'] = list({row.get('owner_id'), *users})
+        _start_delete_worker(row, bool(row.get('delete_backup_requested', 1)))
 
 
 def delete_instance(instance_id: int, owner_id: int, backup: bool = True) -> bool:
+    if not _claim_restore(instance_id):
+        return False
+    try:
+        result, worker_queued = _delete_instance_inner(instance_id, owner_id, backup)
+    except Exception:
+        _release_restore(instance_id)
+        raise
+    # Only a worker carrying release_restore=True may keep this claim;
+    # anything else (no worker, or a foreign worker that does not hold
+    # the claim) must release it here or the instance is pinned forever.
+    if not worker_queued:
+        _release_restore(instance_id)
+    return result
+
+
+def _delete_instance_inner(instance_id: int, owner_id: int, backup: bool = True):
+    """Returns (accepted, worker_queued)."""
     with get_db() as conn:
         row = conn.execute(
             'SELECT * FROM instances WHERE id = ? AND owner_id = ?',
             (instance_id, owner_id)
         ).fetchone()
         if not row:
-            return False
+            return False, False
         row = dict(row)
         if row['status'] == 'deleting':
-            return True
-        conn.execute("UPDATE instances SET status = 'deleting' WHERE id = ?", (instance_id,))
+            if instance_id in _deletion_inflight:
+                # A foreign worker (sweeper/cancellation) is running the
+                # delete; it does not hold this claim, so the caller must
+                # release it — reporting "queued" would pin the instance.
+                return True, False
+            try:
+                started = datetime.fromisoformat(row.get('delete_started_at') or row['created_at'])
+                stale = (datetime.now() - started).total_seconds() >= 900
+            except (TypeError, ValueError):
+                stale = False
+            if stale and _claim_stalled_deletion(instance_id, row.get('delete_started_at')):
+                with get_db() as conn:
+                    fresh = conn.execute('SELECT * FROM instances WHERE id = ?', (instance_id,)).fetchone()
+                    users = [entry['user_id'] for entry in conn.execute(
+                        'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
+                if fresh:
+                    row = dict(fresh)
+                row['_affected_users'] = list({owner_id, *(entry['user_id'] for entry in users)})
+                queued = False
+                try:
+                    queued = _start_delete_worker(row, bool(row.get('delete_backup_requested', 1)),
+                                                  release_restore=True)
+                except Exception as exc:
+                    logger.exception('Failed to restart stalled delete for instance %s', instance_id)
+                    _mark_delete_error(instance_id,
+                                       f'Deletion could not be restarted: {exc}',
+                                       terminal=False)
+                    raise RuntimeError('Deletion could not be restarted') from exc
+                return True, queued
+            return True, False
+        now = datetime.now().isoformat()
+        claimed = conn.execute(
+            "UPDATE instances SET status = 'deleting', delete_started_at = ?, "
+            "delete_backup_requested = ?, delete_requested = 1, delete_attempts = 0 "
+            "WHERE id = ? AND owner_id = ? AND status != 'deleting'",
+            (now, int(bool(backup)), instance_id, owner_id)).rowcount
+        if claimed:
+            affected_users = [entry['user_id'] for entry in conn.execute(
+                'SELECT user_id FROM instance_access WHERE instance_id = ?', (instance_id,)).fetchall()]
+        else:
+            # Concurrent transition took it; no worker queued by us.
+            return True, False
 
-    import threading
-    threading.Thread(target=_delete_instance_async, args=(instance_id, row, backup), daemon=True).start()
-    return True
+    for user_id in {owner_id, *affected_users}:
+        try:
+            _invalidate_user_instances_cache(user_id)
+        except Exception:
+            logger.exception('Failed to invalidate user instances cache for user %s', user_id)
+
+    row['_affected_users'] = list({owner_id, *affected_users})
+    try:
+        queued = _start_delete_worker(row, backup, release_restore=True)
+    except Exception as exc:
+        logger.exception('Failed to start delete worker for instance %s: %s', instance_id, exc)
+        _mark_delete_error(instance_id, f'Deletion could not be started: {exc}', terminal=False)
+        raise RuntimeError('Deletion could not be started') from exc
+    if not queued:
+        # A foreign worker registered first and does not hold this claim.
+        return True, False
+    return True, True
+
+
+def _mark_delete_error(instance_id: int, reason: str, terminal: bool = False):
+    # Note: never strip the launcher `<name>-auth` mirror secret here. The
+    # instance may be running, or the deletion may be resumable by retry;
+    # deleting the credential would brick backup/auth for a live instance.
+    # The mirror is removed only on the terminal delete path (row deleted).
+    with get_db() as conn:
+        if terminal:
+            conn.execute("UPDATE instances SET status = 'error', delete_requested = 0, creation_error = ? WHERE id = ?",
+                         (reason, instance_id))
+        else:
+            conn.execute("UPDATE instances SET status = 'error', creation_error = ? WHERE id = ?",
+                         (reason, instance_id))
 
 
 def _delete_instance_async(instance_id: int, row: dict, backup: bool):
     ns = row['namespace']
 
     try:
+        if backup and row.get('status') == 'creating':
+            logger.warning('Backup skipped for instance %s: it has not started serving yet', instance_id)
+            with get_db() as conn:
+                conn.execute("UPDATE instances SET delete_backup_requested = 0 WHERE id = ?",
+                             (instance_id,))
+            backup = False
+        if backup:
+            result = _backup_instance_inner(instance_id, row['owner_id'])
+            if result.get('ok'):
+                with get_db() as conn:
+                    conn.execute("UPDATE instances SET delete_backup_requested = 0 WHERE id = ?",
+                                 (instance_id,))
+                backup = False
+            else:
+                logger.error('Backup failed for instance %s: %s', instance_id, result.get('error'))
+                _mark_delete_error(instance_id, f'Backup failed: {result.get("error") or "backup could not be verified"}')
+                return
         if row.get('hosted_on') == 'target':
             with get_db() as conn:
                 cluster_row = conn.execute('SELECT * FROM clusters WHERE id=?', (row['cluster_id'],)).fetchone()
@@ -1784,35 +2400,79 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 raise RuntimeError('Target cluster is unavailable')
             cluster = dict(cluster_row)
             config = _cluster_config(cluster, ns)
-            if backup and row.get('service_url'):
-                result = backup_instance(instance_id, row['owner_id'])
-                if not result.get('ok'):
-                    raise RuntimeError('Backup failed; instance retained')
             target_ns = row['workload_namespace']
+            if not row.get('preprovisioned_namespace'):
+                ownership = _remote_kubectl(config, ['get','namespace',target_ns,'-o',
+                    r'jsonpath={.metadata.labels.serveit\.io/managed}'], cluster.get('proxy'))
+                if ownership.returncode != 0 and _is_namespace_notfound(ownership, target_ns):
+                    # A cancelled create may never have provisioned the namespace; sweep any
+                    # cluster-scoped prereqs that may have been applied before the crash.
+                    _cancel_run = lambda args: _remote_kubectl(config, args, cluster.get('proxy'))
+                    if not _sweep_cluster_scoped_prereqs(_cancel_run, target_ns, instance_id):
+                        _mark_delete_error(instance_id,
+                                           'Deletion refused: pre-provisioned namespace prereqs could not be cleaned',
+                                           terminal=False)
+                        return
+                elif ownership.returncode != 0:
+                    logger.error('Unable to check namespace ownership for remote instance %s', instance_id)
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id, 'Deletion failed: ownership check failed', terminal=False)
+                    return
+                elif ownership.stdout.strip() != 'true':
+                    logger.error('Refusing to delete remote instance %s: namespace %s is not verified as managed',
+                                 instance_id, target_ns)
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified', terminal=True)
+                    return
             for kind, name in [('deployment',row['deployment_name']),('service',row['service_name']),
                                ('pvc',row['pvc_name']),('serviceaccount',row['deployment_name']),
                                ('secret',row['deployment_name']+'-auth'),('secret',row['deployment_name']+'-kubeconfig')]:
                 result = _remote_kubectl(config, ['delete',kind,name,'-n',target_ns,'--ignore-not-found=true'], cluster.get('proxy'))
                 if result.returncode:
                     raise RuntimeError(f'Failed to delete target {kind}')
+            if row.get('preprovisioned_namespace'):
+                # Dedicated namespace we cannot delete outright — sweep any
+                # ServeIt test workloads this instance created.
+                remote_run = lambda args: _remote_kubectl(config, args, cluster.get('proxy'))
+                if not _sweep_serveit_workloads(remote_run, target_ns, instance_id):
+                    _mark_delete_error(instance_id,
+                                       'Deletion refused: pre-provisioned namespace workloads could not be cleaned',
+                                       terminal=False)
+                    return
+                if not _sweep_cluster_scoped_prereqs(remote_run, target_ns, instance_id):
+                    _mark_delete_error(instance_id,
+                                       'Deletion refused: pre-provisioned namespace prereqs (SCC/role bindings) could not be cleaned',
+                                       terminal=False)
+                    return
             if not row.get('preprovisioned_namespace'):
                 result = _remote_kubectl(config, ['get','namespace',target_ns,'-o',
                     r'jsonpath={.metadata.labels.serveit\.io/managed}'], cluster.get('proxy'))
-                if result.returncode or result.stdout.strip() != 'true':
-                    raise RuntimeError('Refusing to delete a namespace without the managed ownership label')
-                _cleanup_remote_cluster(row['kubeconfig_secret'], ns, target_ns, cluster.get('proxy'))
+                if result.returncode == 0 and result.stdout.strip() == 'true':
+                    cleanup_result = _cleanup_remote_cluster(row['kubeconfig_secret'], ns, target_ns, cluster.get('proxy'), instance_id=instance_id)
+                    if cleanup_result not in ('deleted', 'absent'):
+                        with get_db() as conn:
+                            _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified',
+                                               terminal=(cleanup_result == 'unmanaged'))
+                        return
+                elif _is_namespace_notfound(result, target_ns):
+                    pass
+                elif result.returncode != 0:
+                    logger.error('Unable to re-check namespace ownership for remote instance %s', instance_id)
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id, 'Deletion failed: ownership check failed', terminal=False)
+                    return
+                else:
+                    logger.error('Refusing to finish deletion of instance %s: namespace %s is no longer verified as managed',
+                                 instance_id, target_ns)
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified', terminal=True)
+                    return
             result = _kubectl(['delete','secret',row['deployment_name']+'-auth','-n',ns,'--ignore-not-found=true'])
             if result.returncode:
                 raise RuntimeError('Failed to delete instance authentication Secret')
             with get_db() as conn:
                 conn.execute('DELETE FROM instances WHERE id=?', (instance_id,))
-            _invalidate_user_instances_cache(row['owner_id'])
             return
-        if backup:
-            try:
-                _backup_instance_db(row['deployment_name'], ns, row.get('name', str(instance_id)))
-            except Exception:
-                pass
 
         for resource in [
             f"deployment/{row['deployment_name']}",
@@ -1830,8 +2490,9 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                 raise RuntimeError(f'Failed to delete {resource}')
 
         if _is_oc():
-            result = _kubectl(['delete', 'route', f"{row['deployment_name']}-ui", '-n', ns, '--ignore-not-found=true'])
-            if result.returncode:
+            route_result = _kubectl(['delete', 'route', f"{row['deployment_name']}-ui", '-n', ns,
+                                      '--ignore-not-found=true'])
+            if route_result.returncode:
                 raise RuntimeError('Failed to delete instance route')
 
         if row.get('kubeconfig_secret'):
@@ -1843,7 +2504,50 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
                                                (row['cluster_id'],)).fetchone()
                         scoped = scoped or bool(cluster and cluster['workload_namespace'])
                 if not scoped:
-                    _cleanup_remote_cluster(row['kubeconfig_secret'], ns, row.get('workload_namespace', ''))
+                    cluster_row = None
+                    try:
+                        with get_db() as conn:
+                            cluster_row = conn.execute('SELECT proxy FROM clusters WHERE id = ?', (row.get('cluster_id'),)).fetchone()
+                    except Exception:
+                        pass
+                    proxy = cluster_row['proxy'] if cluster_row else None
+                    cleanup_result = _cleanup_remote_cluster(row['kubeconfig_secret'], ns, row.get('workload_namespace', ''), proxy, instance_id=instance_id)
+                    if cleanup_result not in ('deleted', 'absent'):
+                        with get_db() as conn:
+                            _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified',
+                                               terminal=(cleanup_result == 'unmanaged'))
+                        return
+                else:
+                    # Scoped/pre-provisioned namespace stays intact; sweep ServeIt workloads instead.
+                    scoped_ns = row.get('workload_namespace', '')
+                    if scoped_ns and scoped_ns != ns:
+                        cfg = None
+                        cluster = None
+                        with get_db() as conn:
+                            cluster_row = conn.execute('SELECT * FROM clusters WHERE id=?', (row.get('cluster_id'),)).fetchone()
+                        if cluster_row:
+                            cluster = dict(cluster_row)
+                            try:
+                                cfg = _cluster_config(cluster, ns)
+                            except Exception as cfg_err:
+                                logger.error('Unable to read kubeconfig for sweep in %s: %s', scoped_ns, cfg_err)
+                        if not cfg:
+                            _mark_delete_error(instance_id,
+                                               'Deletion refused: remote credentials unavailable for sweep',
+                                               terminal=False)
+                            return
+                        proxy = cluster.get('proxy')
+                        remote_cfg_run = lambda args: _remote_kubectl(cfg, args, proxy)
+                        if not _sweep_serveit_workloads(remote_cfg_run, scoped_ns, instance_id):
+                            _mark_delete_error(instance_id,
+                                               'Deletion refused: pre-provisioned namespace workloads could not be cleaned',
+                                               terminal=False)
+                            return
+                        if not _sweep_cluster_scoped_prereqs(remote_cfg_run, scoped_ns, instance_id):
+                            _mark_delete_error(instance_id,
+                                               'Deletion refused: pre-provisioned namespace prereqs could not be cleaned',
+                                               terminal=False)
+                            return
             except Exception:
                 logger.exception('Remote cleanup failed for instance %s', instance_id)
                 raise
@@ -1862,30 +2566,118 @@ def _delete_instance_async(instance_id: int, row: dict, backup: bool):
 
         wl_ns = row.get('workload_namespace', '')
         if wl_ns and wl_ns != ns and not row.get('kubeconfig_secret') and row.get('target_cluster') in (None, '', 'local'):
+            managed = _kubectl(['get', 'namespace', wl_ns, '-o',
+                                r'jsonpath={.metadata.labels.serveit\.io/managed}'])
+            if row.get('preprovisioned_namespace'):
+                logger.info('Leaving administrator-preprovisioned local namespace %s intact', wl_ns)
+                local_run = lambda args: _kubectl(args, timeout=60)
+                if not _sweep_serveit_workloads(local_run, wl_ns, instance_id):
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id,
+                                           'Deletion refused: pre-provisioned namespace workloads could not be cleaned',
+                                           terminal=False)
+                    return
+                local_run = lambda args: _kubectl(args, timeout=60)
+                if not _sweep_cluster_scoped_prereqs(local_run, wl_ns, instance_id):
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id,
+                                           'Deletion refused: pre-provisioned namespace prereqs could not be cleaned',
+                                           terminal=False)
+                    return
+            elif managed.returncode != 0 and _is_namespace_notfound(managed, wl_ns):
+                logger.info('Namespace %s is already absent; sweeping cluster-scoped prereqs anyway', wl_ns)
+                if not _sweep_cluster_scoped_prereqs(lambda args: _kubectl(args, timeout=60), wl_ns, instance_id):
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id,
+                                           'Deletion refused: namespace prereqs could not be cleaned',
+                                           terminal=False)
+                    return
+            elif managed.returncode != 0:
+                logger.error('Failed to check ownership of local namespace %s', wl_ns)
+                with get_db() as conn:
+                    _mark_delete_error(instance_id, 'Deletion failed: namespace check failed', terminal=False)
+                return
+            elif managed.stdout.strip() != 'true':
+                logger.error('Refusing to delete unmanaged local namespace %s', wl_ns)
+                with get_db() as conn:
+                    _mark_delete_error(instance_id, 'Deletion refused: ownership or cleanup could not be verified', terminal=True)
+                return
+            else:
+                if not _sweep_cluster_scoped_prereqs(lambda args: _kubectl(args, timeout=60), wl_ns, instance_id):
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id,
+                                           'Deletion refused: namespace prereqs could not be cleaned',
+                                           terminal=False)
+                    return
+        if row.get('target_cluster') in (None, '', 'local'):
+            if _namespace_has_other_instances(wl_ns, instance_id):
+                logger.info('Leaving namespace %s intact: another active instance shares it', wl_ns)
+                _mark_delete_error(instance_id,
+                                   'Deletion refused: namespace is shared with another active instance',
+                                   terminal=False)
+                return
+            _serveit_component_labels = {'serveit-test', 'serveit-prereq', 'serveit-benchmark',
+                                         'pd-disaggregation', 'serveit-instance', 'storage'}
+            # 'all' works on every cluster; pull CRD-backed types separately so missing CRDs don't fail the whole call.
+            kinds = ('all', 'pvc', 'serviceaccounts', 'cm', 'secrets', 'routes', 'ingresses',
+                     'networkpolicies', 'rolebindings', 'roles', 'hpa', 'pdb', 'endpoints',
+                     'resourceclaims', 'resourceclaimtemplates', 'podmonitors', 'lws')
+            labels = []
+            for kind in kinds:
+                r = _kubectl(['get', kind, '-n', wl_ns,
+                              '-o', 'jsonpath={range .items[*]}{.metadata.labels.component}{"\\n"}{end}'],
+                             timeout=20)
+                if r.returncode != 0:
+                    err = (r.stderr or '').lower()
+                    if "doesn't have a resource type" in err or 'no matches for kind' in err or 'not found' in err:
+                        continue
+                    logger.error('Failed to enumerate kind %s in %s: %s', kind, wl_ns, r.stderr)
+                    with get_db() as conn:
+                        _mark_delete_error(instance_id, 'Deletion refused: namespace contents could not be verified', terminal=False)
+                    return
+                for line in (r.stdout or '').splitlines():
+                    line = line.rstrip('\n')
+                    # An item with no component label emits an empty line —
+                    # that is a foreign-unowned object and must block deletion.
+                    labels.append(line if line.strip() else '__unlabeled__')
+            foreign_bad = [l for l in labels if l not in _serveit_component_labels]
+            if foreign_bad:
+                logger.error('Refusing to delete namespace %s: foreign workloads present (%s)', wl_ns, foreign_bad)
+                with get_db() as conn:
+                    _mark_delete_error(instance_id, 'Deletion refused: namespace contains non-ServeIt workloads', terminal=False)
+                return
             result = _kubectl(['delete', 'namespace', wl_ns, '--ignore-not-found=true'])
             if result.returncode:
-                raise RuntimeError('Failed to delete local workload namespace')
+                with get_db() as conn:
+                    _mark_delete_error(instance_id, 'Deletion failed: namespace deletion failed', terminal=False)
+                return
+        # Remote instances skip the local namespace delete; the remote cleanup already handled it or failed closed.
     except Exception as e:
         logger.error(f"Error during async deletion of instance {instance_id}: {e}")
-        with get_db() as conn:
-            conn.execute("UPDATE instances SET status = 'error' WHERE id = ?", (instance_id,))
+        _mark_delete_error(instance_id, f'Deletion failed: {e}')
     else:
         with get_db() as conn:
             conn.execute('DELETE FROM instances WHERE id = ?', (instance_id,))
+    finally:
+        for user_id in row.get('_affected_users', [row['owner_id']]):
+            _invalidate_user_instances_cache(user_id)
 
 
-def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_namespace: str, proxy: str = None):
+def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_namespace: str, proxy: str = None, instance_id: int = None) -> str:
+    """'deleted'/'absent' on success; 'unmanaged' terminal/shared; 'error' transient failure."""
     if not workload_namespace:
-        return
+        return 'absent'
     import tempfile, base64
     r = _kubectl(['get', 'secret', kubeconfig_secret, '-n', namespace,
                   '-o', 'jsonpath={.data.kubeconfig}'])
     if r.returncode != 0 or not r.stdout.strip():
-        raise RuntimeError('Remote cleanup credential unavailable')
+        logger.warning('Cannot read remote cleanup credential; leaving remote namespace %s intact', workload_namespace)
+        return 'error'
     try:
         kubeconfig_data = base64.b64decode(r.stdout.strip()).decode()
-    except Exception as exc:
-        raise RuntimeError('Remote cleanup credential invalid') from exc
+    except Exception:
+        logger.warning('Remote cleanup credential is invalid; leaving remote namespace %s intact', workload_namespace)
+        return 'error'
     with tempfile.NamedTemporaryFile(mode='w', suffix='.kubeconfig', delete=False) as tmp:
         tmp.write(kubeconfig_data)
         tmp_path = tmp.name
@@ -1893,44 +2685,119 @@ def _cleanup_remote_cluster(kubeconfig_secret: str, namespace: str, workload_nam
         env = os.environ.copy()
         if proxy:
             env['HTTPS_PROXY'] = env['https_proxy'] = proxy
-        safe_name = workload_namespace.removeprefix('serveit-')
-        for kind, name in (
-            ('clusterrolebinding', f'serveit-prometheus-{safe_name}'),
-            ('scc', f'llm-d-modelserver-scc-{workload_namespace}'),
-        ):
-            result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', kind,
-                            name, '--ignore-not-found=true', '--request-timeout=15s'],
-                           capture_output=True, text=True, timeout=20, env=env)
-            if result.returncode:
-                raise RuntimeError(f'Failed to delete remote {kind}')
-        result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
-                         workload_namespace, '--ignore-not-found=true', '--wait=false'],
-                        capture_output=True, text=True, timeout=60, env=env)
-        if result.returncode:
-            raise RuntimeError('Failed to delete remote workload namespace')
+            env['HTTP_PROXY'] = env['http_proxy'] = proxy
+        ownership = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'get', 'namespace',
+                                   workload_namespace, '-o',
+                                   'jsonpath={.metadata.labels.serveit\\.io/managed}'],
+                                  capture_output=True, text=True, timeout=20, env=env)
+        if _is_namespace_notfound(ownership, workload_namespace):
+            # Namespace already gone — still sweep any cluster-scoped prereqs
+            # that may have been applied before the namespace vanished.
+            remote_run = lambda args: subprocess.run(['kubectl', '--kubeconfig', tmp_path] + args,
+                                                     capture_output=True, text=True, timeout=30, env=env)
+            if not _sweep_cluster_scoped_prereqs(remote_run, workload_namespace, instance_id):
+                logger.warning('Cluster-scoped prereqs could not be cleaned for %s', workload_namespace)
+            return 'absent'
+        if ownership.returncode != 0:
+            return 'error'
+        if ownership.stdout.strip() != 'true':
+            logger.warning('Leaving remote namespace %s intact: ownership is unknown or unmanaged', workload_namespace)
+            return 'unmanaged'
+        # Cluster-scoped prereqs carry the workload-namespace label, so they can
+        # be cleaned up safely now.
+        remote_run = lambda args: subprocess.run(['kubectl', '--kubeconfig', tmp_path] + args,
+                                                 capture_output=True, text=True, timeout=30, env=env)
+        if not _sweep_cluster_scoped_prereqs(remote_run, workload_namespace, instance_id):
+            logger.warning('Cluster-scoped prereqs could not be verified for %s', workload_namespace)
+            return 'error'
+        # Same co-tenancy guard as the managed path before removing the namespace.
+        if instance_id is not None and _namespace_has_other_instances(workload_namespace, instance_id):
+            logger.warning('Leaving namespace %s intact: another instance shares it', workload_namespace)
+            return 'error'
+        # Verify the namespace holds no foreign workloads before removing it (remote path).
+        _serveit_component_labels = {'serveit-test', 'serveit-prereq', 'serveit-benchmark',
+                                     'pd-disaggregation', 'serveit-instance', 'storage'}
+        remote_labels = []
+        for kind in ('all', 'pvc', 'serviceaccounts', 'cm', 'secrets', 'routes', 'ingresses',
+                     'networkpolicies', 'rolebindings', 'roles', 'hpa', 'pdb', 'endpoints',
+                     'resourceclaims', 'resourceclaimtemplates', 'podmonitors', 'lws'):
+            r = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'get', kind, '-n', workload_namespace,
+                                '-o', 'jsonpath={range .items[*]}{.metadata.labels.component}{"\\n"}{end}'],
+                               capture_output=True, text=True, timeout=20, env=env)
+            if r.returncode != 0:
+                err = (r.stderr or '').lower()
+                if "doesn't have a resource type" in err or 'no matches for kind' in err or 'not found' in err:
+                    continue
+                logger.error('Failed to enumerate kind %s in %s: %s', kind, workload_namespace, r.stderr)
+                return 'error'
+            for line in (r.stdout or '').splitlines():
+                line = line.rstrip('\n')
+                remote_labels.append(line if line.strip() else '__unlabeled__')
+        remote_foreign = [l for l in remote_labels if l not in _serveit_component_labels]
+        if remote_foreign:
+            logger.error('Refusing to delete remote namespace %s: foreign workloads present (%s)', workload_namespace, remote_foreign)
+            return 'error'
+        namespace_result = subprocess.run(['kubectl', '--kubeconfig', tmp_path, 'delete', 'namespace',
+                              workload_namespace, '--ignore-not-found=true', '--request-timeout=30s'],
+                             capture_output=True, text=True, timeout=60, env=env)
+        if namespace_result.returncode:
+            logger.warning('Failed to delete remote workload namespace %s', workload_namespace)
+            return 'error'
+        return 'deleted'
     finally:
         os.unlink(tmp_path)
 
 
 _instances_cache = {}
+_degraded_instances = {}
 _instances_cache_lock = threading.Lock()
+_instances_inflight = {}
 _INSTANCES_CACHE_TTL = 30
+_INSTANCES_LOAD_WAIT = 35
+
+
+def _invalidate_user_instances_cache_locked(owner_id: int):
+    for key in [key for key in _instances_cache if key[0] == owner_id]:
+        _instances_cache.pop(key, None)
+    for key in [key for key in _instances_inflight if key[0] == owner_id]:
+        _instances_inflight[key]['invalidated'] = True
 
 
 def _invalidate_user_instances_cache(owner_id: int):
     with _instances_cache_lock:
-        for key in [key for key in _instances_cache if key[0] == owner_id]:
-            _instances_cache.pop(key, None)
+        _invalidate_user_instances_cache_locked(owner_id)
 
 
 _STATUS_TIMEOUT = 15
 
 
+def _authorized_instance_snapshot(owner_id, cluster_id):
+    """Read current visibility on every request, including across workers."""
+    with get_db() as conn:
+        rows = conn.execute('''
+            SELECT DISTINCT i.id, CASE WHEN i.owner_id = ? THEN 1 ELSE 0 END AS is_owner
+            FROM instances i LEFT JOIN instance_access ia
+              ON i.id = ia.instance_id AND ia.user_id = ?
+            WHERE (i.owner_id = ? OR ia.user_id = ?)
+              AND (? IS NULL OR i.cluster_id = ?)
+        ''', (owner_id, owner_id, owner_id, owner_id, cluster_id, cluster_id)).fetchall()
+    return {row['id']: bool(row['is_owner']) for row in rows}
+
+
 def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
     """Get pod status for a single instance via kubectl (runs in thread pool)."""
+    inst.pop('kubeconfig_secret', None)
     cmd = 'kubectl'
     if not inst.get('storage_class'):
         inst['storage_class'] = cluster_sc.get(inst.get('cluster_id'), '')
+    # Check key availability in parallel with the other instances; the key is
+    # fetched again and authorized when the owner actually requests it.
+    try:
+        inst['api_key_available'] = _instance_secret_exists(inst, timeout=5) if inst.get('is_owner') else False
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        logger.warning('Unable to check API key availability for %s', inst.get('id'))
+        inst['api_key_available'] = False
+    inst.pop('auto_login_token', None)
 
     if inst.get('status') == 'deleting':
         inst['pod_status'] = 'Deleting'
@@ -1945,15 +2812,20 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
     elif last_known not in ('Running', 'Pending', 'Error', 'Failed', 'Unknown'):
         last_known = 'Unknown'
 
+    cluster = None
+    remote_config = None
     def run_status(args):
+        nonlocal cluster, remote_config
         if inst.get('hosted_on') != 'target':
             return subprocess.run([cmd] + args, capture_output=True, text=True, timeout=_STATUS_TIMEOUT)
-        with get_db() as conn:
-            cluster_row = conn.execute('SELECT * FROM clusters WHERE id=?', (inst['cluster_id'],)).fetchone()
-        if not cluster_row:
-            raise RuntimeError('Target cluster unavailable')
-        cluster = dict(cluster_row)
-        return _remote_kubectl(_cluster_config(cluster, inst['namespace']), args, cluster.get('proxy'))
+        if cluster is None:
+            with get_db() as conn:
+                cluster_row = conn.execute('SELECT * FROM clusters WHERE id=?', (inst['cluster_id'],)).fetchone()
+            if not cluster_row:
+                raise RuntimeError('Target cluster unavailable')
+            cluster = dict(cluster_row)
+            remote_config = _cluster_config(cluster, inst['namespace'])
+        return _remote_kubectl(remote_config, args, cluster.get('proxy'), timeout=_STATUS_TIMEOUT)
     target_ns = inst['workload_namespace'] if inst.get('hosted_on') == 'target' else inst['namespace']
     try:
         r = run_status(['get', 'pod', '-l', f"app={inst['deployment_name']}",
@@ -2004,7 +2876,7 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
         except (subprocess.TimeoutExpired, RuntimeError):
             inst['pod_status'] = 'Starting'
 
-    if not inst.get('service_url') and inst['pod_status'] == 'Running':
+    if inst.get('hosted_on') != 'target' and not inst.get('service_url') and inst['pod_status'] == 'Running':
         try:
             r = subprocess.run(
                 [cmd, 'get', 'route', f"{inst['deployment_name']}-ui", '-n', inst['namespace'],
@@ -2021,18 +2893,151 @@ def _get_pod_status_for_instance(inst: dict, cluster_sc: dict) -> dict:
     return inst
 
 
+def _request_instances_refresh_locked(key):
+    """Invalidate an older in-flight snapshot and retain it for degraded reads."""
+    cached = _instances_cache.pop(key, None)
+    if cached:
+        if len(_degraded_instances) >= 64:
+            _degraded_instances.pop(next(iter(_degraded_instances)))
+        _degraded_instances[key] = cached['data']
+    active = _instances_inflight.get(key)
+    return active['event'] if active is not None else None
+
+
 def invalidate_instances_cache(owner_id: int, cluster_id: int = None):
     with _instances_cache_lock:
-        _instances_cache.pop((owner_id, cluster_id), None)
+        _request_instances_refresh_locked((owner_id, cluster_id))
 
 
-def list_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
-    cache_key = (owner_id, cluster_id)
+def _degraded_instance_cache(owner_id: int, cluster_id: int = None, cache_key=None):
+    """Return the last known entries still authorized now, else an empty list."""
+    cache_key = cache_key or (owner_id, cluster_id)
     with _instances_cache_lock:
-        cached = _instances_cache.get(cache_key)
-        if cached and time.time() - cached['ts'] < _INSTANCES_CACHE_TTL:
-            return cached['data']
+        cached = _instances_cache.get(cache_key) or {'data': _degraded_instances.get(cache_key, [])}
+    current = _authorized_instance_snapshot(owner_id, cluster_id)
+    with _instances_cache_lock:
+        return [row for row in cached['data']
+                if row['id'] in current and bool(row.get('is_owner')) == current[row['id']]]
 
+
+def _resume_stalled_deletions(owner_id: int):
+    try:
+        with get_db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM instances WHERE owner_id = ? AND ((status = 'deleting' AND delete_started_at IS NOT NULL) "
+                "OR (status = 'error' AND delete_requested = 1))",
+                (owner_id,)).fetchall()
+    except Exception as exc:
+        logger.debug('Could not inspect stale instance deletions: %s', exc)
+        return
+    _resume_rows(rows)
+
+
+def _resume_all_stalled_deletions():
+    try:
+        with get_db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM instances WHERE (status = 'deleting' AND delete_started_at IS NOT NULL) "
+                "OR (status = 'error' AND delete_requested = 1)").fetchall()
+    except Exception as exc:
+        logger.debug('Could not inspect stale instance deletions: %s', exc)
+        return
+    _resume_rows(rows)
+
+
+_deletion_sweeper_started = False
+
+
+def _start_deletion_sweeper():
+    global _deletion_sweeper_started
+    with _deletion_inflight_lock:
+        if _deletion_sweeper_started:
+            return
+        _deletion_sweeper_started = True
+
+    def sweep():
+        while True:
+            threading.Event().wait(15)
+            try:
+                _resume_all_stalled_deletions()
+            except Exception as exc:
+                logger.debug('Stalled deletion sweep failed: %s', exc)
+
+    threading.Thread(target=sweep, daemon=True).start()
+
+
+def list_instances(owner_id: int, cluster_id: int = None, force_refresh: bool = False) -> List[Dict]:
+    _resume_stalled_deletions(owner_id)
+    _start_deletion_sweeper()
+    cache_key = (owner_id, cluster_id)
+    # A forced caller waits out any snapshot that was already underway when
+    # it arrived, then joins or starts a newer load. Existing readers are not
+    # invalidated, so a stream of refresh requests cannot starve them.
+    if force_refresh:
+        with _instances_cache_lock:
+            active_at_request = _request_instances_refresh_locked(cache_key)
+        if active_at_request:
+            # The just-published inflight snapshot is intentionally discarded so
+            # a forced refresh starts a genuinely new snapshot.
+            if not active_at_request.wait(timeout=_INSTANCES_LOAD_WAIT):
+                return _degraded_instance_cache(owner_id, cluster_id, cache_key)
+            with _instances_cache_lock:
+                cached = _instances_cache.get(cache_key)
+                if cached and cached.get('event') is active_at_request:
+                    _instances_cache.pop(cache_key, None)
+    stale = None
+    while True:
+        with _instances_cache_lock:
+            cached = _instances_cache.get(cache_key)
+            if cached and time.time() - cached['ts'] < _INSTANCES_CACHE_TTL:
+                visible = {row['id']: bool(row.get('is_owner')) for row in cached['data']}
+                active = None
+                leader = False
+                stale = (cached, visible)
+            else:
+                cached = None
+                active = _instances_inflight.get(cache_key)
+                if active is None:
+                    active = {'event': threading.Event(), 'invalidated': False}
+                    _instances_inflight[cache_key] = active
+                    leader = True
+                else:
+                    leader = False
+        if stale is not None:
+            cached, visible = stale
+            authorized = _authorized_instance_snapshot(owner_id, cluster_id)
+            with _instances_cache_lock:
+                current = _instances_cache.get(cache_key)
+                if current is cached and visible == authorized:
+                    return cached['data']
+                if current is cached:
+                    _instances_cache.pop(cache_key, None)
+            stale = None
+            continue
+        if not leader:
+            if not active['event'].wait(timeout=_INSTANCES_LOAD_WAIT):
+                return _degraded_instance_cache(owner_id, cluster_id, cache_key)
+            continue
+        try:
+            instances = _load_instances(owner_id, cluster_id)
+            current = _authorized_instance_snapshot(owner_id, cluster_id)
+            with _instances_cache_lock:
+                visible = {row['id']: bool(row.get('is_owner')) for row in instances}
+                if active['invalidated'] or visible != current:
+                    # A change landed while the snapshot was loading. Cache
+                    # only the entries authorized now, not the stale view.
+                    instances = [row for row in instances
+                                 if row['id'] in current and bool(row.get('is_owner')) == current[row['id']]]
+                _instances_cache[cache_key] = {'ts': time.time(), 'data': instances, 'event': active['event']}
+                _degraded_instances.pop(cache_key, None)
+                return instances
+        finally:
+            with _instances_cache_lock:
+                _instances_inflight.pop(cache_key, None)
+                active['event'].set()
+
+
+def _load_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
     with get_db() as conn:
         if cluster_id is not None:
             rows = conn.execute('''
@@ -2063,32 +3068,52 @@ def list_instances(owner_id: int, cluster_id: int = None) -> List[Dict]:
     raw_instances = []
     for row in rows:
         inst = dict(row)
-        inst['api_key_available'] = bool(_instance_token(inst, 'mcp') or _instance_token(inst))
-        inst.pop('auto_login_token', None)
         ci = cluster_info.get(inst.get('cluster_id'), {})
         inst['cluster_name'] = ci.get('name', 'local')
         raw_instances.append(inst)
 
     if not raw_instances:
-        with _instances_cache_lock:
-            _instances_cache[cache_key] = {'ts': time.time(), 'data': []}
         return []
 
     instances = []
-    with ThreadPoolExecutor(max_workers=min(len(raw_instances), 8)) as pool:
+    pool = ThreadPoolExecutor(max_workers=min(len(raw_instances), 8))
+    try:
         futures = {pool.submit(_get_pod_status_for_instance, inst, cluster_sc): inst
                    for inst in raw_instances}
-        for future in as_completed(futures):
-            try:
-                instances.append(future.result(timeout=15))
-            except Exception:
+        completed = set()
+        try:
+            for future in as_completed(futures, timeout=_INSTANCES_LOAD_WAIT):
                 inst = futures[future]
-                inst['pod_status'] = 'Unknown'
-                instances.append(inst)
+                try:
+                    instances.append(future.result())
+                except Exception:
+                    inst.pop('auto_login_token', None)
+                    inst.pop('kubeconfig_secret', None)
+                    inst['pod_status'] = 'Unknown'
+                    instances.append(inst)
+                completed.add(future)
+        except TimeoutError:
+            logger.warning('Instance status snapshot exceeded %ss; returning remaining entries as unknown',
+                           _INSTANCES_LOAD_WAIT)
+        for future, inst in futures.items():
+            if future in completed:
+                continue
+            future.cancel()
+            # Workers may still mutate inst concurrently; copy via a fixed key
+            # list instead of iterating the dict to avoid RuntimeError.
+            safe_inst = dict((k, inst[k]) for k in ('id', 'name', 'display_name', 'owner_id', 'cluster_id',
+                                        'namespace', 'workload_namespace', 'deployment_name',
+                                        'pvc_name', 'service_name', 'service_url', 'status',
+                                        'created_at', 'cluster_name', 'storage_class', 'is_owner',
+                                        'target_cluster', 'hosted_on', 'api_key_available',
+                                        'preprovisioned_namespace', 'storage_size', 'preset_gpus',
+                                        'preset_nodes', 'creation_error')
+                         if k in inst)
+            safe_inst['pod_status'] = 'Unknown'
+            instances.append(safe_inst)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
     instances.sort(key=lambda x: x.get('created_at', ''), reverse=True)
-
-    with _instances_cache_lock:
-        _instances_cache[cache_key] = {'ts': time.time(), 'data': instances}
 
     return instances

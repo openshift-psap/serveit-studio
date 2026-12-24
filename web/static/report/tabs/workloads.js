@@ -6,6 +6,7 @@
     function entries(data) {
         return (data.all_results || []).filter(function(r) {
             return r.workloads && r.workloads.length &&
+                r.quality !== 'discard' && r.usable !== false &&
                 !(r.test_id || r.config_name || '').startsWith('step11-epp-');
         });
     }

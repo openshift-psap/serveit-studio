@@ -1,5 +1,6 @@
 """Guidellm result parsing and static helpers."""
 
+import json
 import logging
 import subprocess
 from typing import Optional, Callable
@@ -7,6 +8,108 @@ from typing import Optional, Callable
 from core.orchestrator.result import TestResult
 
 logger = logging.getLogger(__name__)
+
+
+def _plain_dict(value):
+    from dataclasses import asdict, is_dataclass
+    if isinstance(value, str):
+        value = json.loads(value or '{}')
+    if isinstance(value, dict):
+        return value
+    if is_dataclass(value):
+        return asdict(value)
+    return vars(value)
+
+
+def result_objective_value(result, config):
+    """Return the scalar the run objective optimizes. Lower is better for latency,
+    higher is better for throughput — report in raw units so callers compare
+    by checking objective_percentile(config)."""
+    pct = objective_percentile(config)
+    if pct == 'throughput':
+        return getattr(result, 'throughput_p90', None) or 0.0
+    return getattr(result, f'ttft_{pct}', None) or float('inf')
+
+
+def is_improvement(candidate, incumbent, config):
+    """True if candidate is strictly better than incumbent for this run's objective."""
+    pct = objective_percentile(config)
+    if pct == 'throughput':
+        return (candidate or 0) > (incumbent or 0)
+    return (candidate or float('inf')) < (incumbent or float('inf'))
+
+
+def objective_percentile(config):
+    """Return the latency percentile used for EPP objective comparisons."""
+    cfg = _plain_dict(config)
+    if cfg.get('objective') == 'throughput':
+        return 'throughput'
+    if cfg.get('lora_enabled', False):
+        return 'p99'
+    if cfg.get('latency_constraint_enabled', False):
+        pct = cfg.get('latency_constraint_percentile') or 'p90'
+        return pct if pct in ('p50', 'p90', 'p95', 'p99') else 'p90'
+    return 'p90'
+
+def full_duration_evidence(result, config):
+    """Return whether a GuideLLM final ran the requested full load with no errors."""
+    try:
+        metrics = _plain_dict(result)
+        cfg = _plain_dict(config)
+        if metrics.get('success', metrics.get('guidellm_success')) is not True:
+            return False
+        errored = metrics.get('request_errored')
+        if errored is None or int(errored) != 0:
+            return False
+        incomplete = metrics.get('request_incomplete')
+        if incomplete is None or int(incomplete) < 0:
+            return False
+        incomplete = int(incomplete)
+        if cfg.get('stop_mode', 'duration') == 'max_requests':
+            created = metrics.get('created_requests')
+            requested = cfg.get('max_requests')
+            return (metrics.get('requests_exhausted') is True and created is not None
+                    and requested is not None and int(created) >= int(requested)
+                    and incomplete == 0)
+        # Closed-loop duration workloads deterministically end with the
+        # configured concurrency still in flight at the horizon — not an error.
+        parallel = cfg.get('parallel_workloads') or []
+        if parallel:
+            # Only explicitly configured closed-loop shapes earn credit;
+            # nothing may fall back to the global stream count.
+            allowance = 0
+            for w in parallel:
+                try:
+                    rate_type = str((w or {}).get('rate_type') or '').strip().lower()
+                    if rate_type not in ('concurrent', 'closed-loop'):
+                        # Open-loop shapes are unbounded; contribute no credit.
+                        continue
+                    conc = int((w or {}).get('concurrency') or 0)
+                    if conc <= 0:
+                        # Shape lacks an explicit concurrency; contributes zero.
+                        continue
+                    allowance += conc
+                except (TypeError, ValueError):
+                    pass
+        else:
+            try:
+                allowance = int(cfg.get('num_users') or 0)
+            except (TypeError, ValueError):
+                allowance = 0
+        # Zero incomplete always passes; positive incomplete requires the
+        # closed-loop horizon allowance.
+        if incomplete > 0 and (allowance <= 0 or incomplete > allowance):
+            return False
+        duration = cfg.get('test_duration')
+        configured = metrics.get('configured_duration_s')
+        try:
+            duration_match = duration is not None and abs(float(configured) - float(duration)) < 1e-6
+        except (TypeError, ValueError):
+            duration_match = False
+        return (metrics.get('duration_exceeded') is True or metrics.get('duration_exceeded') == 1) and duration_match
+    except (TypeError, ValueError, json.JSONDecodeError, AttributeError):
+        return False
+
 
 
 class ParserMixin:
@@ -77,6 +180,9 @@ class ParserMixin:
                 deployment_start_time="",
             )
             ParserMixin._parse_single_benchmark(bench, sub)
+            if sub.request_errored is None and sub.request_total is None:
+                sub.guidellm_success = False
+                sub.error_message = 'Sub-benchmark produced no parse evidence'
             subs.append(sub)
 
         def _wavg(vals_weights):
@@ -110,15 +216,20 @@ class ParserMixin:
             setattr(result, field, _wavg([(getattr(s, field), _n(s)) for s in subs]))
         for field in ("throughput_mean", "throughput_p90", "output_tps_mean"):
             setattr(result, field, sum(getattr(s, field) or 0 for s in subs))
-        result.request_total = sum(s.request_total or 0 for s in subs)
-        result.request_successful = sum(s.request_successful or 0 for s in subs)
-        result.request_errored = sum(s.request_errored or 0 for s in subs)
-        result.request_incomplete = sum(s.request_incomplete or 0 for s in subs)
+        def _agg_or_none(field):
+            vals = [getattr(s, field) for s in subs]
+            if any(v is None for v in vals):
+                return None
+            return sum(vals)
+        result.request_total = _agg_or_none('request_total')
+        result.request_successful = _agg_or_none('request_successful')
+        result.request_errored = _agg_or_none('request_errored')
+        result.request_incomplete = _agg_or_none('request_incomplete')
         result.benchmark_duration_s = max(s.benchmark_duration_s or 0 for s in subs)
         _configured = [s.configured_duration_s for s in subs if s.configured_duration_s is not None]
         result.configured_duration_s = max(_configured) if _configured else None
-        result.requests_exhausted = any(bool(s.requests_exhausted) for s in subs)
-        result.duration_exceeded = any(bool(s.duration_exceeded) for s in subs)
+        result.requests_exhausted = all(bool(s.requests_exhausted) for s in subs)
+        result.duration_exceeded = all(bool(s.duration_exceeded) for s in subs)
         result.created_requests = (
             sum(s.created_requests or 0 for s in subs)
             if any(s.created_requests is not None for s in subs) else None
@@ -146,13 +257,13 @@ class ParserMixin:
 
         result.workloads = [
             {
-                "name": (bench.get("workload_name") or f"workload-{i}"),
-                "isl": (bench.get("metrics", {}).get("prompt_token_count", {}).get("successful", {}).get("mean")),
-                "osl": (bench.get("metrics", {}).get("output_token_count", {}).get("successful", {}).get("mean")),
+                "name": ((bench or {}).get("workload_name") or f"workload-{i}"),
+                "isl": ((bench or {}).get("metrics", {}).get("prompt_token_count", {}).get("successful", {}).get("mean")),
+                "osl": ((bench or {}).get("metrics", {}).get("output_token_count", {}).get("successful", {}).get("mean")),
                 "request_successful": sub.request_successful,
                 "request_total": sub.request_total,
                 "tokens": (
-                    bench.get("metrics", {}).get("total_token_count", {}).get("total", {}).get("total_sum")
+                    (bench or {}).get("metrics", {}).get("total_token_count", {}).get("total", {}).get("total_sum")
                 ),
                 "tokens_per_second": sub.tokens_per_second,
                 "ttft_p50": sub.ttft_p50,
@@ -204,7 +315,7 @@ class ParserMixin:
             result.ttft_p50 = ttft_p.get("p50")
             result.ttft_p90 = ttft_p.get("p90")
             result.ttft_p95 = ttft_p.get("p95")
-            result.ttft_p99 = ttft_p.get("p999")
+            result.ttft_p99 = ttft_p.get("p99")
             result.ttft_mean = ttft_dist.get("mean")
             result.ttft_min = ttft_dist.get("min")
             result.ttft_max = ttft_dist.get("max")
@@ -218,7 +329,7 @@ class ParserMixin:
             result.itl_p50 = itl_p.get("p50")
             result.itl_p90 = itl_p.get("p90")
             result.itl_p95 = itl_p.get("p95")
-            result.itl_p99 = itl_p.get("p999")
+            result.itl_p99 = itl_p.get("p99")
             result.itl_mean = itl_dist.get("mean")
             result.itl_min = itl_dist.get("min")
             result.itl_max = itl_dist.get("max")
@@ -251,7 +362,7 @@ class ParserMixin:
             result.tpot_p50 = tpot_p.get("p50")
             result.tpot_p90 = tpot_p.get("p90")
             result.tpot_p95 = tpot_p.get("p95")
-            result.tpot_p99 = tpot_p.get("p999")
+            result.tpot_p99 = tpot_p.get("p99")
 
             # --- E2E Request Latency (seconds) ---
             lat_dist = _get_dist("request_latency")
@@ -260,7 +371,7 @@ class ParserMixin:
             result.e2e_latency_p50 = lat_p.get("p50")
             result.e2e_latency_p90 = lat_p.get("p90")
             result.e2e_latency_p95 = lat_p.get("p95")
-            result.e2e_latency_p99 = lat_p.get("p999")
+            result.e2e_latency_p99 = lat_p.get("p99")
 
             # --- Output Tokens Per Second (decode throughput) ---
             otps_dist = _get_dist("output_tokens_per_second")
@@ -269,7 +380,7 @@ class ParserMixin:
             result.output_tps_p50 = otps_p.get("p50")
             result.output_tps_p90 = otps_p.get("p90")
             result.output_tps_p95 = otps_p.get("p95")
-            result.output_tps_p99 = otps_p.get("p999")
+            result.output_tps_p99 = otps_p.get("p99")
 
             # --- Token Counts ---
             prompt_dist = _get_dist("prompt_token_count")
@@ -297,12 +408,13 @@ class ParserMixin:
             # inflate error rates or trigger bogus retries. The count is
             # computed in the guidellm merge step (the merged metrics drop
             # the per-request data the check needs).
-            _warmup_errs = bench.get("warmup_probe_errors") or 0
-            if _warmup_errs and (result.request_errored or 0) > _warmup_errs:
+            _warmup_errs = int(bench.get("warmup_probe_errors") or 0)
+            if _warmup_errs:
                 logger.info(
                     f"Excluding {_warmup_errs} bodiless warmup-probe errors from the error count"
                 )
-                result.request_errored = (result.request_errored or 0) - _warmup_errs
+                result.warmup_probe_errors = _warmup_errs
+                result.request_errored = max(0, (result.request_errored or 0) - _warmup_errs)
 
             # --- Benchmark Timing ---
             result.benchmark_duration_s = bench.get("duration")
@@ -371,6 +483,8 @@ class ParserMixin:
 
         except Exception as e:
             logger.error(f"Failed to parse guidellm benchmark: {e}")
+            result.guidellm_success = False
+            result.error_message = f"Failed to parse guidellm benchmark: {e}"
 
     @staticmethod
     def _get_thanos_url() -> Optional[str]:

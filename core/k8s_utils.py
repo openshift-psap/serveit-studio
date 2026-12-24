@@ -9,11 +9,94 @@ import os
 import json
 import subprocess
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Callable
 
 logger = logging.getLogger(__name__)
 
 _cached_kubectl_cmd: Optional[str] = None
+
+
+def _run_stoppable(cmd, input_data, check, timeout, env, stop_check):
+    """Run a command with the same result shape as subprocess.run, but stop promptly on request."""
+    import threading
+    import time
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if input_data is not None else None,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=env or os.environ.copy())
+    stdout_parts = []
+    stderr_parts = []
+
+    def drain(stream, target):
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            target.append(chunk)
+
+    def feed_stdin():
+        if input_data is None:
+            return
+        try:
+            proc.stdin.write(input_data.encode('utf-8'))
+            proc.stdin.close()
+        except (BrokenPipeError, ValueError):
+            pass
+
+    threads = [threading.Thread(target=drain, args=(proc.stdout, stdout_parts), daemon=True),
+               threading.Thread(target=drain, args=(proc.stderr, stderr_parts), daemon=True),
+               threading.Thread(target=feed_stdin, daemon=True)]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + timeout
+    timed_out = False
+    stopped = False
+    stop_failed = False
+    while proc.poll() is None:
+        try:
+            stop_requested = stop_check()
+        except Exception as exc:
+            stop_failed = True
+            stop_requested = True
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            stderr_parts.append(f'\nStop check failed: {exc}\n'.encode())
+            stopped = True
+            break
+        if stop_requested:
+            stopped = True
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            break
+        if time.monotonic() >= deadline:
+            timed_out = True
+            proc.kill()
+            break
+        time.sleep(0.1)
+    proc.wait()
+    for thread in threads:
+        thread.join(timeout=1)
+    stdout = b''.join(stdout_parts).decode('utf-8', 'replace')
+    stderr = b''.join(stderr_parts).decode('utf-8', 'replace')
+    if stopped:
+        stderr += '\nStopped by user' if not stop_failed else '\nStop check failed'
+        if check:
+            raise subprocess.CalledProcessError(125 if stop_failed else 130, cmd, stdout, stderr)
+        return subprocess.CompletedProcess(cmd, 125 if stop_failed else 130, stdout, stderr)
+    if timed_out:
+        logger.error(f"kubectl command timed out: {' '.join(cmd)}")
+        stderr = stderr or 'Command timed out'
+        if check:
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        return subprocess.CompletedProcess(cmd, 124, stdout, stderr)
+    if check and proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, stdout, stderr)
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
 class KubectlRunner:
@@ -44,7 +127,8 @@ class KubectlRunner:
         args: List[str],
         input_data: Optional[str] = None,
         check: bool = True,
-        timeout: int = 60
+        timeout: int = 60,
+        stop_check: Optional[Callable[[], bool]] = None
     ) -> subprocess.CompletedProcess:
         """Run kubectl command and return result.
 
@@ -61,6 +145,8 @@ class KubectlRunner:
             subprocess.CalledProcessError: If check=True and command fails
         """
         cmd = [self.kubectl_cmd] + args
+        if stop_check is not None:
+            return _run_stoppable(cmd, input_data, check, timeout, self._env, stop_check)
 
         try:
             result = subprocess.run(

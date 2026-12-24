@@ -1,0 +1,60 @@
+# Skeleton — every commonly used key of a serveit.recipe-request document.
+# Copy and edit. Unknown keys are rejected; see docs/recipe-request.md.
+contract: serveit.recipe-request
+version: 1
+request_id: my-request-001                 # unique, [A-Za-z0-9._-], <= 128 chars
+
+target:
+  cluster: my-registered-cluster           # launcher cluster id or name
+  # kubeconfig: /path/to/kubeconfig        # alternative binding (path, not content)
+  namespace: serveit-recipe                # dedicated namespace
+
+run:
+  mode: single_test                        # single_test | optimization (required)
+  objective: ttft                          # ttft | throughput | full_coverage | pd_only | ep_only | dpep_only | aggregated_only | balanced
+  max_gpus: 8                              # ceiling for this request
+  cleanup: true                            # tear down after the run
+  dry_run: true                            # ALWAYS start with true
+  # max_duration: 300                      # optional seconds cap override
+
+requires:                                  # all optional; checked before any deploy
+  min_gpus: 8
+  gpu_memory_gb: 80                        # per-GPU VRAM
+  gpu_model: H100                          # substring
+  network: [rdma]                          # only 'rdma' is supported
+
+recipe:                                    # wizard-payload keys (see docs/recipe-request.md)
+  model: org/model-id                      # required
+  goal: single_test                        # mirrors run.objective for optimizer parity
+  isl: 2048
+  osl: 256
+  num_users: 32
+  isl_stdev: 200
+  osl_stdev: 100
+  turns: 1
+  test_duration: 300
+  stop_mode: duration
+  rate_type: concurrent                    # concurrent | constant | poisson
+  # qps: 25                                # rate for constant/poisson instead of num_users
+  # max_requests: 1000                     # alternative stop condition
+  # parallel_workloads:                    # mixed-shape closed-loop run
+  #   - {name: chat, isl: 200, osl: 100, concurrency: 16}
+  # single_test_architecture: pd            # aggregated | pd | ep
+  # single_test_tp: 8
+  # single_test_replicas: 1
+  # single_test_prefill_tp: 4              # PD-specific asymmetric TP
+  # single_test_decode_tp: 8
+  # single_test_prefill_pods: 1
+  # single_test_decode_pods: 2
+  # max_gpus: 32                           # search budget for optimization mode
+  # tp_pair_top_n: 2
+  # pd_search_mode: smart
+  # allow_asymmetric_tp: true
+  # advanced_vllm:                         # vLLM knobs, each {mode, value}
+  #   max_model_len: {mode: custom, value: 8192}
+  # epp_preset: balanced
+  # image: vllm/vllm-openai:v0.31.0
+  # scheduler_image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v0.11.0
+  # prefix_cache_hit_pct: 0
+  # network_type: eth0
+  # storage_class: serveit-local

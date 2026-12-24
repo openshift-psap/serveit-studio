@@ -78,6 +78,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         deployment_timeout: int = 3600,
         test_duration: int = 300,
         run_id: Optional[int] = None,
+        simulation: bool = False,
     ):
         """
         Initialize TestOrchestrator.
@@ -93,6 +94,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         self.deployment_timeout = deployment_timeout
         self.test_duration = test_duration
         self.run_id = run_id
+        self.simulation = simulation
         self._pf_process = None
 
         self.deployment_manager = DeploymentManager(namespace=namespace, kubeconfig=kubeconfig)
@@ -105,6 +107,10 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             workload_pod=getattr(self, "_guidellm_pod_name", "serveit-workload"),
             run_id=run_id,
         )
+
+        if simulation:
+            self.metrics_collector = None
+            return
 
         # Enable namespace monitoring for metrics collection (OpenShift only)
         self._enable_namespace_monitoring(namespace)
@@ -574,23 +580,8 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         _explore = float(((getattr(config, "epp_config", None) or {})
                           .get("explorationProbability")) or 0)
         new_yaml = inject_affinity_filter_params(raw_yaml, peak, penalty, _explore)
-        try:
-            config._epp_peak_provisional = False
-        except Exception:
-            pass
         if new_yaml == raw_yaml:
             return
-        # Custom raw_yaml configs: carry the parameters forward in the
-        # config object. Default-template configs: the stored calibration
-        # handles future renders via the pipeline hook.
-        epp_cfg = getattr(config, "epp_config", None) or {}
-        if (epp_cfg.get("raw_yaml") or "").strip():
-            epp_cfg["raw_yaml"] = new_yaml
-            try:
-                config.epp_config = epp_cfg
-            except Exception:
-                pass
-
         config_file = config_key
         configmap = json.dumps({
             "apiVersion": "v1",
@@ -606,18 +597,69 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             },
             "data": {config_file: new_yaml},
         })
+        # Save the pre-calibration config so a failed rollout can revert the live bundle cleanly
+        previous_yaml = raw_yaml
         r = kubectl.run(["apply", "-f", "-"], input_data=configmap,
                         check=False, timeout=30)
-        if r.returncode == 0:
-            kubectl.run(["rollout", "restart", "deployment", gaie_name, "-n", self.namespace],
-                        check=False, timeout=60)
-            kubectl.run(["rollout", "status", "deployment", gaie_name, "-n", self.namespace,
-                         "--timeout=120s"], check=False, timeout=140)
+        if r.returncode != 0:
+            # Patch didn't land — keep the pre-existing router and measure truthfully.
             if log_callback:
-                log_callback("   ✅ EPP config updated with calibrated parameters")
-        else:
+                log_callback(f"   ⚠️  EPP calibration patch failed: {(r.stderr or b'')[:150]}")
+            return
+        rr = kubectl.run(["rollout", "restart", "deployment", gaie_name, "-n", self.namespace],
+                         check=False, timeout=60)
+        rs = kubectl.run(["rollout", "status", "deployment", gaie_name, "-n", self.namespace,
+                          "--timeout=120s"], check=False, timeout=140)
+        if rr.returncode != 0 or rs.returncode != 0:
+            # Revert the live bundle: the router still runs the old config and future pod
+            # starts should not silently pick up a half-applied calibration.
+            rollback_cm = json.dumps({
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": {
+                    "name": gaie_name,
+                    "namespace": self.namespace,
+                    "labels": {
+                        "app.kubernetes.io/name": gaie_name,
+                        "component": "serveit-prereq",
+                        "architecture": config.architecture,
+                    },
+                },
+                "data": {config_file: previous_yaml},
+            })
+            rb = kubectl.run(["apply", "-f", "-"], input_data=rollback_cm,
+                             check=False, timeout=30)
+            if rb.returncode != 0:
+                if log_callback:
+                    log_callback(f"   ⚠️  Failed to revert live configmap: {(rb.stderr or b'')[:150]}")
+                    log_callback("   ⚠️  Router may be serving the calibrated config — aborting this test")
+                raise RuntimeError('EPP calibration rollback failed')
+            rb_restart = kubectl.run(["rollout", "restart", "deployment", gaie_name, "-n", self.namespace],
+                                     check=False, timeout=60)
+            rb_status = kubectl.run(["rollout", "status", "deployment", gaie_name, "-n", self.namespace,
+                                     "--timeout=120s"], check=False, timeout=140)
+            if rb_restart.returncode != 0 or rb_status.returncode != 0:
+                if log_callback:
+                    log_callback("   ⚠️  Router did not recover cleanly after revert — aborting this test")
+                raise RuntimeError('EPP calibration rollback did not recover')
             if log_callback:
-                log_callback(f"   ⚠️  EPP configmap patch failed: {(r.stderr or b'')[:150]}")
+                log_callback("   ⚠️  EPP calibration router rollout did not complete cleanly — "
+                             "reverted the live config; the previous router is serving")
+            return
+        # Only expose the calibrated config to the run once the rollout is verified.
+        try:
+            config._epp_peak_provisional = False
+        except Exception:
+            pass
+        epp_cfg = getattr(config, "epp_config", None) or {}
+        if (epp_cfg.get("raw_yaml") or "").strip():
+            epp_cfg["raw_yaml"] = new_yaml
+            try:
+                config.epp_config = epp_cfg
+            except Exception:
+                pass
+        if log_callback:
+            log_callback("   ✅ EPP config updated with calibrated parameters")
 
     def _wait_for_model_loaded(
         self,
@@ -1738,6 +1780,8 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         Returns:
             TestResult with test outcome
         """
+        if getattr(self, 'simulation', False) or getattr(config, 'use_blis', False):
+            raise RuntimeError('BLIS tests must use the simulator, not the GPU test orchestrator')
         # Run-level vLLM profiling opt-in applies to every test config
         if getattr(self, "enable_pprof", False):
             config.enable_pprof = True
@@ -1882,6 +1926,21 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                 # so the Deployment Timing tab shows all tests (not just fresh deploys)
                 result.model_load_time_s = 0
 
+            # The bundle must archive the EPP ConfigMap the run actually used.
+            # Skipped/reused prereq deploys never capture one, so record the
+            # live ConfigMap instead of omitting the entry.
+            if getattr(config, "_epp_configmap_yaml", None) is None:
+                try:
+                    _arch = (config.architecture or "aggregated").lower()
+                    _name = {"pd": "gaie-pd-epp", "ep": "gaie-ep-epp"}.get(_arch, "gaie-aggregated-epp")
+                    _cm = self.deployment_manager.kubectl.run(
+                        ["get", "configmap", _name, "-n", self.namespace, "-o", "yaml"],
+                        check=False, timeout=20)
+                    if _cm.returncode == 0 and _cm.stdout and _cm.stdout.strip():
+                        config._epp_configmap_yaml = _cm.stdout
+                except Exception:
+                    pass
+
             if not skip_deploy:
                 if log_callback:
                     log_callback("")
@@ -1970,6 +2029,12 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                         )
 
             if not skip_deploy:
+                from core.gpu_availability import wait_for_gpu_capacity
+                interval = getattr(self, 'gpu_wait_interval_seconds', None) or int(os.environ.get('SERVEIT_GPU_WAIT_INTERVAL_SECONDS', '300'))
+                if not wait_for_gpu_capacity(self.deployment_manager.kubectl, config, interval,
+                                             stop_check=stop_check, log_callback=log_callback):
+                    result.error_message = 'Stopped while waiting for GPU availability'
+                    return result
                 deploy_start_time = time.time()
                 deployment_success = self.deployment_manager.deploy_config(config, log_callback=log_callback)
 

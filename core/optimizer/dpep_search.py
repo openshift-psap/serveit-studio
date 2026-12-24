@@ -163,7 +163,7 @@ class DPEPSearchMixin:
                     self.log("    ⚠️  Config creation failed, skipping", 'warning')
                     continue
 
-                result = self.orchestrator.run_test(
+                result = self._execute_test(
                     test_config, cleanup=True,
                     log_callback=lambda msg, _tid=test_id: self.log(
                         f"    {msg}" if not msg.startswith(('  ', '\n', '=')) else msg, 'info'),
@@ -184,10 +184,17 @@ class DPEPSearchMixin:
         # Select best DPEP config (by throughput) — downstream Step 11 /
         # sweep / reporting all read best_ep_config + ep_results splits
         if self.ep_results:
-            best_split, best_result = max(
-                self.ep_results,
-                key=lambda x: x[1].throughput_p90 if x[1].throughput_p90 else 0.0
-            )
+            from core.orchestrator.parser import objective_percentile
+            _dp_pctl = objective_percentile(self.config)
+            if _dp_pctl == 'throughput':
+                best_split, best_result = max(
+                    self.ep_results, key=lambda x: x[1].throughput_p90 if x[1].throughput_p90 else 0.0
+                )
+            else:
+                best_split, best_result = min(
+                    self.ep_results,
+                    key=lambda x: getattr(x[1], f"ttft_{_dp_pctl}", None) or 1000000.0
+                )
             self.best_ep_config = best_split
             self.best_ep_result = best_result
             best_dp = best_split.dpep_dp_size
@@ -376,6 +383,15 @@ class DPEPSearchMixin:
 
     def _check_completed_test(self, test_id):
         """Check if a test already completed (for resume support)."""
+        completed = getattr(self, 'completed_tests', {}) or {}
+        row = completed.get(test_id)
+        if row:
+            try:
+                result = self._make_test_result_from_db(row)
+            except Exception:
+                result = None
+            if result and getattr(result, 'guidellm_success', True):
+                return result
         for cfg, result in self.all_test_results:
             if cfg.test_id == test_id and result and result.guidellm_success:
                 return result

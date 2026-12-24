@@ -430,12 +430,11 @@ class TemplateManager:
         vars_dict['decode_tp'] = config.decode_tp or config.tensor_parallelism
 
         # Resolve GPU memory utilization per role
-        vars_dict['prefill_gpu_memory_utilization'] = (
-            config.prefill_gpu_memory_utilization or config.gpu_memory_utilization
-        )
-        vars_dict['decode_gpu_memory_utilization'] = (
-            config.decode_gpu_memory_utilization or config.gpu_memory_utilization
-        )
+        for role in ('prefill', 'decode'):
+            memory = getattr(config, role + '_gpu_memory_utilization')
+            vars_dict[role + '_gpu_memory_utilization'] = (
+                memory if config.exact_backend_version else memory or config.gpu_memory_utilization
+            )
 
         # Resolve GPU count per role
         gpus_override = getattr(config, 'gpus_per_pod', None)
@@ -780,10 +779,10 @@ class TemplateManager:
         }
         for field in ('enable_prefix_caching', 'enable_chunked_prefill', 'kv_cache_dtype'):
             role_value = getattr(config, 'prefill_' + field, None)
-            if role_value is not None:
+            if role_value is not None or (config.exact_backend_version and field != 'kv_cache_dtype'):
                 prefill_vars[field] = role_value
             role_value = getattr(config, 'decode_' + field, None)
-            if role_value is not None:
+            if role_value is not None or (config.exact_backend_version and field != 'kv_cache_dtype'):
                 vars_dict[field] = role_value
         # Decode pod uses decode_attention_config and its own LWS group size.
         vars_dict['attention_config'] = vars_dict['decode_attention_config']

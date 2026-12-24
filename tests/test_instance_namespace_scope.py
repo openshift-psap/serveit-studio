@@ -36,6 +36,9 @@ def test_selected_namespace_provisioning_and_cleanup(launcher_db, monkeypatch):
     reviews = []
     def kubectl(args, **kwargs):
         calls.append((args, kwargs.get('input_data')))
+        joined = ' '.join(args)
+        if 'jsonpath={.metadata.labels.serveit\\.io/owner}:{.metadata.labels.serveit\\.io/workload-namespace}' in joined:
+            return subprocess.CompletedProcess(args, 0, '1:dedicated', '')
         output = base64.b64encode(b'config').decode() if args[:2] == ['get', 'secret'] else ''
         if 'namespace' in args and 'get' in args:
             output = 'namespace/dedicated'
@@ -56,6 +59,7 @@ def test_selected_namespace_provisioning_and_cleanup(launcher_db, monkeypatch):
     deployment = next(text for args, text in calls if text and 'kind: Deployment' in text)
     assert 'value: "dedicated"' in deployment
     assert 'SERVEIT_PREPROVISIONED_NAMESPACE' in deployment
+    assert 'SERVEIT_TARGET_ONLY' in deployment
     with database.get_db() as conn:
         row = dict(conn.execute('SELECT * FROM instances WHERE id = ?', (result['id'],)).fetchone())
     assert row['workload_namespace'] == 'dedicated'
@@ -87,11 +91,14 @@ def test_existing_service_account_is_not_deleted_on_collision(launcher_db, monke
     calls = []
     def kubectl(args, **kwargs):
         calls.append(args)
+        joined = ' '.join(args)
+        if 'jsonpath={.metadata.labels.serveit\\.io/owner}:{.metadata.labels.serveit\\.io/workload-namespace}' in joined:
+            return subprocess.CompletedProcess(args, 0, '1:dedicated', '')
         if args[:2] == ['get', 'secret']:
             return subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode(), '')
         if '--kubeconfig' in args and 'get' in args and 'namespace' in args:
             return subprocess.CompletedProcess(args, 0, 'namespace/dedicated', '')
-        if args[:2] == ['create', '-f']:
+        if args[:2] in (['create', '-f'], ['apply', '-f']):
             return subprocess.CompletedProcess(args, 0, '', '')
         return subprocess.CompletedProcess(args, 1, '', 'already exists')
     monkeypatch.setattr(instance_manager, '_kubectl', kubectl)
@@ -118,7 +125,9 @@ def test_instance_deletion_removes_only_unshared_workload_credential(launcher_db
         row = dict(conn.execute('SELECT * FROM instances WHERE id=7').fetchone())
     calls = []
     monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw:
-        calls.append(args) or subprocess.CompletedProcess(args, 0, '', ''))
+        calls.append(args) or (subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode(), '')
+                               if args[:2] == ['get', 'secret'] else
+                               subprocess.CompletedProcess(args, 0, '', '')))
     monkeypatch.setattr(instance_manager, '_is_oc', lambda: True)
     instance_manager._delete_instance_async(7, row, False)
     assert any(args[:3] == ['delete', 'secret', credential] for args in calls) is deleted
@@ -184,8 +193,12 @@ def test_repeated_delete_does_not_start_duplicate_cleanup(launcher_db, monkeypat
 
 def test_concurrent_reservations_only_create_one_instance(launcher_db, monkeypatch):
     barrier = threading.Barrier(2)
-    monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw:
-        subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode() if args[:2] == ['get', 'secret'] else '', ''))
+    def _kubectl_factory(args, **kw):
+        joined = ' '.join(args)
+        if 'jsonpath={.metadata.labels.serveit\\.io/owner}:{.metadata.labels.serveit\\.io/workload-namespace}' in joined:
+            return subprocess.CompletedProcess(args, 0, '1:dedicated', '')
+        return subprocess.CompletedProcess(args, 0, base64.b64encode(b'config').decode() if args[:2] == ['get', 'secret'] else '', '')
+    monkeypatch.setattr(instance_manager, '_kubectl', _kubectl_factory)
     monkeypatch.setattr(instance_manager, '_is_oc', lambda: True)
     def run(args, **kwargs):
         if 'serviceaccount' in args:

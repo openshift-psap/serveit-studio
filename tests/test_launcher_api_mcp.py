@@ -66,6 +66,7 @@ def test_launcher_session_endpoint_issues_real_session(monkeypatch, tmp_path):
     monkeypatch.setattr(auth, 'has_any_users', lambda: True)
     monkeypatch.setattr(auth, 'check_auth', lambda username, password: (7, False, False) if (username, password) == ('alice', 'correct') else (None, False, False))
     monkeypatch.setattr(auth, '_session_epoch', lambda user_id: 0)
+    monkeypatch.setattr(auth, 'credential_lifetime', lambda user_id: 86400)
     app = create_app()
     app.config['TESTING'] = True
     client = app.test_client()

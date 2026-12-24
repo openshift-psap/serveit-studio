@@ -4,7 +4,6 @@ import ipaddress
 from urllib.parse import urlsplit
 
 from flask import jsonify, request
-from flask.sessions import SecureCookieSessionInterface
 
 
 def _loopback(host):
@@ -22,7 +21,7 @@ def _request_host():
 
 
 def init_http_security(app):
-    class RouteAwareSessionInterface(SecureCookieSessionInterface):
+    class RouteAwareSessionInterface(type(app.session_interface)):
         def get_cookie_secure(self, app):
             return not _loopback(_request_host())
 
@@ -33,6 +32,11 @@ def init_http_security(app):
         # Instance auto-login is an intentional cross-origin POST from the
         # launcher. Its unguessable token is the authentication credential.
         if request.endpoint in ('auto_login', 'validate_instance_session'):
+            return
+        # The Launcher already checked the public origin before issuing the
+        # signed proxy identity. The internal service request has no browser
+        # Origin, including for authenticated multipart API uploads.
+        if request.environ.get('serveit.proxy_identity'):
             return
         if request.method not in ('POST', 'PUT', 'PATCH', 'DELETE'):
             return

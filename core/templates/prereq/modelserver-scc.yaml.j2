@@ -3,6 +3,10 @@ apiVersion: security.openshift.io/v1
 kind: SecurityContextConstraints
 metadata:
   name: llm-d-modelserver-scc-{{ namespace }}
+  labels:
+    component: serveit-prereq
+    app.kubernetes.io/part-of: serveit-launcher
+    serveit.io/workload-namespace: {{ namespace }}
 allowHostDirVolumePlugin: true
 allowHostIPC: false
 allowHostNetwork: false

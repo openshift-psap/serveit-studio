@@ -5,8 +5,8 @@ spent: generates a blis-schemas Scenario+Deployment pair from a ServeIt test
 config, runs the discrete-event simulator, and parses the Result into the
 same metric shape the cluster benchmark produces.
 
-BLIS embeds the real llm-d router (EndpointPickerConfig) and vLLM 0.32.0
-cost models. Models must exist in the BLIS catalog (or an overlay); the
+BLIS embeds the real llm-d router (EndpointPickerConfig) and engine cost
+models. Models must exist in the BLIS catalog (or an overlay); the
 cluster hardware must be catalogued (e.g. h200). Simulation is skipped
 with an explanatory message otherwise — it never blocks a cluster run.
 
@@ -19,9 +19,11 @@ Layout on shared storage (BLIS_HOME):
 import json
 import math
 import copy
+import hashlib
 import gzip
 import os
 import subprocess
+import uuid
 from typing import Optional
 
 BLIS_HOME = os.environ.get("BLIS_HOME", "/mnt/storage/blis")
@@ -35,6 +37,7 @@ _COEFFICIENTS = [
     "cost-model-attention",
     "cost-model-recurrent",
     "cost-model-memory",
+    "cost-model-fabric",
 ]
 
 # Metric name -> (ServeIt report label, better-is-lower)
@@ -92,6 +95,29 @@ dataLayer:
     - pluginRef: core-metrics-extractor
 """
 
+_DEFAULT_PD_ROUTER_CONFIG = """\
+apiVersion: llm-d.ai/v1
+kind: EndpointPickerConfig
+plugins:
+- type: always-disagg-pd-decider
+- type: disagg-profile-handler
+  parameters:
+    deciders:
+      prefill: always-disagg-pd-decider
+- type: prefill-filter
+- type: decode-filter
+- type: max-score-picker
+schedulingProfiles:
+- name: prefill
+  plugins:
+  - pluginRef: prefill-filter
+  - pluginRef: max-score-picker
+- name: decode
+  plugins:
+  - pluginRef: decode-filter
+  - pluginRef: max-score-picker
+"""
+
 
 def _quantization_of(model_name: str) -> str:
     """Map the model repo name to a BLIS engine quantization."""
@@ -105,16 +131,11 @@ def _quantization_of(model_name: str) -> str:
     return ""
 
 
-# Engine release the pinned simulator models. inference-sim v0.18.1 ships
-# blis-vllm v0.33.0-blis.1 and router v1.0.0-blis.5; a scenario naming any
-# other version is refused by the binary ("this build runs vllm X").
-SIM_ENGINE_VERSION = "0.33.0"
-
 # vLLM 0.31 OpenAI-server batch defaults by device memory (arg_utils
 # get_batch_defaults): the deployment passes neither flag, so these are the
 # values it EFFECTIVELY runs with and the scenario must mirror.
 _VLLM_DEVICE_GB = {
-    "b200": 192, "b300": 192, "gb200": 192, "h200": 141, "h100": 80,
+    "b200": 192, "b300": 192, "gb200": 192, "gb200-nvl72": 192, "h200": 141, "h100": 80,
     "h800": 80, "a100": 80, "l40s": 48, "l4": 24, "mi300x": 192,
 }
 
@@ -177,7 +198,7 @@ def _engine_settings(cfg, arch: str, gpu_type: str):
         }
 
     settings = {"shared": shared}
-    if arch == "pd":
+    if arch in ("pd", "ep"):
         settings["prefill"] = _role("prefill_")
         settings["decode"] = _role("decode_", 0.85)
     else:
@@ -192,13 +213,82 @@ def _engine_settings(cfg, arch: str, gpu_type: str):
     return settings
 
 
+def blis_evidence_trusted(metrics_json, config=None):
+    """Return whether a simulated row has complete, zero-failure horizon evidence."""
+    try:
+        metrics = json.loads(metrics_json) if isinstance(metrics_json, str) else metrics_json
+        if not isinstance(metrics, dict):
+            return False
+        extra = metrics.get('additional_metrics') or {}
+        fate = extra.get('fate') or {}
+        fate_required = ('timed_out', 'length_capped')
+        if (not isinstance(fate, dict)
+                or extra.get('blis_measured_failed_requests') is None
+                or any(fate.get(key) is None for key in fate_required)):
+            return False
+        try:
+            failed = int(fate.get('timed_out', 0) or 0) + int(fate.get('length_capped', 0) or 0)
+            failed += int(fate.get('failed', 0) or 0) + int(fate.get('errored', 0) or 0)
+            failed = max(failed, int(extra['blis_measured_failed_requests']))
+        except (TypeError, ValueError):
+            return False
+        if failed:
+            return False
+        if isinstance(config, str):
+            cfg = json.loads(config)
+        elif isinstance(config, dict) or config is None:
+            cfg = config or {}
+        else:
+            from dataclasses import asdict, is_dataclass
+            cfg = asdict(config) if is_dataclass(config) else vars(config)
+        if cfg.get('stop_mode', 'duration') == 'max_requests':
+            requested = cfg.get('max_requests')
+            generated = fate.get('generated')
+            return (requested is not None and requested > 0 and generated is not None
+                    and int(generated) >= int(requested))
+        duration = cfg.get('test_duration')
+        try:
+            duration_match = duration is not None and abs(float(metrics.get('configured_duration_s')) - float(duration)) < 1e-6
+        except (TypeError, ValueError):
+            duration_match = False
+        return (metrics.get('duration_exceeded') is True or metrics.get('duration_exceeded') == 1) \
+            and duration_match
+    except (TypeError, ValueError, AttributeError, json.JSONDecodeError):
+        return False
+
+
 def _not_modelled(cfg):
     """Deployment settings BLIS does not model (warned, not silently dropped)."""
     out = []
     if getattr(cfg, "lora_enabled", False):
         out.append("lora (--enable-lora/--lora-modules)")
     if getattr(cfg, "enable_dbo", False):
-        out.append("dbo thresholds")
+        out.append("DBO (Dual Batch Overlap)")
+    if getattr(cfg, "disable_custom_all_reduce", False):
+        out.append("disabled custom all-reduce")
+    if (getattr(cfg, 'architecture', '').lower() == 'pd'
+            and any(getattr(cfg, key, False) for key in
+                    ('enable_expert_parallel', 'prefill_expert_parallel', 'decode_expert_parallel'))):
+        out.append('expert-parallel PD placement')
+    if getattr(cfg, 'architecture', '').lower() == 'ep':
+        if getattr(cfg, 'enable_eplb', False):
+            out.append('EPLB (expert load balancing)')
+        for field in ('moe_backend', 'all2all_backend', 'prefill_all2all_backend', 'decode_all2all_backend'):
+            if getattr(cfg, field, None):
+                out.append(field)
+    for field in ('context_parallel_size', 'prefill_context_parallel_size', 'decode_context_parallel_size'):
+        if int(getattr(cfg, field, 1) or 1) > 1:
+            out.append(field)
+    for field in ('kv_cache_memory_bytes', 'prefill_kv_cache_memory_bytes'):
+        if getattr(cfg, field, None):
+            out.append(field)
+    for field in ('prefill_attention_config', 'prefill_kernel_config',
+                  'speculative_extra_config', 'extra_vllm_args'):
+        if getattr(cfg, field, None):
+            out.append(field)
+    if (getattr(cfg, 'architecture', '').lower() in ('pd', 'ep')
+            and (getattr(cfg, 'speculative_method', None) or getattr(cfg, 'speculative_num_tokens', None))):
+        out.append('per-role speculative decoding')
     if getattr(cfg, "enable_scale_out", False):
         out.append("enable_scale_out (kv scale-out)")
     for attr, label in (("cpu_offload_gb", "cpu offload"),
@@ -265,6 +355,7 @@ class BlisRunner:
         # settings BLIS cannot model, and P/D instance counts
         self.last_engine_settings = None
         self.last_not_modelled = []
+        self._remote_attempt_dirs = []
         self.last_scenario_arch = None
         self.last_instance_counts = (0, 0)
 
@@ -279,7 +370,55 @@ class BlisRunner:
             return True  # workload pod guarantees the binary (image or NFS)
         return os.path.isfile(self.binary) and os.access(self.binary, os.X_OK)
 
-    def _exec_result_file(self, args, out_file, timeout=600):
+    def _cleanup_remote_attempt(self, directory):
+        """Stop attempt-scoped simulators and remove their staging directory."""
+        if not self.remote or not directory or not directory.startswith('/tmp/blis-runs/'):
+            return
+        import shlex
+        marker = directory.rsplit('/', 1)[-1]
+        command = f'pkill -f "[b]lis .*blis-runs/{marker}" 2>/dev/null || true; rm -rf {shlex.quote(directory)}'
+        try:
+            self.kubectl.run(["exec", self.pod_name, "-n", self.namespace,
+                              "--", "bash", "-c", command],
+                             check=False, timeout=30)
+        except Exception as exc:
+            self._log(f"BLIS: could not clean remote attempt directory: {exc}", "warn")
+
+    def _cleanup_local_artifacts(self, out_file):
+        """Best-effort removal of local transfer artifacts next to out_file.
+
+        The result document and the gz/raw/retry copies are scratch: the
+        parsed metrics are what the run keeps (DB + report), and nothing
+        re-reads these files. They can be tens of MB per attempt. The
+        scenario yaml and .stderr.log are kept for MLflow provenance and
+        failure diagnosis.
+        """
+        directory = os.path.dirname(out_file)
+        base = os.path.basename(out_file)
+        if not directory or not base:
+            return
+        try:
+            for entry in os.listdir(directory):
+                if entry == base or (entry.startswith(base + ".")
+                                     and entry != base + ".stderr.log"):
+                    try:
+                        os.unlink(os.path.join(directory, entry))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+    def _cleanup_remote_files(self, paths):
+        """Best-effort removal of attempt-owned files from the workload pod."""
+        if not self.remote or not paths:
+            return
+        try:
+            self.kubectl.run(["exec", self.pod_name, "-n", self.namespace, "--",
+                              "rm", "-f", *paths], check=False, timeout=30)
+        except Exception as exc:
+            self._log(f"BLIS: could not remove remote result files: {exc}", "warn")
+
+    def _exec_result_file(self, args, out_file, timeout=600, stop_check=None):
         """Execute writing the Result to a file, then copy it back.
 
         A Result with thousands of request rows is ~10 MB of JSON; streaming
@@ -289,14 +428,21 @@ class BlisRunner:
         single EXIT line, and the copy is a plain file transfer.
         """
         if not self.remote:
-            return subprocess.run([self.binary] + args, capture_output=True,
+            cmd = [self.binary] + args
+            if stop_check is not None:
+                from core.k8s_utils import _run_stoppable
+                return _run_stoppable(cmd, None, False, timeout, None, stop_check)
+            return subprocess.run(cmd, capture_output=True,
                                   text=True, timeout=timeout)
         import shlex
         # out_file is a *server-side* path; /mnt/storage is not mounted in
         # the workload pod, so the pod writes under /tmp and we copy back
         _base = os.path.basename(out_file)
-        remote_out = f"/tmp/{_base}.pod.json"
-        remote_err = f"/tmp/{_base}.pod.stderr"
+        attempt = uuid.uuid4().hex
+        remote_out = f"/tmp/{_base}.{attempt}.pod.json"
+        remote_err = f"/tmp/{_base}.{attempt}.pod.stderr"
+        remote_files = [remote_out, remote_err, remote_out + '.gz']
+        self._last_remote_result_files = remote_files
         cmd_str = (
             'B=$(command -v blis || echo ' + shlex.quote(self.REMOTE_BINARY_FALLBACK) + '); '
             '"$B" ' + " ".join(shlex.quote(a) for a in args) +
@@ -305,10 +451,10 @@ class BlisRunner:
         )
         r = self.kubectl.run(
             ["exec", self.pod_name, "-n", self.namespace, "--", "bash", "-c", cmd_str],
-            check=False, timeout=timeout,
+            check=False, timeout=timeout, stop_check=stop_check,
         )
         rc = 1
-        for line in (r.stdout or "").splitlines():
+        for line in (r.stdout or "").splitlines() if r.returncode == 0 else ():
             if line.startswith("EXIT:"):
                 try:
                     rc = int(line.split(":", 1)[1].strip())
@@ -331,7 +477,7 @@ class BlisRunner:
             # (run 327). Compress in the pod first, verify the copy's exit
             # code, and fall back to the raw transfer before giving up.
             _gz_remote = remote_out + ".gz"
-            _gz_local = out_file + ".gz"
+            _gz_local = out_file + f".{attempt}.gz"
             _copied = False
             try:
                 # gzip INSIDE the pod, then kubectl cp the archive file —
@@ -351,11 +497,12 @@ class BlisRunner:
                 _copied = False
             if not _copied:
                 try:
+                    raw_local = out_file + f".{attempt}.raw"
                     cr = self.kubectl.run(
-                        ["cp", f"{self.pod_name}:{remote_out}", out_file,
-                         "-n", self.namespace], check=False, timeout=timeout)
+                        ["cp", f"{self.pod_name}:{remote_out}", raw_local,
+                          "-n", self.namespace], check=False, timeout=timeout)
                     if getattr(cr, "returncode", 1) == 0:
-                        with open(out_file) as f:
+                        with open(raw_local) as f:
                             stdout_text = f.read()
                 except OSError:
                     stdout_text = ""
@@ -371,13 +518,16 @@ class BlisRunner:
                 except json.JSONDecodeError as e:
                     # Truncated transfer: try the raw copy once more.
                     try:
+                        raw_local = out_file + f".{attempt}.retry"
                         cr = self.kubectl.run(
-                            ["cp", f"{self.pod_name}:{remote_out}", out_file,
-                             "-n", self.namespace], check=False,
+                            ["cp", f"{self.pod_name}:{remote_out}", raw_local,
+                              "-n", self.namespace], check=False,
                             timeout=timeout)
                         if getattr(cr, "returncode", 1) == 0:
-                            with open(out_file) as f:
+                            with open(raw_local) as f:
                                 stdout_text = f.read()
+                        else:
+                            stdout_text = ""
                     except OSError:
                         stdout_text = ""
                     if stdout_text:
@@ -442,31 +592,9 @@ class BlisRunner:
                 candidates.append(base[: -len(suffix)])
                 break
         seen = set()
-        # Local catalog overlay first: models added on this install
-        # (resolve has no --catalog-overlay flag, so check the directory)
-        overlay_models = os.path.join(self.OVERLAY_DIR, "models") if self.OVERLAY_DIR else None
-        if overlay_models and os.path.isdir(overlay_models):
-            for cand in candidates:
-                for variant in (cand, cand.lower()):
-                    d = os.path.join(overlay_models, variant)
-                    if os.path.isdir(d) and os.path.isfile(os.path.join(d, "graph.yaml")):
-                        return variant
-            # source-repo match against overlay model.yaml files
-            try:
-                import glob as _glob
-                import yaml as _yaml
-                for my in _glob.glob(os.path.join(overlay_models, "*", "model.yaml")):
-                    try:
-                        repo = ((_yaml.safe_load(open(my) or {}).get("source") or {}).get("repo") or "").lower()
-                    except Exception:
-                        continue
-                    if repo and repo in (model_name.lower(),):
-                        return os.path.basename(os.path.dirname(my))
-            except ImportError:
-                pass
+        # Prefer the binary's own catalog: an unrelated stale overlay can
+        # invalidate the entire catalog even when the requested model exists.
         for cand in candidates:
-            # entry names match case-sensitively; source repos do not —
-            # try each candidate as-given and lowercased
             for variant in (cand, cand.lower()):
                 if variant in seen:
                     continue
@@ -479,7 +607,32 @@ class BlisRunner:
                 except json.JSONDecodeError:
                     continue
                 if out.get("identity"):
+                    self._selected_overlay = None
                     return out["identity"]
+        # Fall back to local catalog overlays for models absent from the binary
+        # (resolve has no --catalog-overlay flag, so check the directory)
+        overlay_models = os.path.join(self.OVERLAY_DIR, "models") if self.OVERLAY_DIR else None
+        if overlay_models and os.path.isdir(overlay_models):
+            for cand in candidates:
+                for variant in (cand, cand.lower()):
+                    d = os.path.join(overlay_models, variant)
+                    if os.path.isdir(d) and os.path.isfile(os.path.join(d, "graph.yaml")):
+                        self._selected_overlay = self.OVERLAY_DIR
+                        return variant
+            # source-repo match against overlay model.yaml files
+            try:
+                import glob as _glob
+                import yaml as _yaml
+                for my in _glob.glob(os.path.join(overlay_models, "*", "model.yaml")):
+                    try:
+                        repo = ((_yaml.safe_load(open(my) or {}).get("source") or {}).get("repo") or "").lower()
+                    except Exception:
+                        continue
+                    if repo and repo in (model_name.lower(),):
+                        self._selected_overlay = self.OVERLAY_DIR
+                        return os.path.basename(os.path.dirname(my))
+            except ImportError:
+                pass
         return None
 
     def hardware_supported(self, gpu_type: str) -> bool:
@@ -498,7 +651,7 @@ class BlisRunner:
     def generate_scenario(self, cfg, name: str, out_dir: str,
                           gpu_type: str = "h200", gpus_per_node: int = 8,
                           epp_config=None, cluster_nodes: int = None,
-                          fabric: str = None):
+                          fabric: str = None, host_memory_gib: int = None):
         """Write a Scenario+Deployment YAML for an aggregated deployment.
 
         cfg is any object with the ServeIt test-config fields (model_name,
@@ -508,8 +661,8 @@ class BlisRunner:
         epp_config is ServeIt's EndpointPickerConfig dict (the same document
         deployed as the gaie configmap, including calibrated affinity
         parameters). When given it is written beside the scenario and the
-        embedded llm-d router runs OUR routing policy; otherwise the
-        router's built-in defaults apply.
+        embedded llm-d router runs OUR routing policy; otherwise an
+        architecture-appropriate fallback applies.
 
         Returns the scenario file path, or None when the model is not in
         the catalog (caller logs and skips simulation).
@@ -519,6 +672,9 @@ class BlisRunner:
             return None
         if not self.hardware_supported(gpu_type):
             self._log(f"BLIS: hardware '{gpu_type}' not in catalog — skipping simulation", "warn")
+            return None
+        if int(getattr(cfg, 'pipeline_parallel_size', 1) or 1) != 1:
+            self._log('BLIS: pipeline parallelism is not mapped by this integration', 'warn')
             return None
 
         os.makedirs(out_dir, exist_ok=True)
@@ -531,7 +687,16 @@ class BlisRunner:
         if not os.path.isfile(run_router):
             with open(run_router, "w") as f:
                 f.write(_DEFAULT_ROUTER_CONFIG)
+        arch = (getattr(cfg, "architecture", "aggregated") or "aggregated").lower()
+        unsupported = _not_modelled(cfg)
+        if unsupported:
+            self._log('BLIS: unsupported deployment settings: ' + ', '.join(unsupported), 'warn')
+            return None
         router_ref = "router/default-colocated.yaml"
+        if arch in ("pd", "ep"):
+            router_ref = "router/default-pd.yaml"
+            with open(os.path.join(out_dir, router_ref), "w") as f:
+                f.write(_DEFAULT_PD_ROUTER_CONFIG)
         if epp_config:
             # OUR EPP config: same llm-d.ai/v1 EndpointPickerConfig the
             # pipeline deploys as the gaie configmap (calibrated scorers,
@@ -542,18 +707,19 @@ class BlisRunner:
                 epp_text = _yaml.safe_dump(epp_config, sort_keys=False)
             except ImportError:
                 epp_text = json.dumps(epp_config, indent=2)
-            our_router = os.path.join(run_router_dir, "serveit-epp.yaml")
+            router_name = f"serveit-epp-{hashlib.sha256(epp_text.encode()).hexdigest()[:16]}.yaml"
+            our_router = os.path.join(run_router_dir, router_name)
             with open(our_router, "w") as f:
                 f.write(epp_text)
-            router_ref = "router/serveit-epp.yaml"
+            router_ref = f"router/{router_name}"
 
-        arch = (getattr(cfg, "architecture", "aggregated") or "aggregated").lower()
         self.last_scenario_arch = arch
         es = _engine_settings(cfg, arch, gpu_type)
         self.last_engine_settings = es
         self.last_not_modelled = _not_modelled(cfg)
         sh = es["shared"]
         quant = _quantization_of(getattr(cfg, "model_name", ""))
+        host_memory = f"\n  host_memory_gib: {int(host_memory_gib)}" if host_memory_gib else ""
 
         def engine_block(d, indent=6):
             pad = " " * indent
@@ -576,7 +742,7 @@ class BlisRunner:
             return "\n".join(lines)
 
         # ── P/D disaggregated: one pool per role, never sharing nodes ──
-        if arch == "pd":
+        if arch in ("pd", "ep"):
             tp_p = int(getattr(cfg, "prefill_tp", 0) or getattr(cfg, "tensor_parallelism", 1) or 1)
             tp_d = int(getattr(cfg, "decode_tp", 0) or getattr(cfg, "tensor_parallelism", 1) or 1)
             pods_p = int(getattr(cfg, "prefill_replicas", 0) or 0)
@@ -584,55 +750,97 @@ class BlisRunner:
             if pods_p < 1 or pods_d < 1:
                 self._log("BLIS: PD scenario needs prefill/decode replica counts — "
                           "falling back to a colocated scenario", "warn")
-                arch = "aggregated"
-                self.last_scenario_arch = arch
+                return None
             else:
-                nodes_p = max(1, math.ceil(tp_p * pods_p / max(gpus_per_node, 1)))
-                nodes_d = max(1, math.ceil(tp_d * pods_d / max(gpus_per_node, 1)))
-                total_nodes = nodes_p + nodes_d
+                connector = getattr(cfg, 'kv_connector', None) or 'NixlConnector'
+                if connector not in ('NixlConnector', 'NixlPullConnector'):
+                    self._log(f"BLIS: unsupported KV connector '{connector}'", 'warn')
+                    return None
+                # Place TP groups deterministically on the available nodes;
+                # unlike separate node pools, P/D may share a physical host.
+                if tp_p > gpus_per_node or tp_d > gpus_per_node:
+                    self._log('BLIS: multi-node P/D TP placement is not mapped', 'warn')
+                    return None
+                minimum_nodes = math.ceil((tp_p * pods_p + tp_d * pods_d) / gpus_per_node)
+                total_nodes = int(cluster_nodes or minimum_nodes)
+                if total_nodes < minimum_nodes:
+                    self._log('BLIS: selected cluster cannot fit the P/D GPU groups', 'warn')
+                    return None
+                free = [gpus_per_node] * total_nodes
+                placements = {'prefill': [], 'decode': []}
+                groups = sorted([('prefill', tp_p)] * pods_p + [('decode', tp_d)] * pods_d,
+                                key=lambda item: -item[1])
+                for role, width in groups:
+                    node = next((i for i, available in enumerate(free) if available >= width), None)
+                    if node is None:
+                        self._log('BLIS: selected cluster cannot place the P/D GPU groups', 'warn')
+                        return None
+                    start = gpus_per_node - free[node]
+                    placements[role].extend((node, gpu) for gpu in range(start, start + width))
+                    free[node] -= width
+                nodes_p = len({node for node, _ in placements['prefill']})
+                nodes_d = len({node for node, _ in placements['decode']})
+                if total_nodes > 1 and not fabric:
+                    self._log("BLIS: multi-node P/D needs a known inter-node fabric", "warn")
+                    return None
+                fabric_line = f'\n  fabric: {fabric}' if fabric else ''
+                def placement_block(role):
+                    return '\n'.join(f'      - {{node: {node}, gpu: {gpu}}}'
+                                     for node, gpu in placements[role])
                 eng_p = {**sh, **es["prefill"]}
                 eng_d = {**sh, **es["decode"]}
+                dp = int(getattr(cfg, 'data_parallel_size', 0) or 1)
+                if arch == 'ep' and dp > 1:
+                    self._log('BLIS: DP+EP disaggregation requires verified per-role layout; skipping', 'warn')
+                    return None
+                ep_enabled = bool(getattr(cfg, 'enable_expert_parallel', False)) and arch == 'ep'
+                p_ep = getattr(cfg, 'prefill_expert_parallel', None)
+                d_ep = getattr(cfg, 'decode_expert_parallel', None)
+                p_ep = bool(p_ep) if p_ep is not None else ep_enabled and tp_p > 1
+                d_ep = bool(d_ep) if d_ep is not None else ep_enabled and tp_d > 1
                 self.last_instance_counts = (pods_p, pods_d)
                 scenario = f"""\
 kind: Scenario
 name: {name}
 engine:
   kind: vllm
-  version: "{SIM_ENGINE_VERSION}"
 model: {model}
 coefficients: [{', '.join(_COEFFICIENTS)}]
 cluster:
   hardware: {gpu_type.lower()}
   nodes: {total_nodes}
-  gpus_per_node: {gpus_per_node}
-  fabric: {fabric or 'ib-400g'}
+  gpus_per_node: {gpus_per_node}{host_memory}{fabric_line}
 ---
 kind: Deployment
 name: {name}
 pools:
   - role: prefill
     nodes: {nodes_p}
+    gpu_placements:
+{placement_block('prefill')}
     parallel:
       tp: {tp_p}
       pp: 1
       dp: 1
-      enable_expert_parallel: false
+      enable_expert_parallel: {json.dumps(p_ep)}
     engine:
 {engine_block(eng_p, 6)}
   - role: decode
     nodes: {nodes_d}
+    gpu_placements:
+{placement_block('decode')}
     parallel:
       tp: {tp_d}
       pp: 1
       dp: 1
-      enable_expert_parallel: false
+      enable_expert_parallel: {json.dumps(d_ep)}
     engine:
 {engine_block(eng_d, 6)}
 pd_transfer:
-  connector: NixlConnector
+  connector: {connector}
 """
-                if pods_p + pods_d > 1:
-                    scenario += f"\nrouter:\n  endpoint_picker_config: {router_ref}\n"
+                scenario += (f"\nrouter:\n  endpoint_picker_config: {router_ref}\n"
+                             '  epp_flags: ["--endpoint-selector=llm-d.ai/inference-serving=true", "--endpoint-target-ports=8000", "--allow-experimental-plugins"]\n')
                 path = os.path.join(out_dir, f"{name}.yaml")
                 with open(path, "w") as f:
                     f.write(scenario)
@@ -640,17 +848,27 @@ pd_transfer:
 
         # ── colocated (aggregated / EP) ──
         tp = int(getattr(cfg, "tensor_parallelism", 1) or 1)
+        if int(getattr(cfg, 'data_parallel_size', 1) or 1) > 1 or getattr(cfg, 'enable_expert_parallel', False):
+            self._log('BLIS: aggregated DP/expert-parallel placement is not mapped', 'warn')
+            return None
         replicas = int(getattr(cfg, "prefill_pods", None)
                        or getattr(cfg, "replicas", 1)
                        or getattr(cfg, "single_test_replicas", 1) or 1)
         total_gpus = tp * replicas
+        if cluster_nodes and total_gpus > int(cluster_nodes) * gpus_per_node:
+            self._log('BLIS: selected cluster cannot fit the aggregated GPU groups', 'warn')
+            return None
         if not cluster_nodes or int(cluster_nodes) < 1:
             cluster_nodes = max(1, math.ceil(total_gpus / max(gpus_per_node, 1)))
         cluster_nodes = int(cluster_nodes)
         nodes = cluster_nodes
         self.last_instance_counts = (0, 0)
 
-        _fabric = f"\n  fabric: {fabric or 'ib-400g'}" if cluster_nodes > 1 else ""
+        if cluster_nodes > 1 and not fabric:
+            self._log("BLIS: multi-node simulation needs a known fabric and link speed", "warn")
+            return None
+        # A single-node deployment never crosses the inter-node fabric.
+        _fabric = f"\n  fabric: {fabric}" if fabric and cluster_nodes > 1 else ""
         ep = es.get("ep") or {}
         dp = int(ep.get("dp") or 1)
         if "enable_eplb" in ep:
@@ -665,13 +883,12 @@ kind: Scenario
 name: {name}
 engine:
   kind: vllm
-  version: "{SIM_ENGINE_VERSION}"
 model: {model}
 coefficients: [{', '.join(_COEFFICIENTS)}]
 cluster:
   hardware: {gpu_type.lower()}
   nodes: {cluster_nodes}
-  gpus_per_node: {gpus_per_node}{_fabric}
+  gpus_per_node: {gpus_per_node}{host_memory}{_fabric}
 ---
 kind: Deployment
 name: {name}
@@ -684,10 +901,9 @@ pools:
     engine:
 {engine_block(engine, 6)}
 """
-        # Multi-instance deployments route through the embedded llm-d
-        # router; single-instance skips it entirely.
-        if replicas > 1:
-            scenario += f"\nrouter:\n  endpoint_picker_config: {router_ref}\n"
+        # Real requests pass through the configured EPP even with one replica.
+        scenario += (f"\nrouter:\n  endpoint_picker_config: {router_ref}\n"
+                     '  epp_flags: ["--endpoint-selector=llm-d.ai/inference-serving=true", "--endpoint-target-ports=8000", "--allow-experimental-plugins"]\n')
 
         path = os.path.join(out_dir, f"{name}.yaml")
         with open(path, "w") as f:
@@ -698,6 +914,8 @@ pools:
 
     def _record_scenario_epp(self, scenario_path):
         """Store the EndpointPickerConfig the scenario points at (post-fallback)."""
+        self.last_epp_config = None
+        self.last_epp_config_name = None
         try:
             with open(scenario_path) as f:
                 _scn = f.read()
@@ -713,8 +931,48 @@ pools:
         except OSError:
             self.last_epp_config = None
 
+    def _stage_catalog_overlay(self, overlay, pod_scenarios_dir):
+        """Stage an overlay in a fresh remote directory; never reuse stale files."""
+        if not overlay:
+            return None
+        if not os.path.isdir(overlay):
+            raise ValueError(f'BLIS: catalog overlay not found: {overlay}')
+        if not self.remote:
+            return overlay
+        dest = f'{pod_scenarios_dir}/catalog-overlay-{uuid.uuid4().hex}'
+        staged = self.kubectl.run(['cp', overlay, f'{self.pod_name}:{dest}',
+                                   '-n', self.namespace], check=False, timeout=300)
+        if staged.returncode != 0:
+            raise ValueError('BLIS: catalog overlay transfer failed')
+        return dest
+
+    def _new_remote_scenario_dir(self):
+        """Allocate an isolated staging directory for one simulation attempt."""
+        directory = f'/tmp/blis-runs/{uuid.uuid4().hex}'
+        staged = self.kubectl.run(['exec', self.pod_name, '-n', self.namespace, '--',
+                                   'mkdir', '-p', directory + '/router'], check=False)
+        if staged.returncode:
+            self._log('BLIS: scenario staging directory failed', 'warn')
+            return None
+        return directory
+
     def run(self, scenario_path: str, scenario_name: str, cfg,
-            seed: int = 42, timeout: int = 900, instances: int = None):
+            seed: int = 42, timeout: int = 900, instances: int = None,
+            stop_check=None):
+        """Run once, always cleaning attempt-owned remote state."""
+        self._remote_attempt_dirs = []
+        try:
+            return self._run_attempt(scenario_path, scenario_name, cfg,
+                                     seed=seed, timeout=timeout, instances=instances,
+                                     stop_check=stop_check)
+        finally:
+            for directory in self._remote_attempt_dirs:
+                self._cleanup_remote_attempt(directory)
+            self._remote_attempt_dirs = []
+
+    def _run_attempt(self, scenario_path: str, scenario_name: str, cfg,
+                     seed: int = 42, timeout: int = 900, instances: int = None,
+                     stop_check=None):
         """Run the simulator with the workload derived from cfg.
 
         Returns the parsed Result dict, or None on failure (with the
@@ -728,11 +986,25 @@ pools:
         osl = int(getattr(cfg, "osl", 512) or 512)
         isl_stdev = int(getattr(cfg, "isl_stdev", 0) or 0)
         osl_stdev = int(getattr(cfg, "osl_stdev", 0) or 0)
-        qps = float(getattr(cfg, "qps", 10) or 10)
-        rate_type = getattr(cfg, "rate_type", "concurrent") or "concurrent"
+        qps = float(getattr(cfg, "request_rate", None) or getattr(cfg, "qps", 10) or 10)
+        rate_type = getattr(cfg, "request_type", None) or getattr(cfg, "rate_type", "concurrent") or "concurrent"
         duration = int(getattr(cfg, "test_duration", 300) or 300)
         max_requests = int(getattr(cfg, "max_requests", 0) or 0)
-        num_requests = max_requests or min(int(qps * duration), 5000)
+        if getattr(cfg, 'parallel_workloads', None) and getattr(cfg, 'stop_mode', 'duration') == 'max_requests':
+            self._log('BLIS: max-request stopping for parallel workloads is not mapped', 'warn')
+            return None
+        # Duration-based closed-loop runs may complete many requests per
+        # user; a low cap would stop before the requested horizon.
+        if getattr(cfg, 'stop_mode', 'duration') == 'max_requests':
+            if max_requests <= 0:
+                raise ValueError('BLIS max-request stopping requires a positive request count')
+            num_requests = max_requests
+        else:
+            concurrency = int(getattr(cfg, 'num_users', 0) or getattr(cfg, 'concurrency', 0) or 1)
+            if str(rate_type).lower() == 'concurrent':
+                num_requests = max(1000, concurrency * duration * 100)
+            else:
+                num_requests = max(1000, int(qps * duration * 5))
         prefix_tokens = int(getattr(cfg, "prefix_tokens", 0) or 0)
 
         out_file = os.path.splitext(scenario_path)[0] + ".result.json"
@@ -745,14 +1017,17 @@ pools:
         # document from stdout so nothing needs copying back.
         pod_scenarios_dir = None
         if self.remote:
-            pod_scenarios_dir = "/tmp/blis-runs"
-            self.kubectl.run(
-                ["exec", self.pod_name, "-n", self.namespace, "--",
-                 "mkdir", "-p", pod_scenarios_dir + "/router"], check=False)
-            self.kubectl.run(
+            pod_scenarios_dir = self._new_remote_scenario_dir()
+            if not pod_scenarios_dir:
+                return None
+            self._remote_attempt_dirs.append(pod_scenarios_dir)
+            staged = self.kubectl.run(
                 ["cp", scenario_path,
-                 f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
-                 "-n", self.namespace], check=False, timeout=120)
+                  f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
+                  "-n", self.namespace], check=False, timeout=120)
+            if staged.returncode != 0:
+                self._log("BLIS: scenario transfer failed", "warn")
+                return None
             import re as _re
             with open(scenario_path) as f:
                 _scn = f.read()
@@ -760,16 +1035,25 @@ pools:
             if _m:
                 _ref = _m.group(1).strip("\"'")
                 _local_router = os.path.join(os.path.dirname(scenario_path), _ref)
+                if not os.path.isfile(_local_router):
+                    self._log(f"BLIS: EPP configuration not found: {_local_router}", "warn")
+                    return None
                 if os.path.isfile(_local_router):
-                    self.kubectl.run(
+                    staged = self.kubectl.run(
                         ["exec", self.pod_name, "-n", self.namespace, "--",
                          "mkdir", "-p",
                          f"{pod_scenarios_dir}/{os.path.dirname(_ref) or '.'}"],
                         check=False)
-                    self.kubectl.run(
+                    if staged.returncode != 0:
+                        self._log("BLIS: EPP directory staging failed", "warn")
+                        return None
+                    staged = self.kubectl.run(
                         ["cp", _local_router,
                          f"{self.pod_name}:{pod_scenarios_dir}/{_ref}",
                          "-n", self.namespace], check=False, timeout=120)
+                    if staged.returncode != 0:
+                        self._log("BLIS: EPP configuration transfer failed", "warn")
+                        return None
 
         scenarios_dir = pod_scenarios_dir or os.path.dirname(scenario_path)
         # parallel-workload shapes run via a BLIS workload spec (one
@@ -780,7 +1064,8 @@ pools:
                 cfg.parallel_workloads,
                 duration_s=duration,
                 out_dir=os.path.dirname(scenario_path),
-                max_model_len=int(getattr(cfg, "max_model_len", 0) or 0) or None)
+                max_model_len=int(getattr(cfg, "max_model_len", 0) or 0) or None,
+                filename=f'serveit-workload-spec-{uuid.uuid4().hex}.yaml')
             if spec_path:
                 try:
                     with open(spec_path) as _f:
@@ -788,23 +1073,17 @@ pools:
                 except OSError:
                     self.last_workload_spec = None
                 if self.remote:
-                    self.kubectl.run(
+                    staged = self.kubectl.run(
                         ["cp", spec_path,
                          f"{self.pod_name}:{pod_scenarios_dir}/serveit-workload-spec.yaml",
-                         "-n", self.namespace], check=False, timeout=120)
+                          "-n", self.namespace], check=False, timeout=120)
+                    if staged.returncode != 0:
+                        self._log("BLIS: workload specification transfer failed", "warn")
+                        return None
                     workload_spec_flag = f"{pod_scenarios_dir}/serveit-workload-spec.yaml"
                 else:
                     workload_spec_flag = spec_path
-        overlay_flag = None
-        if self.OVERLAY_DIR and os.path.isdir(self.OVERLAY_DIR):
-            if self.remote:
-                _pod_overlay = f"{pod_scenarios_dir}/catalog-overlay"
-                self.kubectl.run(
-                    ["cp", self.OVERLAY_DIR, f"{self.pod_name}:{_pod_overlay}",
-                     "-n", self.namespace], check=False, timeout=300)
-                overlay_flag = _pod_overlay
-            else:
-                overlay_flag = self.OVERLAY_DIR
+        overlay_flag = self._stage_catalog_overlay(getattr(self, '_selected_overlay', None), pod_scenarios_dir)
         args = [
             "run",
             "--scenarios", scenarios_dir,
@@ -817,15 +1096,17 @@ pools:
         else:
             args += [
                 "--prompt-tokens", str(isl),
-                "--prompt-tokens-min", str(max(2, isl - 2 * isl_stdev)),
-                "--prompt-tokens-max", str(isl + 2 * isl_stdev),
+                "--prompt-tokens-min", str(int(getattr(cfg, 'isl_min', None) or max(1, isl - 2 * isl_stdev))),
+                "--prompt-tokens-max", str(int(getattr(cfg, 'isl_max', None) or (isl + 2 * isl_stdev))),
                 "--prompt-tokens-stdev", str(isl_stdev),
                 "--output-tokens", str(osl),
-                "--output-tokens-min", str(max(2, osl - 2 * osl_stdev)),
-                "--output-tokens-max", str(osl + 2 * osl_stdev),
+                "--output-tokens-min", str(int(getattr(cfg, 'osl_min', None) or max(1, osl - 2 * osl_stdev))),
+                "--output-tokens-max", str(int(getattr(cfg, 'osl_max', None) or (osl + 2 * osl_stdev))),
                 "--output-tokens-stdev", str(osl_stdev),
                 "--num-requests", str(num_requests),
             ]
+            if getattr(cfg, "stop_mode", "duration") != "max_requests":
+                args += ["--horizon", str(duration * 1_000_000)]
         if overlay_flag:
             args += ["--catalog-overlay", overlay_flag]
         if not self.remote:
@@ -846,12 +1127,13 @@ pools:
         _arch = (getattr(self, "last_scenario_arch", None)
                  or getattr(cfg, "architecture", "aggregated") or "aggregated").lower()
         _pre, _dec = getattr(self, "last_instance_counts", (0, 0))
-        if _arch == "pd" and int(_pre) > 0 and int(_dec) > 0:
+        if _arch in ("pd", "ep") and int(_pre) > 0 and int(_dec) > 0:
             # Dissaggregated: every instance is prefill or decode and the
             # per-role counts must add up to --num-instances
             args += ["--prefill-instances", str(int(_pre)),
                      "--decode-instances", str(int(_dec)),
-                     "--num-instances", str(int(_pre) + int(_dec))]
+                     "--num-instances", str(int(_pre) + int(_dec)),
+                     "--pd-transfer-contention"]
         else:
             _rep = instances or getattr(cfg, "prefill_pods", None) \
                 or getattr(cfg, "replicas", None) \
@@ -861,38 +1143,17 @@ pools:
 
         self._record_scenario_epp(scenario_path)
         self.last_command = " ".join(str(a) for a in args)
+        self._last_remote_result_files = []
         try:
-            r = self._exec_result_file(args, out_file, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            self._log(f"BLIS: simulation timed out after {timeout}s", "warn")
-            return None
-
-        # Our rendered EndpointPickerConfig can lag the simulator's pinned
-        # router (llm-d v1.0.0) — plugin renames, format changes. On a
-        # config parse failure, fall back to the router's built-in defaults
-        # so the simulation still runs, with a clear note.
-        if r.returncode != 0 and "failed to parse" in (r.stderr or ""):
-            with open(scenario_path) as f:
-                _scn = f.read()
-            if "router/serveit-epp.yaml" in _scn:
-                self._log(
-                    "BLIS: ServeIt's EPP config doesn't parse in the simulator's "
-                    "pinned router — retrying with the router's built-in defaults "
-                    "(routing policy differs from the deployed cluster)", "warn")
-                _scn = _scn.replace("router/serveit-epp.yaml",
-                                    "router/default-colocated.yaml")
-                with open(scenario_path, "w") as f:
-                    f.write(_scn)
-                if self.remote:
-                    self.kubectl.run(
-                        ["cp", scenario_path,
-                         f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
-                         "-n", self.namespace], check=False, timeout=120)
-                try:
-                    r = self._exec_result_file(args, out_file, timeout=timeout)
-                except subprocess.TimeoutExpired:
-                    self._log(f"BLIS: simulation timed out after {timeout}s", "warn")
-                    return None
+            try:
+                r = self._exec_result_file(args, out_file, timeout=timeout,
+                                           stop_check=stop_check)
+            except subprocess.TimeoutExpired:
+                self._log(f"BLIS: simulation timed out after {timeout}s", "warn")
+                return None
+        finally:
+            self._cleanup_remote_files(getattr(self, '_last_remote_result_files', []))
+            self._last_remote_result_files = []
 
         if r.returncode != 0:
             _err = r.stderr or r.stdout or ""
@@ -912,15 +1173,20 @@ pools:
                 f"BLIS: run failed (exit {r.returncode}"
                 f"{', full stderr: ' + _err_path if _err_path else ''}): "
                 f"{_tail[:400]}", "warn")
+            self._cleanup_local_artifacts(out_file)
             return None
         try:
             if self.remote:
-                return json.loads(r.stdout)
-            with open(out_file) as f:
-                return json.load(f)
+                result = json.loads(r.stdout)
+            else:
+                with open(out_file) as f:
+                    result = json.load(f)
         except (OSError, json.JSONDecodeError) as e:
             self._log(f"BLIS: result parse failed: {e}", "warn")
+            self._cleanup_local_artifacts(out_file)
             return None
+        self._cleanup_local_artifacts(out_file)
+        return result
 
     def fetch_traces(self, traces_path: str) -> Optional[str]:
         """Return a server-readable path for the traces file.
@@ -951,8 +1217,34 @@ pools:
         return None
 
     @staticmethod
+    def duration_reached(result, duration_s):
+        """Check horizon evidence, independently of last-completion window length."""
+        if not isinstance(result, dict) or duration_s <= 0:
+            return False
+        fate = result.get('requests') or {}
+        stop = ((result.get('frame') or {}).get('stop') or {})
+        try:
+            requested = int(stop.get('requests') or 0)
+            generated = int(fate.get('generated') or 0)
+            horizon = float(stop.get('horizon_s') or 0)
+        except (TypeError, ValueError):
+            return False
+        horizon_us = int(duration_s * 1_000_000)
+        rows = result.get('request_rows') or []
+        try:
+            reached = any(row.get('fate') in ('in_flight_at_horizon', 'queued_at_horizon')
+                          and int(row.get('ended_us') or 0) >= horizon_us for row in rows)
+        except (TypeError, ValueError):
+            return False
+        if requested <= 0:
+            return abs(horizon - float(duration_s)) <= 1e-6 and reached
+        if abs(horizon - float(duration_s)) > 1e-6 or generated >= requested:
+            return False
+        return reached
+
+    @staticmethod
     def build_workload_spec(shapes, duration_s: int = 300, out_dir: str = "/tmp",
-                            max_model_len: int = None):
+                            max_model_len: int = None, filename: str = "serveit-workload-spec.yaml"):
         """Convert ServeIt parallel-workload shapes to a BLIS workload spec.
 
         Each shape becomes a closed-loop ClientSpec with its own
@@ -966,6 +1258,10 @@ pools:
         clients = []
         total_conc = 0
         for sh in shapes:
+            if sh.get('rate_type') not in (None, '', 'concurrent'):
+                raise ValueError('BLIS parallel workloads require concurrent arrival profiles')
+            if any(sh.get(k) is not None for k in ('osl_stdev', 'osl_min', 'osl_max')):
+                raise ValueError('BLIS parallel output distributions are not mapped')
             isl = int(sh.get("isl") or 4500)
             isl_min = sh.get("isl_min")
             isl_max = sh.get("isl_max")
@@ -978,30 +1274,35 @@ pools:
             # subtraction, W1 (ISL 6000, prefix 4800) becomes 10800 total
             # tokens and the cache hit collapses (3.5% vs the real 29.5%).
             prefix_len = int(sh.get("prefix_tokens") or 0)
+            if prefix_len and prefix_len >= isl:
+                raise ValueError(f"BLIS prefix_tokens ({prefix_len}) must be smaller than isl ({isl})")
             non_prefix = max(2, isl - prefix_len)
-            if isl_min is not None and isl_max is not None:
+            stdev = sh.get('isl_stdev')
+            if stdev is not None:
+                stdev = int(stdev)
+                if stdev < 0:
+                    raise ValueError('BLIS input standard deviation must be non-negative')
+                lo = int(isl_min) - prefix_len if isl_min is not None else max(2, non_prefix - 2 * stdev)
+                hi = int(isl_max) - prefix_len if isl_max is not None else non_prefix + 2 * stdev
+            elif isl_min is not None and isl_max is not None:
                 lo, hi = int(isl_min) - prefix_len, int(isl_max) - prefix_len
-                lo = max(2, lo)
-                params = {"mean": (lo + hi) // 2, "std_dev": max(1, (hi - lo) // 4),
-                          "min": lo, "max": hi}
+                stdev = max(1, (hi - lo) // 4)
+            elif isl_min is not None or isl_max is not None:
+                raise ValueError('BLIS parallel input ranges need both bounds or an explicit standard deviation')
             else:
-                params = {"mean": non_prefix, "std_dev": 0,
-                          "min": non_prefix, "max": non_prefix}
-            # BLIS prepends the prefix, so the *total* prompt must fit the
-            # model window: clamp the non-prefix part. Real guidellm serves
-            # nothing longer than the deployment's limit, and a capped
-            # request makes the simulator emit an invalid Result (PD runs
-            # even abort on it).
+                lo = hi = non_prefix
+                stdev = 0
+            lo = max(2, lo)
+            if hi < lo or not lo <= non_prefix <= hi:
+                raise ValueError('BLIS parallel input mean must lie within its bounds')
+            params = {"mean": non_prefix, "std_dev": stdev, "min": lo, "max": hi}
+            # BLIS prepends the prefix, so the total prompt plus output must
+            # fit the model window. Reject rather than alter the distribution.
             if max_model_len:
                 headroom = max(64, int(osl))
                 allowed = max(2, int(max_model_len) - headroom - prefix_len)
                 if params["max"] > allowed:
-                    params["max"] = allowed
-                    params["min"] = min(params["min"], allowed)
-                    params["mean"] = min(params["mean"], allowed)
-                    if params.get("std_dev"):
-                        params["std_dev"] = max(1, min(params["std_dev"],
-                                                       (allowed - params["min"]) // 2 or 1))
+                    raise ValueError('BLIS parallel input distribution exceeds max_model_len')
             # Distinct per-user prefixes: split the shape's concurrency
             # across `prefix_count` prefix groups so the router sees
             # independent caches instead of one shared warm group. A single
@@ -1035,10 +1336,10 @@ pools:
         # horizon caps the simulated duration
         # generous request budget — the horizon is the binding
         # constraint, matching the real run's duration semantics
-        num_requests = max(1000, total_conc * duration_s * 5)
+        num_requests = max(1000, total_conc * duration_s * 100)
         spec = {"version": "2", "num_requests": num_requests, "clients": clients}
         os.makedirs(out_dir, exist_ok=True)
-        spec_path = os.path.join(out_dir, "serveit-workload-spec.yaml")
+        spec_path = os.path.join(out_dir, filename)
         with open(spec_path, "w") as f:
             _yaml.safe_dump(spec, f, sort_keys=False)
         return spec_path
@@ -1226,6 +1527,20 @@ pools:
     def run_replay(self, scenario_path: str, scenario_name: str,
                    trace_header: str, trace_data: str, timeout: int = 1800,
                    instances: int = None, slo_ttft_ms: int = None):
+        """Replay once, always cleaning attempt-owned remote state."""
+        self._remote_attempt_dirs = []
+        try:
+            return self._run_replay_attempt(scenario_path, scenario_name,
+                                            trace_header, trace_data, timeout=timeout,
+                                            instances=instances, slo_ttft_ms=slo_ttft_ms)
+        finally:
+            for directory in self._remote_attempt_dirs:
+                self._cleanup_remote_attempt(directory)
+            self._remote_attempt_dirs = []
+
+    def _run_replay_attempt(self, scenario_path: str, scenario_name: str,
+                            trace_header: str, trace_data: str, timeout: int = 1800,
+                            instances: int = None, slo_ttft_ms: int = None):
         """Replay a TraceV2 file through the scenario (blis replay).
 
         Stages scenario, router config, catalog overlay and both trace
@@ -1240,14 +1555,17 @@ pools:
 
         pod_scenarios_dir = None
         if self.remote:
-            pod_scenarios_dir = "/tmp/blis-runs"
-            self.kubectl.run(
-                ["exec", self.pod_name, "-n", self.namespace, "--",
-                 "mkdir", "-p", pod_scenarios_dir + "/router"], check=False)
-            self.kubectl.run(
+            pod_scenarios_dir = self._new_remote_scenario_dir()
+            if not pod_scenarios_dir:
+                return None
+            self._remote_attempt_dirs.append(pod_scenarios_dir)
+            staged = self.kubectl.run(
                 ["cp", scenario_path,
                  f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
                  "-n", self.namespace], check=False, timeout=120)
+            if staged.returncode != 0:
+                self._log("BLIS: replay scenario transfer failed", "warn")
+                return None
             import re as _re
             with open(scenario_path) as f:
                 _scn = f.read()
@@ -1255,37 +1573,40 @@ pools:
             if _m:
                 _ref = _m.group(1).strip("\"'")
                 _local_router = os.path.join(os.path.dirname(scenario_path), _ref)
+                if not os.path.isfile(_local_router):
+                    self._log(f"BLIS: EPP configuration not found: {_local_router}", "warn")
+                    return None
                 if os.path.isfile(_local_router):
-                    self.kubectl.run(
+                    staged = self.kubectl.run(
                         ["exec", self.pod_name, "-n", self.namespace, "--",
                          "mkdir", "-p",
                          f"{pod_scenarios_dir}/{os.path.dirname(_ref) or '.'}"],
                         check=False)
-                    self.kubectl.run(
+                    if staged.returncode != 0:
+                        self._log("BLIS: replay EPP directory staging failed", "warn")
+                        return None
+                    staged = self.kubectl.run(
                         ["cp", _local_router,
                          f"{self.pod_name}:{pod_scenarios_dir}/{_ref}",
                          "-n", self.namespace], check=False, timeout=120)
+                    if staged.returncode != 0:
+                        self._log("BLIS: replay EPP configuration transfer failed", "warn")
+                        return None
             for local in (trace_header, trace_data):
-                self.kubectl.run(
+                staged = self.kubectl.run(
                     ["cp", local,
                      f"{self.pod_name}:{pod_scenarios_dir}/{os.path.basename(local)}",
                      "-n", self.namespace], check=False, timeout=600)
+                if staged.returncode != 0:
+                    self._log("BLIS: replay trace transfer failed", "warn")
+                    return None
             _th = f"{pod_scenarios_dir}/{os.path.basename(trace_header)}"
             _td = f"{pod_scenarios_dir}/{os.path.basename(trace_data)}"
         else:
             _th, _td = trace_header, trace_data
 
         scenarios_dir = pod_scenarios_dir or os.path.dirname(scenario_path)
-        overlay_flag = None
-        if self.OVERLAY_DIR and os.path.isdir(self.OVERLAY_DIR):
-            if self.remote:
-                _pod_overlay = f"{pod_scenarios_dir}/catalog-overlay"
-                self.kubectl.run(
-                    ["cp", self.OVERLAY_DIR, f"{self.pod_name}:{_pod_overlay}",
-                     "-n", self.namespace], check=False, timeout=300)
-                overlay_flag = _pod_overlay
-            else:
-                overlay_flag = self.OVERLAY_DIR
+        overlay_flag = self._stage_catalog_overlay(getattr(self, '_selected_overlay', None), pod_scenarios_dir)
 
         args = [
             "replay",
@@ -1294,10 +1615,16 @@ pools:
             "--trace-header", _th,
             "--trace-data", _td,
         ]
+        if getattr(self, "last_scenario_arch", None) in ("pd", "ep"):
+            pre, dec = getattr(self, 'last_instance_counts', (0, 0))
+            if pre and dec:
+                args += ['--prefill-instances', str(pre), '--decode-instances', str(dec),
+                         '--num-instances', str(pre + dec)]
+            args += ["--pd-transfer-contention"]
         if overlay_flag:
             args += ["--catalog-overlay", overlay_flag]
         # instance count: multiple replicas pack onto the scenario's nodes
-        if instances and int(instances) > 1:
+        if instances and int(instances) > 1 and getattr(self, 'last_scenario_arch', None) not in ('pd', 'ep'):
             args += ["--num-instances", str(int(instances))]
         # SLO target from the wizard's latency constraint: enables
         # slo_attainment + goodput_rps in the Result

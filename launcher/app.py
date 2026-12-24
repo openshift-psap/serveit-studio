@@ -1,15 +1,19 @@
 """ServeIt Studio Launcher — multi-user control plane."""
 
+import logging
 import os
 import json
 from datetime import timedelta
 from functools import wraps
-from flask import Flask, render_template, jsonify, request, Response
+from flask import Flask, render_template, jsonify, request, Response, session
+
+logger = logging.getLogger(__name__)
 
 from launcher.database import init_db, get_db
-from launcher.auth import register_auth_routes, get_user_id, get_username, is_admin, create_user, reset_password
+from launcher.auth import register_auth_routes, get_user_id, get_username, is_admin, create_user, reset_password, credential_lifetime
 from launcher import instance_manager
 from core.security_audit import audit
+from core.session_lifetime import UserSessionInterface, parse_lifetime, set_session_lifetime, UNLIMITED
 
 
 def admin_required(f):
@@ -23,6 +27,7 @@ def admin_required(f):
 
 def create_app():
     app = Flask(__name__, template_folder='templates', static_folder='static')
+    app.session_interface = UserSessionInterface()
 
     key_file = os.path.join(os.environ.get('HOME_STORAGE_DIR', '/mnt/storage'), '.launcher_secret')
     if os.path.exists(key_file):
@@ -131,8 +136,22 @@ def create_app():
     def api_list_clusters():
         uid = request.args.get('user_id', type=int)
         if uid and is_admin():
-            return jsonify(instance_manager.list_clusters(uid))
-        return jsonify(instance_manager.list_clusters(get_user_id()))
+            clusters = instance_manager.list_clusters(uid)
+        else:
+            clusters = instance_manager.list_clusters(get_user_id())
+        return jsonify([{key: value for key, value in cluster.items()
+                         if key not in ('scan_data', 'kubeconfig_secret', 'scan_kubeconfig_secret')}
+                        for cluster in clusters])
+
+    @app.get('/api/session/status')
+    def api_session_status():
+        return jsonify({'ok': True})
+
+    @app.get('/api/status-refresh-settings')
+    def api_status_refresh_settings():
+        with get_db() as conn:
+            rows = conn.execute("SELECT key, value FROM settings WHERE key IN ('status_refresh_enabled', 'status_refresh_sec')").fetchall()
+        return jsonify({row['key']: row['value'] for row in rows})
 
     @app.route('/api/clusters', methods=['POST'])
     def api_create_cluster():
@@ -235,7 +254,7 @@ def create_app():
 
     @app.route('/api/clusters/<int:cluster_id>/scan', methods=['GET'])
     def api_get_cluster_scan(cluster_id):
-        """Get cached cluster scan results."""
+        """Get cached cluster scan results, or a live YAML document with ?format=yaml."""
         with get_db() as conn:
             row = conn.execute(
                 'SELECT scan_data FROM clusters WHERE id = ? AND owner_id = ?',
@@ -243,9 +262,236 @@ def create_app():
             ).fetchone()
         if not row:
             return jsonify({'error': 'Cluster not found'}), 404
+        if request.args.get('format') == 'yaml':
+            from launcher.cluster_scanner import scan_full_resources
+            from core.cluster_scan_yaml import cluster_scan_yaml
+            with get_db() as conn:
+                cluster_row = conn.execute(
+                    'SELECT * FROM clusters WHERE id = ? AND owner_id = ?',
+                    (cluster_id, get_user_id())
+                ).fetchone()
+            if not cluster_row:
+                return jsonify({'error': 'Cluster not found'}), 404
+            cluster = dict(cluster_row)
+            resources, envelope, error = scan_full_resources(cluster, namespace)
+            if error:
+                return jsonify({'error': f'Scan failed: {error}'}), 502
+            yaml_doc = cluster_scan_yaml(
+                resources, envelope=envelope,
+                target={'cluster': cluster.get('name'), 'namespace': namespace},
+                namespace=namespace)
+            return Response(yaml_doc, mimetype='application/yaml')
         if row['scan_data']:
             return jsonify(json.loads(row['scan_data']))
         return jsonify({'not_scanned': True})
+
+    # ── Recipe-request (external callers) ───────────────────────────────
+    _apply_jobs = {}
+    _apply_jobs_lock = __import__('threading').Lock()
+
+    def _recipe_runs_db_path():
+        return os.environ.get('RECIPE_DB_PATH', '/mnt/storage/recipe-runs.db')
+
+    def _apply_worker(prepared, kubeconfig_path, cluster_id, request_id):
+        from datetime import datetime, timezone
+
+        from core.recipe_executor import run_prepared
+        status = 'failed'
+        error = None
+        try:
+            result = run_prepared(prepared,
+                                  log=lambda message: logger_job(cluster_id, request_id, message))
+            status = result.get('status', 'failed')
+            error = result.get('error')
+        except Exception as exc:
+            logger.exception('apply-recipe worker crashed for %s', request_id)
+            from core.database_manager import DatabaseManager
+            try:
+                db = DatabaseManager(db_path=_recipe_runs_db_path())
+                with db.get_connection() as conn:
+                    conn.execute('UPDATE optimization_runs SET status=?, completed_at=?, notes=? WHERE id=?',
+                                 ('failed', datetime.now(timezone.utc).isoformat(),
+                                  f'Failed: {exc}'[:1000], prepared['run_id']))
+            except Exception:
+                logger.exception('apply-recipe worker could not mark run failed')
+            error = str(exc)[:1000]
+        finally:
+            try:
+                os.unlink(kubeconfig_path)
+            except OSError:
+                pass
+            with _apply_jobs_lock:
+                job = _apply_jobs.get((cluster_id, request_id))
+                if job is not None:
+                    job['status'] = status
+                    job['error'] = error
+                    job['finished_at'] = datetime.now(timezone.utc).isoformat()
+
+    def logger_job(cluster_id, request_id, message):
+        with _apply_jobs_lock:
+            job = _apply_jobs.get((cluster_id, request_id))
+            if job is not None:
+                lines = list(job.get('log') or [])
+                lines.append(str(message))
+                job['log'] = lines[-50:]
+        logger.info('apply-recipe %s: %s', request_id, message)
+
+    @app.route('/api/clusters/<int:cluster_id>/apply-recipe', methods=['POST'])
+    def api_apply_recipe(cluster_id):
+        """Apply a serveit.recipe-request document to a target cluster.
+
+        Body: the YAML or JSON recipe request. ?dry_run=1 forces report-only.
+        Real runs return 202 with a run_id; poll
+        GET /api/clusters/<id>/apply-recipe/<request_id>.
+        """
+        import threading
+
+        from launcher.cluster_scanner import resolve_kubeconfig
+        from core.recipe_request import load_request, RequestError
+        from core.recipe_executor import prepare_recipe_request
+        from datetime import datetime, timezone
+
+        body = request.get_data(as_text=True) or ''
+        if len(body) > 512 * 1024:
+            return jsonify({'error': 'request document exceeds 512KB'}), 413
+        with get_db() as conn:
+            cluster = conn.execute(
+                'SELECT * FROM clusters WHERE id = ? AND owner_id = ?',
+                (cluster_id, get_user_id())
+            ).fetchone()
+        if not cluster:
+            return jsonify({'error': 'Cluster not found'}), 404
+        try:
+            recipe = load_request(body)
+        except RequestError as exc:
+            return jsonify({'error': str(exc), 'code': exc.code}), 400
+        if request.args.get('dry_run') == '1':
+            recipe.run['dry_run'] = True
+
+        namespace = recipe.namespace
+        # The target cluster comes from the URL; if the document also pins one,
+        # it must agree or the request is ambiguous and refused.
+        body_cluster = recipe.target.get('cluster')
+        if body_cluster is not None:
+            try:
+                pinned = int(body_cluster) if str(body_cluster).isdigit() else None
+            except ValueError:
+                pinned = None
+            if str(body_cluster) != str(cluster_id) and (pinned is None or pinned != cluster_id):
+                return jsonify({'error': 'target.cluster in the document does not match the '
+                                          'cluster in the URL path'}), 400
+        kubeconfig_path = None
+        try:
+            kubeconfig_path = resolve_kubeconfig(dict(cluster), namespace)
+        except RuntimeError as exc:
+            return jsonify({'error': str(exc)}), 400
+
+        # Fail fast on insufficient permissions before anything is deployed.
+        # (Read-only scan surfaces don't need this gate.)
+        from launcher.cluster_permissions import require_cluster_permissions, PermissionCheckError
+        if not recipe.dry_run and str(cluster['target_cluster']) not in ('', 'local', 'None'):
+            try:
+                with open(kubeconfig_path) as handle:
+                    require_cluster_permissions(handle.read(),
+                                                workload_namespace=namespace,
+                                                proxy=cluster['proxy'])
+            except PermissionCheckError as exc:
+                os.unlink(kubeconfig_path)
+                return jsonify({'error': str(exc), 'permission_check': exc.report}), 403
+            except Exception as exc:
+                os.unlink(kubeconfig_path)
+                return jsonify({'error': f'permission check failed: {exc}'}), 403
+
+        if recipe.dry_run:
+            from core.recipe_executor import _dry_run_report
+            try:
+                report = _dry_run_report(recipe, kubeconfig_path)
+            finally:
+                if kubeconfig_path:
+                    os.unlink(kubeconfig_path)
+            return jsonify(report)
+
+        prepared = prepare_recipe_request(recipe, db_path=_recipe_runs_db_path(),
+                                          kubeconfig=kubeconfig_path,
+                                          log=lambda message: logger_job(cluster_id, recipe.request_id, message))
+        if prepared.get('status') != 'prepared':
+            if kubeconfig_path:
+                os.unlink(kubeconfig_path)
+            if prepared.get('status') == 'blocked':
+                return jsonify(prepared), 409
+            return jsonify(prepared), 502
+
+        with _apply_jobs_lock:
+            _apply_jobs[(cluster_id, recipe.request_id)] = {
+                'run_id': prepared['run_id'],
+                'status': 'running',
+                'mode': prepared['mode'],
+                'objective': prepared['objective'],
+                'started_at': datetime.now(timezone.utc).isoformat(),
+                'log': [],
+            }
+            while len(_apply_jobs) > 100:
+                _apply_jobs.pop(next(iter(_apply_jobs)))
+
+        worker = threading.Thread(
+            target=_apply_worker,
+            args=(prepared, kubeconfig_path, cluster_id, recipe.request_id),
+            daemon=True,
+        )
+        worker.start()
+        return jsonify({
+            'run_id': prepared['run_id'],
+            'run_name': prepared['run_name'],
+            'request_id': recipe.request_id,
+            'status': 'running',
+            'poll': f'/api/clusters/{cluster_id}/apply-recipe/{recipe.request_id}',
+        }), 202
+
+    @app.route('/api/clusters/<int:cluster_id>/apply-recipe/<request_id>', methods=['GET'])
+    def api_apply_recipe_status(cluster_id, request_id):
+        with get_db() as conn:
+            cluster = conn.execute(
+                'SELECT id FROM clusters WHERE id = ? AND owner_id = ?',
+                (cluster_id, get_user_id())).fetchone()
+        if not cluster:
+            return jsonify({'error': 'Cluster not found'}), 404
+        with _apply_jobs_lock:
+            job = dict(_apply_jobs.get((cluster_id, request_id)) or {})
+        if not job:
+            # Fall back to the database (e.g. after a launcher restart).
+            from core.database_manager import DatabaseManager
+            try:
+                db = DatabaseManager(db_path=_recipe_runs_db_path())
+                with db.get_connection() as conn:
+                    row = conn.execute(
+                        "SELECT id, status, notes FROM optimization_runs WHERE notes LIKE ? ORDER BY id DESC LIMIT 1",
+                        (f'Recipe request {request_id}%',)).fetchone()
+                if row:
+                    job = {'run_id': row['id'], 'status': row['status'] or 'unknown',
+                           'error': (row['notes'] or '')[:1000] if (row['status'] == 'failed') else None}
+            except Exception:
+                job = {}
+        if not job:
+            return jsonify({'error': 'unknown request_id'}), 404
+        return jsonify({'request_id': request_id, **job})
+
+    @app.route('/api/clusters/<int:cluster_id>/apply-recipe/<int:run_id>/measurements', methods=['GET'])
+    def api_apply_recipe_measurements(cluster_id, run_id):
+        with get_db() as conn:
+            cluster = conn.execute(
+                'SELECT id FROM clusters WHERE id = ? AND owner_id = ?',
+                (cluster_id, get_user_id())).fetchone()
+        if not cluster:
+            return jsonify({'error': 'Cluster not found'}), 404
+        from core.database_manager import DatabaseManager
+        from core.measurement_exporter import export_run
+        db = DatabaseManager(db_path=_recipe_runs_db_path())
+        with db.get_connection() as conn:
+            bundle = export_run(conn, run_id,
+                                include_simulated=request.args.get('include_simulated') == 'true')
+        if bundle is None:
+            return jsonify({'error': 'run not found'}), 404
+        return jsonify(bundle)
 
     @app.route('/api/clusters/<int:cluster_id>/reconnect', methods=['POST'])
     def api_reconnect_cluster(cluster_id):
@@ -262,9 +508,12 @@ def create_app():
 
     @app.route('/api/clusters/<int:cluster_id>/scan', methods=['POST'])
     def api_scan_cluster(cluster_id):
-        """Scan cluster resources and save to DB."""
-        from launcher.cluster_scanner import scan_cluster_resources
+        """Scan cluster resources and save to DB. Accepts {"format": "yaml"} for the full YAML document."""
+        from launcher.cluster_scanner import scan_cluster_resources, scan_full_resources
+        from core.cluster_scan_yaml import cluster_scan_yaml
         from datetime import datetime
+        want_yaml = ((request.get_json(silent=True) or {}).get('format') == 'yaml'
+                     or request.args.get('format') == 'yaml')
         with get_db() as conn:
             cluster = conn.execute(
                 'SELECT * FROM clusters WHERE id = ? AND owner_id = ?',
@@ -273,7 +522,49 @@ def create_app():
         if not cluster:
             return jsonify({'error': 'Cluster not found'}), 404
         try:
-            result = scan_cluster_resources(dict(cluster), namespace)
+            cluster = dict(cluster)
+            if want_yaml:
+                resources, envelope, error = scan_full_resources(cluster, namespace)
+                if error:
+                    return jsonify({'error': f'Scan failed: {error}'}), 502
+                scan_data = {
+                    'nodes': [{'name': n.name, 'gpus': n.gpus, 'gpu_model': n.gpu_model,
+                               'gpu_memory_gb': round(n.gpu_memory_mb / 1024, 1) if n.gpu_memory_mb else 0,
+                               'cpu_cores': n.cpu_cores, 'memory_gb': n.memory_gb,
+                               'has_rdma': n.has_rdma, 'status': n.status}
+                              for n in resources.nodes],
+                    'summary': {
+                        **{k: envelope.get(k) for k in ('gpus_in_use', 'gpus_available') if k in envelope},
+                        'total_gpus': resources.total_gpus,
+                        'gpu_node_count': resources.gpu_node_count,
+                        'node_count': resources.node_count,
+                        'gpu_model': resources.gpu_model,
+                        'gpu_vendor': resources.gpu_vendor,
+                        'gpu_memory_per_gpu_mb': resources.gpu_memory_per_gpu_mb,
+                        'total_cpu_cores': resources.total_cpu_cores,
+                        'total_memory_gb': resources.total_memory_gb,
+                        'has_rdma': resources.has_rdma,
+                        'cloud_provider': resources.cloud_provider.value if resources.cloud_provider else 'unknown',
+                        'cpu_model': resources.cpu_model,
+                    },
+                }
+                if envelope.get('infra_warnings'):
+                    scan_data['infra_warnings'] = envelope['infra_warnings']
+                if envelope.get('infra_versions'):
+                    scan_data['infra_versions'] = envelope['infra_versions']
+                if envelope.get('gpu_warning'):
+                    scan_data['summary']['gpu_warning'] = envelope['gpu_warning']
+                with get_db() as conn:
+                    conn.execute(
+                        'UPDATE clusters SET scan_data = ?, scanned_at = ? WHERE id = ?',
+                        (json.dumps(scan_data), datetime.now().isoformat(), cluster_id)
+                    )
+                yaml_doc = cluster_scan_yaml(
+                    resources, envelope=envelope,
+                    target={'cluster': cluster.get('name'), 'namespace': namespace},
+                    namespace=namespace)
+                return Response(yaml_doc, mimetype='application/yaml')
+            result = scan_cluster_resources(cluster, namespace)
             with get_db() as conn:
                 conn.execute(
                     'UPDATE clusters SET scan_data = ?, scanned_at = ? WHERE id = ?',
@@ -290,10 +581,16 @@ def create_app():
         cluster_id = request.args.get('cluster_id', type=int)
         uid = request.args.get('user_id', type=int)
         nocache = request.args.get('nocache')
-        if nocache:
-            instance_manager.invalidate_instances_cache(uid or get_user_id(), cluster_id)
         owner = uid if (uid and is_admin()) else get_user_id()
-        return jsonify(instance_manager.list_instances(owner, cluster_id=cluster_id))
+        force_refresh = bool(nocache)
+        if force_refresh and not is_admin():
+            now = __import__('time').time()
+            user_id = get_user_id()
+            with _force_refresh_lock:
+                if now - _force_refresh_last.get(user_id, 0) < 60:
+                    return jsonify({'error': 'Refresh requested too frequently', 'retry_after': 60}), 429
+                _force_refresh_last[user_id] = now
+        return jsonify(instance_manager.list_instances(owner, cluster_id=cluster_id, force_refresh=force_refresh))
 
     def _authorized_instance(instance_id, owner_only=False):
         with get_db() as conn:
@@ -307,7 +604,6 @@ def create_app():
     @app.route('/instances/<int:instance_id>/<path:path>', methods=['GET','POST','PUT','PATCH','DELETE'])
     def proxy_instance(instance_id, path):
         from core.mcp_credentials import verify_mcp_credential, api_allowed
-        from core.proxy_identity import issue_proxy_identity
         from launcher.instance_proxy import request_instance
         import requests
         upstream_path = '/' + path
@@ -335,15 +631,18 @@ def create_app():
         token = instance_manager._instance_token(instance)
         if not token:
             return jsonify({'error':'Instance credential unavailable'}), 503
-        if request.content_length is not None and request.content_length > 256 * 1024 * 1024:
+        max_body = 256 * 1024 * 1024
+        if request.content_length is not None and request.content_length > max_body:
+            return jsonify({'error':'request_too_large'}), 413
+        body = request.stream.read(max_body + 1)
+        if len(body) > max_body:
             return jsonify({'error':'request_too_large'}), 413
         headers = {k:v for k,v in request.headers.items() if k.lower() in
                    ('accept','content-type','mcp-protocol-version','mcp-session-id','authorization')}
-        headers['X-ServeIt-Proxy-Auth'] = issue_proxy_identity(token, request.method, upstream_path,
-                                                               f'/instances/{instance_id}', user)
         try:
             response = request_instance(instance, request.method, upstream_path, headers=headers,
-                                        data=request.get_data(), query=request.query_string.decode('ascii'))
+                                        data=body, query=request.query_string.decode('ascii'),
+                                        proxy_user=user)
             result_headers = [(k,v) for k,v in response.headers.items() if k.lower() in
                               ('content-type','content-disposition','mcp-session-id','mcp-protocol-version',
                                'www-authenticate','cache-control','x-md5')]
@@ -362,15 +661,19 @@ def create_app():
             return jsonify({'error': 'Instance credential unavailable'}), 503
         import secrets
         import hashlib
+        import time
         session_token = secrets.token_urlsafe(32)
+        lifetime = credential_lifetime(get_user_id())
+        expires_at = int(time.time()) + lifetime if lifetime is not None else None
+        stored_expiry = min(expires_at, 9223372036854775807) if expires_at is not None else 9223372036854775807
         with get_db() as conn:
             conn.execute('DELETE FROM instance_sessions WHERE expires_at < strftime("%s", "now")')
-            conn.execute('INSERT INTO instance_sessions (token_hash, user_id, instance_id, expires_at) VALUES (?, ?, ?, strftime("%s", "now") + 86400)',
-                         (hashlib.sha256(session_token.encode()).hexdigest(), get_user_id(), instance_id))
+            conn.execute('INSERT INTO instance_sessions (token_hash, user_id, instance_id, expires_at) VALUES (?, ?, ?, ?)',
+                         (hashlib.sha256(session_token.encode()).hexdigest(), get_user_id(), instance_id, stored_expiry))
         audit('launcher.instance_handoff', actor=get_username(), instance_id=instance_id)
         enabled = bool(os.environ.get('SERVEIT_LAUNCHER_SESSION_URL'))
         return jsonify({'handoff': issue_handoff(token, get_user_id() if enabled else None,
-                                                  session_token if enabled else None), 'expires_in': 60})
+                                                  session_token if enabled else None, expires_at), 'expires_in': 60})
 
     @app.route('/internal/instance-session/validate', methods=['POST'])
     def validate_instance_session():
@@ -400,12 +703,13 @@ def create_app():
         key = instance_manager._instance_token(instance, 'mcp')
         if not key:
             return jsonify({'error': 'Instance credential unavailable'}), 503
-        from core.mcp_credentials import issue_mcp_credential, MAX_TTL
+        from core.mcp_credentials import issue_mcp_credential
         data = request.get_json(silent=True) or {}
         if not isinstance(data, dict):
             return jsonify({'error': 'Invalid MCP credential parameters'}), 400
-        scope, ttl = data.get('scope', 'read'), data.get('ttl_seconds', MAX_TTL)
+        scope = data.get('scope', 'configiq')
         try:
+            ttl = parse_lifetime(data['ttl_seconds']) if 'ttl_seconds' in data else credential_lifetime(get_user_id())
             token = issue_mcp_credential(key, scope, ttl)
         except ValueError as exc:
             return jsonify({'error': str(exc)}), 400
@@ -436,11 +740,9 @@ def create_app():
         try:
             if instance.get('hosted_on') == 'target':
                 from launcher.instance_proxy import request_instance
-                from core.proxy_identity import issue_proxy_identity
                 response = request_instance(instance, request.method, path, data=body,
-                    headers={'Authorization':'Bearer '+token, 'Content-Type':'application/json',
-                             'X-ServeIt-Proxy-Auth':issue_proxy_identity(instance_manager._instance_token(instance),
-                                 request.method,path,f'/instances/{instance_id}',get_username())}, timeout=30)
+                    headers={'Authorization':'Bearer '+token, 'Content-Type':'application/json'},
+                    proxy_user=get_username(), timeout=30)
             else:
                 with requests.Session() as client:
                     client.trust_env = False
@@ -453,7 +755,7 @@ def create_app():
                 audit('launcher.benchmark_job_forwarded', actor=get_username(),
                       instance_id=instance_id, method=request.method, operation=path)
             return Response(response.content, status=response.status_code, content_type='application/json')
-        except requests.RequestException:
+        except (requests.RequestException, RuntimeError, ValueError, KeyError, StopIteration):
             return jsonify({'error': 'Instance unavailable'}), 503
 
     @app.route('/api/instances/<int:instance_id>/benchmark-jobs/validate', methods=['POST'])
@@ -486,6 +788,11 @@ def create_app():
         if not isinstance(raw_name, str) or len(raw_name) > 100:
             return jsonify({'error': 'Invalid instance name'}), 400
         name = raw_name.strip()
+        if '/' in name or '\\' in name or '..' in name:
+            return jsonify({'error': 'Invalid instance name'}), 400
+        # Never allow path-like or absolute names; backups write under BACKUP_ROOT.
+        if not __import__('re').fullmatch(r'[A-Za-z0-9._-]{1,100}', name):
+            return jsonify({'error': 'Instance name may contain letters, digits, dots, hyphens and underscores only'}), 400
         cluster_id = data.get('cluster_id')
         if not name:
             return jsonify({'error': 'Name is required'}), 400
@@ -579,6 +886,7 @@ def create_app():
                 with get_db() as conn:
                     conn.execute("UPDATE instances SET status = 'error', creation_error = ? WHERE display_name = ? AND owner_id = ? AND cluster_id = ?",
                                  (str(e)[:1000], name, owner_id, cluster_id))
+                instance_manager._invalidate_user_instances_cache(owner_id)
             # Rescan cluster after instance creation to update GPU availability
             _rescan_cluster(int(cluster_id))
 
@@ -802,6 +1110,24 @@ def create_app():
 
     # ── Settings API ──
 
+    @app.route('/api/user/settings', methods=['GET', 'POST'])
+    def api_user_settings():
+        if request.method == 'POST':
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict) or set(data) != {'credential_lifetime'}:
+                return jsonify({'error': 'Expected credential_lifetime'}), 400
+            try:
+                lifetime = parse_lifetime(data['credential_lifetime'])
+            except ValueError as exc:
+                return jsonify({'error': str(exc)}), 400
+            value = UNLIMITED if lifetime is None else str(lifetime)
+            with get_db() as conn:
+                conn.execute('UPDATE users SET credential_lifetime = ? WHERE id = ?', (value, get_user_id()))
+            set_session_lifetime(session, lifetime)
+            audit('launcher.user_settings', actor=get_username(), credential_lifetime=value)
+        lifetime = credential_lifetime(get_user_id())
+        return jsonify({'credential_lifetime': UNLIMITED if lifetime is None else lifetime})
+
     @app.route('/api/settings', methods=['GET'])
     @admin_required
     def api_get_settings():
@@ -842,6 +1168,8 @@ def create_app():
 
 
 _scan_lock = __import__('threading').Lock()
+_force_refresh_lock = __import__('threading').Lock()
+_force_refresh_last = {}
 
 def _auto_rescan_loop(app, namespace):
     """Background thread: periodically rescan all clusters."""
@@ -904,6 +1232,8 @@ def main():
     app = create_app()
     from core.mcp_supervisor import start_mcp_supervisor
     start_mcp_supervisor('launcher')
+    instance_manager._start_deletion_sweeper()
+    print("  Deletion sweeper started (default: every 15s for stalled deletions)")
 
     import threading
     namespace = os.environ.get('NAMESPACE', 'inftune')

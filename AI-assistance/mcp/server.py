@@ -65,7 +65,10 @@ class ServeItClient:
             self.authenticated = False
             raise RuntimeError('ServeIt session expired or access was denied')
         response.raise_for_status()
-        if 'application/json' not in response.headers.get('Content-Type', ''):
+        content_type = response.headers.get('Content-Type', '')
+        if 'yaml' in content_type:
+            return response.text
+        if 'application/json' not in content_type:
             raise RuntimeError('ServeIt returned a non-JSON response')
         return response.json()
 
@@ -115,8 +118,54 @@ def version() -> dict:
 
 
 @mcp.tool()
-def scan_cluster() -> dict:
-    """Scan the target cluster, reporting total, in-use and available GPU counts."""
+def apply_recipe(recipe: str, dry_run: bool = False) -> Any:
+    """Apply a serveit.recipe-request document on this instance's cluster.
+
+    recipe is the full YAML or JSON document (serveit.recipe-request v1).
+    dry_run=True scans and checks feasibility only — nothing is deployed.
+    Real runs return a run_id; monitor with the usual run tools.
+    """
+    if not isinstance(recipe, str) or not recipe.strip():
+        raise RuntimeError('recipe must be the YAML/JSON document text')
+    params = {'dry_run': '1'} if dry_run else {}
+    return _client().request('POST', '/api/recipe/apply', data=recipe,
+                             params=params,
+                             headers={'Content-Type': 'application/x-yaml'})
+
+
+@mcp.tool()
+def list_engine_options() -> dict:
+    """List every engine option ServeIt accepts in a recipe-request `engine:` block.
+
+    The manifest is generated from the same registry the API exposes at
+    GET /api/engine-options and the UI renders its Advanced settings from.
+    Adding a new option to core/engine_options.py makes it appear here
+    automatically.
+    """
+    import importlib.util as _il
+    import os as _os
+    _path = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))), 'core', 'engine_options.py')
+    _spec = _il.spec_from_file_location('serveit_engine_options', _path)
+    _mod = _il.module_from_spec(_spec)
+    sys.modules['serveit_engine_options'] = _mod
+    _spec.loader.exec_module(_mod)
+    return _mod.manifest()
+
+
+@mcp.tool()
+def scan_cluster(format: str = 'json'):
+    """Scan the target cluster.
+
+    format='json' reports total/in-use/available GPU counts (validated).
+    format='yaml' returns the full serveit.cluster-scan v1 document as YAML text.
+    """
+    if format not in ('json', 'yaml'):
+        raise RuntimeError("format must be 'json' or 'yaml'")
+    if format == 'yaml':
+        result = _client().request('POST', '/api/scan', json={'format': 'yaml'})
+        if not isinstance(result, str) or 'serveit.cluster-scan' not in result:
+            raise RuntimeError('Cluster rescan did not return a YAML scan document')
+        return result
     return _fresh_cluster_scan(_client())
 
 
@@ -172,7 +221,7 @@ def prepare_storage(settings: dict[str, Any]) -> dict:
 
 @mcp.tool()
 def generate_test_plan(settings: dict[str, Any]) -> dict:
-    """Rescan the cluster, then start asynchronous test-plan generation."""
+    """Rescan and generate a plan; pass an optional hf_token for gated models."""
     return _after_fresh_scan('/api/generate_test_plan', settings)
 
 
@@ -181,6 +230,8 @@ def start_optimization(settings: dict[str, Any]) -> dict:
     """Rescan the cluster and start an optimization asynchronously; poll status and logs.
 
     When provided, the wizard's users field takes precedence over num_users.
+    Pass an optional hf_token in settings for gated model metadata. It is not
+    saved in the run configuration; supply it again when needed.
     """
     payload = dict(settings)
     if 'users' in payload:

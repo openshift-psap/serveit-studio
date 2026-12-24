@@ -209,7 +209,15 @@ class LatencyBinarySearch:
 
         if success:
             latency = _get_latency_from_result(result, self.constraint.percentile)
-            if latency is not None and latency > 0:
+            total_req = getattr(result, 'request_total', 0) or 0
+            errored = getattr(result, 'request_errored', 0) or 0
+            nixl_errs = getattr(result, 'nixl_errors', 0) or 0
+            degraded = (total_req > 0 and (nixl_errs + errored) / total_req > 0.03)
+            if degraded:
+                success = False
+                meets_sla = False
+                self.log(f"    ⚠️  c={concurrency}: {nixl_errs + errored}/{total_req} errors — would exceed 3%, treating as failing", 'warning')
+            elif latency is not None and latency > 0:
                 meets_sla = latency <= self.constraint.target_ms
             elif latency is not None and latency <= 0:
                 success = False

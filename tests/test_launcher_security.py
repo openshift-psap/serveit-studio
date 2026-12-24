@@ -83,6 +83,30 @@ def test_kubeconfig_connectivity_does_not_require_system_namespace_access(monkey
     assert any('whoami' in cmd for cmd in calls)
 
 
+def test_kubeconfig_keeps_current_context_and_namespace(monkeypatch):
+    monkeypatch.setattr(instance_manager, '_validate_remote_origin', lambda *args: None)
+    def run(cmd, **kwargs):
+        if 'cluster-info' in cmd:
+            return subprocess.CompletedProcess(cmd, 1, '', 'not configured')
+        return subprocess.CompletedProcess(cmd, 0, 'system:user', '')
+    monkeypatch.setattr(instance_manager.subprocess, 'run', run)
+    config = {
+        'current-context': 'selected',
+        'clusters': [{'name': 'first', 'cluster': {'server': 'https://first.example'}},
+                     {'name': 'selected', 'cluster': {'server': 'https://selected.example'}}],
+        'contexts': [{'name': 'first', 'context': {'cluster': 'first', 'user': 'first-user', 'namespace': 'wrong'}},
+                     {'name': 'selected', 'context': {'cluster': 'selected', 'user': 'selected-user', 'namespace': 'team'}}],
+        'users': [{'name': 'first-user', 'user': {'token': 'first-token'}},
+                  {'name': 'selected-user', 'user': {'token': 'selected-token'}}],
+    }
+    target, cleaned = instance_manager._validate_kubeconfig(yaml.safe_dump(config))
+    selected = yaml.safe_load(cleaned)
+    assert target == 'https://selected.example'
+    assert selected['current-context'] == 'selected'
+    assert selected['contexts'][0]['context']['namespace'] == 'team'
+    assert selected['users'][0]['name'] == 'selected-user'
+
+
 def test_kubeconfig_minimization_removes_other_credentials_and_rejects_insecure_tls(monkeypatch):
     config = {'current-context': 'one', 'clusters': [{'name': 'one', 'cluster': {'server': 'https://one.example'}},
               {'name': 'two', 'cluster': {'server': 'https://two.example'}}],

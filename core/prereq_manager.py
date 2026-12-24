@@ -42,6 +42,42 @@ class PrereqManager:
         self.gateway_class = gateway_class or self._detect_gateway_class()
         self.last_epp_configmap_yaml = None
 
+    def _revert_epp_configmap(self, gaie_name: str, previous_yaml: str, log_callback=None) -> bool:
+        """Revert the EPP configmap and verify the router recovers."""
+        def log(msg):
+            if log_callback:
+                log_callback(msg)
+        try:
+            import yaml as _yaml
+            _obj = _yaml.safe_load(previous_yaml)
+            if isinstance(_obj, dict):
+                _md = _obj.get('metadata') or {}
+                for _k in ('uid', 'resourceVersion', 'creationTimestamp', 'managedFields', 'generation'):
+                    _md.pop(_k, None)
+                _obj.pop('status', None)
+                previous_yaml = _yaml.safe_dump(_obj)
+        except Exception as e:
+            log(f"   ⚠️  Failed to prepare rollback config; live router remains unverified: {e}")
+            return False
+        result = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=previous_yaml, check=False)
+        if result.returncode != 0:
+            log(f"   ⚠️  Failed to revert EPP configmap: {result.stderr}")
+            return False
+        restart_result = self.kubectl.run(
+            ["rollout", "restart", "deployment", gaie_name, "-n", self.namespace], check=False,
+        )
+        if restart_result.returncode != 0:
+            log(f"   ⚠️  Failed to restart EPP after revert: {restart_result.stderr}")
+            return False
+        status_result = self.kubectl.run(
+            ["rollout", "status", f"deployment/{gaie_name}", "-n", self.namespace, "--timeout=60s"], check=False,
+        )
+        if status_result.returncode != 0:
+            log(f"   ⚠️  EPP rollout did not complete after revert: {status_result.stderr}")
+            return False
+        log("   ↩️  Reverted configmap to previous EPP config and verified the router rolled out")
+        return True
+
     def _epp_configmap_changed(self, gaie_name: str, new_manifest: str) -> bool:
         """Check if the EPP configmap on the cluster differs from the new one.
 
@@ -51,24 +87,28 @@ class PrereqManager:
         """
         try:
             r = self.kubectl.run(
-                ["get", "configmap", gaie_name, "-n", self.namespace, "-o", "jsonpath={.data}"], check=False, timeout=15
+                ["get", "configmap", gaie_name, "-n", self.namespace, "-o", "json"], check=False, timeout=15
             )
             if r.returncode != 0 or not r.stdout.strip():
                 return True
             import json as _json
 
-            live_data = _json.loads(r.stdout)
+            live_obj = _json.loads(r.stdout)
+            live_data = (live_obj.get("data") or {}) if isinstance(live_obj, dict) else {}
             # Extract the data from the new manifest (first data key)
             import yaml as _yaml
 
             doc = _yaml.safe_load(new_manifest)
             new_data = doc.get("data", {})
-            # Normalize: compare the YAML content of each key
             for key in set(list(live_data.keys()) + list(new_data.keys())):
                 live_val = live_data.get(key, "")
                 new_val = new_data.get(key, "")
-                if str(live_val).strip() != str(new_val).strip():
-                    return True
+                try:
+                    if _yaml.safe_load(live_val) != _yaml.safe_load(new_val):
+                        return True
+                except _yaml.YAMLError:
+                    if str(live_val).strip() != str(new_val).strip():
+                        return True
             return False
         except Exception:
             return True
@@ -522,14 +562,10 @@ class PrereqManager:
                 "use_prefix_based_decider": epp.get("usePrefixBasedDecider", True),
             }
 
-            # Raw-YAML EPP configs: replace the flat legacy template vars
-            # with the exact raw render so the MAIN loop applies the correct
-            # configmap on the first pass. Without this, the main loop
-            # applies the legacy render, then the post-deploy gate
-            # overwrites with the raw version — detected as a change every
-            # cycle, restarting the EPP pod repeatedly.
+            # Exact raw and structured tuner configs must both reach the main
+            # configmap render; a legacy render would overwrite tuned pickers.
             _raw_yaml = (epp.get("raw_yaml") or "").strip()
-            if _raw_yaml and not epp_use_defaults:
+            if (_raw_yaml or epp.get('spec')) and not epp_use_defaults:
                 _raw_ctx = self.build_epp_template_context(
                     architecture, epp,
                     scheduler_image=self.scheduler_image,
@@ -713,12 +749,23 @@ class PrereqManager:
                 # the runner falls back to a full redeploy even though
                 # the vLLM pods were up and serving.
                 config_changed = None
+                previous_yaml = None
+                self._config_rollback_yaml = None
                 if resource_type == "ConfigMap" and "gaie" in template_path:
                     # Capture the actually-rendered configmap so tests archive
                     # what was deployed (not a legacy stub) and the report can
                     # show real deployed weights.
                     self.last_epp_configmap_yaml = manifest
                     config_changed = self._epp_configmap_changed(context["gaie_name"], manifest)
+                    # Save the pre-apply configmap so a failed restart can revert.
+                    _prev = self.kubectl.run(["get", "configmap", context["gaie_name"], "-n", self.namespace,
+                                              "-o", "yaml"], check=False)
+                    if _prev.returncode == 0 and _prev.stdout.strip():
+                        previous_yaml = _prev.stdout
+                        # Only allow rollback when the config actually changed —
+                        # an unrelated GAIE readiness failure should not revert a valid config.
+                        if config_changed:
+                            self._config_rollback_yaml = previous_yaml
 
                 # Apply manifest
                 result = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=manifest)
@@ -731,12 +778,33 @@ class PrereqManager:
 
                 if config_changed is not None:
                     if config_changed:
-                        r_restart = self.kubectl.run(
-                            ["rollout", "restart", "deployment", context["gaie_name"], "-n", self.namespace],
+                        # If the deployment doesn't exist yet (first install), restart is a no-op.
+                        # Distinguish NotFound (legit skip) from any other kubectl failure (fail closed).
+                        _deploy_check = self.kubectl.run(
+                            ["get", "deployment", context["gaie_name"], "-n", self.namespace,
+                             "-o", "name", "--ignore-not-found=true"],
                             check=False,
                         )
-                        if r_restart.returncode == 0:
-                            log("   🔄 EPP config changed — restarting to load new config")
+                        if _deploy_check.returncode != 0:
+                            log(f"   ⚠️  Could not verify GAIE deployment existence: {_deploy_check.stderr}")
+                            if previous_yaml:
+                                self._revert_epp_configmap(context["gaie_name"], previous_yaml, log_callback)
+                            return False
+                        deployment_exists = bool((_deploy_check.stdout or '').strip())
+                        if not deployment_exists:
+                            log("   ⏭️  EPP config applied — deployment will pick it up on first creation")
+                        else:
+                            r_restart = self.kubectl.run(
+                                ["rollout", "restart", "deployment", context["gaie_name"], "-n", self.namespace],
+                                check=False,
+                            )
+                            if r_restart.returncode == 0:
+                                log("   🔄 EPP config changed — restarting to load new config")
+                            else:
+                                log(f"   ⚠️  EPP restart failed: {r_restart.stderr}")
+                                if previous_yaml:
+                                    self._revert_epp_configmap(context["gaie_name"], previous_yaml, log_callback)
+                                return False
                     else:
                         log("   ✅ EPP config unchanged — skipping restart (pod recycling preserved)")
 
@@ -747,6 +815,9 @@ class PrereqManager:
             ready = self._wait_for_deployment_ready(context["gaie_name"], timeout=300, log_callback=log)
             if not ready:
                 log("❌ GAIE deployment did not become ready")
+                rollback_yaml = getattr(self, '_config_rollback_yaml', None)
+                if rollback_yaml:
+                    self._revert_epp_configmap(context["gaie_name"], rollback_yaml, log_callback)
                 return False
 
             # Wait for Gateway deployment
@@ -767,6 +838,9 @@ class PrereqManager:
                 ready = self._wait_for_deployment_ready(gateway_deployment, timeout=300, log_callback=log)
                 if not ready:
                     log("❌ Gateway deployment did not become ready")
+                    rollback_yaml = getattr(self, '_config_rollback_yaml', None)
+                    if rollback_yaml:
+                        self._revert_epp_configmap(context["gaie_name"], rollback_yaml, log_callback)
                     return False
             else:
                 log("✅ Gateway deployment not found in namespace — managed externally")
@@ -780,16 +854,22 @@ class PrereqManager:
             # + affinity-filter configs that don't carry raw_yaml). Raw-yaml
             # configs are handled in the main loop's context above.
             _epp_cfg_for_spec = epp_config or {}
-            if not _epp_cfg_for_spec.get("raw_yaml") and (
+            if not _epp_cfg_for_spec.get("raw_yaml") and not _epp_cfg_for_spec.get("spec") and (
                 _epp_cfg_for_spec.get("preset") == "custom"
                 and _epp_cfg_for_spec.get("prefixCacheAffinityEnabled")
             ):
-                self.update_epp_config(
-                    architecture,
-                    _epp_cfg_for_spec,
-                    log_callback=log,
-                )
+                if not self.update_epp_config(
+                        architecture,
+                        _epp_cfg_for_spec,
+                        log_callback=log,
+                    ):
+                    log("❌ EPP spec-mode configmap update failed")
+                    rollback_yaml = getattr(self, '_config_rollback_yaml', None)
+                    if rollback_yaml:
+                        self._revert_epp_configmap(context["gaie_name"], rollback_yaml, log_callback)
+                    return False
 
+            self._config_rollback_yaml = None
             log("✅ All prerequisite infrastructure deployed and ready")
             return True
 
@@ -800,7 +880,10 @@ class PrereqManager:
             log(f"❌ Failed to deploy prerequisites: {str(e)}")
             for line in tb.strip().splitlines():
                 log(f"   {line}")
+            self._config_rollback_yaml = None
             return False
+        finally:
+            self._config_rollback_yaml = None
 
     @staticmethod
     def build_epp_template_context(
@@ -1058,6 +1141,12 @@ class PrereqManager:
             template = f"prereq/gaie-configmap-{architecture}.yaml.j2"
             manifest = self.template_mgr.render_template(template, **context)
             config_changed = self._epp_configmap_changed(config["gaie_name"], manifest)
+            # Save the pre-apply configmap so a failed rollout can revert it.
+            previous = self.kubectl.run(["get", "configmap", config["gaie_name"], "-n", self.namespace, "-o", "yaml"],
+                                        check=False)
+            previous_yaml = None
+            if previous.returncode == 0 and previous.stdout.strip():
+                previous_yaml = previous.stdout
             result = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=manifest)
             if result.returncode != 0:
                 log(f"❌ Failed to update EPP configmap: {result.stderr}")
@@ -1069,23 +1158,26 @@ class PrereqManager:
                 result = self.kubectl.run(
                     ["rollout", "restart", f"deployment/{config['gaie_name']}", "-n", self.namespace], check=False
                 )
-                if result.returncode == 0:
-                    log("✅ EPP config changed — pod restarting...")
-                else:
+                if result.returncode != 0:
                     log(f"⚠️  Could not restart EPP pod: {result.stderr}")
-            else:
-                log("✅ EPP config unchanged — skipping restart (pod recycling preserved)")
+                    if previous_yaml:
+                        self._revert_epp_configmap(config["gaie_name"], previous_yaml, log_callback)
+                    return False
+                log("✅ EPP config changed — pod restarting...")
 
-            # Wait for rollout to complete (new EPP pod ready with updated configmap)
-            rollout_result = self.kubectl.run(
-                ["rollout", "status", f"deployment/{config['gaie_name']}", "-n", self.namespace, "--timeout=60s"],
-                check=False,
-            )
-            if rollout_result.returncode == 0:
+                # Wait for rollout to complete (new EPP pod ready with updated configmap)
+                rollout_result = self.kubectl.run(
+                    ["rollout", "status", f"deployment/{config['gaie_name']}", "-n", self.namespace, "--timeout=60s"],
+                    check=False,
+                )
+                if rollout_result.returncode != 0:
+                    log(f"⚠️  EPP rollout did not finish cleanly: {rollout_result.stderr}")
+                    if previous_yaml:
+                        self._revert_epp_configmap(config["gaie_name"], previous_yaml, log_callback)
+                    return False
                 log("✅ EPP pod ready")
             else:
-                log("⚠️  EPP rollout timeout — waiting 15s")
-                time.sleep(15)
+                log("✅ EPP config unchanged — skipping restart (pod recycling preserved)")
             time.sleep(5)
             return True
         except Exception as e:
@@ -1636,7 +1728,7 @@ class PrereqManager:
                     log(f"   ✅ {deployment_name} ready")
                     return True
 
-                # Check pods for fatal errors (ImagePullBackOff, ErrImagePull)
+                # Check pods for fatal errors (ImagePullBackOff, ErrImagePull, CrashLoopBackOff)
                 # Use the deployment's own selector to find its pods
                 match_labels = result.get("spec", {}).get("selector", {}).get("matchLabels", {})
                 label_selector = ",".join(f"{k}={v}" for k, v in match_labels.items())
@@ -1649,18 +1741,15 @@ class PrereqManager:
                         "-l",
                         label_selector,
                         "-o",
-                        'jsonpath={range .items[*]}{.status.containerStatuses[*].state.waiting.reason}{" "}{end}',
+                        "jsonpath={.items[*].status.containerStatuses[*].state.waiting.reason}",
                     ],
                     check=False,
                 )
-
-                if pod_result.returncode == 0:
-                    waiting_reasons = pod_result.stdout.strip()
-                    if "ImagePullBackOff" in waiting_reasons or "ErrImagePull" in waiting_reasons:
-                        log(
-                            f"   ❌ {deployment_name} has image pull errors — check pull secrets and image availability"
-                        )
-                        return False
+                reasons = (pod_result.stdout or '').split()
+                fatal = ('ImagePullBackOff', 'ErrImagePull', 'CrashLoopBackOff', 'CreateContainerConfigError')
+                if any(r in fatal for r in reasons):
+                    log(f"   ❌ {deployment_name} has crash-looping or image-pull pods: {' '.join(reasons)}")
+                    return False
 
                 elapsed = int(time.time() - start_time)
                 log(f"   ⏳ Waiting for {deployment_name}... ({ready_replicas}/{replicas} ready) [{elapsed}s]")

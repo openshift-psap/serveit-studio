@@ -89,6 +89,19 @@ def api_version():
                       'benchmark_job': {'version': 1, 'status': 'draft', 'execution_supported': True}},
     })
 
+@app.route('/api/engine-options')
+def api_engine_options():
+    """Manifest of every engine option ServeIt accepts in a recipe request.
+
+    Generated from core/engine_options.py — the single source of truth shared
+    with the UI's Advanced vLLM settings, the recipe validator, and the MCP
+    list_engine_options tool. Adding a new option spec makes it appear here
+    automatically.
+    """
+    from core.engine_options import manifest
+    return jsonify(manifest())
+
+
 @app.route('/api/presets')
 def api_presets():
     """Current launcher GPU/node allocation (PRESET_* env vars).
@@ -114,6 +127,8 @@ def api_scan_cluster():
         resources = scanner.scan_cluster()
         from core.cluster_scan_service import count_gpus_in_use
         gpus_in_use = count_gpus_in_use(scanner.kubectl)
+        _scan_fmt = (request.args.get('format')
+                     or (request.get_json(silent=True) or {}).get('format'))
 
         provider_name = 'unknown'
         network_type = 'tcp'
@@ -133,6 +148,23 @@ def api_scan_cluster():
             infra_versions = scan_versions(scanner.kubectl)
         except Exception:
             pass
+
+        if _scan_fmt == 'yaml':
+            from core.cluster_scan_yaml import cluster_scan_yaml
+            envelope = {
+                'summary': {
+                    'gpus_in_use': gpus_in_use,
+                    'gpus_available': (max(0, resources.total_gpus - gpus_in_use)
+                                       if gpus_in_use is not None else None),
+                },
+                'infra_versions': infra_versions,
+            }
+            yaml_doc = cluster_scan_yaml(
+                resources, envelope=envelope,
+                target={'cluster': os.environ.get('TARGET_CLUSTER', 'instance'),
+                        'namespace': TARGET_NAMESPACE},
+                namespace=TARGET_NAMESPACE)
+            return Response(yaml_doc, mimetype='application/yaml')
 
         nodes_detail = []
         for node in resources.nodes:
@@ -561,10 +593,15 @@ def get_runs_for_resume():
                         CASE
                             WHEN config_name LIKE 'step2-%' THEN 2
                             WHEN config_name LIKE 'step3-%' THEN 3
-                            WHEN config_name LIKE 'step7-%' THEN 7
                             WHEN config_name LIKE 'step6-%' THEN 6
+                            WHEN config_name LIKE 'step7-%' THEN 7
                             WHEN config_name LIKE 'step8-%' THEN 8
                             WHEN config_name LIKE 'step9-%' THEN 9
+                            WHEN config_name LIKE 'step10-%' OR config_name LIKE 'step10b-%' OR config_name LIKE 'step10c-%' THEN 10
+                            WHEN config_name LIKE 'step11-%' THEN 11
+                            WHEN config_name LIKE 'step12-%' THEN 12
+                            WHEN config_name LIKE 'step13-%' THEN 13
+                            WHEN config_name LIKE 'step14-%' THEN 14
                             ELSE 0
                         END as step_num
                     FROM test_configurations
@@ -576,9 +613,91 @@ def get_runs_for_resume():
                 run_dict['last_step'] = max(completed_steps) if completed_steps else 0
                 result.append(run_dict)
 
-            return jsonify(result)
+        return jsonify(result)
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/recipe/apply', methods=['POST'])
+def api_recipe_apply():
+    """Apply a serveit.recipe-request document on this instance's cluster.
+
+    Body: the YAML or JSON recipe request. ?dry_run=1 forces report-only.
+    Real runs return 202 with a run_id; monitor via /api/runs/<id>.
+    """
+    from core.recipe_request import load_request, RequestError
+    from core.recipe_executor import prepare_recipe_request, run_prepared
+    from core import recipe_executor
+
+    body = request.get_data(as_text=True) or ''
+    if len(body) > 512 * 1024:
+        return jsonify({'error': 'request document exceeds 512KB'}), 413
+    try:
+        recipe = load_request(body)
+    except RequestError as exc:
+        return jsonify({'error': str(exc), 'code': exc.code}), 400
+    if request.args.get('dry_run') == '1':
+        recipe.run['dry_run'] = True
+
+    if recipe.target.get('cluster') is not None:
+        return jsonify({'error': "this instance executes on its own cluster only; "
+                                  "use the launcher API with a registered cluster, "
+                                  "or set target.kubeconfig to a path readable in this pod"}), 400
+
+    kubeconfig_path = recipe.target.get('kubeconfig')
+
+    if recipe.dry_run:
+        report = recipe_executor._dry_run_report(recipe, kubeconfig_path)
+        return jsonify(report)
+
+    with state_lock:
+        if state.get('optimization_running'):
+            return jsonify({'error': 'a run is already in progress on this instance'}), 409
+        state['optimization_running'] = True
+
+    prepared = prepare_recipe_request(recipe, db_path=DB_PATH, kubeconfig=kubeconfig_path,
+                                      log=lambda message: None)
+    if prepared.get('status') != 'prepared':
+        with state_lock:
+            state['optimization_running'] = False
+        if prepared.get('status') == 'blocked':
+            return jsonify(prepared), 409
+        return jsonify(prepared), 502
+
+    run_id = prepared['run_id']
+    request_id = recipe.request_id
+
+    from web.optimization import log_to_ui
+    from gevent import spawn as gspawn
+
+    def _worker():
+        with state_lock:
+            state['optimization_running'] = True
+
+        def _log(message):
+            try:
+                log_to_ui(str(message), run_id=run_id)
+            except Exception:
+                pass
+
+        try:
+            run_prepared(prepared, log=_log,
+                         stop_check=lambda: not state.get('optimization_running'))
+        finally:
+            with state_lock:
+                state['optimization_running'] = False
+            try:
+                socketio.emit('status_update', {'running': False})
+            except Exception:
+                pass
+
+    gspawn(_worker)
+    try:
+        socketio.emit('status_update', {'running': True, 'message': 'Recipe run started'})
+    except Exception:
+        pass
+    return jsonify({'run_id': run_id, 'run_name': prepared.get('run_name'),
+                    'request_id': request_id, 'status': 'running'}), 202
 
 
 @app.route('/api/delete_run/<int:run_id>', methods=['DELETE'])
@@ -614,18 +733,27 @@ def delete_run(run_id):
 def _cleanup_result_files(test_ids, run_id=None):
     """Remove artifact directories for deleted tests.
 
-    Also removes the BLIS simulation run dir (scenarios + Results) when
-    the whole run is being deleted — those accumulate per run_id.
+    Removes /mnt/storage/results/<test_id>/ and, when run_id is given, the
+    local BLIS scenario/trace cache under /mnt/storage/blis/runs/<run_id>/
+    (per-attempt transfer scratch is discarded during the run itself).
     """
-    results_dir = Path('/mnt/storage/results')
+    results_dir = Path('/mnt/storage/results').resolve()
     for test_id in test_ids:
-        artifact_dir = results_dir / test_id
+        if not test_id or '/' in test_id or test_id in ('.', '..'):
+            continue
+        artifact_dir = (results_dir / test_id).resolve()
+        if artifact_dir == results_dir or results_dir not in artifact_dir.parents:
+            continue
         if artifact_dir.is_dir():
             shutil.rmtree(artifact_dir, ignore_errors=True)
     if run_id is not None:
-        blis_dir = Path(f'/mnt/storage/blis/runs/{run_id}')
-        if blis_dir.is_dir():
-            shutil.rmtree(blis_dir, ignore_errors=True)
+        try:
+            blis_root = Path('/mnt/storage/blis/runs').resolve()
+            blis_dir = (blis_root / str(int(run_id))).resolve()
+            if blis_dir != blis_root and blis_root in blis_dir.parents and blis_dir.is_dir():
+                shutil.rmtree(blis_dir, ignore_errors=True)
+        except (ValueError, TypeError, OSError):
+            pass
 
 
 @app.route('/api/delete_runs_bulk', methods=['POST'])
@@ -709,7 +837,7 @@ def restart_run(run_id):
                     last_deployed_config = NULL, deployment_status = NULL, pods_deployed = NULL
                 WHERE id = ?
             ''', (run_id,))
-        _cleanup_result_files(test_ids)
+        _cleanup_result_files(test_ids, run_id=run_id)
         return jsonify({'success': True, 'deleted_tests': deleted_tests})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500

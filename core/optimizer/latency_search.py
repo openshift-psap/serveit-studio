@@ -17,6 +17,11 @@ class LatencySearchMixin:
         the best PD and best aggregated configurations.  The starting
         concurrency comes from the calibrated (sustainable) QPS calculation.
         """
+        if (getattr(self.config, 'use_blis', False)
+                and getattr(self.config, 'parallel_workloads', None)):
+            self.log('BLIS: latency-bounded concurrency search is unavailable for fixed per-shape workloads', 'warning')
+            self.latency_search_results = {}
+            return
         from core.user_defined_tuning import (
             LatencyBinarySearch, LatencyConstraintConfig
         )
@@ -55,7 +60,7 @@ class LatencySearchMixin:
             return estimated
 
         def run_test_fn(cfg):
-            result = self.orchestrator.run_test(
+            result = self._execute_test(
                 cfg,
                 cleanup=True,
                 log_callback=lambda msg: self.log(msg, 'info'),
@@ -72,10 +77,18 @@ class LatencySearchMixin:
         # --- Search PD ---
         best_split = None
         if self.pareto_results:
-            best_split, best_pd_result = min(
-                self.pareto_results,
-                key=lambda x: x[1].ttft_p90 if x[1].ttft_p90 else 1e9
-            )
+            from core.orchestrator.parser import objective_percentile
+            if objective_percentile(self.config) == 'throughput':
+                best_split, best_pd_result = max(
+                    self.pareto_results,
+                    key=lambda x: x[1].throughput_mean or x[1].throughput_p90 or 0
+                )
+            else:
+                _pctl = objective_percentile(self.config)
+                best_split, best_pd_result = min(
+                    self.pareto_results,
+                    key=lambda x: getattr(x[1], f"ttft_{_pctl}", None) or 1e9
+                )
             self.log(f"📊 PD config: {best_split.prefill_pods}P×TP{best_split.prefill_tp} + "
                      f"{best_split.decode_pods}D×TP{best_split.decode_tp}", 'info')
 
@@ -405,12 +418,25 @@ class LatencySearchMixin:
         then cleans up at the end. Only guidellm is re-run per level.
         Results are saved incrementally to self.concurrency_sweep_results.
         """
+        def baseline_config():
+            previous = getattr(self, '_building_baseline_sweep', False)
+            self._building_baseline_sweep = True
+            try:
+                return create_config_fn()
+            finally:
+                self._building_baseline_sweep = previous
+
         arch_key = arch_label.lower()
         if arch_key not in self.concurrency_sweep_results:
             self.concurrency_sweep_results[arch_key] = []
         results = self.concurrency_sweep_results[arch_key]
         self.log(f"\n📊 Concurrency Sweep: {arch_label} ({len(levels)} levels: {levels})", 'info')
         self.log(f"   Calibrated load: {calibrated} users", 'info')
+        if (getattr(self.config, 'use_blis', False)
+                and getattr(self.config, 'parallel_workloads', None)):
+            self.log('BLIS: mixed workloads keep each shape’s configured concurrency; '
+                     'a global concurrency sweep would not change the load, so it is skipped', 'warning')
+            return results
 
         # Check which levels need testing vs already completed
         levels_to_run = []
@@ -448,14 +474,14 @@ class LatencySearchMixin:
                 break
 
             test_id = f"step11-sweep-{arch_label.lower()}-c{concurrency}"
-            config = create_config_fn()
-            config.test_id = deploy_test_id
+            config = baseline_config()
+            config.test_id = test_id if getattr(self.config, 'use_blis', False) else deploy_test_id
             config.num_users = concurrency
             config.request_rate = concurrency
 
             is_first = (i == 0)
 
-            result = self.orchestrator.run_test(
+            result = self._execute_test(
                 config,
                 cleanup=False,
                 skip_deploy=not is_first,
@@ -500,9 +526,10 @@ class LatencySearchMixin:
         # Cleanup after all levels are done
         if deploy_test_id:
             self.log(f"  🧹 Cleaning up {arch_label} sweep deployment...", 'info')
-            cleanup_config = create_config_fn()
+            cleanup_config = baseline_config()
             cleanup_config.test_id = deploy_test_id
-            self.orchestrator.cleanup_deployment(cleanup_config, log_callback=lambda msg: self.log(msg, 'info'))
+            if not getattr(self.config, 'use_blis', False):
+                self.orchestrator.cleanup_deployment(cleanup_config, log_callback=lambda msg: self.log(msg, 'info'))
 
         return results
 
@@ -571,6 +598,12 @@ class LatencySearchMixin:
         """
         if not hasattr(self, 'concurrency_sweep_results'):
             self.concurrency_sweep_results = {}
+
+        if (getattr(self.config, 'use_blis', False)
+                and getattr(self.config, 'parallel_workloads', None)):
+            self.log('BLIS: mixed workloads keep their configured per-shape concurrency; '
+                     'calibrated-load and global concurrency sweeps are skipped', 'warning')
+            return
 
         original_concurrency = int(self.config.qps)
         sweep_on = self.config.inferencex_sweep_enabled or getattr(self.config, 'concurrency_sweep_count', None)
@@ -805,19 +838,58 @@ class LatencySearchMixin:
         if use_epp_tuned and getattr(self, 'epp_benchmark_results', None) and not self._should_stop():
             # Check if any EPP result actually improved over baseline
             has_improvement = False
+            from core.orchestrator.parser import objective_percentile
+            _pct = objective_percentile(self.config)
+            _objective = getattr(self, '_epp_objective', None)
+            if callable(_objective):
+                def _objective_key(result):
+                    return _objective(result)
+            else:
+                def _objective_key(result):
+                    return getattr(result, f'ttft_{_pct}', None) or float('inf')
+            from core.orchestrator.parser import full_duration_evidence
+            def _validated_final(entry):
+                result = entry[2]
+                if result is None or (entry[1] or {}).get('phase') != 'final':
+                    return False
+                if getattr(self.config, 'use_blis', False):
+                    from core.blis import blis_evidence_trusted
+                    candidate = {
+                        'duration_exceeded': getattr(result, 'duration_exceeded', None),
+                        'configured_duration_s': getattr(result, 'configured_duration_s', None),
+                        'additional_metrics': getattr(result, 'blis_metrics', None) or {},
+                    }
+                    epp_test_config = getattr(result, 'epp_test_config', None)
+                    quality_ok = getattr(self, '_result_quality_ok', lambda r: True)(result)
+                    return (getattr(result, 'guidellm_success', False)
+                            and epp_test_config is not None
+                            and blis_evidence_trusted(candidate, epp_test_config)
+                            and callable(getattr(self, '_epp_objective', None))
+                            and self._epp_objective(result) != float('inf')
+                            and quality_ok)
+                epp_test_config = getattr(result, 'epp_test_config', None)
+                quality_ok = getattr(self, '_result_quality_ok', lambda r: True)(result)
+                return (epp_test_config is not None
+                        and full_duration_evidence(result, epp_test_config)
+                        and callable(getattr(self, '_epp_objective', None))
+                        and self._epp_objective(result) != float('inf')
+                        and quality_ok)
             for arch, results in self.epp_benchmark_results.items():
-                valid_epp = [r for r in results if r[2] is not None]
+                valid_epp = [r for r in results if _validated_final(r)]
                 if not valid_epp:
                     continue
-                best_epp_ttft = min((r[2].ttft_p90 for r in valid_epp if r[2].ttft_p90), default=float('inf'))
-                baseline_ttft = None
+                best_epp_result = min((r[2] for r in valid_epp), key=_objective_key)
+                best_epp_ttft = _objective_key(best_epp_result)
+                baseline_result = None
                 if arch == 'aggregated' and self.aggregated_result:
-                    baseline_ttft = self.aggregated_result.ttft_p90
+                    baseline_result = self.aggregated_result
                 elif arch == 'pd' and self.pareto_results:
-                    baseline_ttft = min((r[1].ttft_p90 for s, r in self.pareto_results if r.ttft_p90), default=None)
+                    baseline_result = min(
+                        [r for s, r in self.pareto_results], key=_objective_key, default=None)
                 elif arch == 'ep' and getattr(self, 'best_ep_result', None):
-                    baseline_ttft = self.best_ep_result.ttft_p90
-                if baseline_ttft and best_epp_ttft < baseline_ttft:
+                    baseline_result = self.best_ep_result
+                baseline_ttft = _objective_key(baseline_result) if baseline_result else float('inf')
+                if baseline_ttft != float('inf') and best_epp_ttft < baseline_ttft:
                     has_improvement = True
                     break
 
@@ -829,7 +901,9 @@ class LatencySearchMixin:
                 self.log("📊 Re-testing with EPP-tuned weights at calibrated load (EPP improved over baseline)...", 'info')
 
                 for arch, results in self.epp_benchmark_results.items():
-                    valid_epp = [r for r in results if r[2] is not None]
+                    if arch not in getattr(self, '_tuned_epp_by_arch', {}):
+                        continue
+                    valid_epp = [r for r in results if _validated_final(r)]
                     if not valid_epp:
                         continue
                     best_name, best_weights, best_epp_result = self._epp_best_entry(valid_epp)
@@ -866,7 +940,7 @@ class LatencySearchMixin:
                     else:
                         continue
 
-                    epp_result = self.orchestrator.run_test(
+                    epp_result = self._execute_test(
                         epp_config,
                         cleanup=True,
                         log_callback=lambda msg: self.log(msg, 'info'),
@@ -885,4 +959,3 @@ class LatencySearchMixin:
 
                     if self._should_stop():
                         break
-

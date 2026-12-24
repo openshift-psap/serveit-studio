@@ -101,7 +101,7 @@ def test_scoped_service_account_can_renew_only_its_named_token():
 
 def test_namespace_discovery_uses_projects_and_verifies_full_permissions(monkeypatch):
     import yaml
-    config = yaml.safe_dump({'current-context': 'test', 'contexts': [{'name': 'test', 'context': {'namespace': 'default'}}]})
+    config = yaml.safe_dump({'current-context': 'test', 'contexts': [{'name': 'test', 'context': {'namespace': 'team-c'}}]})
     def run(cmd, **kwargs):
         if 'projects.project.openshift.io' in cmd:
             return subprocess.CompletedProcess(cmd, 0, json.dumps({'items': [{'metadata': {'name': 'team-a'}}, {'metadata': {'name': 'team-b'}}]}), '')
@@ -112,6 +112,80 @@ def test_namespace_discovery_uses_projects_and_verifies_full_permissions(monkeyp
     result = cluster_permissions.discover_workload_namespaces(config)
     assert result['namespaces'] == [{'name': 'team-b', 'checked': 10}]
     assert result['candidates_checked'] == 3
+
+
+def test_namespace_discovery_explains_inaccessible_listing(monkeypatch):
+    import yaml
+    config = yaml.safe_dump({'current-context': 'test', 'contexts': [{'name': 'test', 'context': {}}]})
+    monkeypatch.setattr(cluster_permissions.subprocess, 'run', lambda cmd, **kwargs:
+                        subprocess.CompletedProcess(cmd, 1, '', 'forbidden'))
+    with pytest.raises(ValueError, match='Unable to list projects or namespaces'):
+        cluster_permissions.discover_workload_namespaces(config)
+
+
+def test_launcher_discovers_namespaces_from_uploaded_kubeconfig(monkeypatch, tmp_path):
+    import launcher.auth as auth
+    import launcher.database as database
+    from launcher.app import create_app
+    monkeypatch.setattr(database, 'DB_PATH', str(tmp_path / 'launcher.db'))
+    monkeypatch.setattr(auth, 'DB_PATH', database.DB_PATH)
+    monkeypatch.setenv('HOME_STORAGE_DIR', str(tmp_path))
+    database.init_db()
+    with database.get_db() as conn:
+        conn.execute("INSERT INTO users (id,username,password_hash,created_at) VALUES (1,'alice','x','now')")
+    calls = []
+    monkeypatch.setattr(instance_manager, '_validate_kubeconfig', lambda config, **kwargs:
+                        calls.append((config, kwargs)) or ('https://cluster.example', 'cleaned-config'))
+    monkeypatch.setattr(cluster_permissions, 'discover_workload_namespaces', lambda config, proxy:
+                        {'namespaces': [{'name': 'team', 'checked': 42}], 'candidates_checked': 1, 'source': 'context'})
+    app = create_app()
+    app.config['TESTING'] = True
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session.update(user_id=1, username='alice', is_admin=False, session_epoch=0)
+    response = client.post('/api/clusters/discover-namespaces',
+        json={'kubeconfig': 'uploaded-config', 'login': None, 'proxy': None, 'api_server_ip': None},
+        headers={'Origin': 'http://localhost'})
+    assert response.status_code == 200
+    assert response.json['namespaces'][0]['name'] == 'team'
+    assert calls[0][0] == 'uploaded-config'
+
+
+def test_namespace_picker_waits_for_file_and_sends_its_content():
+    from pathlib import Path
+    script = r'''
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const html = fs.readFileSync('launcher/templates/dashboard.html', 'utf8');
+const discovery = html.slice(html.indexOf('function discoverClusterNamespaces(){'), html.indexOf('function saveCluster(){'));
+const uploader = html.slice(html.indexOf('var kubeconfigContent=null;'), html.indexOf('function createInstance(e){'));
+const nodes = {};
+function node(id) { return nodes[id] ||= {value:'', style:{}, disabled:false, textContent:'', files:[],
+  listeners:{}, classList:{add(){},remove(){}}, addEventListener(event, cb){this.listeners[event]=cb},
+  replaceChildren(...children){this.options = children}, add(option){this.options.push(option)}, click(){}}; }
+class Option { constructor(text, value) {this.text=text;this.value=value;} }
+let reader, sent;
+class FileReader { constructor(){reader=this} readAsText(file){this.file=file} }
+const document = {getElementById:node};
+const fetch = async (url, args) => {sent=JSON.parse(args.body); return {ok:true,json:async()=>({namespaces:[{name:'team'}],candidates_checked:1})}};
+const context = {document,FileReader,Option,fetch,console};
+vm.createContext(context); vm.runInContext(discovery + uploader, context);
+(async () => {
+  node('cluster-auth-method').value='kubeconfig';
+  node('kubeconfig-input').files=[{name:'config'}];
+  node('kubeconfig-input').listeners.change.call(node('kubeconfig-input'));
+  assert(node('cluster-discover-namespaces').disabled);
+  reader.onload({target:{result:'uploaded-kubeconfig'}});
+  assert(!node('cluster-discover-namespaces').disabled);
+  context.discoverClusterNamespaces();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.strictEqual(sent.kubeconfig,'uploaded-kubeconfig');
+  assert.strictEqual(sent.login,null);
+  assert(node('cluster-namespace-status').textContent.includes('1 eligible'));
+})().catch(error => {console.error(error);process.exit(1)});
+'''
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
 
 
 def test_namespace_discovery_does_not_fall_back_to_broad_access(monkeypatch):

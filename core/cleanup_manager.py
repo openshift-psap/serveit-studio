@@ -125,9 +125,10 @@ class CleanupManager:
                 check=False
             )
 
-            # Delete orphaned DRA ResourceClaimTemplates (created by dra-rail-admission-webhook)
+            # Delete orphaned DRA ResourceClaimTemplates (created by dra-rail-admission-webhook).
+            # Scope to ServeIt-managed claims only — never labels the namespace-wide filter.
             result = self.kubectl.run(
-                ['delete', 'resourceclaimtemplate', '--all', '-n', self.namespace, '--ignore-not-found=true'],
+                ['delete', 'resourceclaimtemplate', '-l', 'component=serveit-test', '-n', self.namespace, '--ignore-not-found=true'],
                 check=False
             )
             if result.returncode == 0 and 'deleted' in result.stdout.lower():
