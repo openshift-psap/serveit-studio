@@ -1368,6 +1368,51 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         """
         return
 
+    def _ensure_metrics_port_forward(self, log_callback: Optional[Callable[[str], None]] = None):
+        """Verify the metrics port-forward is usable; re-establish it if not.
+
+        Called before EVERY collection (per test) so a dead tunnel is always
+        recreated in time for the next one. A kubectl port-forward process
+        can stay alive while its tunnel is dead (poll() is None) — an
+        unreachable probe must trigger reconnect, not silence.
+        """
+        if not self.metrics_collector:
+            return
+        pf_needs_reconnect = False
+        if self._pf_process and self._pf_process.poll() is None:
+            try:
+                probe = self.metrics_collector.session.get(
+                    f"{self.metrics_collector.config.thanos_url}/api/v1/query?query=up",
+                    timeout=5)
+                pf_needs_reconnect = probe.status_code != 200
+                if pf_needs_reconnect:
+                    logger.warning("Prometheus port-forward probe returned %s — reconnecting", probe.status_code)
+            except Exception as e:
+                pf_needs_reconnect = True
+                logger.warning("Prometheus port-forward probe failed (%s) — reconnecting", e)
+        else:
+            pf_needs_reconnect = True
+        if pf_needs_reconnect:
+            try:
+                if self._pf_process:
+                    self._pf_process.terminate()
+                    self._pf_process.wait(timeout=5)
+            except Exception:
+                pass
+            self._pf_process = None
+        if not self._pf_process:
+            logger.warning("Establishing Prometheus port-forward...")
+            kubeconfig_path = os.environ.get("KUBECONFIG")
+            new_url = self._start_prometheus_port_forward(kubeconfig_path)
+            if new_url:
+                self.metrics_collector.config.thanos_url = new_url
+                token = getattr(self, "_prom_bearer", None)
+                if token:
+                    self.metrics_collector.session.headers["Authorization"] = f"Bearer {token}"
+                logger.info(f"Prometheus connected at {new_url}")
+            else:
+                logger.warning("Prometheus port-forward could not be established — metrics will be empty")
+
     def _collect_metrics(
         self, config: TestConfig, start_time: str, end_time: str, log_callback: Optional[Callable[[str], None]] = None
     ) -> Optional[str]:
@@ -1402,52 +1447,9 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             start_dt = datetime.fromisoformat(start_time)
             end_dt = datetime.fromisoformat(end_time)
 
-            # Reconnect the port-forward whenever the metrics endpoint fails
-            # its probe — not only for token expiry. A kubectl port-forward
-            # process can stay alive while its tunnel is dead (poll() is None),
-            # and an unreachable probe used to be read as "fine", leaving every
-            # query at test end to fail with connection refused.
-            pf_needs_reconnect = False
-            if self._pf_process and self._pf_process.poll() is None and self.metrics_collector:
-                try:
-                    probe = self.metrics_collector.session.get(
-                        f"{self.metrics_collector.config.thanos_url}/api/v1/query?query=up",
-                        timeout=5)
-                    pf_needs_reconnect = probe.status_code != 200
-                    if pf_needs_reconnect:
-                        logger.warning("Prometheus port-forward probe returned %s — reconnecting", probe.status_code)
-                except Exception as e:
-                    pf_needs_reconnect = True
-                    logger.warning("Prometheus port-forward probe failed (%s) — reconnecting", e)
-            if pf_needs_reconnect:
-                logger.warning("Prometheus port-forward unusable — killing and reconnecting")
-                try:
-                    self._pf_process.terminate()
-                    self._pf_process.wait(timeout=5)
-                except Exception:
-                    pass
-                self._pf_process = None
-            if not self._pf_process:
-                logger.warning("No port-forward process — establishing connection")
-                kubeconfig_path = os.environ.get("KUBECONFIG")
-                new_url = self._start_prometheus_port_forward(kubeconfig_path)
-                if new_url and self.metrics_collector:
-                    self.metrics_collector.config.thanos_url = new_url
-                    token = getattr(self, "_prom_bearer", None)
-                    if token:
-                        self.metrics_collector.session.headers["Authorization"] = f"Bearer {token}"
-                    logger.info(f"Prometheus connected at {new_url}")
-            elif self._pf_process and self._pf_process.poll() is not None:
-                logger.warning("Prometheus port-forward died — reconnecting")
-                self._pf_process = None
-                kubeconfig_path = os.environ.get("KUBECONFIG")
-                new_url = self._start_prometheus_port_forward(kubeconfig_path)
-                if new_url and self.metrics_collector:
-                    self.metrics_collector.config.thanos_url = new_url
-                    token = getattr(self, "_prom_bearer", None)
-                    if token:
-                        self.metrics_collector.session.headers["Authorization"] = f"Bearer {token}"
-                    logger.info(f"Prometheus reconnected at {new_url}")
+            # Proactively verify/repair the port-forward before collecting —
+            # a dead tunnel used to leave every query hitting connection refused.
+            self._ensure_metrics_port_forward(log_callback)
 
             # Update the pod_name_pattern — per_node_storage uses stable LWS names
             if getattr(config, "per_node_storage", False):
