@@ -2178,6 +2178,21 @@ var WORKLOAD_PRESETS = {
         prefix_tokens: 0, prefix_count: 1,
         prefix_cache_hit_pct: 40, prefix_cache_mode: 'multi_group', prefix_cache_groups: 20,
     },
+    agentx: {
+        // AgentX / WekaTrace trace replay: the corpus carries conversation
+        // shape, turn order, session timing and hash-block cache sharing.
+        // Synthetic ISL/OSL/turns/variation are ignored — keep harmless
+        // mid-size defaults. The run planner uses the trace window.
+        isl: 3000, osl: 100,
+        isl_stdev: null, osl_stdev: null,
+        users: 30, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        first_prompt_tokens_min: null, first_prompt_tokens_max: null,
+        prefix_tokens: 0, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+        use_corpus: true,
+        dataset_source_mode: 'wekatrace',
+    },
     moderation: {
         isl: 1500, osl: 5, isl_stdev: 800, osl_stdev: 2,
         users: 300, turns: null, turn_delay: null, turn_delay_stdev: null,
@@ -2271,6 +2286,40 @@ function applyWorkloadPreset(name) {
         if (groupsValue) groupsValue.textContent = p.prefix_cache_groups;
     }
 
+    // Corpus (AgentX / WekaTrace) state — enable when the preset asks for it,
+    // otherwise clear any stale corpus mode so presets stay hermetic.
+    var pCorpus = !!p.use_corpus;
+    if (pCorpus) {
+        config.dataset_source_mode = p.dataset_source_mode || 'wekatrace';
+    }
+    if (!!config.use_corpus !== pCorpus) {
+        config.use_corpus = pCorpus;
+        var ucCb = document.getElementById('use-corpus-enabled');
+        var ucSw = document.getElementById('use-corpus-switch');
+        if (ucCb) ucCb.checked = pCorpus;
+        if (ucSw) {
+            ucSw.style.background = pCorpus ? '#15803d' : '#ccc';
+            var ucKnob = ucSw.querySelector('span');
+            if (ucKnob) ucKnob.style.transform = pCorpus ? 'translateX(18px)' : 'translateX(0)';
+        }
+        var spw = document.getElementById('structured-prefix-wrapper');
+        if (spw) spw.style.display = pCorpus ? 'none' : 'flex';
+        var corpusSection = document.getElementById('corpus-source-section');
+        if (corpusSection) corpusSection.style.display = pCorpus ? 'block' : 'none';
+        if (pCorpus) {
+            var corpusSelect = document.getElementById('corpus-source-select');
+            if (corpusSelect) corpusSelect.value = config.dataset_source_mode;
+        }
+        var wtNote = document.getElementById('wekatrace-native-note');
+        if (wtNote) wtNote.style.display = (pCorpus && config.dataset_source_mode === 'wekatrace') ? 'block' : 'none';
+        // The corpus controls live inside Advanced — reveal them so the
+        // applied trace-replay state is visible instead of hidden.
+        if (pCorpus) {
+            var workloadAdvanced = document.getElementById('workload-advanced');
+            if (workloadAdvanced) workloadAdvanced.open = true;
+        }
+    }
+
     // Open/close collapsible sections — handle both continuous and MT variants
     function setToggle(switchId, bodyId, open) {
         var sw = document.getElementById(switchId);
@@ -2341,6 +2390,7 @@ function applyWorkloadPreset(name) {
         saas: '🏢 <strong>Multi-tenant SaaS</strong> — Many users sharing system prompts. 800/300 tokens, 100 users, 40% cache reuse across 20 prefix groups.',
         moderation: '🛡️ <strong>Safety / Moderation</strong> — Content filtering. 1500 token input, ~5 token answers, 300 concurrent requests.',
         agentic_coding: '👩‍💻 <strong>Agentic Coding</strong> — Repo-context agentic coding sessions, ~100 turns with tool-call latency, 50K first-turn context, 3K shared system prompt, 15 sessions.',
+        agentx: '🪃 <strong>AgentX — Trace Replay</strong> — 393 real Claude Code sessions (SemiAnalysis Weka trace): multi-turn ISL growth, native session timing, hash-block cache sharing. Synthetic ISL/OSL/turns are ignored — the trace drives the run.',
         rag_hot: '🔥 <strong>RAG (Hot Cache)</strong> — Same knowledge-base prefix served repeatedly. 4K prompts / 500 token replies, 80% prefix cache reuse, 100 users.',
     };
     var descEl = document.getElementById('preset-description');

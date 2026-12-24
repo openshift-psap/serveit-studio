@@ -126,3 +126,16 @@ Everywhere else it's noise.
 - Extra (multi-workload) fields clamp against the same effective budget on edit.
 
 **Status:** FIXED (pending deploy — nothing pushed to the instance yet). The launch-time planner error remains as the final guard.
+
+## 11. AgentX workload was missing from the Workload Configuration presets
+
+**Where:** Step 5 — Workload Configuration → 🎯 Workload Presets.
+
+**What I see:** Presets for chat/code/RAG/agentic sessions/etc., but nothing for the AgentX (WekaTrace) trace replay — the only way to run it was Advanced settings → "Use Real Text Corpus" → corpus source → "Agentic Traces (AgentX / WekaTrace)", reachable but effectively hidden.
+
+**Fix (this commit):** New one-click preset **🪃 AgentX (Trace Replay)**:
+- Enables "Use Real Text Corpus", sets corpus source to `wekatrace`, flips the UI switches/note to match, and opens Advanced settings so the applied state is visible.
+- The trace itself carries ISL growth, turn order, session timing and hash-block cache sharing — synthetic ISL/OSL/turns are ignored (noted in the preset description and in the `dataset_source_mode` note).
+- Non-AgentX presets now clear stale corpus mode (presets are hermetic — Quick Chat after AgentX won't silently stay in trace replay).
+
+**Status:** FIXED (pending deploy — nothing pushed to the instance yet).
