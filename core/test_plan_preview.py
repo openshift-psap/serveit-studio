@@ -15,6 +15,14 @@ CALIBRATION_DECODE_S = 180
 CALIBRATION_PREFILL_S = 90
 MAX_PD_SPLITS_PER_PAIR = 4   # pd_search._smart_pd_search upper bound per TP pair
 
+# BLIS simulation: CPU-only, no deployment, no model load. Observed wall time
+# per simulated config is ~5-25s (calibration, mixed-workload shapes).
+BLIS_CALIBRATION_DECODE_S = 15
+BLIS_CALIBRATION_PREFILL_S = 15
+BLIS_TEST_S = 30
+BLIS_PD_TP_PAIR_S = 40
+BLIS_EP_SPLIT_S = 30
+
 # Per-deployment model load estimate. Includes pod start + weight load + graph
 # capture; runtime is dominated by model size (observed ~6s per GB on H200
 # clusters with local NFS/LWS model cache). Unknown size → mid-size default.
@@ -31,7 +39,9 @@ def _model_load_s(model_size_gb) -> int:
     return int(min(max(est, MODEL_LOAD_MIN_S), MODEL_LOAD_MAX_S))
 
 
-def _weighted_gpus(stages):
+def _weighted_gpus(stages, use_blis=False):
+    if use_blis:
+        return 0.0
     total_gpu_sec = 0.0
     for st in stages:
         if not st.get('est_duration_s'):
@@ -221,7 +231,8 @@ def _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_exper
 
 
 def _goal_stages(cfg, tp_options, resources=None, model_config=None,
-                 is_moe=False, num_experts=0, model_size_gb=0):
+                 is_moe=False, num_experts=0, model_size_gb=0, use_blis=False):
+    _load = 0 if use_blis else _model_load_s(model_size_gb)
     """Stage list implied by the selected job/goal."""
     goal = str(getattr(cfg, 'objective', 'full_coverage') or 'full_coverage').lower()
     if goal == 'single_test':
@@ -238,17 +249,21 @@ def _goal_stages(cfg, tp_options, resources=None, model_config=None,
             dp_count = int(getattr(cfg, 'single_test_decode_pods', 1) or 1)
             items = [{'label': f'single test · PD · PTP{ptp}×{pp_count}P / DTP{dtp}×{dp_count}D',
                       'prefill_tp': ptp, 'decode_tp': dtp, 'gpus': ptp * pp_count + dtp * dp_count}]
-        model_load_s = _model_load_s(model_size_gb)
+        model_load_s = _load
+        per_test = BLIS_TEST_S if use_blis else (getattr(cfg, 'test_duration', 300) or 300)
         return [{'name': 'Single deployment', 'kind': 'single_test', 'exactness': 'exact',
                  'items': items, 'count': 1,
-                 'est_duration_s': (getattr(cfg, 'test_duration', 300) or 300) + model_load_s,
-                 'detail': f'One exact deployment (~{model_load_s // 60} min model load), benchmarked once'}]
+                 'est_duration_s': per_test + model_load_s,
+                 'detail': (f'One exact simulation (~{per_test}s)' if use_blis
+                            else f'One exact deployment (~{model_load_s // 60} min model load), benchmarked once')}]
     if goal == 'long_run':
         cycles = int(getattr(cfg, 'long_run_cycles', 10) or 10)
-        model_load_s = _model_load_s(model_size_gb)
+        model_load_s = _load
+        per_cycle = BLIS_TEST_S if use_blis else 300
         return [{'name': 'Soak test', 'kind': 'long_run', 'exactness': 'exact',
-                 'items': items, 'count': 1, 'est_duration_s': cycles * 300 + model_load_s,
-                 'detail': f'One deployment (~{model_load_s // 60} min model load), {cycles} cycles'}]
+                 'items': items, 'count': 1, 'est_duration_s': cycles * per_cycle + model_load_s,
+                 'detail': (f'One simulation, {cycles} cycles' if use_blis
+                            else f'One deployment (~{model_load_s // 60} min model load), {cycles} cycles')}]
     if goal == 'config_gen':
         return _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_experts)
     return None  # full_coverage / balanced / aggregated_only / pd_only / ep_only
@@ -303,28 +318,33 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
     # Jobs morph early: single_test / long_run / config_gen collapse the plan
     goal_stages = _goal_stages(cfg, tp_options, resources=resources,
                                model_config=model_config, is_moe=is_moe,
-                               num_experts=num_experts, model_size_gb=model_size_gb)
+                               num_experts=num_experts, model_size_gb=model_size_gb,
+                               use_blis=use_blis)
     if goal_stages is not None:
         stages = goal_stages
         total_tests = sum(s['count'] for s in stages)
         total_duration = sum(s['est_duration_s'] for s in stages)
         return _payload(stages=stages, total_tests=total_tests, total_duration=total_duration,
-                        est_gpu_hours=_weighted_gpus(stages),
+                        est_gpu_hours=_weighted_gpus(stages, use_blis=use_blis),
                         model_config=model_config, tp_options=tp_options)
 
-    model_load_s = _model_load_s(model_size_gb)
+    model_load_s = 0 if use_blis else _model_load_s(model_size_gb)
 
     # Calibration — decode / prefill
     decode_items = [{'label': f'TP{tp} decode probe', 'tp': tp, 'gpus': tp} for tp in tp_decode]
+    cal_decode_s = BLIS_CALIBRATION_DECODE_S if use_blis else CALIBRATION_DECODE_S
+    cal_prefill_s = BLIS_CALIBRATION_PREFILL_S if use_blis else CALIBRATION_PREFILL_S
     stages.append({'name': 'TP calibration — decode', 'kind': 'calibration',
                    'exactness': 'exact', 'items': decode_items, 'count': len(decode_items),
-                   'est_duration_s': len(decode_items) * (CALIBRATION_DECODE_S + model_load_s),
-                   'detail': f'{len(decode_items)} decode probes × ({CALIBRATION_DECODE_S}s + ~{model_load_s // 60} min load)'})
+                   'est_duration_s': len(decode_items) * (cal_decode_s + model_load_s),
+                   'detail': (f'{len(decode_items)} decode probes (simulation)' if use_blis
+                              else f'{len(decode_items)} decode probes × ({CALIBRATION_DECODE_S}s + ~{model_load_s // 60} min load)')})
     prefill_items = [{'label': f'TP{tp} prefill probe', 'tp': tp, 'gpus': tp} for tp in tp_prefill]
     stages.append({'name': 'TP calibration — prefill', 'kind': 'calibration',
                    'exactness': 'exact', 'items': prefill_items, 'count': len(prefill_items),
-                   'est_duration_s': len(prefill_items) * (CALIBRATION_PREFILL_S + model_load_s),
-                   'detail': f'{len(prefill_items)} prefill probes × ({CALIBRATION_PREFILL_S}s + ~{model_load_s // 60} min load)'})
+                   'est_duration_s': len(prefill_items) * (cal_prefill_s + model_load_s),
+                   'detail': (f'{len(prefill_items)} prefill probes (simulation)' if use_blis
+                              else f'{len(prefill_items)} prefill probes × ({CALIBRATION_PREFILL_S}s + ~{model_load_s // 60} min load)')})
 
     # Aggregated search — one test per valid TP (full workload)
     include_agg = objective in ('full_coverage', 'balanced', 'throughput', 'aggregated_only')
@@ -339,10 +359,12 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
         for item in _pp_variants(tp_options, total_gpus=total_gpus,
                                  resources=resources, model_config=model_config):
             agg_items.append(item)
+        per_test = BLIS_TEST_S if use_blis else test_duration
         stages.append({'name': 'Aggregated search (full workload)', 'kind': 'aggregated',
                        'exactness': 'exact', 'items': agg_items, 'count': len(agg_items),
-                       'est_duration_s': len(agg_items) * (test_duration + model_load_s),
-                       'detail': f'{len(agg_items)} aggregated configurations × ({test_duration}s + ~{model_load_s // 60} min load)'})
+                       'est_duration_s': len(agg_items) * (per_test + model_load_s),
+                       'detail': (f'{len(agg_items)} aggregated configurations (simulated)' if use_blis
+                                  else f'{len(agg_items)} aggregated configurations × ({test_duration}s + ~{model_load_s // 60} min load)')})
 
     # PD candidate pairs — splits adapt after calibration
     include_pd = objective in ('full_coverage', 'balanced', 'ttft', 'pd_only') and has_rdma
@@ -352,11 +374,14 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                        'prefill_tp': p, 'decode_tp': d,
                        'gpus': min(p, d) * 2} for p, d in pairs]
         pd_deploys = len(pair_items) * MAX_PD_SPLITS_PER_PAIR
+        pd_unit = BLIS_PD_TP_PAIR_S if use_blis else test_duration
         stages.append({'name': 'PD search (candidate pairs)', 'kind': 'pd',
                        'exactness': 'estimate', 'items': pair_items, 'count': len(pair_items),
-                       'est_duration_s': pd_deploys * (test_duration + model_load_s),
-                       'detail': (f'{len(pair_items)} TP pairs × up to {MAX_PD_SPLITS_PER_PAIR} splits each × '
-                                  f'({test_duration}s + ~{model_load_s // 60} min load) — splits adapt after calibration')})
+                       'est_duration_s': pd_deploys * (pd_unit + model_load_s),
+                       'detail': (f'{len(pair_items)} TP pairs × up to {MAX_PD_SPLITS_PER_PAIR} splits each (simulated) — '
+                                  f'splits adapt after calibration' if use_blis
+                                  else f'{len(pair_items)} TP pairs × up to {MAX_PD_SPLITS_PER_PAIR} splits each × '
+                                       f'({test_duration}s + ~{model_load_s // 60} min load) — splits adapt after calibration')})
 
     # EP search — MoE only, and only with RDMA
     include_ep = objective in ('full_coverage', 'balanced', 'throughput', 'ep_only', 'dpep_only') and has_rdma
@@ -366,11 +391,13 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                               allow_asymmetric=getattr(cfg, 'allow_asymmetric_tp', False))
         ep_items = [{'label': f"PTP{c['prefill_tp']}×{c['prefill_pods']}P / DTP{c['decode_tp']}×{c['decode_pods']}D",
                      **c} for c in ep_configs]
+        ep_unit = BLIS_EP_SPLIT_S if use_blis else test_duration
         stages.append({'name': 'EP search (expert parallelism)', 'kind': 'ep',
                        'exactness': 'exact' if objective == 'ep_only' else 'estimate',
                        'items': ep_items, 'count': len(ep_items),
-                       'est_duration_s': len(ep_items) * (test_duration + model_load_s),
-                       'detail': f'{len(ep_items)} EP splits × ({test_duration}s + ~{model_load_s // 60} min load)'})
+                       'est_duration_s': len(ep_items) * (ep_unit + model_load_s),
+                       'detail': (f'{len(ep_items)} EP splits (simulated)' if use_blis
+                                  else f'{len(ep_items)} EP splits × ({test_duration}s + ~{model_load_s // 60} min load)')})
 
     # 3-way compare — no new deployments
     staged = sum(1 for s in stages)
@@ -389,10 +416,12 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
         epp_items.append({'label': 'EPP affinity calibration (decode)'})
         epp_items.append({'label': 'EPP affinity calibration (prefill)'})
     if epp_items:
+        epp_unit = BLIS_TEST_S if use_blis else test_duration
         stages.append({'name': 'EPP tuning candidates', 'kind': 'epp',
                        'exactness': 'estimate', 'items': epp_items, 'count': len(epp_items),
-                       'est_duration_s': len(epp_items) * test_duration,
-                       'detail': f'{len(epp_items)} EPP configurations × {test_duration}s'})
+                       'est_duration_s': len(epp_items) * epp_unit,
+                       'detail': (f'{len(epp_items)} EPP configurations (simulated)' if use_blis
+                                  else f'{len(epp_items)} EPP configurations × {test_duration}s')})
 
     # Sweeps — adaptive, one stage each
     for name, items in (('Concurrency sweep', _concurrency_sweep_items(cfg)),
@@ -400,16 +429,18 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                         ('LoRA adapter-count sweep', _lora_sweep_items(cfg)),
                         ('Latency-bounded search', _latency_items(cfg))):
         if items:
+            sweep_unit = BLIS_TEST_S if use_blis else test_duration
             stages.append({'name': name, 'kind': name.lower().replace(' ', '_').replace('-', '_'),
                            'exactness': 'estimate', 'items': items,
                            'count': len(items) * 2,  # ~2 candidate architectures
-                           'est_duration_s': len(items) * 2 * test_duration,
-                           'detail': f'{len(items)} levels × ~2 candidate configurations × {test_duration}s'})
+                           'est_duration_s': len(items) * 2 * sweep_unit,
+                           'detail': (f'{len(items)} levels × ~2 candidate configurations (simulated)' if use_blis
+                                      else f'{len(items)} levels × ~2 candidate configurations × {test_duration}s')})
 
     total_tests = sum(s['count'] for s in stages)
     total_duration = sum(s['est_duration_s'] for s in stages)
     return _payload(stages=stages, total_tests=total_tests, total_duration=total_duration,
-                    est_gpu_hours=_weighted_gpus(stages),
+                    est_gpu_hours=_weighted_gpus(stages, use_blis=use_blis),
                     model_config=model_config, tp_options=tp_options)
 
 
