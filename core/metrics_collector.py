@@ -61,13 +61,15 @@ class MetricsCollector:
         self.session = requests.Session()
         from urllib.parse import urlparse
         host = (urlparse(config.thanos_url).hostname or '').lower()
-        if host in ('localhost', '127.0.0.1', '::1'):
-            # Loopback port-forward into the target cluster's Thanos — the
-            # upstream probe does the same (CERT_NONE in runner.py). The
-            # serving cert is signed by the cluster CA, which is not in the
-            # instance CA bundle, so stock requests verification fails for
-            # every query. Loopback only — remote URLs stay verified.
-            self.session.verify = False
+        # Loopback port-forward into the target cluster's Thanos — the
+        # upstream probe does the same (CERT_NONE in runner.py). The
+        # serving cert is signed by the cluster CA, which is not in the
+        # instance CA bundle, so stock requests verification fails for
+        # every query. This requests build ignores Session.verify, so the
+        # flag is also passed explicitly on every request. Loopback only
+        # — remote URLs stay verified.
+        self.verify = host not in ('localhost', '127.0.0.1', '::1')
+        if not self.verify:
             import urllib3
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         if config.token:
@@ -96,7 +98,7 @@ class MetricsCollector:
 
         try:
             logger.info(f"Querying: {query[:100]}...")
-            response = self.session.get(url, timeout=30)
+            response = self.session.get(url, timeout=30, verify=self.verify)
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:

@@ -170,5 +170,6 @@ def test_collector_skips_tls_verify_only_for_loopback():
 
     for url in ('http://localhost:9101', 'https://localhost:9101',
                 'http://127.0.0.1:9101', 'https://[::1]:9101'):
-        assert MetricsCollector(MetricsConfig(thanos_url=url, namespace='ns', pod_name_pattern='x')).session.verify is False
-    assert MetricsCollector(MetricsConfig(thanos_url='https://thanos.example.com', namespace='ns', pod_name_pattern='x')).session.verify is True
+        assert MetricsCollector(MetricsConfig(thanos_url=url, namespace='ns', pod_name_pattern='x')).verify is False
+    assert MetricsCollector(MetricsConfig(thanos_url='https://thanos.example.com', namespace='ns', pod_name_pattern='x')).verify is True
+    assert MetricsCollector(MetricsConfig(thanos_url='http://127.0.0.1:9101', namespace='ns', pod_name_pattern='x')).verify is False
