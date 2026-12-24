@@ -281,3 +281,17 @@ Everywhere else it's noise.
 **Requested change:** Remove it — it's information the user can't act on (fabric derives silently from the scan at run start); users not relying on auto-scan enter it manually anyway.
 
 **Status:** FIXED (pending deploy) — read-only row removed; editable dropdown remains for manual entry and when the scan can't resolve a fabric (heterogeneous/unknown NICs).
+
+## 21. BLIS → "Continue to Infrastructure →" landed on an empty page
+
+**Where:** Step 2 — Infrastructure & Deployment.
+
+**What I see:** Page header + description + a "Continue to Model →" button — nothing else (no scan CTA, no resources, no storage).
+
+**Root cause:** the page-load path only called `restoreClusterResources()` when `currentStep >= 4` (stale wizard-era condition), so a user arriving at Step 2 from Step 1 with a cached scan got: images/storage cards hidden by BLIS mode, all other scan sections still `display:none` (never rendered), CTA hidden because the gate saw `config.cluster_resources` and assumed the UI was already built — entirely empty page.
+
+**Fix:**
+- Cached scan now renders on every restore regardless of step (`currentStep >= 4` gate removed).
+- The Step 2 entry logic re-renders from cache via `renderClusterResources()` on every visit instead of only toggling buttons.
+
+**Status:** FIXED (pending deploy).

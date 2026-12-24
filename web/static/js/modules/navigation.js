@@ -202,6 +202,7 @@ function goToStep(step, skipSave) {
         if (config.cluster_resources) {
             // Cached scan — re-render it, never auto-scan. The user can
             // explicitly Re-scan Hardware.
+            if (typeof renderClusterResources === 'function') renderClusterResources(config.cluster_resources);
             if (ctaEl) ctaEl.style.display = 'none';
             if (nextStep2Btn) {
                 nextStep2Btn.disabled = false;

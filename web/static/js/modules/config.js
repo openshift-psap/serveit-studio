@@ -701,8 +701,10 @@ function updateUIFromConfig() {
         }
     }
 
-    // Restore cluster resources if available (Step 4)
-    if (config.cluster_resources && currentStep >= 4) {
+    // Restore cluster resources if available — render the cached scan on
+    // every restore, not just on later steps (the Infrastructure page
+    // needs it on first arrival)
+    if (config.cluster_resources) {
         restoreClusterResources();
     }
 
