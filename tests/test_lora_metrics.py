@@ -163,3 +163,12 @@ class TestLoraSummaries:
         assert s['vllm_waiting_cv']['avg'] == 0.5
         # Raw waiting query still gets its generic name
         assert s['vllm_requests_waiting'] is not None
+
+
+def test_collector_skips_tls_verify_only_for_loopback():
+    from core.metrics_collector import MetricsCollector, MetricsConfig
+
+    for url in ('http://localhost:9101', 'https://localhost:9101',
+                'http://127.0.0.1:9101', 'https://[::1]:9101'):
+        assert MetricsCollector(MetricsConfig(thanos_url=url, namespace='ns', pod_name_pattern='x')).session.verify is False
+    assert MetricsCollector(MetricsConfig(thanos_url='https://thanos.example.com', namespace='ns', pod_name_pattern='x')).session.verify is True
