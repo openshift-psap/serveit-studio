@@ -1377,7 +1377,8 @@ function restoreConfigSummary() {
     if (wlDetail && wlList.length > 1) {
         var lines = wlList.map(function(w) {
             var isl = w.isl != null ? w.isl : (w.isl_min && w.isl_max ? w.isl_min + '–' + w.isl_max : '?');
-            return (w.name || 'workload') + ': ISL ' + isl + ', OSL ' + (w.osl != null ? w.osl : '?') + ', concurrency ' + (w.concurrency || '?');
+            var _nm = (typeof escapeHtml === 'function') ? escapeHtml(w.name || 'workload') : (w.name || 'workload');
+            return _nm + ': ISL ' + isl + ', OSL ' + (w.osl != null ? w.osl : '?') + ', concurrency ' + (w.concurrency || '?');
         });
         wlDetail.innerHTML = '<strong>' + wlList.length + ' parallel workload shapes</strong> (running simultaneously):<br>' +
             lines.map(function(l) { return '&nbsp;&nbsp;• ' + l; }).join('<br>');
@@ -2822,7 +2823,7 @@ function renderExtraWorkloads() {
         html += '<div style="border:2px solid var(--rh-black);border-radius:8px;padding:16px;margin-bottom:16px;">' +
             '<div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">' +
                 '<span style="font-weight:800;color:var(--rh-black);font-size:1em;">Workload ' + (i + 2) + '</span>' +
-                '<input type="text" value="' + (w.name || '') + '" placeholder="workload name" ' +
+                '<input type="text" value="' + (typeof escapeHtml === 'function' ? escapeHtml(w.name || '') : String(w.name || '').replace(/[&<>"]/g, '&quot;')) + '" placeholder="workload name" ' +
                     'style="flex:1;max-width:260px;padding:8px 12px;background:#FAFAFA;border:2px solid var(--rh-gray-300);border-radius:4px;font-family:var(--font-mono);font-weight:800;color:var(--rh-red-primary);" ' +
                     'onchange="setExtraWorkloadField(' + i + ', \'' + 'name' + '\', this.value)">' +
                 '<button type="button" onclick="removeExtraWorkload(' + i + ')" ' +

@@ -1153,7 +1153,7 @@ def get_model_info():
     except Exception as e:
         # Unknown config.json / gated model / network hiccup → wizard continues unclamped.
         logging.getLogger(__name__).info('model-info failed for %s: %s', model, e)
-        result = {'known': False, 'model': model}
+        result = {'known': False, 'model': model, 'reason': type(e).__name__}
 
     if result.get('known'):
         _model_info_cache.put(_model_info_key(model, hf_token), result)

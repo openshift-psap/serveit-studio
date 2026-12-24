@@ -210,3 +210,20 @@ Everywhere else it's noise.
 **Fix:** Removed the `open` attribute from the Chat & Copilots panel; all 7 groups now start collapsed.
 
 **Status:** FIXED (pending deploy).
+
+## 2 (update). "Could not reach the model config" banner on Model step — investigated
+
+**Connectivity check (from the live instance):** `huggingface.co` IS reachable (HTTP 307 → 200 on config.json, 0.0–0.2s for Mixtral-8x7B-w4a16 and Qwen3-30B-A3B-FP8, even without HF_TOKEN — public repos). The optimizer's launch path (`load_for_optimizer`) succeeds for the same models. So the banner is **not** an egress problem.
+
+**Real causes:**
+- `/api/model-info` collapsed every failure into one "network error" banner (gated repos, 404s, transient hiccups, or the pod mid-restart when the page fetched).
+- No retry: one failed fetch on page load showed the warning until the next interaction.
+
+**Fixes:**
+- Client: one retry after 2.5s before declaring transient failure; banner now states exact reason from the server (e.g. `GatedRepoError`), says limits fall back to the last saved values for the model (or "not clamped for this session" when nothing is saved).
+- Server: `/api/model-info` returns `reason: <ExceptionType>` with known:false.
+- The fetch is the same token+SAR path as launch; banner copy no longer claims a connectivity failure that doesn't exist.
+
+**Still open / explicitly descoped:** reading `config.json` from the model-cache PVC on the interactive path. `read_config_from_pvc` spawns a reader pod and waits up to 180s — far too heavy for a page-load check. The run-time optimizer already falls back to the PVC via `load_for_optimizer`. Noted for a future PR if the instance ever lands without HF egress.
+
+**Status:** FIXED (pending deploy).

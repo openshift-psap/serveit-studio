@@ -66,13 +66,14 @@
     window.applyModelMaxClamps = function (fromUser) {
         var mm = modelMax();
         if (!mm) { if (fromUser) setBanner(null); return false; }
-        var turns = clampInt(_domInt('turns-input-mt') || config.turns || 1, 1, 540);
+        var mtActiveProbe = config.workload_type === 'multiturn' || (config.turns != null && config.turns > 1);
+        var turns = mtActiveProbe ? clampInt(_domInt('turns-input-mt') || config.turns || 1, 1, 540) : 1;
         var prefix = parseInt(config.prefix_tokens || 0) || 0;
         var overhead = 500;
         // Multi-turn when the workload is multiturn (selector or saved turns) —
         // NOT when the collapsible turns panel merely shows expanded (that
         // checkbox defaults unchecked and is never restored from config).
-        var mtActive = config.workload_type === 'multiturn' || (config.turns != null && config.turns > 1);
+        var mtActive = mtActiveProbe;
 
         var clamped = false;
         var bannerText = null;
@@ -217,9 +218,13 @@
         if (!el) return;
         if (!info) { el.innerHTML = ''; el.style.display = 'none'; return; }
         if (!info.known || !info.max_position_embeddings) {
+            var savedNote = (config && config.model_max_tokens)
+                ? ' Workload limits use the last saved values for this model (' + Number(config.model_max_tokens).toLocaleString() + ' tokens).'
+                : ' Workload limits are not clamped for this session.';
+            var reason = info.reason ? ' (' + escapeHtml(info.reason) + ')' : '';
             el.innerHTML = info.transient
-                ? '<span style="color:#b45309;">⚠ Could not reach the model config (network error) — previously saved limits still apply if any.</span>'
-                : '<span style="color:#b45309;">⚠ Could not read model config.json — workload limits not clamped.</span>';
+                ? '<span style="color:#b45309;">⚠ Could not load model config from the cluster' + reason + ' — the fetch failed twice (network/unreachable).' + savedNote + '</span>'
+                : '<span style="color:#b45309;">⚠ Could not read model config.json' + reason + ' — the model may be gated or have no config.json reachable from this instance.' + savedNote + '</span>';
             el.style.display = 'block';
             return;
         }
@@ -258,7 +263,9 @@
         var seq = ++fetchSeq;
         var headers = {};
         if (config.hf_token) headers['X-HuggingFace-Token'] = config.hf_token;
-        fetch('/api/model-info?model=' + encodeURIComponent(model), { headers: headers })
+        var retried = false;
+        var doFetch = function () {
+            fetch('/api/model-info?model=' + encodeURIComponent(model), { headers: headers })
             .then(function (r) { return r.json(); })
             .then(function (d) {
                 if (seq !== fetchSeq) return;   // stale response
@@ -287,9 +294,12 @@
             })
             .catch(function () {
                 if (seq !== fetchSeq) return;
+                if (!retried) { retried = true; setTimeout(doFetch, 2500); return; }
                 info = { known: false, transient: true };
                 renderDetected();
                 if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
             });
+        };
+        doFetch();
     };
 })();

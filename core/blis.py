@@ -1261,10 +1261,6 @@ pools:
         return header_path, csv_path
 
     def run_replay(self, scenario_path: str, scenario_name: str,
-                   trace_header: str, trace_data: str, timeout: int = 1800,
-                   instances: int = None, slo_ttft_ms: int = None):
-        """Replay a TraceV2 file through the scenario (blis replay)."""
-    def _run_replay_attempt(self, scenario_path: str, scenario_name: str,
                             trace_header: str, trace_data: str, timeout: int = 1800,
                             instances: int = None, slo_ttft_ms: int = None):
         """Replay a TraceV2 file through the scenario (blis replay)."""
