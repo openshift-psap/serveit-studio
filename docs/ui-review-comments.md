@@ -96,3 +96,15 @@ Everywhere else it's noise.
 - Presets stay one-click, help text stays; advanced still fully editable on expand.
 
 **Status:** FIXED in ae00271 — Full configuration sweep copy; BLIS Simulation card on Goal page (no-GPU run); fabric selector only when scan has no fabric data or manual cluster is chosen; manual cluster description inputs (nodes / GPUs per node / GPU model / host RAM / fabric) that let BLIS run without any cluster scan; run description moved to Goal; more workload presets; everything else collapsed under Advanced settings.
+
+## 9. Test Plan Preview: estimates must be simulation-scale for BLIS
+
+**Where:** Step 4 — Test Plan (BLIS runs).
+
+**What I see:**
+> Estimate — PD split counts adapt after calibration resolves the optimal TP pairs.
+> 33 tests | 6h 12m est. time | 71.7 GPU·hours | [1, 2, 4, 8] TP options
+
+**Requested change:** These estimates may be correct for real benchmark runs but not for BLIS — BLIS deploys nothing and uses no GPUs; wall time is seconds per simulated config on the server pod.
+
+**Status:** FIXED in b23e764 — BLIS mode now reports per-test ~15–40s (observed 5–25s per simulated config), est. GPU·hours = 0.0, stage details labeled "(simulated)", and model-load contributions zeroed. Real-run estimates unchanged. Committed and pushed; NOT deployed yet.
