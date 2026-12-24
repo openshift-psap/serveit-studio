@@ -171,3 +171,22 @@ Everywhere else it's noise.
 - Lanes are clamped against the model context on seed and on edit (`clampExtraWorkload`).
 
 **Status:** FIXED (pending deploy). Honesty note: this is a synthetic approximation of fan-out research; the honest deep-research benchmark remains AgentX (Trace Replay).
+
+## 14. Preset deck: review + expand to 30+, grounded in public data
+
+**Where:** Step 5 — Workload Configuration → 🎯 Workload Presets.
+
+**Requested change:** Search online for more workload examples, review all existing presets, and bring the deck to ≥30.
+
+**Research used:**
+- AgentX/WekaTrace corpus (in-image, measured): ISL p50 ~142K cumulative; OSL p50 444 — basis for the Agentic presets and why synthetic presets cap at realistic per-turn sizes.
+- BurstGPT (Azure OpenAI, 10.31M traces): conversation requests are Zipf-short (median 2 requests/conversation), API traffic is bursty machine pace — basis for chat/multiturn sizes and the "🌐 API (Automated)" preset (now with isl_min=50 to keep the Zipf tail positive).
+- LMSYS-Chat-1M card: avg prompt 69.5 / avg response 214.5 / ~2 turns — arena-scale chat, much smaller than enterprise deployments with system prompts.
+- SemiAnalysis InferenceX/Nemotron guidance for agentic presets (16K–160K first-turn contexts).
+
+**Changes (this commit):**
+- 34 presets in 7 groups (was 21 in 5): new group 🏗️ Domain & Industry (⚖️ Legal Contract Review 30K/1.5K, 🏥 Medical Scribe 5K/800, 💰 Financial Analysis 15K/1.2K, 🪪 Compliance & Audit 25K/2K, 🚨 Fraud Decisioning 8K/600) and 🛠️ Engineering & Data (📊 BI/SQL Assistant 3K/1.2K, 🧪 Synthetic Data Gen 1.5K/2K, 🔤 Translation 2.5K/2.5K).
+- New elsewhere: 🧑‍🎓 Tutoring (10-turn), 🛠️ Code Review (10K/2.5K), 🐛 Bug Triage (15K/1.5K), 📧 Email Triage (1.5K/250), 🎯 Sales Copilot (6K/800).
+- Existing presets reviewed and kept at production-representative sizes from the previous iteration; 🌐 API (Automated) got `isl_min=50` so the Zipf tail cannot go negative.
+
+**Status:** FIXED (pending deploy).

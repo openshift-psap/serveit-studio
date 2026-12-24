@@ -2122,6 +2122,15 @@ var WORKLOAD_PRESETS = {
         prefix_tokens: 1500, prefix_count: 1,
         prefix_cache_hit_pct: 40, prefix_cache_mode: 'identical',
     },
+    tutoring: {
+        isl: 2000, osl: 700, isl_stdev: 800, osl_stdev: 300,
+        users: 30, turns: 10,
+        turn_delay: null, turn_delay_stdev: null,
+        turn_delay_min: null, turn_delay_max: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 2000, prefix_count: 1,
+        prefix_cache_hit_pct: 30, prefix_cache_mode: 'identical',
+    },
 
     // -- Knowledge & documents: RAG, long docs, summarization ---------------
     rag: {
@@ -2225,6 +2234,20 @@ var WORKLOAD_PRESETS = {
             { name: 'synthesizer', isl: 3000, osl: 2500, isl_stdev: 1000, osl_stdev: 900, concurrency: 1 },
         ],
     },
+    code_review: {
+        isl: 10000, osl: 2500, isl_stdev: 5000, osl_stdev: 800,
+        users: 25, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 6000, prefix_count: 1,
+        prefix_cache_hit_pct: 70, prefix_cache_mode: 'shared_prefix',
+    },
+    bug_triage: {
+        isl: 15000, osl: 1500, isl_stdev: 8000, osl_stdev: 600,
+        users: 20, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 8000, prefix_count: 1,
+        prefix_cache_hit_pct: 50, prefix_cache_mode: 'shared_prefix',
+    },
     agentx: {
         // AgentX / WekaTrace trace replay: the corpus carries conversation
         // shape, turn order, session timing and hash-block cache sharing.
@@ -2241,6 +2264,66 @@ var WORKLOAD_PRESETS = {
         dataset_source_mode: 'wekatrace',
     },
 
+    // -- Domain & industry: regulated, high-stakes document work ------------
+    legal: {
+        isl: 30000, osl: 1500, isl_stdev: 12000, osl_stdev: 700,
+        users: 8, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 0, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+    },
+    medical_scribe: {
+        isl: 5000, osl: 800, isl_stdev: 2000, osl_stdev: 300,
+        users: 20, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 2500, prefix_count: 1,
+        prefix_cache_hit_pct: 50, prefix_cache_mode: 'identical',
+    },
+    financial: {
+        isl: 15000, osl: 1200, isl_stdev: 7000, osl_stdev: 500,
+        users: 20, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 6000, prefix_count: 1,
+        prefix_cache_hit_pct: 60, prefix_cache_mode: 'shared_prefix',
+    },
+    compliance: {
+        isl: 25000, osl: 2000, isl_stdev: 10000, osl_stdev: 800,
+        users: 10, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 10000, prefix_count: 1,
+        prefix_cache_hit_pct: 40, prefix_cache_mode: 'shared_prefix',
+    },
+    fraud_decision: {
+        isl: 8000, osl: 600, isl_stdev: 3000, osl_stdev: 250,
+        users: 30, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 4000, prefix_count: 1,
+        prefix_cache_hit_pct: 30, prefix_cache_mode: 'identical',
+    },
+
+    // -- Engineering & data: BI, SQL, synthetic data, translation -----------
+    bi_sql: {
+        isl: 3000, osl: 1200, isl_stdev: 1500, osl_stdev: 600,
+        users: 40, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 1800, prefix_count: 1,
+        prefix_cache_hit_pct: 60, prefix_cache_mode: 'shared_prefix',
+    },
+    synthetic_data: {
+        isl: 1500, osl: 2000, isl_stdev: 800, osl_stdev: 900,
+        users: 300, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 800, prefix_count: 1,
+        prefix_cache_hit_pct: 50, prefix_cache_mode: 'identical',
+    },
+    translation: {
+        isl: 2500, osl: 2500, isl_stdev: 1500, osl_stdev: 1500,
+        users: 200, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 150, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+    },
+
     // -- Enterprise scale: many tenants, automated APIs, offline batch ------
     saas: {
         isl: 2000, osl: 500, isl_stdev: 800, osl_stdev: 250,
@@ -2249,10 +2332,25 @@ var WORKLOAD_PRESETS = {
         prefix_tokens: 1500, prefix_count: 50,
         prefix_cache_hit_pct: 40, prefix_cache_mode: 'multi_group', prefix_cache_groups: 20,
     },
+    email_triage: {
+        isl: 1500, osl: 250, isl_stdev: 700, osl_stdev: 150,
+        users: 100, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 1000, prefix_count: 1,
+        prefix_cache_hit_pct: 40, prefix_cache_mode: 'identical',
+    },
+    sales_copilot: {
+        isl: 6000, osl: 800, isl_stdev: 2500, osl_stdev: 300,
+        users: 40, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 3500, prefix_count: 1,
+        prefix_cache_hit_pct: 60, prefix_cache_mode: 'shared_prefix',
+    },
     api: {
         // BurstGPT-style automated API traffic: bursty, machine-initiated,
         // short prompts, no human session timing.
         isl: 1500, osl: 400, isl_stdev: 2500, osl_stdev: 250,
+        isl_min: 50, isl_max: 10000,
         users: 500, turns: null, turn_delay: null, turn_delay_stdev: null,
         first_prompt_tokens: null, first_prompt_tokens_stdev: null,
         prefix_tokens: 0, prefix_count: 1,
@@ -2486,6 +2584,7 @@ function applyWorkloadPreset(name) {
         voice: '🎙️ <strong>Voice Assistant</strong> — Mic assistant with sub-second SLO. 300 in / 120 out, 100 concurrent users.',
         code_complete: '⌨️ <strong>Code Completion</strong> — Fill-in-the-middle at high rate. 2.5K repo-context tokens in, ~150 out, 150 users, 60% shared-prefix cache hit.',
         moderation: '🛡️ <strong>Safety / Moderation</strong> — Content filtering. 2K in, ~10 out, 300 concurrent requests. SLO: throughput.',
+        tutoring: '🧑‍🎓 <strong>Tutoring</strong> — 10-turn Socratic tutoring with history. 2K in / 700 out per turn, 2K lesson-plan prefix, 30 students.',
         multiturn_chat: '🔄 <strong>Multi-turn Chat</strong> — 8-turn conversations with history (BurstGPT-style). 1.5K in / 600 out per turn, 2K shared system prompt, 50 users.',
 
         // Knowledge & documents
@@ -2496,6 +2595,8 @@ function applyWorkloadPreset(name) {
         long_context: '📜 <strong>Long Context (100K)</strong> — Repo dumps / book-scale docs. 90K in / 2K out, 10 users.',
 
         // Code & agentic
+        code_review: '🛠️ <strong>Code Review</strong> — Full-file + diff review with comments. 10K in / 2.5K out, 70% prefix cache (same files re-reviewed), 25 reviewers.',
+        bug_triage: '🐛 <strong>Bug Triage</strong> — Logs + stack trace + code root-cause. 15K in / 1.5K out, 50% cache, 20 engineers.',
         code: '💻 <strong>Code Assistant</strong> — IDE copilot with repo context. 6K in / 1.5K out, 30 users, 50% shared-prefix cache.',
         agentic_light: '🤖 <strong>Agentic (Light)</strong> — Tool-calling agent, 30 turns. 2K/2000-token turns, ~16K first-turn context, 15s avg tool latency, 20 sessions.',
         agentic_full: '🧠 <strong>Agentic (Full)</strong> — Long coding sessions (Nemotron). 300 turns, 160K first-turn context (repo/tools), 15s tool latency, 15 sessions.',
@@ -2504,6 +2605,16 @@ function applyWorkloadPreset(name) {
         agentx: '🪃 <strong>AgentX — Trace Replay</strong> — 393 real Claude Code sessions (SemiAnalysis Weka trace): multi-turn ISL growth (p50 ~142K cumulative), native session timing, hash-block cache sharing. Synthetic settings are ignored — the trace drives the run.',
 
         // Enterprise scale
+        legal: '⚖️ <strong>Legal Contract Review</strong> — 30K-token contracts, clause extraction and risk flags. 30K in / 1.5K out, 8 reviewers.',
+        medical_scribe: '🏥 <strong>Medical Scribe</strong> — Encounter notes from transcripts. 5K in / 800 out (SOAP note), 50% template cache, 20 clinicians.',
+        financial: '💰 <strong>Financial Analysis</strong> — Filings/earnings + KPI extraction. 15K in / 1.2K out, 60% cache, 20 analysts.',
+        compliance: '🪪 <strong>Compliance & Audit</strong> — Policy docs vs evidence review. 25K in / 2K out, 40% cache, 10 auditors.',
+        fraud_decision: '🚨 <strong>Fraud Decisioning</strong> — Alert + case context → reasoned decision. 8K in / 600 out, 30 agents.',
+        bi_sql: '📊 <strong>BI / SQL Assistant</strong> — Schema + question → SQL + explanation. 3K in / 1.2K out, 60% shared-prefix cache, 40 analysts.',
+        synthetic_data: '🧪 <strong>Synthetic Data Gen</strong> — Instruction/schema → generated records (2× output amplification). 1.5K in / 2K out, 300 requests.',
+        translation: '🔤 <strong>Translation</strong> — Near-equal input/output, document-level. 2.5K in / 2.5K out, 200 concurrent requests.',
+        email_triage: '📧 <strong>Email Triage</strong> — Inbox thread + actions (reply/route/flag). 1.5K in / 250 out, 40% cache, 100 users.',
+        sales_copilot: '🎯 <strong>Sales Copilot</strong> — CRM history + call notes → outreach/talk tracks. 6K in / 800 out, 60% cache, 40 reps.',
         saas: '🏢 <strong>Multi-tenant SaaS</strong> — Shared system prompts across tenants. 2K in / 500 out, 100 users, 40% cache reuse across 20 groups.',
         api: '🌐 <strong>API (Automated)</strong> — BurstGPT-style machine traffic: bursty, no human pacing. 1.5K in / 400 out, 500 users.',
         batch: '📦 <strong>Batch / Pipeline</strong> — Offline processing, big docs, CI/CD. 8K in / 2K out, 150 concurrent requests.',
