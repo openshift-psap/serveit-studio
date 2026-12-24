@@ -1,10 +1,16 @@
                     <!-- Step 4: Test Plan Preview -->
                     <div class="step-section" id="step4-section">
                         <h3>Test Plan Preview</h3>
-                        <p class="description">
+                        <p class="description" id="preview-desc-benchmark">
                             ServeIt will deploy and benchmark every supported architecture — Aggregated, PD and EP.
                             This is the full matrix for <strong>this model on this cluster</strong>. Counts marked
                             <em>(estimate)</em> adapt after TP calibration; the rest are exact.
+                        </p>
+                        <p class="description" id="preview-desc-blis" style="display:none;">
+                            ServeIt will <strong>simulate</strong> every supported architecture — Aggregated, PD and EP —
+                            with BLIS against a cluster model of <strong>this model on this cluster</strong>. Nothing is
+                            deployed; GPU·hours are zero. Unsupported settings are reported and excluded from the plan.
+                            Counts marked <em>(estimate)</em> adapt after TP calibration; the rest are exact.
                         </p>
 
                         <div id="preview-plan-banner" style="background:#fff7ed;border:2px solid #f59e0b;border-radius:12px;padding:12px 16px;margin-bottom:16px;font-size:0.9em;color:#92400e;display:none;">

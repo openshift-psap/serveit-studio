@@ -215,7 +215,7 @@ def _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_exper
     pairs = _tp_pairs(tp_options, **_pair_kwargs(cfg))
     for p, d in pairs:
         items.append({'label': f'manifest · PD · PTP{p} / DTP{d}',
-                      'prefill_tp': p, 'decode_tp': d, 'gpus': min(p, d) * 2})
+                      'prefill_tp': p, 'decode_tp': d, 'gpus': p + d})
     if is_moe:
         ep = _ep_grid(tp_options, total_gpus=total_gpus, num_experts=num_experts,
                       allow_asymmetric=allow_asymmetric)
@@ -232,23 +232,26 @@ def _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_exper
 
 def _goal_stages(cfg, tp_options, resources=None, model_config=None,
                  is_moe=False, num_experts=0, model_size_gb=0, use_blis=False):
-    _load = 0 if use_blis else _model_load_s(model_size_gb)
     """Stage list implied by the selected job/goal."""
+    _load = 0 if use_blis else _model_load_s(model_size_gb)
     goal = str(getattr(cfg, 'objective', 'full_coverage') or 'full_coverage').lower()
-    if goal == 'single_test':
+
+    def _job_deploy_items():
         arch = getattr(cfg, 'single_test_architecture', 'aggregated') or 'aggregated'
         if arch in ('aggregated', 'ep'):
             tp = int(getattr(cfg, 'single_test_tp', 0) or 0) or (tp_options[-1] if tp_options else 1)
             replicas = int(getattr(cfg, 'single_test_replicas', 0) or 1)
-            items = [{'label': f'single test · {arch} · TP{tp} · {replicas} replica(s)',
-                      'tp': tp, 'gpus': tp * replicas}]
-        else:  # pd
-            ptp = int(getattr(cfg, 'single_test_prefill_tp', 0) or 0) or (tp_options[0] if tp_options else 1)
-            dtp = int(getattr(cfg, 'single_test_decode_tp', 0) or 0) or (tp_options[-1] if tp_options else 1)
-            pp_count = int(getattr(cfg, 'single_test_prefill_pods', 1) or 1)
-            dp_count = int(getattr(cfg, 'single_test_decode_pods', 1) or 1)
-            items = [{'label': f'single test · PD · PTP{ptp}×{pp_count}P / DTP{dtp}×{dp_count}D',
-                      'prefill_tp': ptp, 'decode_tp': dtp, 'gpus': ptp * pp_count + dtp * dp_count}]
+            return [{'label': f'{arch} · TP{tp} · {replicas} replica(s)',
+                     'tp': tp, 'gpus': tp * replicas}]
+        ptp = int(getattr(cfg, 'single_test_prefill_tp', 0) or 0) or (tp_options[0] if tp_options else 1)
+        dtp = int(getattr(cfg, 'single_test_decode_tp', 0) or 0) or (tp_options[-1] if tp_options else 1)
+        pp_count = int(getattr(cfg, 'single_test_prefill_pods', 1) or 1)
+        dp_count = int(getattr(cfg, 'single_test_decode_pods', 1) or 1)
+        return [{'label': f'PD · PTP{ptp}×{pp_count}P / DTP{dtp}×{dp_count}D',
+                 'prefill_tp': ptp, 'decode_tp': dtp, 'gpus': ptp * pp_count + dtp * dp_count}]
+
+    if goal == 'single_test':
+        items = _job_deploy_items()
         model_load_s = _load
         per_test = BLIS_TEST_S if use_blis else (getattr(cfg, 'test_duration', 300) or 300)
         return [{'name': 'Single deployment', 'kind': 'single_test', 'exactness': 'exact',
@@ -259,8 +262,9 @@ def _goal_stages(cfg, tp_options, resources=None, model_config=None,
     if goal == 'long_run':
         cycles = int(getattr(cfg, 'long_run_cycles', 10) or 10)
         model_load_s = _load
-        per_cycle = BLIS_TEST_S if use_blis else 300
-        items = [{'label': f'soak · {cycles} cycle(s)', 'tp': 1, 'gpus': 1}]
+        per_cycle = BLIS_TEST_S if use_blis else (getattr(cfg, 'test_duration', 300) or 300)
+        items = _job_deploy_items()
+        items[0]['label'] = f'soak · {cycles} cycle(s) · ' + items[0]['label']
         return [{'name': 'Soak test', 'kind': 'long_run', 'exactness': 'exact',
                  'items': items, 'count': 1, 'est_duration_s': cycles * per_cycle + model_load_s,
                  'detail': (f'One simulation, {cycles} cycles' if use_blis
@@ -373,7 +377,7 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
         pairs = _tp_pairs(tp_options, **_pair_kwargs(cfg))
         pair_items = [{'label': f'PTP{p}/DTP{d} · split up to {MAX_PD_SPLITS_PER_PAIR}× (est.)',
                        'prefill_tp': p, 'decode_tp': d,
-                       'gpus': min(p, d) * 2} for p, d in pairs]
+                       'gpus': p + d} for p, d in pairs]
         pd_deploys = len(pair_items) * MAX_PD_SPLITS_PER_PAIR
         pd_unit = BLIS_PD_TP_PAIR_S if use_blis else test_duration
         stages.append({'name': 'PD search (candidate pairs)', 'kind': 'pd',
@@ -391,6 +395,7 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                               num_experts=num_experts,
                               allow_asymmetric=getattr(cfg, 'allow_asymmetric_tp', False))
         ep_items = [{'label': f"PTP{c['prefill_tp']}×{c['prefill_pods']}P / DTP{c['decode_tp']}×{c['decode_pods']}D",
+                     'gpus': c['prefill_tp'] * c['prefill_pods'] + c['decode_tp'] * c['decode_pods'],
                      **c} for c in ep_configs]
         ep_unit = BLIS_EP_SPLIT_S if use_blis else test_duration
         stages.append({'name': 'EP search (expert parallelism)', 'kind': 'ep',
@@ -400,9 +405,10 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                        'detail': (f'{len(ep_items)} EP splits (simulated)' if use_blis
                                   else f'{len(ep_items)} EP splits × ({test_duration}s + ~{model_load_s // 60} min load)')})
 
-    # 3-way compare — no new deployments
-    staged = sum(1 for s in stages)
-    if staged >= 3 and has_rdma:
+    # 3-way compare — no new deployments; only meaningful when the plan
+    # contains all three architectures
+    stage_kinds = {s['kind'] for s in stages}
+    if has_rdma and {'aggregated', 'pd', 'ep'} <= stage_kinds:
         stages.append({'name': '3-way compare (Aggregated vs PD vs EP)', 'kind': 'compare',
                        'exactness': 'exact', 'items': [], 'count': 0,
                        'est_duration_s': 0,

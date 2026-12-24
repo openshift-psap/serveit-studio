@@ -95,7 +95,7 @@ function loadModelGallery() {
     // The simulated-fleet knob (Step 4) only applies in BLIS mode
     var blisNodesRow = document.getElementById('blis-cluster-nodes-row');
     if (blisNodesRow) blisNodesRow.style.display = config.use_blis ? 'block' : 'none';
-    var blisNodesInput = document.getElementById('blis-cluster-nodes');
+    var blisNodesInput = document.getElementById('blis-simulated-nodes');
     if (blisNodesInput && config.blis_cluster_nodes) blisNodesInput.value = config.blis_cluster_nodes;
     fetch(url)
         .then(response => {

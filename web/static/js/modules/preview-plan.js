@@ -129,6 +129,10 @@
                 cs: [config.inferencex_sweep_enabled, config.concurrency_sweep_count, config.concurrency_sweep_levels],
                 hs: [config.cache_sweep_enabled, config.cache_sweep_count, config.cache_sweep_levels, config.cache_sweep_use_calibrated],
                 adv: config.advanced_vllm || {},
+                // BLIS simulation state — toggling must invalidate the preview
+                blis: [!!config.use_blis, !!config.blis_manual, config.blis_cluster_nodes,
+                       config.blis_gpus_per_node, config.blis_gpu_model,
+                       config.blis_host_memory_gb, config.blis_fabric],
             });
         } catch (e) { return String(Date.now()); }
     }
@@ -158,6 +162,12 @@
             _render(data);
         });
     }
+
+    // Catch-all: many sizing switches flip programmatically via inline
+    // onclick handlers (never firing input/change on themselves). A
+    // document-level change listener + 500ms debounce + key-compare
+    // dedupe keeps the preview fresh without touching every handler.
+    document.addEventListener('change', window.refreshTestPlanPreview);
 
     // Recompute triggers: model/workload/test-config edits
     [

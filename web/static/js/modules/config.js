@@ -53,7 +53,10 @@ function updateUIFromConfig() {
         updateSingleTestVisibility();
     }
     if (typeof syncBlisCards === 'function') syncBlisCards();
-    if (document.getElementById('blis-cluster-nodes') && config.blis_cluster_nodes) document.getElementById('blis-cluster-nodes').value = config.blis_cluster_nodes;
+    ['blis-cluster-nodes', 'blis-simulated-nodes'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el && config.blis_cluster_nodes) el.value = config.blis_cluster_nodes;
+    });
     if (document.getElementById('blis-gpus-per-node') && config.blis_gpus_per_node) document.getElementById('blis-gpus-per-node').value = config.blis_gpus_per_node;
     if (document.getElementById('blis-gpu-model') && config.blis_gpu_model) document.getElementById('blis-gpu-model').value = config.blis_gpu_model;
     if (document.getElementById('blis-host-memory-gb') && config.blis_host_memory_gb) document.getElementById('blis-host-memory-gb').value = config.blis_host_memory_gb;
@@ -463,12 +466,14 @@ function updateUIFromConfig() {
         }
     }
     if (config.structured_prefix) {
-        var spEl = document.getElementById('structured-prefix-enabled');
-        if (spEl) {
-            spEl.checked = true;
-            var spSw = document.getElementById('structured-prefix-switch');
+        ['structured-prefix-enabled', 'structured-prefix-enabled-mt'].forEach(function (id) {
+            var spEl = document.getElementById(id);
+            if (spEl) spEl.checked = true;
+        });
+        ['structured-prefix-switch', 'structured-prefix-switch-mt'].forEach(function (id) {
+            var spSw = document.getElementById(id);
             if (spSw) { spSw.style.background = '#15803d'; spSw.querySelector('span').style.transform = 'translateX(18px)'; }
-        }
+        });
     }
     if (config.use_corpus) {
         var ucEl = document.getElementById('use-corpus-enabled');
@@ -477,8 +482,8 @@ function updateUIFromConfig() {
             var ucSw = document.getElementById('use-corpus-switch');
             if (ucSw) { ucSw.style.background = '#15803d'; ucSw.querySelector('span').style.transform = 'translateX(18px)'; }
             // Hide the structured-prefix wrapper (corpus replaces synthetic prefixes)
-            var spw = document.getElementById('structured-prefix-wrapper');
-            if (spw) spw.style.display = 'none';
+            var spw = document.querySelectorAll('#structured-prefix-wrapper, #structured-prefix-wrapper-mt');
+            spw.forEach(function (el) { el.style.display = 'none'; });
         }
     }
     if (config.speculative_preset && config.speculative_preset !== 'off') {
@@ -1499,6 +1504,13 @@ function updateBlisBlockVisibility() {
     if (manual) manual.checked = !!config.blis_manual;
     if (manualFields) manualFields.style.display = config.blis_manual ? 'block' : 'none';
 
+    var pd = document.getElementById('preview-desc-benchmark');
+    var pdl = document.getElementById('preview-desc-blis');
+    if (pd) pd.style.display = config.use_blis ? 'none' : '';
+    if (pdl) pdl.style.display = config.use_blis ? '' : 'none';
+    var blisBanner = document.getElementById('blis-review-banner');
+    if (blisBanner) blisBanner.style.display = config.use_blis ? 'block' : 'none';
+
     var detected = detectBlisFabric(config.cluster_resources);
     var auto = document.getElementById('blis-fabric-auto-row');
     var row = document.getElementById('blis-fabric-row');
@@ -1516,6 +1528,7 @@ function updateBlisBlockVisibility() {
     var gpuModelSel = document.getElementById('blis-gpu-model');
     var gpuModel = config.blis_gpu_model || (gpuModelSel && gpuModelSel.value ? gpuModelSel.value : null);
     if (gpuModel && !config.blis_gpu_model) config.blis_gpu_model = gpuModel;
+    if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
 }
 window.updateBlisBlockVisibility = updateBlisBlockVisibility;
 
@@ -2505,8 +2518,8 @@ function applyWorkloadPreset(name) {
             var ucKnob = ucSw.querySelector('span');
             if (ucKnob) ucKnob.style.transform = pCorpus ? 'translateX(18px)' : 'translateX(0)';
         }
-        var spw = document.getElementById('structured-prefix-wrapper');
-        if (spw) spw.style.display = pCorpus ? 'none' : 'flex';
+        var spw = document.querySelectorAll('#structured-prefix-wrapper, #structured-prefix-wrapper-mt');
+        spw.forEach(function (el) { el.style.display = pCorpus ? 'none' : 'flex'; });
         var corpusSection = document.getElementById('corpus-source-section');
         if (corpusSection) corpusSection.style.display = pCorpus ? 'block' : 'none';
         if (pCorpus) {

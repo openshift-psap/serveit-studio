@@ -575,6 +575,7 @@ function setTpPairTopN(n) {
             btn.style.borderColor = '#cbd5e1';
         }
     });
+    if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
     saveConfig();
 }
 
@@ -593,6 +594,7 @@ function setPdSearchMode(mode) {
             btn.style.borderColor = '#cbd5e1';
         }
     });
+    if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
     saveConfig();
 }
 
@@ -600,7 +602,7 @@ function setPrefixCacheMode(mode) {
     config.prefix_cache_mode = mode;
     var btnMap = {identical: 'pcm-identical', shared_prefix: 'pcm-shared', multi_group: 'pcm-multi'};
     Object.keys(btnMap).forEach(m => {
-        var btns = document.querySelectorAll('#' + btnMap[m]);
+        var btns = document.querySelectorAll('#' + btnMap[m] + ', #' + btnMap[m] + '-mt');
         btns.forEach(btn => {
             if (m === mode) {
                 btn.style.background = 'var(--rh-red-primary)';

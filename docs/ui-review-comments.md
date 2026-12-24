@@ -227,3 +227,18 @@ Everywhere else it's noise.
 **Still open / explicitly descoped:** reading `config.json` from the model-cache PVC on the interactive path. `read_config_from_pvc` spawns a reader pod and waits up to 180s — far too heavy for a page-load check. The run-time optimizer already falls back to the PVC via `load_for_optimizer`. Noted for a future PR if the instance ever lands without HF egress.
 
 **Status:** FIXED (pending deploy).
+
+## 17. Review P2s (round 3) — fixed
+
+**Standards P2s:**
+- BLIS state now in the client preview cache key (`preview-plan.js _computeKey()`); toggles to BLIS re-render the preview instead of leaving stale real-run numbers.
+- Preview refresh triggers that never fired `input`/`change` are covered: document-level `change` listener (500ms debounce + key-compare), plus explicit `refreshTestPlanPreview()` calls in the four inline switch handlers (skip-TP16, asymmetric-TP, LoRA, latency SLA), `setPdSearchMode`, `setTpPairTopN`, and `updateBlisBlockVisibility` (all BLIS toggles).
+- Duplicate IDs across the single-/multi-turn blocks are fixed: MT prefix-cache buttons renamed to `pcm-*-mt` (styling handles both), MT structured-prefix controls renamed to `*-mt`; restore code applies to both blocks.
+- Duplicate `blis-cluster-nodes` (step1 + step6): step6 fleet knob renamed to `blis-simulated-nodes`; restore writes both.
+
+**Spec P2s:**
+- BLIS copy added where it was missing: Step 4 now has a BLIS description (simulated, no deploys, 0 GPU·hours) toggled in `updateBlisBlockVisibility`; Step 8 shows a "BLIS simulation — nothing is deployed" banner before the phases.
+- est_gpu_hours no longer undercounts PD splits: PD pair items are charged the pair's TP footprint (ptp+dtp per split) and EP items carry their full pod footprint (prefill_tp×pods + decode_tp×pods); soak tests price the single-test deployment spec (TP×replicas / PD pod counts), not 1 GPU; soak cycle duration uses test_duration.
+- "3-way compare (Aggregated vs PD vs EP)" is appended only when the plan actually contains all three stage kinds (was: ≥3 stages counted calibration, so dense/EP-less plans got a bogus 3-way compare).
+
+**Status:** FIXED (pending deploy).
