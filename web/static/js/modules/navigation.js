@@ -191,6 +191,15 @@ function goToStep(step, skipSave) {
         // Show/hide single test deployment config
         if (typeof updateSingleTestVisibility === 'function') updateSingleTestVisibility();
 
+        // BLIS simulation with a manual cluster description — no scan needed
+        if (config.use_blis && config.blis_manual) {
+            document.getElementById('scanning-status').style.display = 'none';
+            document.getElementById('cluster-resources').style.display = 'none';
+            const nextStep2Btn = document.getElementById('next-step2');
+            if (typeof updateBlisBlockVisibility === 'function') updateBlisBlockVisibility();
+            return;
+        }
+
         // Check if cluster resources already scanned
         if (config.cluster_resources && document.getElementById('cluster-resources').style.display !== 'none') {
             // Resources already loaded - enable button immediately
