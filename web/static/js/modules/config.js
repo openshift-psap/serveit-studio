@@ -1486,6 +1486,8 @@ window.syncBlisCards = syncBlisCards;
 function updateBlisBlockVisibility() {
     var opts = document.getElementById('blis-options');
     if (opts) opts.style.display = config.use_blis ? 'block' : 'none';
+    var storageSection = document.getElementById('storage-section');
+    if (storageSection) storageSection.style.display = config.use_blis ? 'none' : 'block';
     var manual = document.getElementById('blis-manual');
     var manualFields = document.getElementById('blis-manual-fields');
     if (manual) manual.checked = !!config.blis_manual;
