@@ -2224,7 +2224,8 @@ class RecipeOptimizer(
         if getattr(self.config, 'use_blis', False) and getattr(self.config, 'blis_manual', False):
             synthetic = _synthetic_blis_resources(self.config)
             resources = synthetic
-            self.log(f"BLIS: manual simulated cluster — {len(synthetic['nodes'])} node(s) x {synthetic['gpus_per_node']} {synthetic['gpu_model']} (GPUs/node, VRAM {synthetic['gpu_memory_per_gpu_mb']} MB)", 'info')
+            _gpn = next(iter(synthetic.gpus_per_node.values()), 0)
+            self.log(f"BLIS: manual simulated cluster — {len(synthetic.nodes)} node(s) x {_gpn} {synthetic.gpu_model} (GPUs/node, VRAM {synthetic.gpu_memory_per_gpu_mb} MB)", 'info')
         try:
             network = getattr(test_config, 'network_type', None) or getattr(self.config, 'network_type', None)
             if synthetic is not None:

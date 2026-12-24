@@ -260,6 +260,7 @@ def _goal_stages(cfg, tp_options, resources=None, model_config=None,
         cycles = int(getattr(cfg, 'long_run_cycles', 10) or 10)
         model_load_s = _load
         per_cycle = BLIS_TEST_S if use_blis else 300
+        items = [{'label': f'soak · {cycles} cycle(s)', 'tp': 1, 'gpus': 1}]
         return [{'name': 'Soak test', 'kind': 'long_run', 'exactness': 'exact',
                  'items': items, 'count': 1, 'est_duration_s': cycles * per_cycle + model_load_s,
                  'detail': (f'One simulation, {cycles} cycles' if use_blis

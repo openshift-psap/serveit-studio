@@ -2103,16 +2103,31 @@ def handle_preview_test_plan(data):
             'prefix_tokens', 'prefix_count', 'prefix_cache_hit_pct',
             'prefix_cache_mode', 'prefix_cache_groups',
             'latency_constraint_enabled', 'latency_constraint_ms', 'latency_constraint_percentile',
-            'lora_enabled', 'lora_benchmark_mode')},
+            'lora_enabled', 'lora_benchmark_mode',
+            # BLIS simulation state — toggling must invalidate cached previews
+            'use_blis', 'blis_manual', 'blis_cluster_nodes', 'blis_gpus_per_node',
+            'blis_gpu_model', 'blis_host_memory_gb', 'blis_fabric')},
             sort_keys=True, default=str) + f'|tok:{_token_fp(hf_token)}'
-        cached_scan = _PREVIEW_SCAN_CACHE.get(ns)
-        scan_key = bool(cached_scan)
+        from types import SimpleNamespace
+        from core.optimizer.pipeline import _synthetic_blis_resources
+
+        # Manual BLIS mode simulates a cluster the user described — the
+        # server's own scan is irrelevant and would (a) size the plan against
+        # the wrong cluster, or (b) drag in PD/EP stages the simulation
+        # doesn't support. Build the synthetic cluster instead; scan nothing.
+        manual_blis = bool(payload.get('use_blis')) and bool(payload.get('blis_manual'))
+        cached_scan = None if manual_blis else _PREVIEW_SCAN_CACHE.get(ns)
+        scan_key = bool(cached_scan) or manual_blis
         cached = _PREVIEW_RESULT_CACHE.get(cache_key)
         if cached and scan_key:
             emit('preview_test_plan_result', cached)
             return
 
-        if scan_key:
+        if manual_blis:
+            resources = _synthetic_blis_resources(SimpleNamespace(**{
+                k: v for k, v in (payload or {}).items()
+                if k.startswith('blis_') or k == 'use_blis'}))
+        elif scan_key:
             resources = cached_scan
         else:
             resources = SystemScanner(namespace=ns).scan_cluster()

@@ -191,6 +191,17 @@ def test_jobs_morph_single_test():
     assert preview['totals']['tests'] == 1
 
 
+def test_jobs_morph_long_run():
+    res = FakeResources()
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(objective='long_run', long_run_cycles=4),
+        resources=res, model_config=None,
+        model_size_gb=8, model_dtype='fp16', is_moe=False)
+    assert preview['stages'][0]['kind'] == 'long_run'
+    assert preview['stages'][0]['count'] == 1
+    assert preview['totals']['tests'] == 1
+
+
 def test_jobs_morph_config_gen():
     res = FakeResources()
     preview = test_plan_preview.build_preview(
