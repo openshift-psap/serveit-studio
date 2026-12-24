@@ -97,7 +97,7 @@ def init_http_security(app):
         # The existing UI uses inline scripts and event handlers; keep those
         # working while restricting remote scripts to the two known UI CDNs.
         response.headers.setdefault('Content-Security-Policy',
-            "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.socket.io https://cdn.plot.ly; "
+            "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plot.ly; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; "
             "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https: http://localhost:*")
