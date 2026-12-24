@@ -1383,7 +1383,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             try:
                 probe = self.metrics_collector.session.get(
                     f"{self.metrics_collector.config.thanos_url}/api/v1/query?query=up",
-                    timeout=5)
+                    timeout=5, verify=getattr(self.metrics_collector, 'verify', True))
                 pf_needs_reconnect = probe.status_code != 200
                 if pf_needs_reconnect:
                     logger.warning("Prometheus port-forward probe returned %s — reconnecting", probe.status_code)
