@@ -1490,6 +1490,13 @@ function updateBlisBlockVisibility() {
     if (storageSection) storageSection.style.display = config.use_blis ? 'none' : 'block';
     var imagesSection = document.getElementById('container-images-section');
     if (imagesSection) imagesSection.style.display = config.use_blis ? 'none' : 'block';
+
+    // BLIS: hide the Infrastructure step indicator entirely — it is skipped
+    var step2Ind = document.getElementById('step2-indicator');
+    if (step2Ind) step2Ind.style.display = config.use_blis ? 'none' : '';
+    // Goal Continue now targets Model in BLIS mode
+    var goalContinue = document.getElementById('next-step1');
+    if (goalContinue) goalContinue.textContent = config.use_blis ? 'Continue to Model →' : 'Continue to Infrastructure →';
     var manual = document.getElementById('blis-manual');
     var manualFields = document.getElementById('blis-manual-fields');
     if (manual) manual.checked = !!config.blis_manual;

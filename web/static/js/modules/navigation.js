@@ -127,6 +127,11 @@ function goToStep(step, skipSave) {
         return;
     }
 
+    // BLIS simulation deploys nothing — skip Infrastructure & Deployment entirely
+    if (step === 2 && config.use_blis) {
+        step = 3;
+    }
+
     // Hide all sections
     for (let i = 1; i <= 8; i++) {
         const section = document.getElementById(`step${i}-section`);
