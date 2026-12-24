@@ -139,3 +139,21 @@ Everywhere else it's noise.
 - Non-AgentX presets now clear stale corpus mode (presets are hermetic — Quick Chat after AgentX won't silently stay in trace replay).
 
 **Status:** FIXED (pending deploy — nothing pushed to the instance yet).
+
+## 12. Presets were toy-scale; restructure into groups, add realistic configs
+
+**Where:** Step 5 — Workload Configuration → 🎯 Workload Presets.
+
+**What I see:** Presets like Quick Chat 500/200 and RAG 4K/500 — too small to represent production workloads. Asked for data-grounded research (AgentX corpus stats + published traces), an updated deck, new presets, and grouping.
+
+**Data used:**
+- AgentX/WekaTrace corpus (in the workload image, 393 sessions / ~99K leaf requests): ISL p10=33K, p25=65K, p50=142K, p75=310K, p90=550K (cumulative conversation); OSL p50=444, p90=2.7K, p99=9.3K — real agentic coding is far beyond any synthetic preset; AgentX (trace replay) is the only honest representation.
+- BurstGPT (Azure OpenAI, 10.31M traces): conversation = Zipf prompt lengths, median 2 requests/conversation; API = bursty, machine-paced — motivates the new "🌐 API (Automated)" preset.
+- SemiAnalysis InferenceX / Nemotron agentic guidance: keep Agentic (Light/Full), raise first-turn context sizes.
+
+**Changes (this commit):**
+- Presets card broken into 4 groups: 💬 Chat & Copilots / 📚 Knowledge & Documents / 💻 Code & Agentic / 🏢 Enterprise Scale.
+- 20 presets (was 16): new = 👥 Customer Support, 📝 Summarization (20K/2.5K), 📚 Long Doc QA (64K), 🌐 API (Automated, 500 users).
+- Updated to production-representative sizes: Quick Chat 1.5K/300; RAG 12K/1.2K; Code Assistant 6K/1.5K; Code Completion 2.5K/150 @ 150 users; Multi-turn Chat 1.5K/600 × 8 turns; SaaS 2K/500; Batch 8K/2K; Batch Offline 4K/1K; Long Context 90K/2K; Agentic Coding 8K/1.5K + 64K first prompt; Agentic Output 425→800.
+
+**Status:** FIXED (pending deploy).

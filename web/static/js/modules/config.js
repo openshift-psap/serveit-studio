@@ -2085,98 +2085,117 @@ socket.on('image_tags_result', function(data) {
 
 // Workload presets
 var WORKLOAD_PRESETS = {
+    // -- Chat & copilots: interactive, latency-sensitive, high volume ------
     chat: {
-        isl: 500, osl: 200, isl_stdev: 250, osl_stdev: 100,
+        isl: 1500, osl: 300, isl_stdev: 700, osl_stdev: 150,
         users: 50, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 500, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+    },
+    support: {
+        isl: 2500, osl: 400, isl_stdev: 1200, osl_stdev: 200,
+        users: 60, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 1200, prefix_count: 1,
+        prefix_cache_hit_pct: 30, prefix_cache_mode: 'identical',
+    },
+    voice: {
+        isl: 300, osl: 120, isl_stdev: 150, osl_stdev: 60,
+        users: 100, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        isl_min: 30, isl_max: 2000, osl_min: 20, osl_max: 500,
+        prefix_tokens: 0, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+    },
+    code_complete: {
+        isl: 2500, osl: 150, isl_stdev: 1500, osl_stdev: 80,
+        users: 150, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 1500, prefix_count: 1,
+        prefix_cache_hit_pct: 60, prefix_cache_mode: 'shared_prefix',
+    },
+    moderation: {
+        isl: 2000, osl: 10, isl_stdev: 1000, osl_stdev: 5,
+        users: 300, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 1500, prefix_count: 1,
+        prefix_cache_hit_pct: 40, prefix_cache_mode: 'identical',
+    },
+
+    // -- Knowledge & documents: RAG, long docs, summarization ---------------
+    rag: {
+        isl: 12000, osl: 1200, isl_stdev: 6000, osl_stdev: 500,
+        users: 60, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 4000, prefix_count: 5,
+        prefix_cache_hit_pct: 60, prefix_cache_mode: 'multi_group', prefix_cache_groups: 5,
+    },
+    rag_hot: {
+        isl: 8000, osl: 800, isl_stdev: 4000, osl_stdev: 250,
+        users: 80, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 4000, prefix_count: 1,
+        prefix_cache_hit_pct: 80, prefix_cache_mode: 'shared_prefix',
+    },
+    summarize: {
+        isl: 20000, osl: 2500, isl_stdev: 8000, osl_stdev: 1000,
+        users: 20, turns: null, turn_delay: null, turn_delay_stdev: null,
         first_prompt_tokens: null, first_prompt_tokens_stdev: null,
         prefix_tokens: 0, prefix_count: 1,
         prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
     },
+    longdoc: {
+        isl: 40000, osl: 1000, isl_stdev: 15000, osl_stdev: 400,
+        users: 10, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 0, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+    },
+    long_context: {
+        isl: 90000, osl: 2000, isl_stdev: 20000, osl_stdev: 800,
+        users: 10, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 0, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+    },
+
+    // -- Code & agentic: repo-aware assistants and tool-calling agents ------
     code: {
-        isl: 2000, osl: 2000, isl_stdev: 1000, osl_stdev: 1000,
+        isl: 6000, osl: 1500, isl_stdev: 3000, osl_stdev: 600,
         users: 30, turns: null, turn_delay: null, turn_delay_stdev: null,
         first_prompt_tokens: null, first_prompt_tokens_stdev: null,
-        prefix_tokens: 0, prefix_count: 1,
+        prefix_tokens: 3000, prefix_count: 1,
         prefix_cache_hit_pct: 50, prefix_cache_mode: 'shared_prefix',
     },
-    rag: {
-        isl: 4000, osl: 500, isl_stdev: 2000, osl_stdev: 250,
-        users: 100, turns: null, turn_delay: null, turn_delay_stdev: null,
-        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
-        prefix_tokens: 0, prefix_count: 1,
-        prefix_cache_hit_pct: 60, prefix_cache_mode: 'multi_group', prefix_cache_groups: 5,
-    },
     agentic_light: {
-        isl: 1500, osl: 425, isl_stdev: 1200, osl_stdev: 825,
+        isl: 2000, osl: 800, isl_stdev: 1200, osl_stdev: 400,
         isl_min: 100, isl_max: 10000, osl_min: 50, osl_max: 10000,
-        users: 30, turns: 30,
+        users: 20, turns: 30,
         turn_delay: 15, turn_delay_stdev: 55, turn_delay_min: 1, turn_delay_max: 100,
-        first_prompt_tokens: 10000, first_prompt_tokens_stdev: 14600,
-        first_prompt_tokens_min: 1000, first_prompt_tokens_max: 100000,
+        first_prompt_tokens: 16000, first_prompt_tokens_stdev: 8000,
+        first_prompt_tokens_min: 2000, first_prompt_tokens_max: 64000,
         prefix_tokens: 3000, prefix_count: 1,
         prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
     },
     agentic_full: {
-        isl: 1500, osl: 425, isl_stdev: 1200, osl_stdev: 825,
+        isl: 2000, osl: 800, isl_stdev: 1200, osl_stdev: 400,
         isl_min: 100, isl_max: 10000, osl_min: 50, osl_max: 10000,
-        users: 30, turns: 300,
+        users: 15, turns: 300,
         turn_delay: 15, turn_delay_stdev: 55, turn_delay_min: 1, turn_delay_max: 100,
         first_prompt_tokens: 160000, first_prompt_tokens_stdev: 233600,
         first_prompt_tokens_min: 10000, first_prompt_tokens_max: 990000,
         prefix_tokens: 3000, prefix_count: 1,
         prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
     },
-    multiturn_chat: {
-        isl: 1000, osl: 500, isl_stdev: 500, osl_stdev: 250,
-        users: 50, turns: 10,
-        turn_delay: null, turn_delay_stdev: null,
-        turn_delay_min: null, turn_delay_max: null,
-        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
-        first_prompt_tokens_min: null, first_prompt_tokens_max: null,
-        prefix_tokens: 2000, prefix_count: 1,
+    agentic_coding: {
+        isl: 8000, osl: 1500, isl_stdev: 4000, osl_stdev: 600,
+        users: 15, turns: 100,
+        turn_delay: 10, turn_delay_stdev: 20, turn_delay_min: 1, turn_delay_max: 60,
+        first_prompt_tokens: 64000, first_prompt_tokens_stdev: 80000,
+        first_prompt_tokens_min: 8000, first_prompt_tokens_max: 350000,
+        prefix_tokens: 3000, prefix_count: 1,
         prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
-    },
-    batch: {
-        isl: 4000, osl: 4000, isl_stdev: 2000, osl_stdev: 2000,
-        users: 200, turns: null, turn_delay: null, turn_delay_stdev: null,
-        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
-        prefix_tokens: 0, prefix_count: 1,
-        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
-    },
-    voice: {
-        isl: 120, osl: 80, isl_stdev: 60, osl_stdev: 30,
-        users: 100, turns: null, turn_delay: null, turn_delay_stdev: null,
-        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
-        prefix_tokens: 0, prefix_count: 1,
-        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
-    },
-    code_complete: {
-        isl: 500, osl: 60, isl_stdev: 200, osl_stdev: 30,
-        users: 200, turns: null, turn_delay: null, turn_delay_stdev: null,
-        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
-        prefix_tokens: 1500, prefix_count: 1,
-        prefix_cache_hit_pct: 50, prefix_cache_mode: 'shared_prefix',
-    },
-    long_context: {
-        isl: 60000, osl: 1000, isl_stdev: 15000, osl_stdev: 500,
-        users: 10, turns: null, turn_delay: null, turn_delay_stdev: null,
-        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
-        prefix_tokens: 0, prefix_count: 1,
-        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
-    },
-    batch_offline: {
-        isl: 2000, osl: 1000, isl_stdev: 1000, osl_stdev: 500,
-        users: 500, turns: null, turn_delay: null, turn_delay_stdev: null,
-        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
-        prefix_tokens: 0, prefix_count: 1,
-        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
-    },
-    saas: {
-        isl: 800, osl: 300, isl_stdev: 400, osl_stdev: 150,
-        users: 100, turns: null, turn_delay: null, turn_delay_stdev: null,
-        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
-        prefix_tokens: 0, prefix_count: 1,
-        prefix_cache_hit_pct: 40, prefix_cache_mode: 'multi_group', prefix_cache_groups: 20,
     },
     agentx: {
         // AgentX / WekaTrace trace replay: the corpus carries conversation
@@ -2193,28 +2212,46 @@ var WORKLOAD_PRESETS = {
         use_corpus: true,
         dataset_source_mode: 'wekatrace',
     },
-    moderation: {
-        isl: 1500, osl: 5, isl_stdev: 800, osl_stdev: 2,
-        users: 300, turns: null, turn_delay: null, turn_delay_stdev: null,
+
+    // -- Enterprise scale: many tenants, automated APIs, offline batch ------
+    saas: {
+        isl: 2000, osl: 500, isl_stdev: 800, osl_stdev: 250,
+        users: 100, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 1500, prefix_count: 50,
+        prefix_cache_hit_pct: 40, prefix_cache_mode: 'multi_group', prefix_cache_groups: 20,
+    },
+    api: {
+        // BurstGPT-style automated API traffic: bursty, machine-initiated,
+        // short prompts, no human session timing.
+        isl: 1500, osl: 400, isl_stdev: 2500, osl_stdev: 250,
+        users: 500, turns: null, turn_delay: null, turn_delay_stdev: null,
         first_prompt_tokens: null, first_prompt_tokens_stdev: null,
         prefix_tokens: 0, prefix_count: 1,
         prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
     },
-    agentic_coding: {
-        isl: 4000, osl: 1000, isl_stdev: 2000, osl_stdev: 500,
-        users: 15, turns: 100,
-        turn_delay: 10, turn_delay_stdev: 20, turn_delay_min: 1, turn_delay_max: 60,
-        first_prompt_tokens: 50000, first_prompt_tokens_stdev: 70000,
-        first_prompt_tokens_min: 5000, first_prompt_tokens_max: 250000,
-        prefix_tokens: 3000, prefix_count: 1,
+    batch: {
+        isl: 8000, osl: 2000, isl_stdev: 4000, osl_stdev: 1000,
+        users: 150, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 0, prefix_count: 1,
         prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
     },
-    rag_hot: {
-        isl: 4000, osl: 500, isl_stdev: 2000, osl_stdev: 250,
-        users: 100, turns: null, turn_delay: null, turn_delay_stdev: null,
+    batch_offline: {
+        isl: 4000, osl: 1000, isl_stdev: 2000, osl_stdev: 500,
+        users: 500, turns: null, turn_delay: null, turn_delay_stdev: null,
         first_prompt_tokens: null, first_prompt_tokens_stdev: null,
-        prefix_tokens: 2500, prefix_count: 1,
-        prefix_cache_hit_pct: 80, prefix_cache_mode: 'shared_prefix',
+        prefix_tokens: 0, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+    },
+    multiturn_chat: {
+        isl: 1500, osl: 600, isl_stdev: 700, osl_stdev: 300,
+        users: 50, turns: 8,
+        turn_delay: null, turn_delay_stdev: null,
+        turn_delay_min: null, turn_delay_max: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 2000, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
     },
 };
 
@@ -2376,22 +2413,33 @@ function applyWorkloadPreset(name) {
 
     // Show description
     var descriptions = {
-        chat: '💬 <strong>Quick Chat</strong> — FAQ bot, customer support, short Q&A conversations. Short prompts (500 tokens), short responses (200 tokens), 50 concurrent users.',
-        code: '💻 <strong>Code Assistant</strong> — IDE copilot, code completion, function generation with repo context. Medium prompts and responses (2000 tokens each), 30 users, 50% shared prefix cache.',
-        rag: '📄 <strong>RAG / Document QA</strong> — Retrieved documents + question, summarization, knowledge base queries. Long prompts (4000 tokens), short responses (500 tokens), 100 users, 60% cache across 5 groups.',
-        multiturn_chat: '🔄 <strong>Multi-turn Chat</strong> — Conversational assistant with history. Customer support, tutoring, therapy bots. 10 turns per session, 2K shared system prompt, 50 concurrent users.',
-        agentic_light: '🤖 <strong>Agentic (Light)</strong> — Tool-calling agent with 30 turns per session. Simulates tool call latency (15s avg), 10K first-turn context, 3K shared system prompt, 30 concurrent sessions.',
-        agentic_full: '🧠 <strong>Agentic (Full)</strong> — Long agentic coding sessions based on the Nemotron guide workload. 300 turns, 160K first-turn context (repo/tool definitions), 3K shared system prompt, 15s tool call delay, 30 concurrent sessions.',
-        batch: '📦 <strong>Batch / Pipeline</strong> — Offline processing, large documents, CI/CD pipelines. Long prompts and responses (4000 tokens each), 200 concurrent requests for maximum throughput.',
-        voice: '🎙️ <strong>Voice Assistant</strong> — Microphone assistant: short prompts (120 tokens), short replies (80 tokens), 100 concurrent users. SLO: low TTFT.',
-        code_complete: '⌨️ <strong>Code Completion</strong> — Fill-in-the-middle, high request rate. Short prompts (500 tokens), very short replies (60 tokens), 200 users, repo-context prefix cache.',
-        long_context: '📚 <strong>Long Context (100k)</strong> — Long-document summarization/QA, 60K input tokens, 1000 token replies, 10 concurrent users.',
-        batch_offline: '🏭 <strong>Batch Offline ×500</strong> — Offline batch inference at 500 concurrent requests for maximum throughput. No latency SLO.',
-        saas: '🏢 <strong>Multi-tenant SaaS</strong> — Many users sharing system prompts. 800/300 tokens, 100 users, 40% cache reuse across 20 prefix groups.',
-        moderation: '🛡️ <strong>Safety / Moderation</strong> — Content filtering. 1500 token input, ~5 token answers, 300 concurrent requests.',
-        agentic_coding: '👩‍💻 <strong>Agentic Coding</strong> — Repo-context agentic coding sessions, ~100 turns with tool-call latency, 50K first-turn context, 3K shared system prompt, 15 sessions.',
-        agentx: '🪃 <strong>AgentX — Trace Replay</strong> — 393 real Claude Code sessions (SemiAnalysis Weka trace): multi-turn ISL growth, native session timing, hash-block cache sharing. Synthetic ISL/OSL/turns are ignored — the trace drives the run.',
-        rag_hot: '🔥 <strong>RAG (Hot Cache)</strong> — Same knowledge-base prefix served repeatedly. 4K prompts / 500 token replies, 80% prefix cache reuse, 100 users.',
+        // Chat & copilots
+        chat: '💬 <strong>Quick Chat</strong> — FAQ bot, support, short Q&A. 1.5K prompts, 300 replies, 50% system prompt cached, 50 concurrent users.',
+        support: '👥 <strong>Customer Support</strong> — Troubleshooting with conversation history and a 1.2K company prompt. 2.5K in / 400 out, 60 users.',
+        voice: '🎙️ <strong>Voice Assistant</strong> — Mic assistant with sub-second SLO. 300 in / 120 out, 100 concurrent users.',
+        code_complete: '⌨️ <strong>Code Completion</strong> — Fill-in-the-middle at high rate. 2.5K repo-context tokens in, ~150 out, 150 users, 60% shared-prefix cache hit.',
+        moderation: '🛡️ <strong>Safety / Moderation</strong> — Content filtering. 2K in, ~10 out, 300 concurrent requests. SLO: throughput.',
+        multiturn_chat: '🔄 <strong>Multi-turn Chat</strong> — 8-turn conversations with history (BurstGPT-style). 1.5K in / 600 out per turn, 2K shared system prompt, 50 users.',
+
+        // Knowledge & documents
+        rag: '📄 <strong>RAG / Doc QA</strong> — Retrieved docs + question (8K-16K context). 12K in / 1.2K out, 60% cache across 5 groups, 60 users.',
+        rag_hot: '🔥 <strong>RAG (Hot Cache)</strong> — Same KB prefix served repeatedly. 8K in / 800 out, 80% prefix cache reuse, 80 users.',
+        summarize: '📝 <strong>Summarization</strong> — Condense long reports/threads. 20K in / 2.5K out, 20 users.',
+        longdoc: '📚 <strong>Long Doc QA (64K)</strong> — Monthly reports / manuals. 40K in / 1K out, 10 users.',
+        long_context: '📜 <strong>Long Context (100K)</strong> — Repo dumps / book-scale docs. 90K in / 2K out, 10 users.',
+
+        // Code & agentic
+        code: '💻 <strong>Code Assistant</strong> — IDE copilot with repo context. 6K in / 1.5K out, 30 users, 50% shared-prefix cache.',
+        agentic_light: '🤖 <strong>Agentic (Light)</strong> — Tool-calling agent, 30 turns. 2K/2000-token turns, ~16K first-turn context, 15s avg tool latency, 20 sessions.',
+        agentic_full: '🧠 <strong>Agentic (Full)</strong> — Long coding sessions (Nemotron). 300 turns, 160K first-turn context (repo/tools), 15s tool latency, 15 sessions.',
+        agentic_coding: '👩‍💻 <strong>Agentic Coding</strong> — Repo-context coding loops, ~100 turns, ~64K first-turn context, 15 sessions.',
+        agentx: '🪃 <strong>AgentX — Trace Replay</strong> — 393 real Claude Code sessions (SemiAnalysis Weka trace): multi-turn ISL growth (p50 ~142K cumulative), native session timing, hash-block cache sharing. Synthetic settings are ignored — the trace drives the run.',
+
+        // Enterprise scale
+        saas: '🏢 <strong>Multi-tenant SaaS</strong> — Shared system prompts across tenants. 2K in / 500 out, 100 users, 40% cache reuse across 20 groups.',
+        api: '🌐 <strong>API (Automated)</strong> — BurstGPT-style machine traffic: bursty, no human pacing. 1.5K in / 400 out, 500 users.',
+        batch: '📦 <strong>Batch / Pipeline</strong> — Offline processing, big docs, CI/CD. 8K in / 2K out, 150 concurrent requests.',
+        batch_offline: '🏭 <strong>Batch Offline ×500</strong> — Offline batch inference, maximum throughput. 4K in / 1K out, 500 users. No latency SLO.',
     };
     var descEl = document.getElementById('preset-description');
     if (descEl && descriptions[name]) {
