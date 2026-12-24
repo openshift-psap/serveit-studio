@@ -1182,7 +1182,8 @@ def get_blis_models():
     blis-substrate's catalog listing when the pinned BLIS version changes.
     """
     try:
-        models_file = os.path.join(os.path.dirname(__file__), 'data', 'blis-models.json')
+        from web.app_context import app as _app
+        models_file = os.path.join(_app.static_folder, 'blis-models.json')
         with open(models_file, 'r') as f:
             models = json.load(f)
         return jsonify(models)

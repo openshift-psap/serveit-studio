@@ -78,7 +78,8 @@ function showModelsError() {
 
 // Gallery loader — BLIS mode swaps in the simulator's catalog
 function loadModelGallery() {
-    var url = config.use_blis ? '/api/blis/models' : '/api/models';
+    // Static asset: guaranteed to load (no launcher-proxy allowlist dependency).
+    var url = config.use_blis ? '/static/blis-models.json' : '/api/models';
     var subtitle = document.getElementById('model-gallery-subtitle');
     if (subtitle) {
         subtitle.textContent = config.use_blis
@@ -120,27 +121,7 @@ function loadModelGallery() {
         })
         .catch(error => {
             console.error('Failed to load models:', error);
-            // /api/blis/models may not be allowlisted by the launcher proxy yet —
-            // fall back to the regular catalog so the gallery is never empty
-            if (config.use_blis && url !== '/api/models') {
-                fetch('/api/models')
-                    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-                    .then(models => {
-                        allModels = models;
-                        buildCategoryFilters();
-                        renderModels(models);
-                        var listEl = document.getElementById('model-list');
-                        if (listEl && config.model && !models.some(m => m.id === config.model)) {
-                            document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
-                        }
-                    })
-                    .catch(e2 => {
-                        console.error('Fallback model list also failed:', e2);
-                        showModelsError();
-                    });
-            } else {
-                showModelsError();
-            }
+            showModelsError();
         });
 }
 
