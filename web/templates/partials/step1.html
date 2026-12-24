@@ -62,15 +62,15 @@
                                 <div style="display:flex;flex-wrap:wrap;gap:12px;">
                                     <div style="min-width:150px;flex:1;">
                                         <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;">GPU nodes</label>
-                                        <input type="number" id="blis-cluster-nodes" min="1" max="999" placeholder="e.g. 2" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" oninput="config.blis_cluster_nodes=(parseInt(this.value)||0);saveConfig();">
+                                        <input type="number" id="blis-cluster-nodes" min="1" max="999" placeholder="e.g. 2" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" oninput="config.blis_cluster_nodes=(parseInt(this.value)||0);saveConfig();updateBlisBlockVisibility();">
                                     </div>
                                     <div style="min-width:150px;flex:1;">
                                         <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;">GPUs per node</label>
-                                        <input type="number" id="blis-gpus-per-node" min="1" max="64" placeholder="e.g. 8" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" oninput="config.blis_gpus_per_node=(parseInt(this.value)||0);saveConfig();">
+                                        <input type="number" id="blis-gpus-per-node" min="1" max="64" placeholder="e.g. 8" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" oninput="config.blis_gpus_per_node=(parseInt(this.value)||0);saveConfig();updateBlisBlockVisibility();">
                                     </div>
                                     <div style="min-width:170px;flex:1;">
                                         <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;">GPU model</label>
-                                        <select id="blis-gpu-model" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" onchange="config.blis_gpu_model=this.value||null;saveConfig();">
+                                        <select id="blis-gpu-model" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" onchange="config.blis_gpu_model=this.value||null;saveConfig();updateBlisBlockVisibility();">
                                             <option value="h200">NVIDIA H200</option>
                                             <option value="h100">NVIDIA H100</option>
                                             <option value="b200">NVIDIA B200</option>
@@ -84,7 +84,7 @@
                                     </div>
                                     <div style="min-width:150px;flex:1;">
                                         <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;">Host memory / node (GiB)</label>
-                                        <input type="number" id="blis-host-memory-gb" min="0" max="4096" placeholder="e.g. 1762" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" oninput="config.blis_host_memory_gb=(parseInt(this.value)||0);saveConfig();">
+                                        <input type="number" id="blis-host-memory-gb" min="0" max="4096" placeholder="e.g. 1762" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" oninput="config.blis_host_memory_gb=(parseInt(this.value)||0);saveConfig();updateBlisBlockVisibility();">
                                     </div>
                                 </div>
                                 <div style="font-size:0.8em;color:#64748b;margin-top:10px;">VRAM is taken from the GPU catalog for the selected model (H200 = 141GB). Leave Host memory empty to let BLIS fall back to its default capacity model.</div>
@@ -94,7 +94,7 @@
                                 <div id="blis-fabric-auto-row" style="display:none;font-size:0.9em;color:#0369a1;font-weight:600;background:#e0f2fe;border:1px solid #7dd3fc;border-radius:8px;padding:8px 12px;">Fabric (auto-detected from scan): <span id="blis-fabric-detected">—</span></div>
                                 <div id="blis-fabric-row" style="display:none;align-items:center;gap:8px;">
                                     <label for="blis-fabric" style="font-weight:600;color:#0c4a6e;font-size:0.9em;">BLIS inter-node fabric</label>
-                                    <select id="blis-fabric" onchange="config.blis_fabric=this.value||null;saveConfig();" style="padding:6px 10px;border:2px solid #7dd3fc;border-radius:6px;">
+                                    <select id="blis-fabric" onchange="config.blis_fabric=this.value||null;saveConfig();updateBlisBlockVisibility();" style="padding:6px 10px;border:2px solid #7dd3fc;border-radius:6px;">
                                         <option value="">Select fabric…</option>
                                         <option value="roce-200g">RoCE 200G</option>
                                         <option value="roce-400g">RoCE 400G</option>

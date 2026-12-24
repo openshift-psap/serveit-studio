@@ -1488,6 +1488,8 @@ function updateBlisBlockVisibility() {
     if (opts) opts.style.display = config.use_blis ? 'block' : 'none';
     var storageSection = document.getElementById('storage-section');
     if (storageSection) storageSection.style.display = config.use_blis ? 'none' : 'block';
+    var imagesSection = document.getElementById('container-images-section');
+    if (imagesSection) imagesSection.style.display = config.use_blis ? 'none' : 'block';
     var manual = document.getElementById('blis-manual');
     var manualFields = document.getElementById('blis-manual-fields');
     if (manual) manual.checked = !!config.blis_manual;
