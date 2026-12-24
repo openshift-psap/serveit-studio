@@ -2,29 +2,118 @@
                     <div class="step-section" id="step1-section" style="display: block;">
                         <h3>What do you want to run?</h3>
                         <p class="description">
-                            ServeIt benchmarks real deployments on your cluster and recommends the best configuration for your model and workload.
-                            One benchmark covers every architecture — Aggregated, PD and EP. The Recommendation tab in your report shows which wins for each criterion.
+                            Pick the kind of run. The default is a full configuration sweep across every architecture;
+                            you can also benchmark a single job or just simulate the whole thing.
                         </p>
 
                         <div class="goal-zone">
-                            <div class="arch-card goal-card goal-primary" data-goal="full_coverage" style="border:3px solid var(--rh-red-primary); background: linear-gradient(135deg,#fff5f5 0%,#ffffff 100%); padding:28px 32px;">
+                            <div class="arch-card goal-card goal-primary selected" data-goal="full_coverage" id="goal-full-coverage-card" style="border:3px solid var(--rh-red-primary); background: linear-gradient(135deg,#fff5f5 0%,#ffffff 100%); padding:28px 32px;">
                                 <div class="goal-kicker" style="color:var(--rh-red-primary);">Recommended</div>
-                                <h4 style="font-size:1.4em;margin:8px 0 12px;">Full Benchmark</h4>
+                                <h4 style="font-size:1.4em;margin:8px 0 12px;">Full configuration sweep</h4>
                                 <p style="font-size:1.05em;color:#334155;max-width:760px;">
-                                    Deploy and benchmark Aggregated, PD and Expert Parallel configurations,
-                                    plus the PD/EP split search and EPP tuning. The Recommendation tab in the
-                                    report then tells you which winner — by throughput, TTFT, ITL and cost — fits your workload.
+                                    Every supported architecture gets deployed and benchmarked end to end, for this
+                                    exact model on this exact cluster: <strong>Aggregated</strong> (single engine),
+                                    <strong>PD</strong> (prefill/decode disaggregation with a split search across TP
+                                    combinations), and <strong>EP</strong> (Expert Parallel for MoE models).
+                                    The sweep runs every valid tensor-parallel value, the PD/EP split search, EPP
+                                    routing-weight tuning, and concurrency calibration at full load. You get the
+                                    complete performance matrix — and the Recommendation tab in the report names the
+                                    winner per criterion (throughput, TTFT, ITL, cost), so you pick from data, not guesses.
                                 </p>
                                 <div class="goal-chips" style="margin-top:14px;">
                                     <span class="chip">Aggregated</span>
                                     <span class="chip">PD</span>
                                     <span class="chip">EP</span>
+                                    <span class="chip">EPP tuning</span>
                                     <span class="cost-badge cost-long">Long</span>
+                                </div>
+                            </div>
+
+                            <div class="arch-card goal-card" id="goal-blis-card" style="border:2px solid #0ea5e9;background:linear-gradient(135deg,#f0f9ff,#ffffff);padding:24px 28px;margin-top:14px;">
+                                <div class="goal-kicker" style="color:#0369a1;">No GPU Required</div>
+                                <h4 style="font-size:1.2em;margin:8px 0 10px;">Run a Simulation (BLIS) 🔬</h4>
+                                <p style="font-size:0.98em;color:#334155;max-width:760px;margin:0;">
+                                    Simulate the full configuration sweep on your cluster (or a cluster you describe)
+                                    instead of deploying anything. BLIS models the same architectures, TP values and
+                                    routing decisions — results are simulations and unsupported settings are reported
+                                    and excluded.
+                                </p>
+                                <div class="goal-chips" style="margin-top:12px;">
+                                    <span class="chip">No GPU time</span>
+                                    <span class="chip">Simulator</span>
+                                    <span class="cost-badge">Minutes</span>
                                 </div>
                             </div>
                         </div>
 
-                        <details class="advanced-section" style="border:2px solid #e2e8f0;border-radius:16px;overflow:hidden;margin-top:20px;">
+                        <div id="blis-options" style="display:none;border:2px solid #0ea5e9;border-radius:14px;background:#f0f9ff;padding:16px 20px;margin-top:14px;">
+                            <div style="font-weight:700;color:#0c4a6e;font-size:1em;margin-bottom:10px;">🔬 Simulation inputs</div>
+                            <div style="font-size:0.88em;color:#475569;margin-bottom:12px;line-height:1.5;">
+                                Runs against your scanned cluster automatically — GPU type, memory and network fabric are auto-detected.
+                                You can override the fabric and fleet size, or describe a cluster yourself and skip the scan entirely.
+                            </div>
+
+                            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin-bottom:12px;">
+                                <input type="checkbox" id="blis-manual" style="width:18px;height:18px;accent-color:#0ea5e9;" onchange="config.blis_manual=this.checked;saveConfig();updateBlisBlockVisibility();">
+                                <span style="font-size:0.95em;color:#0c4a6e;font-weight:600;">Describe a simulated cluster manually (no scan required)</span>
+                            </label>
+
+                            <div id="blis-manual-fields" style="display:none;padding:14px 16px;background:#ffffff;border:1px solid #bae6fd;border-radius:10px;">
+                                <div style="display:flex;flex-wrap:wrap;gap:12px;">
+                                    <div style="min-width:150px;flex:1;">
+                                        <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;">GPU nodes</label>
+                                        <input type="number" id="blis-cluster-nodes" min="1" max="999" placeholder="e.g. 2" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" oninput="config.blis_cluster_nodes=(parseInt(this.value)||0);saveConfig();">
+                                    </div>
+                                    <div style="min-width:150px;flex:1;">
+                                        <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;">GPUs per node</label>
+                                        <input type="number" id="blis-gpus-per-node" min="1" max="64" placeholder="e.g. 8" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" oninput="config.blis_gpus_per_node=(parseInt(this.value)||0);saveConfig();">
+                                    </div>
+                                    <div style="min-width:170px;flex:1;">
+                                        <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;">GPU model</label>
+                                        <select id="blis-gpu-model" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" onchange="config.blis_gpu_model=this.value||null;saveConfig();">
+                                            <option value="h200">NVIDIA H200</option>
+                                            <option value="h100">NVIDIA H100</option>
+                                            <option value="b200">NVIDIA B200</option>
+                                            <option value="gb200-nvl72">GB200 NVL72</option>
+                                            <option value="gb300">GB300</option>
+                                            <option value="a100-sxm">A100 SXM</option>
+                                            <option value="a100-80">A100 80GB</option>
+                                            <option value="l40s">L40S</option>
+                                            <option value="rtx6000pro-server">RTX PRO 6000</option>
+                                        </select>
+                                    </div>
+                                    <div style="min-width:150px;flex:1;">
+                                        <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;">Host memory / node (GiB)</label>
+                                        <input type="number" id="blis-host-memory-gb" min="0" max="4096" placeholder="e.g. 1762" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" oninput="config.blis_host_memory_gb=(parseInt(this.value)||0);saveConfig();">
+                                    </div>
+                                </div>
+                                <div style="font-size:0.8em;color:#64748b;margin-top:10px;">VRAM is taken from the GPU catalog for the selected model (H200 = 141GB). Leave Host memory empty to let BLIS fall back to its default capacity model.</div>
+                            </div>
+
+                            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-top:4px;">
+                                <div id="blis-fabric-auto-row" style="display:none;font-size:0.9em;color:#0369a1;font-weight:600;background:#e0f2fe;border:1px solid #7dd3fc;border-radius:8px;padding:8px 12px;">Fabric (auto-detected from scan): <span id="blis-fabric-detected">—</span></div>
+                                <div id="blis-fabric-row" style="display:none;align-items:center;gap:8px;">
+                                    <label for="blis-fabric" style="font-weight:600;color:#0c4a6e;font-size:0.9em;">BLIS inter-node fabric</label>
+                                    <select id="blis-fabric" onchange="config.blis_fabric=this.value||null;saveConfig();" style="padding:6px 10px;border:2px solid #7dd3fc;border-radius:6px;">
+                                        <option value="">Select fabric…</option>
+                                        <option value="roce-200g">RoCE 200G</option>
+                                        <option value="roce-400g">RoCE 400G</option>
+                                        <option value="roce-800g">RoCE 800G</option>
+                                        <option value="ib-400g">InfiniBand 400G</option>
+                                        <option value="ib-800g">InfiniBand 800G</option>
+                                        <option value="ethernet-100gbe">Ethernet 100G</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style="border:2px solid #e2e8f0;border-radius:14px;background:#ffffff;padding:14px 20px;margin-top:18px;">
+                            <label for="run-description-input" style="font-weight:700;color:#0c4a6e;display:block;margin-bottom:6px;">Run description <span style="font-weight:400;color:#94a3b8;font-size:0.85em;">(optional)</span></label>
+                            <p style="font-size:0.85em;color:#64748b;margin:0 0 10px;">A short note to identify this run — shows up in the run list and reports.</p>
+                            <input type="text" id="run-description-input" placeholder="e.g., Baseline test with 80% prefix cache on H200s" style="width:100%;padding:10px 14px;border:2px solid #e2e8f0;border-radius:8px;font-size:0.98em;box-sizing:border-box;" oninput="config.run_description=this.value;saveConfig();">
+                        </div>
+
+                        <details class="advanced-section" style="border:2px solid #e2e8f0;border-radius:16px;overflow:hidden;margin-top:18px;">
                             <summary style="padding:14px 20px;background:#f1f5f9;cursor:pointer;font-weight:700;color:#334155;">⚡ Advanced — run a specific job</summary>
                             <div style="padding:20px;">
                                 <p style="font-size:0.9em;color:#64748b;margin:0 0 14px;">Not an optimization — fixed tasks. Selecting one morphs the wizard accordingly.</p>

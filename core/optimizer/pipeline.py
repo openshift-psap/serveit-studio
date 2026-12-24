@@ -1,6 +1,89 @@
 """RecipeOptimizer — main pipeline orchestrator."""
 
 import os
+
+
+def _synthetic_blis_resources(config):
+    """Build a Simulated cluster from user-provided inputs (BLIS manual mode).
+
+    Mirrors what the scan would produce, using the real dataclasses so the
+    rest of the optimizer can't tell the difference.
+    """
+    from core.system_scanner import ClusterResources, NodeResources, NetworkInterface, CloudProvider
+
+    model = getattr(config, 'blis_gpu_model', None) or 'h200'
+    gpus = int(getattr(config, 'blis_gpus_per_node', 8) or 8)
+    nodes_req = int(getattr(config, 'blis_cluster_nodes', 0) or 0)
+    mem_gb = int(getattr(config, 'blis_host_memory_gb', 0) or 0)
+    chip = str(model).lower().replace('_', '-').replace(' ', '-')
+    vram = {
+        'h200': 143771, 'h100': 81920,
+        'b200': 184320, 'gb200-nvl72': 184320, 'gb300': 279552,
+        'a100-sxm': 81920, 'a100-80': 81920, 'l40s': 49152,
+        'rtx6000pro-server': 98304, 'rtx-pro-6000': 98304,
+    }.get(chip, 81920)
+    fab = (getattr(config, 'blis_fabric', None) or '').lower()
+    nic = None
+    if fab:
+        kind, _, rest = fab.partition('-')
+        rest_clean = rest.rstrip('g')
+        speed = int(rest_clean) if rest_clean.isdigit() else 0
+        if kind == 'roce':
+            nic = NetworkInterface(name='efa0', type='roce', vendor='Mellanox', model='ConnectX-7', count=8, speed_gbps=float(speed))
+        elif kind == 'ib':
+            nic = NetworkInterface(name='hfi1_0', type='infiniband', vendor='Intel', model='NDR', count=8, speed_gbps=float(speed))
+        elif kind == 'ethernet':
+            nic = NetworkInterface(name='eth0', type='ethernet', vendor='Mellanox', model='CX-6', count=1, speed_gbps=100.0)
+    nodes = max(nodes_req, 1)
+    synthetic_nodes = [
+        NodeResources(
+            name=f'blis-node-{i + 1}',
+            gpus=gpus,
+            gpu_type='nvidia.com/gpu',
+            gpu_vendor='NVIDIA',
+            gpu_model=model,
+            gpu_memory_mb=vram * gpus,
+            cpu_cores=192,
+            cpu_model='simulated',
+            memory_gb=mem_gb or 1,
+            has_rdma=bool(nic and nic.type in ('roce', 'infiniband')),
+            rdma_devices=([nic.name] if nic else []),
+            network_interfaces=([nic] if nic else []),
+            labels={'nvidia.com/gpu.count': str(gpus), 'nvidia.com/gpu.product': model},
+            status='Ready',
+            gpu_memory_source='nvidia-label',
+        )
+        for i in range(nodes)
+    ]
+    return ClusterResources(
+        total_gpus=gpus * nodes,
+        gpus_per_node={f'blis-node-{i + 1}': gpus for i in range(nodes)},
+        max_gpus_per_node=gpus,
+        min_gpus_per_node=gpus,
+        total_gpu_memory_gb=(vram * gpus * nodes) // 1024,
+        gpu_memory_per_gpu_mb=vram,
+        total_cpu_cores=192 * nodes,
+        total_memory_gb=(mem_gb or 1) * nodes,
+        node_count=nodes,
+        gpu_node_count=nodes,
+        has_rdma=bool(nic and nic.type in ('roce', 'infiniband')),
+        rdma_capable_nodes=nodes if (nic and nic.type in ('roce', 'infiniband')) else 0,
+        gpu_type='nvidia.com/gpu',
+        gpu_vendor='NVIDIA',
+        gpu_model=model,
+        total_network_interfaces=len([n for n in synthetic_nodes if n.network_interfaces]),
+        network_interfaces_by_type=({'roce': nodes} if nic and nic.type == 'roce' else ({'infiniband': nodes} if nic and nic.type == 'infiniband' else {'ethernet': nodes})),
+        network_interfaces_by_vendor={'Mellanox': nodes},
+        storage_classes=[],
+        nodes=synthetic_nodes,
+        cloud_provider=CloudProvider.UNKNOWN,
+        cpu_model='simulated',
+        host_model='simulated',
+        nic_models=([nic.model] if nic else None),
+        nic_speeds=({nic.name: nic.speed_gbps} if nic else None),
+    )
+
+
 import copy
 import time
 import json
@@ -102,9 +185,15 @@ class RecipeOptimizer(
         self.orchestrator.enable_epp_profile = bool(getattr(config, 'enable_epp_profile', True))
         self.orchestrator.gpu_wait_interval_seconds = int(getattr(config, 'gpu_wait_interval_seconds', 300) or 300)
 
-        # Scan cluster
-        self.cluster_resources = self.scanner.scan_cluster()
-        if self.cluster_resources and getattr(config, 'use_blis', False):
+        # Scan cluster — skipped entirely for a manual BLIS simulation
+        _blis_manual = getattr(config, 'use_blis', False) and getattr(config, 'blis_manual', False)
+        self.cluster_resources = None if _blis_manual else self.scanner.scan_cluster()
+        if _blis_manual:
+            self.cluster_resources = _synthetic_blis_resources(config)
+            self.log(f"BLIS manual cluster: {self.cluster_resources.node_count} node(s) x "
+                     f"{self.cluster_resources.gpus_per_node['blis-node-1']} {self.cluster_resources.gpu_model} "
+                     f"(VRAM {self.cluster_resources.gpu_memory_per_gpu_mb} MB/GPU)", 'info')
+        if self.cluster_resources and getattr(config, 'use_blis', False) and not _blis_manual:
             self.scanner.enrich_rdma_port_rates(
                 self.cluster_resources.nodes, self.orchestrator.deployment_manager.kubectl)
 
@@ -124,6 +213,16 @@ class RecipeOptimizer(
         if self.config.network_type is None:
             self.config.network_type = self._detect_network_type()
             self.log(f"Auto-detected network type: {self.config.network_type}")
+        # Manual BLIS simulation: the chosen fabric IS the network
+        if _blis_manual:
+            _fab = (getattr(self.config, 'blis_fabric', None) or '').lower()
+            if _fab.startswith('roce'):
+                self.config.network_type = 'dra'
+            elif _fab.startswith('ib'):
+                self.config.network_type = 'nad'
+            else:
+                self.config.network_type = 'eth0'
+            self.log(f"Network type for simulated cluster: {self.config.network_type} (from fabric {_fab or 'none'})", 'info')
         elif self.config.network_type == "dra" and not getattr(self.config, 'use_blis', False):
             # Defensive: don't trust a stale 'dra' claim (e.g. from a saved config
             # captured under an old provider heuristic) if the cluster no longer
@@ -176,16 +275,23 @@ class RecipeOptimizer(
         # GPU VRAM from cluster scan (fallback to 80 GB for A100/H100)
         self._gpu_vram_gb = 80.0
         if getattr(config, 'use_blis', False):
-            from core.blis_cluster import resolve_cluster_profile
-            selected = getattr(config, 'selected_nodes', None)
-            profile = resolve_cluster_profile(self.cluster_resources, selected)
-            memory_mb = profile.get('gpu_memory_per_gpu_mb')
-            if not memory_mb and not selected and self.cluster_resources:
+            if _blis_manual:
                 memory_mb = getattr(self.cluster_resources, 'gpu_memory_per_gpu_mb', None)
-            if not memory_mb:
-                raise ValueError('BLIS GPU nodes lack verified per-GPU memory')
-            self._gpu_vram_gb = memory_mb / 1024
-            self.log(f"GPU VRAM per GPU: {self._gpu_vram_gb:.0f} GB (selected nodes)")
+                if not memory_mb:
+                    raise ValueError('BLIS manual cluster lacks a GPU model — pick one in the goal step')
+                self._gpu_vram_gb = memory_mb / 1024
+                self.log(f"GPU VRAM per GPU: {self._gpu_vram_gb:.0f} GB (manual simulated cluster)")
+            else:
+                from core.blis_cluster import resolve_cluster_profile
+                selected = getattr(config, 'selected_nodes', None)
+                profile = resolve_cluster_profile(self.cluster_resources, selected)
+                memory_mb = profile.get('gpu_memory_per_gpu_mb')
+                if not memory_mb and not selected and self.cluster_resources:
+                    memory_mb = getattr(self.cluster_resources, 'gpu_memory_per_gpu_mb', None)
+                if not memory_mb:
+                    raise ValueError('BLIS GPU nodes lack verified per-GPU memory')
+                self._gpu_vram_gb = memory_mb / 1024
+                self.log(f"GPU VRAM per GPU: {self._gpu_vram_gb:.0f} GB (selected nodes)")
         elif self.cluster_resources and self.cluster_resources.gpu_memory_per_gpu_mb > 0:
             self._gpu_vram_gb = self.cluster_resources.gpu_memory_per_gpu_mb / 1024
             self.log(f"GPU VRAM per GPU: {self._gpu_vram_gb:.0f} GB (from cluster scan)")
@@ -2116,12 +2222,21 @@ class RecipeOptimizer(
         resources = getattr(self, 'cluster_resources', None) or getattr(self.config, 'cluster_resources', None)
         selected_nodes = (getattr(test_config, 'selected_nodes', None)
                           or getattr(self.config, 'selected_nodes', None))
+        synthetic = None
+        if getattr(self.config, 'use_blis', False) and getattr(self.config, 'blis_manual', False):
+            synthetic = _synthetic_blis_resources(self.config)
+            resources = synthetic
+            self.log(f"BLIS: manual simulated cluster — {len(synthetic['nodes'])} node(s) x {synthetic['gpus_per_node']} {synthetic['gpu_model']} (GPUs/node, VRAM {synthetic['gpu_memory_per_gpu_mb']} MB)", 'info')
         try:
             network = getattr(test_config, 'network_type', None) or getattr(self.config, 'network_type', None)
-            validate_gpu_resource_selection(
-                resources, selected_nodes, network,
-                getattr(test_config, 'dra_gpu_resource_key', None) or getattr(self.config, 'dra_gpu_resource_key', None),
-                getattr(test_config, 'selected_dra_classes', None) or getattr(self.config, 'selected_dra_classes', None))
+            if synthetic is not None:
+                # No cluster scan to validate against; the simulated profile is authoritative
+                pass
+            else:
+                validate_gpu_resource_selection(
+                    resources, selected_nodes, network,
+                    getattr(test_config, 'dra_gpu_resource_key', None) or getattr(self.config, 'dra_gpu_resource_key', None),
+                    getattr(test_config, 'selected_dra_classes', None) or getattr(self.config, 'selected_dra_classes', None))
             shared = getattr(self.config, 'selected_shared_device', None)
             selected_rdma = [shared] if network == 'shared_device' and shared else None
             profile = resolve_cluster_profile(resources, selected_nodes,

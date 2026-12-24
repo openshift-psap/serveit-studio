@@ -232,6 +232,10 @@ class RecipeOptimizerConfig:
     use_blis: bool = False  # run tests in BLIS simulation instead of on GPUs
     blis_cluster_nodes: int = 0  # fleet size override for simulation (capacity planning)
     blis_fabric: Optional[str] = None  # explicitly supplied BLIS network catalog identity
+    blis_manual: bool = False  # simulate without a cluster scan; cluster described by hand
+    blis_gpu_model: Optional[str] = None  # catalog GPU identity for the simulated cluster (e.g. 'h200')
+    blis_gpus_per_node: int = 0  # GPUs per node in the simulated cluster
+    blis_host_memory_gb: int = 0  # host RAM per simulated node (0 = BLIS default capacity model)
     wekatrace_source: str = "/app/traces/cc-traces-weka.jsonl"
     wekatrace_max_traces: int = 0
     # Native guidellm trace replay (kind=weka): conversation graphs, session

@@ -48,8 +48,11 @@ document.getElementById('next-step2').addEventListener('click', () => {
         }
     }
 
-    if (!maxGpus) {
-        logToConsole('❌ Please scan cluster resources first', 'error');
+    var blisManualReady = !!config.use_blis && !!config.blis_manual
+        && !!config.blis_gpu_model && (parseInt(config.blis_gpus_per_node, 10) || 0) >= 1
+        && !((parseInt(config.blis_cluster_nodes, 10) || 0) >= 2 && !config.blis_fabric);
+    if (!maxGpus && !blisManualReady) {
+        logToConsole('❌ Please scan cluster resources first (or switch to a BLIS simulation with a manual cluster)', 'error');
         return;
     }
 
@@ -245,6 +248,10 @@ document.getElementById('start-optimization').addEventListener('click', () => {
         concurrency_sweep_mode: config.concurrency_sweep_mode || 'architecture_aware',
         concurrency_sweep_use_epp_tuned: !!config.concurrency_sweep_use_epp_tuned,
         use_blis: !!config.use_blis,
+        blis_manual: !!config.blis_manual,
+        blis_gpu_model: config.blis_gpu_model || null,
+        blis_gpus_per_node: config.blis_gpus_per_node || null,
+        blis_host_memory_gb: config.blis_host_memory_gb || null,
         blis_fabric: config.blis_fabric || null,
         blis_cluster_nodes: config.blis_cluster_nodes || null
     });

@@ -81,3 +81,18 @@ Everywhere else it's noise.
 **Also:** Nothing on the page is clickable or collapsible in this state (expand/collapse for each stage/group does not respond) — check whether that's the same failure or a separate rendering bug.
 
 **Status:** recorded, investigating.
+
+## 7. Workload page: more presets, hide the rest under Advanced settings
+
+**Where:** Step 5 — Workload.
+
+**What I see:**
+- A small "🎯 Workload Presets" row (Quick Chat, Code Assistant, RAG / Doc QA, Multi-turn Chat, Agentic Light/Full, Batch / Pipeline, Import from Seed)
+- Everything else on the page is shown flat: Workload Type toggle, Synthetic Workload config, global variation fields, per-workload cards (W1-big-prefix / W2-mid-cached / W3-tiny), "+ Add another workload", Real Text Corpus, Prefix Cache Simulation (hit ratio, unique prefixes, structured prefix prompts, cache mode selector)
+
+**Requested change:**
+- Add a bunch more presets to "🎯 Workload Presets".
+- Hide everything else (all the fine-grained workload configuration — workload type, variation, ranges, corpus, prefix-cache simulation, etc.) behind an **Advanced settings** section, collapsed by default.
+- Presets stay one-click, help text stays; advanced still fully editable on expand.
+
+**Status:** recorded, not yet applied.

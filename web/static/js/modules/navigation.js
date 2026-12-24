@@ -957,6 +957,7 @@ socket.on('cluster_scan_result', function(data) {
 
     // Store in config
     config.cluster_resources = data;
+    if (typeof updateBlisBlockVisibility === 'function') updateBlisBlockVisibility();
     saveConfig();
 
     // Re-apply single test visibility after scan rebuilds the UI

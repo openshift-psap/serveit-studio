@@ -2943,6 +2943,10 @@ def handle_setup_storage(data):
                 'use_blis': bool(data.get('use_blis', False)),
                 'blis_cluster_nodes': int(data.get('blis_cluster_nodes', 0) or 0),
                 'blis_fabric': data.get('blis_fabric'),
+                'blis_manual': bool(data.get('blis_manual', False)),
+                'blis_gpu_model': data.get('blis_gpu_model'),
+                'blis_gpus_per_node': int(data.get('blis_gpus_per_node', 0) or 0),
+                'blis_host_memory_gb': int(data.get('blis_host_memory_gb', 0) or 0),
             }
             if resume_run_id:
                 optimization_data['resume_run_id'] = resume_run_id

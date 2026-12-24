@@ -52,6 +52,12 @@ function updateUIFromConfig() {
         if (typeof updateGoalSummary === 'function') updateGoalSummary(config.goal);
         updateSingleTestVisibility();
     }
+    if (typeof syncBlisCards === 'function') syncBlisCards();
+    if (document.getElementById('blis-cluster-nodes') && config.blis_cluster_nodes) document.getElementById('blis-cluster-nodes').value = config.blis_cluster_nodes;
+    if (document.getElementById('blis-gpus-per-node') && config.blis_gpus_per_node) document.getElementById('blis-gpus-per-node').value = config.blis_gpus_per_node;
+    if (document.getElementById('blis-gpu-model') && config.blis_gpu_model) document.getElementById('blis-gpu-model').value = config.blis_gpu_model;
+    if (document.getElementById('blis-host-memory-gb') && config.blis_host_memory_gb) document.getElementById('blis-host-memory-gb').value = config.blis_host_memory_gb;
+    if (document.getElementById('blis-fabric')) document.getElementById('blis-fabric').value = config.blis_fabric || '';
 
     // Restore single test deployment fields — must happen BEFORE selectSingleTestArch
     // which calls syncSingleTestToConfig and would overwrite config with HTML defaults
@@ -704,6 +710,8 @@ function updateUIFromConfig() {
     if (config.test_plan) {
         restoreTestPlan();
     }
+
+    if (typeof updateBlisBlockVisibility === 'function') updateBlisBlockVisibility();
 
     // Clamp AFTER the DOM holds the restored values — clamping earlier would
     // read stale inputs and overwrite the restored config.
@@ -1412,7 +1420,12 @@ var GOAL_SUMMARY = {
 function updateGoalSummary(goal) {
     var el = document.getElementById('goal-summary');
     if (!el) return;
-    var text = GOAL_SUMMARY[goal] || '';
+    var text;
+    if (config && config.use_blis) {
+        text = 'Simulation (BLIS): the full configuration sweep runs without deploying anything — results are simulations.';
+    } else {
+        text = GOAL_SUMMARY[goal] || '';
+    }
     el.textContent = text;
     el.classList.toggle('has-text', !!text);
 }
@@ -1422,12 +1435,122 @@ document.querySelectorAll('[data-goal]').forEach(card => {
     card.addEventListener('click', function() {
         document.querySelectorAll('[data-goal]').forEach(c => c.classList.remove('selected'));
         this.classList.add('selected');
+        // Selecting a job card clears the simulation toggle
+        config.use_blis = false;
+        config.blis_manual = false;
+        syncBlisCards();
         config.goal = this.dataset.goal;
         updateGoalSummary(config.goal);
         updateSingleTestVisibility();
+        updateBlisBlockVisibility();
         saveConfig();
+        if (typeof loadModelGallery === 'function') loadModelGallery();
+        if (typeof updateCalibrateCopy === 'function') updateCalibrateCopy();
     });
 });
+
+// BLIS simulation card selection (Goal page)
+function detectBlisFabric(data) {
+    if (!data || !data.nodes_detail || !data.nodes_detail.length) return null;
+    var key = null;
+    for (var i = 0; i < data.nodes_detail.length; i++) {
+        var n = data.nodes_detail[i];
+        if (!(n.gpus > 0)) continue;
+        var nics = (n.nics || []).filter(function(x){
+            var t = (x.type || '').toLowerCase();
+            return t === 'roce' || t === 'infiniband' || t === 'rdma' || t === 'ethernet';
+        });
+        if (!nics.length) return null;
+        var best = nics.reduce(function(a, b) { return (b.speed_gbps || 0) > (a.speed_gbps || 0) ? b : a; });
+        var t = (best.type || '').toLowerCase();
+        var spd = Math.round(best.speed_gbps || 0);
+        var k = null;
+        if (t === 'ethernet') k = 'ethernet-100gbe';
+        else if (t === 'infiniband' || t === 'rdma') k = (spd >= 800 ? 'ib-800g' : 'ib-400g');
+        else if (t === 'roce') k = (spd >= 800 ? 'roce-800g' : (spd >= 400 ? 'roce-400g' : 'roce-200g'));
+        if (!k) return null;
+        if (!key) key = k; else if (key !== k) return null;  // heterogeneous — user must pick
+    }
+    return key;
+}
+window.detectBlisFabric = detectBlisFabric;
+
+function syncBlisCards() {
+    var bc = document.getElementById('goal-blis-card');
+    var fc = document.getElementById('goal-full-coverage-card');
+    if (bc) bc.classList.toggle('selected', !!config.use_blis);
+    if (fc) fc.classList.toggle('selected', !config.use_blis);
+}
+window.syncBlisCards = syncBlisCards;
+
+function updateBlisBlockVisibility() {
+    var opts = document.getElementById('blis-options');
+    if (opts) opts.style.display = config.use_blis ? 'block' : 'none';
+    var manual = document.getElementById('blis-manual');
+    var manualFields = document.getElementById('blis-manual-fields');
+    if (manual) manual.checked = !!config.blis_manual;
+    if (manualFields) manualFields.style.display = config.blis_manual ? 'block' : 'none';
+
+    var detected = detectBlisFabric(config.cluster_resources);
+    var auto = document.getElementById('blis-fabric-auto-row');
+    var row = document.getElementById('blis-fabric-row');
+    var autoVal = document.getElementById('blis-fabric-detected');
+    if (config.blis_manual || !detected) {
+        if (auto) auto.style.display = 'none';
+        if (row) row.style.display = 'flex';
+    } else {
+        if (auto) { auto.style.display = 'block'; if (autoVal) autoVal.textContent = detected; }
+        if (row) row.style.display = 'none';
+    }
+
+    // Manual BLIS cluster is ready to go — enable Continue without a scan
+    var ready = !!(config.use_blis && config.blis_manual && config.blis_gpu_model && (parseInt(config.blis_gpus_per_node, 10) || 0) >= 1
+        && !((parseInt(config.blis_cluster_nodes, 10) || 0) >= 2 && !config.blis_fabric));
+    var nextBtn = document.getElementById('next-step2');
+    if (nextBtn && config.use_blis) {
+        if (ready) {
+            nextBtn.disabled = false;
+            nextBtn.textContent = 'Continue to Model →';
+            nextBtn.style.opacity = '1';
+        }
+    }
+}
+window.updateBlisBlockVisibility = updateBlisBlockVisibility;
+
+(function() {
+    var blisCard = document.getElementById('goal-blis-card');
+    var fullCard = document.getElementById('goal-full-coverage-card');
+    if (blisCard) {
+        blisCard.addEventListener('click', function() {
+            config.use_blis = true;
+            config.goal = 'full_coverage';
+            syncBlisCards();
+            document.querySelectorAll('[data-goal]').forEach(function(c) { c.classList.remove('selected'); });
+            updateGoalSummary(config.goal);
+            updateSingleTestVisibility();
+            updateBlisBlockVisibility();
+            saveConfig();
+            if (typeof loadModelGallery === 'function') loadModelGallery();
+            if (typeof updateCalibrateCopy === 'function') updateCalibrateCopy();
+        });
+    }
+    if (fullCard) {
+        fullCard.addEventListener('click', function() {
+            config.use_blis = false;
+            config.blis_manual = false;
+            config.goal = 'full_coverage';
+            syncBlisCards();
+            document.querySelectorAll('[data-goal]').forEach(function(c) { c.classList.remove('selected'); });
+            fullCard.classList.add('selected');
+            updateGoalSummary(config.goal);
+            updateSingleTestVisibility();
+            updateBlisBlockVisibility();
+            saveConfig();
+            if (typeof loadModelGallery === 'function') loadModelGallery();
+            if (typeof updateCalibrateCopy === 'function') updateCalibrateCopy();
+        });
+    }
+})();
 
 // Apply GPU/node presets from cluster scan data (works with live scan or cached config.cluster_resources)
 function applyGpuPresets(data) {
@@ -2019,6 +2142,64 @@ var WORKLOAD_PRESETS = {
         prefix_tokens: 0, prefix_count: 1,
         prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
     },
+    voice: {
+        isl: 120, osl: 80, isl_stdev: 60, osl_stdev: 30,
+        users: 100, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 0, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+    },
+    code_complete: {
+        isl: 500, osl: 60, isl_stdev: 200, osl_stdev: 30,
+        users: 200, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 1500, prefix_count: 1,
+        prefix_cache_hit_pct: 50, prefix_cache_mode: 'shared_prefix',
+    },
+    long_context: {
+        isl: 60000, osl: 1000, isl_stdev: 15000, osl_stdev: 500,
+        users: 10, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 0, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+    },
+    batch_offline: {
+        isl: 2000, osl: 1000, isl_stdev: 1000, osl_stdev: 500,
+        users: 500, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 0, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+    },
+    saas: {
+        isl: 800, osl: 300, isl_stdev: 400, osl_stdev: 150,
+        users: 100, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 0, prefix_count: 1,
+        prefix_cache_hit_pct: 40, prefix_cache_mode: 'multi_group', prefix_cache_groups: 20,
+    },
+    moderation: {
+        isl: 1500, osl: 5, isl_stdev: 800, osl_stdev: 2,
+        users: 300, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 0, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+    },
+    agentic_coding: {
+        isl: 4000, osl: 1000, isl_stdev: 2000, osl_stdev: 500,
+        users: 15, turns: 100,
+        turn_delay: 10, turn_delay_stdev: 20, turn_delay_min: 1, turn_delay_max: 60,
+        first_prompt_tokens: 50000, first_prompt_tokens_stdev: 70000,
+        first_prompt_tokens_min: 5000, first_prompt_tokens_max: 250000,
+        prefix_tokens: 3000, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+    },
+    rag_hot: {
+        isl: 4000, osl: 500, isl_stdev: 2000, osl_stdev: 250,
+        users: 100, turns: null, turn_delay: null, turn_delay_stdev: null,
+        first_prompt_tokens: null, first_prompt_tokens_stdev: null,
+        prefix_tokens: 2500, prefix_count: 1,
+        prefix_cache_hit_pct: 80, prefix_cache_mode: 'shared_prefix',
+    },
 };
 
 function applyWorkloadPreset(name) {
@@ -2152,6 +2333,14 @@ function applyWorkloadPreset(name) {
         agentic_light: '🤖 <strong>Agentic (Light)</strong> — Tool-calling agent with 30 turns per session. Simulates tool call latency (15s avg), 10K first-turn context, 3K shared system prompt, 30 concurrent sessions.',
         agentic_full: '🧠 <strong>Agentic (Full)</strong> — Long agentic coding sessions based on the Nemotron guide workload. 300 turns, 160K first-turn context (repo/tool definitions), 3K shared system prompt, 15s tool call delay, 30 concurrent sessions.',
         batch: '📦 <strong>Batch / Pipeline</strong> — Offline processing, large documents, CI/CD pipelines. Long prompts and responses (4000 tokens each), 200 concurrent requests for maximum throughput.',
+        voice: '🎙️ <strong>Voice Assistant</strong> — Microphone assistant: short prompts (120 tokens), short replies (80 tokens), 100 concurrent users. SLO: low TTFT.',
+        code_complete: '⌨️ <strong>Code Completion</strong> — Fill-in-the-middle, high request rate. Short prompts (500 tokens), very short replies (60 tokens), 200 users, repo-context prefix cache.',
+        long_context: '📚 <strong>Long Context (100k)</strong> — Long-document summarization/QA, 60K input tokens, 1000 token replies, 10 concurrent users.',
+        batch_offline: '🏭 <strong>Batch Offline ×500</strong> — Offline batch inference at 500 concurrent requests for maximum throughput. No latency SLO.',
+        saas: '🏢 <strong>Multi-tenant SaaS</strong> — Many users sharing system prompts. 800/300 tokens, 100 users, 40% cache reuse across 20 prefix groups.',
+        moderation: '🛡️ <strong>Safety / Moderation</strong> — Content filtering. 1500 token input, ~5 token answers, 300 concurrent requests.',
+        agentic_coding: '👩‍💻 <strong>Agentic Coding</strong> — Repo-context agentic coding sessions, ~100 turns with tool-call latency, 50K first-turn context, 3K shared system prompt, 15 sessions.',
+        rag_hot: '🔥 <strong>RAG (Hot Cache)</strong> — Same knowledge-base prefix served repeatedly. 4K prompts / 500 token replies, 80% prefix cache reuse, 100 users.',
     };
     var descEl = document.getElementById('preset-description');
     if (descEl && descriptions[name]) {

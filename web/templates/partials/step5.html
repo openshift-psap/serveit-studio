@@ -17,10 +17,22 @@
                                     <button type="button" onclick="applyWorkloadPreset('agentic_light')" title="Tool-calling agent, 30 turns per session, simulated tool latency" style="padding:8px 16px;font-size:12px;background:#fdf4ff;border:1.5px solid #e879f9;border-radius:8px;cursor:pointer;color:#86198f;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fae8ff'" onmouseout="this.style.background='#fdf4ff'">🤖 Agentic (Light)</button>
                                     <button type="button" onclick="applyWorkloadPreset('agentic_full')" title="Long agentic coding sessions (Nemotron guide), 300 turns, 160K first-turn context, 3K shared system prompt" style="padding:8px 16px;font-size:12px;background:#fdf2f8;border:1.5px solid #f472b6;border-radius:8px;cursor:pointer;color:#9d174d;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fce7f3'" onmouseout="this.style.background='#fdf2f8'">🧠 Agentic (Full)</button>
                                     <button type="button" onclick="applyWorkloadPreset('batch')" title="Offline processing, large documents, CI/CD pipelines, maximum throughput" style="padding:8px 16px;font-size:12px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;cursor:pointer;color:#5b21b6;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ede9fe'" onmouseout="this.style.background='#f5f3ff'">📦 Batch / Pipeline</button>
+                                    <button type="button" onclick="applyWorkloadPreset('voice')" title="Microphone assistant, short prompts, fast replies, low latency" style="padding:8px 16px;font-size:12px;background:#f0f9ff;border:1.5px solid #7dd3fc;border-radius:8px;cursor:pointer;color:#0369a1;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e0f2fe'" onmouseout="this.style.background='#f0f9ff'">🎙️ Voice Assistant</button>
+                                    <button type="button" onclick="applyWorkloadPreset('code_complete')" title="Fill-in-the-middle code completion, high request rate, short outputs" style="padding:8px 16px;font-size:12px;background:#eff6ff;border:1.5px solid #93c5fd;border-radius:8px;cursor:pointer;color:#1d4ed8;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#dbeafe'" onmouseout="this.style.background='#eff6ff'">⌨️ Code Completion</button>
+                                    <button type="button" onclick="applyWorkloadPreset('long_context')" title="100k+ token contexts — long-document summarization and QA" style="padding:8px 16px;font-size:12px;background:#fff7ed;border:1.5px solid #fdba74;border-radius:8px;cursor:pointer;color:#9a3412;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ffedd5'" onmouseout="this.style.background='#fff7ed'">📚 Long Context (100k)</button>
+                                    <button type="button" onclick="applyWorkloadPreset('batch_offline')" title="Offline batch inference, maximum throughput, no SLA" style="padding:8px 16px;font-size:12px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;cursor:pointer;color:#5b21b6;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ede9fe'" onmouseout="this.style.background='#f5f3ff'">🏭 Batch Offline ×500</button>
+                                    <button type="button" onclick="applyWorkloadPreset('saas')" title="Multi-tenant SaaS — many users, shared system prompts, 40% cache reuse" style="padding:8px 16px;font-size:12px;background:#ecfdf5;border:1.5px solid #6ee7b7;border-radius:8px;cursor:pointer;color:#047857;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#d1fae5'" onmouseout="this.style.background='#ecfdf5'">🏢 Multi-tenant SaaS</button>
+                                    <button type="button" onclick="applyWorkloadPreset('moderation')" title="Safety / moderation — very short outputs, very high volume" style="padding:8px 16px;font-size:12px;background:#fef2f2;border:1.5px solid #fca5a5;border-radius:8px;cursor:pointer;color:#b91c1c;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fee2e2'" onmouseout="this.style.background='#fef2f2'">🛡️ Safety / Moderation</button>
+                                    <button type="button" onclick="applyWorkloadPreset('agentic_coding')" title="Agentic coding — repo context, ~100 turns, simulated tool latency" style="padding:8px 16px;font-size:12px;background:#fdf2f8;border:1.5px solid #f472b6;border-radius:8px;cursor:pointer;color:#9d174d;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fce7f3'" onmouseout="this.style.background='#fdf2f8'">👩‍💻 Agentic Coding</button>
+                                    <button type="button" onclick="applyWorkloadPreset('rag_hot')" title="Hot RAG — 80% cache reuse on shared knowledge-base prefixes" style="padding:8px 16px;font-size:12px;background:#fefce8;border:1.5px solid #fde047;border-radius:8px;cursor:pointer;color:#854d0e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fef9c3'" onmouseout="this.style.background='#fefce8'">🔥 RAG (Hot Cache)</button>
                                 </div>
                                 <div id="preset-description" style="margin-top:10px;padding:10px 14px;background:#f8fafc;border-radius:8px;font-size:0.85em;color:#475569;display:none;border-left:3px solid #6366f1;"></div>
                             </div>
                         </div>
+
+                        <details class="advanced-section" id="workload-advanced" style="border:2px solid #e2e8f0;border-radius:12px;overflow:hidden;margin-bottom:20px;">
+                            <summary style="padding:14px 20px;background:#f1f5f9;cursor:pointer;font-weight:700;color:#334155;font-size:0.95em;">⚙️ Advanced settings — fine-tune ISL/OSL, workload type, variation, corpus &amp; prefix cache</summary>
+                            <div style="padding:4px 20px 20px;">
 
                         <!-- Seed Import -->
                         <div style="border:2px solid #0ea5e9;border-radius:12px;overflow:hidden;margin-bottom:20px;">
@@ -587,6 +599,10 @@
                                 </div>
 
                         </div>
+
+
+                            </div>
+                        </details>
 
                         <button class="action-button" id="next-step5">Continue to Test Config →</button>
                     </div>
