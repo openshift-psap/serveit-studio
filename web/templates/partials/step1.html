@@ -53,10 +53,16 @@
                                 You can override the fabric and fleet size, or describe a cluster yourself and skip the scan entirely.
                             </div>
 
-                            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin-bottom:12px;">
-                                <input type="checkbox" id="blis-manual" style="width:18px;height:18px;accent-color:#0ea5e9;" onchange="config.blis_manual=this.checked;saveConfig();updateBlisBlockVisibility();">
-                                <span style="font-size:0.95em;color:#0c4a6e;font-weight:600;">Describe a simulated cluster manually (no scan required)</span>
-                            </label>
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;margin-bottom:12px;padding:10px 14px;background:#e0f2fe;border:1px solid #7dd3fc;border-radius:10px;" onclick="var on=!document.getElementById('blis-manual').checked;document.getElementById('blis-manual').checked=on;config.blis_manual=on;var sw=document.getElementById('blis-manual-switch');sw.style.background=on?'#0ea5e9':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';saveConfig();updateBlisBlockVisibility();">
+                                <div>
+                                    <div style="font-size:0.95em;color:#0c4a6e;font-weight:600;">Describe a simulated cluster manually</div>
+                                    <div style="font-size:0.8em;color:#0369a1;margin-top:2px;">Skip any cluster scan — you provide nodes, GPUs, host RAM and fabric. The Infrastructure step is skipped.</div>
+                                </div>
+                                <input type="checkbox" id="blis-manual" style="display:none;" onchange="config.blis_manual=this.checked;saveConfig();updateBlisBlockVisibility();">
+                                <div id="blis-manual-switch" style="width:40px;height:22px;background:#ccc;border-radius:11px;position:relative;transition:background-color 0.2s;flex-shrink:0;">
+                                    <span style="position:absolute;top:2px;left:2px;width:18px;height:18px;background:white;border-radius:50%;transition:transform 0.2s;box-shadow:0 1px 3px rgba(0,0,0,0.2);display:block;"></span>
+                                </div>
+                            </div>
 
                             <div id="blis-manual-fields" style="display:none;padding:14px 16px;background:#ffffff;border:1px solid #bae6fd;border-radius:10px;">
                                 <div style="display:flex;flex-wrap:wrap;gap:12px;">

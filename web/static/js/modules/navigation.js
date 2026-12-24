@@ -127,8 +127,9 @@ function goToStep(step, skipSave) {
         return;
     }
 
-    // BLIS simulation deploys nothing — skip Infrastructure & Deployment entirely
-    if (step === 2 && config.use_blis) {
+    // BLIS deploys nothing — but the user still scans the cluster for the
+    // simulation's topology unless they describe a cluster manually.
+    if (step === 2 && config.use_blis && config.blis_manual) {
         step = 3;
     }
 

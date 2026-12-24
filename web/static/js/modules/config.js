@@ -1171,16 +1171,30 @@ function updateBlisBlockVisibility() {
     var opts = document.getElementById('blis-options');
     if (opts) opts.style.display = config.use_blis ? 'block' : 'none';
 
-    // BLIS: hide the Infrastructure step indicator entirely — it is skipped
+    // BLIS: the Infrastructure step is skipped only when the user describes
+    // the simulated cluster manually (no scan needed at all)
+    var skipInfra = config.use_blis && config.blis_manual;
     var step2Ind = document.getElementById('step2-indicator');
-    if (step2Ind) step2Ind.style.display = config.use_blis ? 'none' : '';
-    // Goal Continue now targets Model in BLIS mode
+    if (step2Ind) step2Ind.style.display = skipInfra ? 'none' : '';
+    // Goal Continue targets Model only when Infrastructure is skipped
     var goalContinue = document.getElementById('next-step1');
-    if (goalContinue) goalContinue.textContent = config.use_blis ? 'Continue to Model →' : 'Continue to Infrastructure →';
+    if (goalContinue) goalContinue.textContent = skipInfra ? 'Continue to Model →' : 'Continue to Infrastructure →';
     var manual = document.getElementById('blis-manual');
     var manualFields = document.getElementById('blis-manual-fields');
     if (manual) manual.checked = !!config.blis_manual;
     if (manualFields) manualFields.style.display = config.blis_manual ? 'block' : 'none';
+    var manualSw = document.getElementById('blis-manual-switch');
+    if (manualSw) {
+        manualSw.style.background = config.blis_manual ? '#0ea5e9' : '#ccc';
+        var knob = manualSw.querySelector('span');
+        if (knob) knob.style.transform = config.blis_manual ? 'translateX(18px)' : 'translateX(0)';
+    }
+
+    // BLIS needs no images and no storage — the run deploys nothing at all
+    var imagesCard = document.getElementById('images-card');
+    var storageCard = document.getElementById('storage-card');
+    if (imagesCard) imagesCard.style.display = config.use_blis ? 'none' : 'block';
+    if (storageCard) storageCard.style.display = config.use_blis ? 'none' : 'block';
 
     var pd = document.getElementById('preview-desc-benchmark');
     var pdl = document.getElementById('preview-desc-blis');

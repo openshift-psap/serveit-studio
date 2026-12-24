@@ -259,3 +259,17 @@ Everywhere else it's noise.
 - BLIS mode skips Step 2 entirely, unchanged.
 
 **Status:** FIXED (pending deploy).
+
+## 19. Infrastructure step must not be skipped just because BLIS is selected
+
+**Where:** Step 1 (BLIS goal card) + Step 2 (Infrastructure & Deployment).
+
+**Requested change:** Only skip the Infrastructure step when the user enables "🔬 Simulation inputs" (manual simulated cluster) — not merely by selecting the BLIS goal. The manual control should be a standard UI toggle switch, not a bare checkbox.
+
+**Changes (this commit):**
+- Step-2 go-to skip now requires `use_blis && blis_manual` (was `use_blis`); sidebar indicator and Goal Continue label follow the same condition ("Continue to Model →" only when the step is actually skipped).
+- The bare `blis-manual` checkbox is now the standard hidden-checkbox + switch-toggle pattern used across the UI; `updateBlisBlockVisibility()` syncs the switch visual state on restore.
+- In BLIS mode the irrelevant deployment cards are hidden (📦 Container Images, 💾 Storage Configuration — they were only ever hidden by the wholesale step skip, their "hidden in BLIS mode" comments were stale): BLIS auto mode now shows only scan/network/GPU allocation on Step 2. Images and storage stay hidden in all BLIS modes; nothing about real runs changes.
+- BLIS manual mode: no scan required at all (skip preserved). BLIS auto mode: user runs the explicit cluster scan like everyone else; topology (GPUs, fabric) comes from it.
+
+**Status:** FIXED (pending deploy).
