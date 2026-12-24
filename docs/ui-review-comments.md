@@ -242,3 +242,20 @@ Everywhere else it's noise.
 - "3-way compare (Aggregated vs PD vs EP)" is appended only when the plan actually contains all three stage kinds (was: ≥3 stages counted calibration, so dense/EP-less plans got a bogus 3-way compare).
 
 **Status:** FIXED (pending deploy).
+
+## 18. Infrastructure page auto-scanned on every visit; hard refresh forced re-scan
+
+**Where:** Step 2 — Infrastructure & Deployment.
+
+**Requested change:** Never auto-trigger the cluster scan on page entry/refresh; only when the user explicitly clicks "Run cluster scan". The scan result must be cached so a hard page refresh doesn't re-run it.
+
+**Root cause:** the wizard already persisted `config.cluster_resources` (server + localStorage), but the restore path never re-rendered the scan UI and `updateUIFromConfig` gated "resources visible?" on DOM state that restore never set — so every page load fell through to the auto-scan branch. Two other hidden auto-scan paths existed too (launcher preset vanished, saved scan missing storage classes).
+
+**Fix:**
+- The big live-scan handler is now shared: `window.renderClusterResources(data)` renders the full scan UI (network selection cards, NAD/SR-IOV/DRA sections, hardware table, storage dropdown, GPU limit, node selection, re-scan button). The `cluster_scan_result` socket event calls it; `restoreClusterResources()` (page-load path) calls the same renderer against the cached scan — no duplication, no drift.
+- Step 2 entry logic no longer scans: with a cached scan present it re-enables Continue and hides the CTA; without one it shows an explicit "🔍 Run cluster scan" empty state with Continue disabled until the scan completes.
+- The two hidden auto-scan emissions were removed (preset vanished → standalone selection renders + note to click Re-scan; storage-missing → note only).
+- The scan result now carries `scanned_at` (server timestamp); the Re-scan Hardware button title shows "Last scanned: …".
+- BLIS mode skips Step 2 entirely, unchanged.
+
+**Status:** FIXED (pending deploy).

@@ -340,6 +340,22 @@ function buildNicDetailRows(data) {
     return rows;
 }
 
+function runClusterScan() {
+    var cta = document.getElementById('scan-cta');
+    if (cta) cta.style.display = 'none';
+    document.getElementById('scanning-status').style.display = 'block';
+    document.getElementById('cluster-resources').style.display = 'none';
+    var nextStep2Btn = document.getElementById('next-step2');
+    if (nextStep2Btn) {
+        nextStep2Btn.disabled = true;
+        nextStep2Btn.textContent = 'Continue to Model → (Scanning...)';
+        nextStep2Btn.style.opacity = '0.6';
+    }
+    window._clusterScanInProgress = true;
+    logToConsole('🔍 Scanning cluster resources (explicit user request)...', 'info');
+    socket.emit('scan_cluster', {});
+}
+
 function rescanCluster() {
     // Hide resources and show scanning status
     document.getElementById('cluster-resources').style.display = 'none';

@@ -1204,6 +1204,7 @@ def handle_scan_cluster(data):
             'node_nfs_classes': _detect_node_nfs_classes(scanner, resources),
             # Gateway class to use for inference gateway
             'gateway_class': _detect_gateway_class(scanner),
+            'scanned_at': datetime.now().isoformat(),
             # Preset values from launcher (empty when running standalone)
             'preset_max_gpus': int(os.environ.get('PRESET_MAX_GPUS', 0)) or None,
             'preset_nodes': os.environ.get('PRESET_NODES', '').split(',') if os.environ.get('PRESET_NODES') else None,

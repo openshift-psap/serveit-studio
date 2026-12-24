@@ -196,30 +196,28 @@ function goToStep(step, skipSave) {
         // Show/hide single test deployment config
         if (typeof updateSingleTestVisibility === 'function') updateSingleTestVisibility();
 
-        // Check if cluster resources already scanned
-        if (config.cluster_resources && document.getElementById('cluster-resources').style.display !== 'none') {
-            // Resources already loaded - enable button immediately
-            const nextStep2Btn = document.getElementById('next-step2');
-            nextStep2Btn.disabled = false;
-            nextStep2Btn.textContent = 'Continue to Model →';
-            nextStep2Btn.style.opacity = '1';
+        const nextStep2Btn = document.getElementById('next-step2');
+        const ctaEl = document.getElementById('scan-cta');
+        if (config.cluster_resources) {
+            // Cached scan — re-render it, never auto-scan. The user can
+            // explicitly Re-scan Hardware.
+            if (ctaEl) ctaEl.style.display = 'none';
+            if (nextStep2Btn) {
+                nextStep2Btn.disabled = false;
+                nextStep2Btn.textContent = 'Continue to Model →';
+                nextStep2Btn.style.opacity = '1';
+                nextStep2Btn.title = '';
+            }
         } else {
-            // Auto-scan cluster resources when entering step 5
-            // Disable next button and show scanning status
-            const nextStep2Btn = document.getElementById('next-step2');
-            nextStep2Btn.disabled = true;
-            nextStep2Btn.textContent = 'Continue to Model → (Scanning...)';
-            nextStep2Btn.style.opacity = '0.6';
-
-            // Hide cluster resources div and show scanning status
+            // No scan yet — wait for the explicit "Run cluster scan" click.
             document.getElementById('cluster-resources').style.display = 'none';
-            document.getElementById('scanning-status').style.display = 'block';
-
-            // Trigger cluster scan
-            if (!window._clusterScanInProgress) {
-                logToConsole('🔍 Auto-scanning cluster resources...', 'info');
-                window._clusterScanInProgress = true;
-                socket.emit('scan_cluster', {});
+            document.getElementById('scanning-status').style.display = 'none';
+            if (ctaEl) ctaEl.style.display = 'block';
+            if (nextStep2Btn) {
+                nextStep2Btn.disabled = true;
+                nextStep2Btn.textContent = 'Continue to Model →';
+                nextStep2Btn.style.opacity = '0.4';
+                nextStep2Btn.title = 'Run the cluster scan first';
             }
         }
     }
@@ -342,7 +340,7 @@ socket.on('load_config_result', function(data) {
     }
 });
 
-socket.on('cluster_scan_result', function(data) {
+window.renderClusterResources = function(data) {
     window._clusterScanInProgress = false;
     logToConsole('✅ Cluster scan complete!', 'success');
     logToConsole(`   Total GPUs: ${data.total_gpus}`, 'info');
@@ -947,12 +945,16 @@ socket.on('cluster_scan_result', function(data) {
         if (nodeEnabled) validateNodeSelection();
     }
 
-    // Hide scanning status and show resources section
+    // Hide CTA, hide scanning status, show resources section
+    var scanCta = document.getElementById('scan-cta');
+    if (scanCta) scanCta.style.display = 'none';
     document.getElementById('scanning-status').style.display = 'none';
     document.getElementById('cluster-resources').style.display = 'block';
 
-    // Show re-scan button
-    document.getElementById('rescan-cluster-btn').style.display = 'inline-block';
+    // Show re-scan button (title carries the scan timestamp when known)
+    var rescanBtn = document.getElementById('rescan-cluster-btn');
+    rescanBtn.style.display = 'inline-block';
+    if (data.scanned_at) rescanBtn.title = 'Last scanned: ' + new Date(data.scanned_at).toLocaleString();
 
     // Enable Continue to Model button
     const nextStep2Btn = document.getElementById('next-step2');
@@ -967,6 +969,10 @@ socket.on('cluster_scan_result', function(data) {
 
     // Re-apply single test visibility after scan rebuilds the UI
     if (typeof updateSingleTestVisibility === 'function') updateSingleTestVisibility();
+};
+
+socket.on('cluster_scan_result', function(data) {
+    window.renderClusterResources(data);
 });
 
 socket.on('test_plan_result', function(data) {

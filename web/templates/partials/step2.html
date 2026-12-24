@@ -60,6 +60,18 @@
                             </div>
                         </div>
 
+                        <!-- Scan CTA (shown until the user explicitly runs a scan) -->
+                        <div id="scan-cta" style="display: none; text-align:center;padding:44px 24px;border:2px dashed #cbd5e1;border-radius:12px;background:#f8fafc;margin-bottom:24px;">
+                            <div style="font-size:2.2em;margin-bottom:8px;">🖥️</div>
+                            <div style="font-weight:700;font-size:1.05em;color:#334155;margin-bottom:6px;">No cluster scan yet</div>
+                            <div style="color:#64748b;font-size:0.9em;margin-bottom:14px;line-height:1.6;">
+                                Inspect your cluster's GPUs, CPUs, RAM, NICs, storage classes and RDMA support.<br>
+                                The scan is read-only — it deploys nothing. The result is saved with the run config,<br>
+                                so a hard refresh never re-runs it.
+                            </div>
+                            <button type="button" onclick="runClusterScan()" style="padding:12px 30px;background:#0ea5e9;color:white;border:none;border-radius:8px;font-weight:700;font-size:1em;cursor:pointer;transition:background 0.2s;" onmouseover="this.style.background='#0284c7'" onmouseout="this.style.background='#0ea5e9'">🔍 Run cluster scan</button>
+                        </div>
+
                         <!-- Scanning Status (shown during scan) -->
                         <div id="scanning-status" style="display: none; margin-bottom: 24px;">
                             <div style="background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%); border: 2px solid #0ea5e9; border-radius: 12px; padding: 20px; text-align: center;">

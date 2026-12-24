@@ -835,14 +835,13 @@ function restoreClusterResources() {
     const data = config.cluster_resources;
     if (!data) return;
 
-    // Scope the displayed hardware to the launcher-pinned nodes
-    if (typeof filterResourcesToPinnedNodes === 'function') filterResourcesToPinnedNodes(data);
+    logToConsole('📋 Showing your last cluster scan' +
+        (data.scanned_at ? ' from ' + new Date(data.scanned_at).toLocaleString() : '') +
+        ' — click Re-scan Hardware to refresh', 'info');
 
-    // Apply GPU/node presets immediately from cached data
-    applyGpuPresets(data);
-
-    // Launcher presets can change after the scan was cached (e.g. GPU
-    // re-allocation) — refresh from the server and re-apply if different
+    // Launcher allocation can change between refreshes (GPU re-allocation,
+    // node pinning) — refresh it in the background; the cached display
+    // renders from what we have. Never auto-re-scans.
     if (data.preset_max_gpus || (data.preset_nodes && data.preset_nodes.length)) {
         fetch('/api/presets').then(function(r) { return r.json(); }).then(function(live) {
             var liveGpus = live.preset_max_gpus || null;
@@ -851,8 +850,13 @@ function restoreClusterResources() {
             var cachedNodes = (data.preset_nodes && data.preset_nodes.length) ? data.preset_nodes : null;
             if (liveGpus === cachedGpus && JSON.stringify(liveNodes) === JSON.stringify(cachedNodes)) return;
             if (!liveGpus && !liveNodes) {
-                // Presets removed — rebuild interactive GPU/node selection
-                socket.emit('scan_cluster', {});
+                // Presets removed — clear them so the standalone GPU/node
+                // selection renders instead; no auto re-scan
+                data.preset_max_gpus = null;
+                data.preset_nodes = null;
+                saveConfig();
+                if (typeof renderClusterResources === 'function') renderClusterResources(data);
+                logToConsole('🎛️ Launcher presets removed — showing standalone selection; click Re-scan Hardware to refresh.', 'info');
                 return;
             }
             data.preset_max_gpus = liveGpus;
@@ -860,340 +864,14 @@ function restoreClusterResources() {
             if (liveGpus) config.max_gpus = liveGpus;
             if (liveNodes) config.selected_nodes = liveNodes;
             saveConfig();
-            applyGpuPresets(data);
+            if (typeof renderClusterResources === 'function') renderClusterResources(data);
             logToConsole('🎛️ Launcher allocation updated: ' + (liveGpus || 'all') + ' GPUs' +
                 (liveNodes ? ', ' + liveNodes.length + ' node(s)' : ''), 'info');
         }).catch(function() {});
     }
 
-    // Build network interfaces display
-    let nicDisplay = 'None';
-    if (data.total_network_interfaces > 0) {
-        const nicTypes = [];
-        if (data.network_interfaces_by_type) {
-            for (const [type, count] of Object.entries(data.network_interfaces_by_type)) {
-                nicTypes.push(`${count}× ${type}`);
-            }
-        }
-        const nicVendors = [];
-        if (data.network_interfaces_by_vendor) {
-            for (const [vendor, count] of Object.entries(data.network_interfaces_by_vendor)) {
-                nicVendors.push(`${count}× ${vendor}`);
-            }
-        }
-        nicDisplay = `${data.total_network_interfaces} total`;
-        if (nicTypes.length > 0) {
-            nicDisplay += `<br>&nbsp;&nbsp;&nbsp;&nbsp;Type: ${nicTypes.join(', ')}`;
-        }
-        if (nicVendors.length > 0) {
-            nicDisplay += `<br>&nbsp;&nbsp;&nbsp;&nbsp;Vendor: ${nicVendors.join(', ')}`;
-        }
-    }
-
-    // Build GPU display with vendor/model
-    let gpuDisplay = `${data.total_gpus}`;
-    if (data.gpu_warning) {
-        gpuDisplay = `<span style="color:#dc2626;">0 GPUs</span> <span style="color:#b45309;font-size:0.85em;">⚠️ ${data.gpu_warning}</span>`;
-    } else if (data.gpu_vendor && data.gpu_vendor !== 'unknown') {
-        gpuDisplay += ` × ${data.gpu_vendor}`;
-        if (data.gpu_model && data.gpu_model !== 'unknown') {
-            gpuDisplay += ` ${data.gpu_model}`;
-        }
-        gpuDisplay += ` (${Math.round(data.gpu_memory_per_gpu_mb / 1024)} GB each)`;
-    } else {
-        gpuDisplay += ` × ${data.gpu_type}`;
-        gpuDisplay += ` (${Math.round(data.gpu_memory_per_gpu_mb / 1024)} GB each)`;
-    }
-
-    // Build provider and network information panel (always shown)
-    let providerName = 'Unknown';
-    let networkName = 'Unknown';
-
-    if (data.provider === 'ibm_cloud') {
-        providerName = 'IBM Cloud';
-    } else if (data.provider === 'coreweave') {
-        providerName = 'CoreWeave';
-    } else if (data.provider === 'baremetal') {
-        providerName = 'Bare Metal';
-    } else if (data.provider === 'aws') {
-        providerName = 'AWS';
-    } else if (data.provider === 'gcp') {
-        providerName = 'GCP';
-    } else if (data.provider === 'azure') {
-        providerName = 'Azure';
-    }
-
-    if (data.network_type === 'dra') {
-        networkName = 'DRA (DRANET)';
-    } else if (data.network_type === 'nad') {
-        networkName = 'NAD (Multus)';
-    } else if (data.network_type === 'sriov' || data.network_type === 'sriov_multinic') {
-        networkName = 'SR-IOV';
-    }
-
-    // Build notes based on provider + network combination
-    let deploymentNotes = '';
-
-    // IBM Cloud with DRANET
-    if (data.provider === 'ibm_cloud' && data.dranet_available) {
-        deploymentNotes = `
-            <li style="list-style-type: none;">✅ No pod-per-node limit - PD can run on single node</li>
-            <li style="list-style-type: none;">✅ GPU+NIC PCIe affinity guaranteed</li>
-        `;
-    }
-    // IBM Cloud with NAD only
-    else if (data.provider === 'ibm_cloud' && !data.dranet_available) {
-        deploymentNotes = `
-            <li style="list-style-type: none;">⚠️ With NAD network: Requires minimum 2 nodes for PD/EP workloads</li>
-            <li style="list-style-type: none;">⚠️ All nodes must have the same number of GPUs</li>
-        `;
-    }
-    // CoreWeave
-    else if (data.provider === 'coreweave') {
-        deploymentNotes = `
-            <li style="list-style-type: none;">✅ No pod-per-node constraints</li>
-            <li style="list-style-type: none;">✅ InfiniBand RDMA via rdma/ib device plugin</li>
-            <li style="list-style-type: none;">✅ Vanilla Kubernetes (not OpenShift)</li>
-        `;
-    }
-
-    let ibmWarning = `
-        <div style="padding: 4px 0; text-align: center;">
-            <ul style="margin: 5px auto; padding: 0; list-style-position: inside; text-align: center;">
-                <li style="list-style-type: none;"><strong>Provider:</strong> ${providerName}</li>
-                <li style="list-style-type: none;"><strong>Network:</strong> ${networkName}</li>
-                ${deploymentNotes}
-            </ul>
-        </div>
-    `;
-
-    // Parse GPU info
-    let gpuModel = '';
-    let gpuAmount = data.total_gpus;
-    if (data.gpu_vendor && data.gpu_vendor !== 'unknown') {
-        gpuModel = data.gpu_vendor;
-        if (data.gpu_model && data.gpu_model !== 'unknown') {
-            gpuModel += ` ${data.gpu_model}`;
-        }
-    } else {
-        gpuModel = data.gpu_type || '-';
-    }
-    const gpuMemory = Math.round(data.gpu_memory_per_gpu_mb / 1024);
-
-    // Parse CPU info
-    let cpuModel = data.cpu_model && data.cpu_model !== 'unknown' ? data.cpu_model : '-';
-
-    // Parse host info
-    let hostModel = data.host_model && data.host_model !== 'unknown' ? data.host_model : '-';
-
-    // Parse NIC info
-    let nicType = '-';
-    let nicVendor = '-';
-    let nicModel = '-';
-    if (data.network_interfaces && data.network_interfaces.length > 0) {
-        const nicTypes = [...new Set(data.network_interfaces.map(nic => nic.type).filter(t => t && t !== 'unknown'))];
-        const nicVendors = [...new Set(data.network_interfaces.map(nic => nic.vendor).filter(v => v && v !== 'unknown'))];
-        if (nicTypes.length > 0) nicType = nicTypes.join(', ');
-        if (nicVendors.length > 0) nicVendor = nicVendors.join(', ');
-    }
-    if (data.nic_models && data.nic_models.length > 0) {
-        nicModel = data.nic_models.join(', ');
-    }
-
-    // Display detected configuration (provider, network, notes)
-    const detectedDiv = document.getElementById('detected-config-summary');
-    if (detectedDiv) detectedDiv.innerHTML = ibmWarning;
-
-    // Display hardware resources table
-    const resourcesDiv = document.getElementById('resources-summary');
-    resourcesDiv.innerHTML = `
-        <table style="width: 100%; border-collapse: collapse; border-top: 2px solid var(--rh-gray-400); border-bottom: 2px solid var(--rh-gray-400);">
-            <thead>
-                <tr style="border-bottom: 2px solid var(--rh-gray-400);">
-                    <th style="padding: 12px 8px; text-align: center; font-weight: 800; text-transform: uppercase; color: var(--rh-red-primary); font-size: 0.9em;">Type</th>
-                    <th style="padding: 12px 8px; text-align: center; font-weight: 800; text-transform: uppercase; color: var(--rh-red-primary); font-size: 0.9em;">Model</th>
-                    <th style="padding: 12px 8px; text-align: center; font-weight: 800; text-transform: uppercase; color: var(--rh-red-primary); font-size: 0.9em;">Amount</th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr>
-                    <td style="padding: 10px 8px; font-weight: 600; text-align: center;">GPU</td>
-                    <td style="padding: 10px 8px; text-align: center;">${gpuModel}</td>
-                    <td style="padding: 10px 8px; text-align: center;">${gpuAmount} × (${gpuMemory} GB each)</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px 8px; font-weight: 600; text-align: center;">GPU Nodes</td>
-                    <td style="padding: 10px 8px; text-align: center;">-</td>
-                    <td style="padding: 10px 8px; text-align: center;">${data.gpu_node_count} (${data.max_gpus_per_node} GPUs per node)</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px 8px; font-weight: 600; text-align: center;">Total GPU VRAM</td>
-                    <td style="padding: 10px 8px; text-align: center;">-</td>
-                    <td style="padding: 10px 8px; text-align: center;">${data.total_gpu_memory_gb} GB</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px 8px; font-weight: 600; text-align: center;">Host/Instance</td>
-                    <td style="padding: 10px 8px; text-align: center;">${hostModel}</td>
-                    <td style="padding: 10px 8px; text-align: center;">${data.gpu_node_count} nodes</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px 8px; font-weight: 600; text-align: center;">CPU</td>
-                    <td style="padding: 10px 8px; text-align: center;">${cpuModel}</td>
-                    <td style="padding: 10px 8px; text-align: center;">${data.total_cpu_cores} cores</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px 8px; font-weight: 600; text-align: center;">RAM</td>
-                    <td style="padding: 10px 8px; text-align: center;">-</td>
-                    <td style="padding: 10px 8px; text-align: center;">${data.total_memory_gb} GB</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px 8px; font-weight: 600; text-align: center;">RDMA/InfiniBand</td>
-                    <td style="padding: 10px 8px; text-align: center;">-</td>
-                    <td style="padding: 10px 8px; text-align: center;">${data.has_rdma ? `Yes (${data.rdma_capable_nodes} nodes)` : 'No'}</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px 8px; font-weight: 600; text-align: center;">Network Interfaces</td>
-                    <td style="padding: 10px 8px; text-align: center;">${nicModel !== '-' ? nicModel : `${nicType} (${nicVendor})`}</td>
-                    <td style="padding: 10px 8px; text-align: center;">${data.total_network_interfaces} total (${Math.round(data.total_network_interfaces / data.gpu_node_count)} per node)</td>
-                </tr>
-                ${buildNicDetailRows(data)}
-                <tr>
-                    <td style="padding: 10px 8px; font-weight: 600; text-align: center;">Max TP</td>
-                    <td style="padding: 10px 8px; text-align: center;">-</td>
-                    <td style="padding: 10px 8px; text-align: center;">${data.max_gpus_per_node}</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px 8px; font-weight: 600; text-align: center;">TP Options</td>
-                    <td style="padding: 10px 8px; text-align: center;">-</td>
-                    <td style="padding: 10px 8px; text-align: center;">${data.tp_options.join(', ')}</td>
-                </tr>
-            </tbody>
-        </table>
-    `;
-
-    // Populate storage class dropdown
-    const storageSelect = document.getElementById('storage-class-select');
-    if (storageSelect && data.storage_classes && data.storage_classes.length > 0) {
-        window._storageClassList = data.storage_classes;
-        storageSelect.innerHTML = '<option value="">-- Select a Storage Class --</option>';
-        const gpuNodeCount = data.gpu_node_count || 0;
-        const gpusPerNode = data.max_gpus_per_node || 0;
-        // Hide internal backing SCs (LSO local-nvme is internal to HPP)
-        const hiddenSCs = new Set();
-        data.storage_classes.forEach(sc => {
-            // Hide no-provisioner SCs unless they have PVs covering GPU nodes (e.g. serveit-local)
-            if (sc.provisioner === 'kubernetes.io/no-provisioner' && sc.gpu_nodes_covered === 0) hiddenSCs.add(sc.name);
-        });
-        data.storage_classes.forEach(sc => {
-            if (hiddenSCs.has(sc.name)) return;
-            const option = document.createElement('option');
-            option.value = sc.name;
-            if (sc.is_local) {
-                const gpuInfo = gpusPerNode ? ` × ${gpusPerNode} GPUs` : '';
-                if (sc.gpu_nodes_covered >= gpuNodeCount && gpuNodeCount > 0) {
-                    option.textContent = `${sc.name} — Local Disk (${sc.gpu_nodes_covered} nodes${gpuInfo})`;
-                } else if (sc.gpu_nodes_covered > 0) {
-                    option.textContent = `${sc.name} — Local Disk (${sc.gpu_nodes_covered}/${gpuNodeCount} nodes${gpuInfo})`;
-                } else {
-                    option.textContent = `${sc.name} — Local Disk (no nodes ready)`;
-                    option.disabled = true;
-                }
-            } else {
-                const rwx = sc.access_mode === 'ReadWriteMany' ? 'RWX' : 'RWO';
-                option.textContent = `${sc.name} (${sc.provisioner}) [${rwx}]`;
-            }
-            option.dataset.accessMode = sc.access_mode || 'ReadWriteOnce';
-            option.dataset.isLocal = sc.is_local ? '1' : '';
-            option.dataset.localPath = sc.local_path || '';
-            storageSelect.appendChild(option);
-        });
-        // Restore selected storage class (reset if no longer available)
-        if (config.storage_class) {
-            storageSelect.value = config.storage_class;
-            if (!storageSelect.value) {
-                config.storage_class = '';
-                storageSelect.value = '';
-            }
-        }
-        // Auto-toggle per-node storage for local disk SCs
-        const selOpt = storageSelect.options[storageSelect.selectedIndex];
-        if (selOpt) window.handleStorageClassChange && window.handleStorageClassChange(selOpt);
-    } else if (storageSelect && (!data.storage_classes || data.storage_classes.length === 0)) {
-        if (!window._clusterScanInProgress) {
-            logToConsole('🔍 Storage classes missing from saved config, re-scanning...', 'info');
-            window._clusterScanInProgress = true;
-            socket.emit('scan_cluster', {});
-        }
-    }
-
-    // Check if running from launcher with presets
-    var hasPresets = data.preset_max_gpus || (data.preset_nodes && data.preset_nodes.length > 0);
-
-    if (hasPresets) {
-        applyGpuPresets(data);
-    } else {
-        // Standalone mode: show full interactive GPU/node selection
-        const maxGpuSelect = document.getElementById('max-gpu-select');
-        if (maxGpuSelect) {
-            maxGpuSelect.innerHTML = `<option value="${data.total_gpus}" selected>All (${data.total_gpus} GPUs)</option>`;
-
-            const gpuOptions = [];
-            for (let i = 1; i < data.total_gpus; i++) gpuOptions.push(i);
-            gpuOptions.forEach(count => {
-                const option = document.createElement('option');
-                option.value = count;
-                option.textContent = `${count} GPU${count > 1 ? 's' : ''}`;
-                maxGpuSelect.appendChild(option);
-            });
-
-            if (config.max_gpus) maxGpuSelect.value = config.max_gpus;
-
-            const gpuUsageInfo = document.getElementById('gpu-usage-info');
-            if (data.gpus_in_use == null) {
-                gpuUsageInfo.textContent = 'GPU availability could not be determined. Rescan after checking cluster permissions.';
-                gpuUsageInfo.style.display = 'block';
-            } else if (data.gpus_in_use && data.gpus_in_use > 0) {
-                gpuUsageInfo.innerHTML = `⚠️ <strong>${data.gpus_in_use} GPU${data.gpus_in_use > 1 ? 's' : ''}</strong> currently in use by other workloads. <strong>${data.gpus_available} GPU${data.gpus_available !== 1 ? 's' : ''}</strong> available.`;
-                gpuUsageInfo.style.display = 'block';
-            } else {
-                gpuUsageInfo.style.display = 'none';
-            }
-        }
-
-        document.getElementById('max-gpu-group').style.display = 'block';
-
-        if (data.nodes_detail && data.nodes_detail.length > 0) {
-            let nodeHtml = '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px;">';
-            data.nodes_detail.filter(n => n.gpus > 0).forEach(node => {
-                const prevSelected = config.selected_nodes && config.selected_nodes.includes(node.name);
-                nodeHtml += '<label style="display:flex;align-items:center;gap:10px;padding:10px 14px;background:#f8fafc;border:2px solid ' + (prevSelected ? '#0ea5e9' : '#e2e8f0') + ';border-radius:8px;cursor:pointer;transition:border-color 0.2s;">' +
-                    '<input type="checkbox" class="node-select-cb" value="' + node.name + '" data-gpus="' + node.gpus + '"' + (prevSelected ? ' checked' : '') + ' style="width:18px;height:18px;accent-color:#0ea5e9;" onchange="validateNodeSelection();this.closest(\'label\').style.borderColor=this.checked?\'#0ea5e9\':\'#e2e8f0\'">' +
-                    '<div style="flex:1;min-width:0;">' +
-                        '<div style="font-weight:600;color:#1e293b;font-size:0.95em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + node.name + '">' + node.name + '</div>' +
-                        '<div style="font-size:0.82em;color:#64748b;">' + node.gpus + ' GPUs · ' + (node.gpu_model || 'GPU') + ' · ' + node.memory_gb + 'GB RAM</div>' +
-                    '</div>' +
-                '</label>';
-            });
-            nodeHtml += '</div>';
-            document.getElementById('node-select-list').innerHTML = nodeHtml;
-            document.getElementById('node-select-group').style.display = 'block';
-
-            var nodeEnabled = config.selected_nodes && config.selected_nodes.length > 0;
-            document.getElementById('enable-node-select').checked = nodeEnabled;
-            document.getElementById('node-select-list').style.opacity = nodeEnabled ? '1' : '0.5';
-            document.getElementById('node-select-list').style.pointerEvents = nodeEnabled ? 'auto' : 'none';
-            document.querySelectorAll('.node-select-cb').forEach(function(cb) { cb.disabled = !nodeEnabled; });
-            if (nodeEnabled) {
-                var nsToggle = document.getElementById('node-select-toggle');
-                if (nsToggle) nsToggle.classList.add('active');
-                var nsBody = document.getElementById('node-select-body');
-                if (nsBody) nsBody.style.display = 'block';
-            }
-        }
-    }
-
-    // Show re-scan button
-    document.getElementById('rescan-cluster-btn').style.display = 'inline-block';
+    // Render the cached scan (shared with the live-scan path)
+    if (typeof renderClusterResources === 'function') renderClusterResources(data);
 }
 
 // Node selection toggle
