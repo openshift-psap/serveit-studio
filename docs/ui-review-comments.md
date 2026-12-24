@@ -200,3 +200,13 @@ Everywhere else it's noise.
 **Fix:** Each of the 7 groups is now its own collapsible panel (native `<details class="preset-group">`, no JS): header row with group name + preset count, collapsed by default except 💬 Chat & Copilots. The single indigo presets card remains as the container — the 34 buttons are now hidden behind one-line headers.
 
 **Status:** FIXED (pending deploy).
+
+## 16. All preset groups should start collapsed
+
+**Where:** Step 5 — Workload Configuration → 🎯 Workload Presets.
+
+**Requested change:** Chat & Copilots (and every other group) should start collapsed.
+
+**Fix:** Removed the `open` attribute from the Chat & Copilots panel; all 7 groups now start collapsed.
+
+**Status:** FIXED (pending deploy).
