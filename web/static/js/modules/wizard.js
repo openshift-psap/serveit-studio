@@ -71,6 +71,11 @@ function applyModelFilters() {
     renderModels(filtered);
 }
 
+function showModelsError() {
+    var el = document.getElementById('model-list');
+    if (el) el.innerHTML = '<div style="padding: 20px; text-align: center; color: #e53e3e;">Failed to load models. Please refresh the page.</div>';
+}
+
 // Gallery loader — BLIS mode swaps in the simulator's catalog
 function loadModelGallery() {
     var url = config.use_blis ? '/api/blis/models' : '/api/models';
@@ -92,7 +97,10 @@ function loadModelGallery() {
     var blisNodesInput = document.getElementById('blis-cluster-nodes');
     if (blisNodesInput && config.blis_cluster_nodes) blisNodesInput.value = config.blis_cluster_nodes;
     fetch(url)
-        .then(response => response.json())
+        .then(response => {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.json();
+        })
         .then(models => {
             if (!Array.isArray(models)) throw new Error('bad model list');
             allModels = models;
@@ -112,7 +120,27 @@ function loadModelGallery() {
         })
         .catch(error => {
             console.error('Failed to load models:', error);
-            document.getElementById('model-list').innerHTML = '<div style="padding: 20px; text-align: center; color: #e53e3e;">Failed to load models. Please refresh the page.</div>';
+            // /api/blis/models may not be allowlisted by the launcher proxy yet —
+            // fall back to the regular catalog so the gallery is never empty
+            if (config.use_blis && url !== '/api/models') {
+                fetch('/api/models')
+                    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+                    .then(models => {
+                        allModels = models;
+                        buildCategoryFilters();
+                        renderModels(models);
+                        var listEl = document.getElementById('model-list');
+                        if (listEl && config.model && !models.some(m => m.id === config.model)) {
+                            document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
+                        }
+                    })
+                    .catch(e2 => {
+                        console.error('Fallback model list also failed:', e2);
+                        showModelsError();
+                    });
+            } else {
+                showModelsError();
+            }
         });
 }
 
