@@ -22,7 +22,7 @@ Running log of requested UI changes from review. Apply in a batch when the revie
 > **Full configuration sweep**
 > Every supported architecture gets tested, end to end: Aggregated (single engine), PD — prefill/decode disaggregation with a split search across TP combinations — and Expert Parallel for MoE models. The sweep also covers every valid tensor-parallel value, EPP routing-weight tuning, and concurrency calibration at full load. The result is a complete performance matrix for this model + workload, and the Recommendation tab in the report tells you which configuration wins on throughput, TTFT, ITL and cost — so you pick with data instead of guesses.
 
-**Status:** recorded, not yet applied.
+**Status:** FIXED in ae00271 — Full configuration sweep copy; BLIS Simulation card on Goal page (no-GPU run); fabric selector only when scan has no fabric data or manual cluster is chosen; manual cluster description inputs (nodes / GPUs per node / GPU model / host RAM / fabric) that let BLIS run without any cluster scan; run description moved to Goal; more workload presets; everything else collapsed under Advanced settings.
 
 ## 2. "Could not reach the model config" banner on Model step
 
@@ -44,7 +44,7 @@ Running log of requested UI changes from review. Apply in a batch when the revie
 
 **Requested change:** Move BLIS simulation to the **Goal** page. A user should be able to choose "just run a simulation" as a goal from the start, without going through Model/Workload to discover it. The Goal page should offer it alongside the benchmark goals (Full configuration sweep / Advanced jobs), as a first-class choice: simulation of the benchmark without GPU deployments.
 
-**Status:** recorded, not yet applied.
+**Status:** FIXED in ae00271 — Full configuration sweep copy; BLIS Simulation card on Goal page (no-GPU run); fabric selector only when scan has no fabric data or manual cluster is chosen; manual cluster description inputs (nodes / GPUs per node / GPU model / host RAM / fabric) that let BLIS run without any cluster scan; run description moved to Goal; more workload presets; everything else collapsed under Advanced settings.
 
 ## 4. BLIS fabric selector only when needed
 
@@ -56,13 +56,13 @@ Running log of requested UI changes from review. Apply in a batch when the revie
 
 Everywhere else it's noise.
 
-**Status:** recorded, not yet applied.
+**Status:** FIXED in ae00271 — Full configuration sweep copy; BLIS Simulation card on Goal page (no-GPU run); fabric selector only when scan has no fabric data or manual cluster is chosen; manual cluster description inputs (nodes / GPUs per node / GPU model / host RAM / fabric) that let BLIS run without any cluster scan; run description moved to Goal; more workload presets; everything else collapsed under Advanced settings.
 
 ## 5. Simulation without a workload pod
 
 **Requested change:** If the user chooses simulation as a goal, they should be able to run the simulation **without the actual workload pod** by describing the cluster themselves: number of GPU nodes, GPU count/type per node, interconnect/fabric (e.g. RoCE 200G/400G, IB), memory, etc. — the inputs the scan would otherwise provide. This is the only way to get simulation results on clusters you don't have access to, or before provisioning.
 
-**Status:** recorded, not yet applied.
+**Status:** FIXED in ae00271 — Full configuration sweep copy; BLIS Simulation card on Goal page (no-GPU run); fabric selector only when scan has no fabric data or manual cluster is chosen; manual cluster description inputs (nodes / GPUs per node / GPU model / host RAM / fabric) that let BLIS run without any cluster scan; run description moved to Goal; more workload presets; everything else collapsed under Advanced settings.
 
 ## 6. Test Plan preview page broken
 
@@ -80,7 +80,7 @@ Everywhere else it's noise.
 
 **Also:** Nothing on the page is clickable or collapsible in this state (expand/collapse for each stage/group does not respond) — check whether that's the same failure or a separate rendering bug.
 
-**Status:** recorded, investigating.
+**Status:** FIXED — root cause was `TtlCache._data = {}` (plain dict, no `move_to_end`); the preview/model-info endpoint 500s on every call. Fixed in 1d1815f (OrderedDict + LRU/TTL test); deployed.
 
 ## 7. Workload page: more presets, hide the rest under Advanced settings
 
@@ -95,4 +95,4 @@ Everywhere else it's noise.
 - Hide everything else (all the fine-grained workload configuration — workload type, variation, ranges, corpus, prefix-cache simulation, etc.) behind an **Advanced settings** section, collapsed by default.
 - Presets stay one-click, help text stays; advanced still fully editable on expand.
 
-**Status:** recorded, not yet applied.
+**Status:** FIXED in ae00271 — Full configuration sweep copy; BLIS Simulation card on Goal page (no-GPU run); fabric selector only when scan has no fabric data or manual cluster is chosen; manual cluster description inputs (nodes / GPUs per node / GPU model / host RAM / fabric) that let BLIS run without any cluster scan; run description moved to Goal; more workload presets; everything else collapsed under Advanced settings.
