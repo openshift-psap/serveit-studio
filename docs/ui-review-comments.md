@@ -1,0 +1,83 @@
+# UI review comments — `ui-simplification`
+
+Running log of requested UI changes from review. Apply in a batch when the review pass is done.
+
+## 1. "Full Benchmark" card copy (Goal step)
+
+**Current text** (`web/templates/partials/step1.html`):
+
+> **Full Benchmark**
+> Deploy and benchmark Aggregated, PD and Expert Parallel configurations, plus the PD/EP split search and EPP tuning. The Recommendation tab in the report then tells you which winner — by throughput, TTFT, ITL and cost — fits your workload.
+
+**Requested change:** Reword the card. It should explain that this is a **full configuration sweep** and say what that actually covers — all architecture types and what happens across the sweep — instead of the vague "Full Benchmark" label and one-line description.
+
+**Intent of the rewording:**
+- Say "full configuration sweep" (or equivalent) in the headline/body so users understand the scope.
+- Enumerate the coverage: every supported architecture (Aggregated, PD — prefill/decode disaggregation, EP — Expert Parallel for MoE), all valid tensor-parallel values, the PD split search, the EP search (MoE), EPP routing-weight tuning, and concurrency calibration.
+- Explain the end result: the run produces a full matrix of results and the Recommendation tab names the winner per criterion (throughput, TTFT, ITL, cost) for your workload.
+- Drop "Full Benchmark" as the bare name, or keep it only as a tag, not as the explanation.
+
+**Draft replacement copy (to refine):**
+
+> **Full configuration sweep**
+> Every supported architecture gets tested, end to end: Aggregated (single engine), PD — prefill/decode disaggregation with a split search across TP combinations — and Expert Parallel for MoE models. The sweep also covers every valid tensor-parallel value, EPP routing-weight tuning, and concurrency calibration at full load. The result is a complete performance matrix for this model + workload, and the Recommendation tab in the report tells you which configuration wins on throughput, TTFT, ITL and cost — so you pick with data instead of guesses.
+
+**Status:** recorded, not yet applied.
+
+## 2. "Could not reach the model config" banner on Model step
+
+**Where:** Step 3 — Model.
+
+**What I see:** On reaching the Model step, the banner shows immediately:
+
+> ⚠ Could not reach the model config (network error) — previously saved limits still apply if any.
+
+**Requested change:** Not sure why this appears. It should not show spuriously on step entry — the user hasn't done anything yet. Figure out why the fetch fails on load, and either fix the underlying connectivity (e.g. instance can't reach huggingface.co / model config endpoint) or make the banner accurate about *why* it failed and *what* still applies (which model, which limits, whether anything is clamped).
+
+**Notes / suspicion:** Likely the model-info fetch fails for every model from this instance (no outbound internet from the cluster?) or for the currently restored model specifically. Run a connectivity check against the model-info endpoint from the instance and report the actual error before changing UI copy. If the model is already downloaded on the model-cache PVC, the config.json should be read from local storage instead of the network.
+
+**Status:** recorded, not yet investigated/fixed.
+
+## 3. BLIS simulation toggle belongs on the Goal page
+
+**Where now:** Step 3 — Model, "Run in BLIS Simulation" card (toggle + fabric selector + copy).
+
+**Requested change:** Move BLIS simulation to the **Goal** page. A user should be able to choose "just run a simulation" as a goal from the start, without going through Model/Workload to discover it. The Goal page should offer it alongside the benchmark goals (Full configuration sweep / Advanced jobs), as a first-class choice: simulation of the benchmark without GPU deployments.
+
+**Status:** recorded, not yet applied.
+
+## 4. BLIS fabric selector only when needed
+
+**Where now:** Step 3 — Model, "BLIS inter-node fabric" dropdown (Auto-detect + explicit fabrics).
+
+**Requested change:** We already auto-scan the fabric/network. Only show this selector when:
+- the scan does not have fabric data (user didn't pick a scanned cluster, or fabric couldn't be determined), **or**
+- the user chose simulation as a goal and the fabric must be specified manually (there is no real cluster to scan).
+
+Everywhere else it's noise.
+
+**Status:** recorded, not yet applied.
+
+## 5. Simulation without a workload pod
+
+**Requested change:** If the user chooses simulation as a goal, they should be able to run the simulation **without the actual workload pod** by describing the cluster themselves: number of GPU nodes, GPU count/type per node, interconnect/fabric (e.g. RoCE 200G/400G, IB), memory, etc. — the inputs the scan would otherwise provide. This is the only way to get simulation results on clusters you don't have access to, or before provisioning.
+
+**Status:** recorded, not yet applied.
+
+## 6. Test Plan preview page broken
+
+**Where:** Step 4 — Test Plan.
+
+**What I see (page renders but is dead):**
+> Test Plan Preview
+> ServeIt will deploy and benchmark every supported architecture — Aggregated, PD and EP. This is the full matrix for this model on this cluster. Counts marked (estimate) adapt after TP calibration; the rest are exact.
+>
+> Preview unavailable (the server could not compute the plan). Start is unaffected.
+>
+> – tests | – est. time | – GPU·hours | – TP options
+
+**Requested change:** Fix it. The preview should compute the full plan (tests, est. time, GPU·hours, TP options, grouped stages, collapsible sections), not render the fail-soft "Preview unavailable" state.
+
+**Also:** Nothing on the page is clickable or collapsible in this state (expand/collapse for each stage/group does not respond) — check whether that's the same failure or a separate rendering bug.
+
+**Status:** recorded, investigating.

@@ -3,6 +3,7 @@
 import hashlib
 import threading
 import time
+from collections import OrderedDict
 from typing import Optional
 
 
@@ -14,7 +15,7 @@ class TtlCache:
     def __init__(self, cap: int, ttl_s: int):
         self.cap = cap
         self.ttl_s = ttl_s
-        self._data = {}
+        self._data = OrderedDict()
         self._lock = threading.Lock()
 
     def clear(self):

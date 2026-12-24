@@ -173,3 +173,23 @@ def test_collector_skips_tls_verify_only_for_loopback():
         assert MetricsCollector(MetricsConfig(thanos_url=url, namespace='ns', pod_name_pattern='x')).verify is False
     assert MetricsCollector(MetricsConfig(thanos_url='https://thanos.example.com', namespace='ns', pod_name_pattern='x')).verify is True
     assert MetricsCollector(MetricsConfig(thanos_url='http://127.0.0.1:9101', namespace='ns', pod_name_pattern='x')).verify is False
+
+
+def test_ttl_cache_lru_touch_and_eviction():
+    import time
+    from core.lru_ttl_cache import TtlCache
+
+    c = TtlCache(2, 60)
+    c.put('a', 1)
+    c.put('b', 2)
+    assert c.get('a') == 1          # touches a; b is now oldest
+    c.put('c', 3)                  # must evict b, not a
+    assert c.get('a') == 1
+    assert c.get('b') is None
+    assert c.get('c') == 3
+    assert c.get('c', ) == 3
+
+    e = TtlCache(1, 1)
+    e.put('x', 1, ttl=0)
+    time.sleep(0.01)
+    assert e.get('x') is None
