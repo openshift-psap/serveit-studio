@@ -15,6 +15,21 @@ CALIBRATION_DECODE_S = 180
 CALIBRATION_PREFILL_S = 90
 MAX_PD_SPLITS_PER_PAIR = 4   # pd_search._smart_pd_search upper bound per TP pair
 
+# Per-deployment model load estimate. Includes pod start + weight load + graph
+# capture; runtime is dominated by model size (observed ~6s per GB on H200
+# clusters with local NFS/LWS model cache). Unknown size → mid-size default.
+MODEL_LOAD_BASE_S = 90
+MODEL_LOAD_PER_GB_S = 5.0
+MODEL_LOAD_MIN_S = 180
+MODEL_LOAD_MAX_S = 3600
+
+
+def _model_load_s(model_size_gb) -> int:
+    if not model_size_gb or model_size_gb <= 0:
+        return 300
+    est = MODEL_LOAD_BASE_S + model_size_gb * MODEL_LOAD_PER_GB_S
+    return int(min(max(est, MODEL_LOAD_MIN_S), MODEL_LOAD_MAX_S))
+
 
 def _weighted_gpus(stages):
     total_gpu_sec = 0.0
@@ -206,7 +221,7 @@ def _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_exper
 
 
 def _goal_stages(cfg, tp_options, resources=None, model_config=None,
-                 is_moe=False, num_experts=0):
+                 is_moe=False, num_experts=0, model_size_gb=0):
     """Stage list implied by the selected job/goal."""
     goal = str(getattr(cfg, 'objective', 'full_coverage') or 'full_coverage').lower()
     if goal == 'single_test':
@@ -223,15 +238,17 @@ def _goal_stages(cfg, tp_options, resources=None, model_config=None,
             dp_count = int(getattr(cfg, 'single_test_decode_pods', 1) or 1)
             items = [{'label': f'single test · PD · PTP{ptp}×{pp_count}P / DTP{dtp}×{dp_count}D',
                       'prefill_tp': ptp, 'decode_tp': dtp, 'gpus': ptp * pp_count + dtp * dp_count}]
+        model_load_s = _model_load_s(model_size_gb)
         return [{'name': 'Single deployment', 'kind': 'single_test', 'exactness': 'exact',
-                 'items': items, 'count': 1, 'est_duration_s': getattr(cfg, 'test_duration', 300) or 300,
-                 'detail': 'One exact deployment, benchmarked once'}]
+                 'items': items, 'count': 1,
+                 'est_duration_s': (getattr(cfg, 'test_duration', 300) or 300) + model_load_s,
+                 'detail': f'One exact deployment (~{model_load_s // 60} min model load), benchmarked once'}]
     if goal == 'long_run':
         cycles = int(getattr(cfg, 'long_run_cycles', 10) or 10)
-        items = [{'label': f'soak · {cycles} cycles, never restarted'}]
+        model_load_s = _model_load_s(model_size_gb)
         return [{'name': 'Soak test', 'kind': 'long_run', 'exactness': 'exact',
-                 'items': items, 'count': 1, 'est_duration_s': cycles * 300,
-                 'detail': f'One deployment, {cycles} cycles'}]
+                 'items': items, 'count': 1, 'est_duration_s': cycles * 300 + model_load_s,
+                 'detail': f'One deployment (~{model_load_s // 60} min model load), {cycles} cycles'}]
     if goal == 'config_gen':
         return _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_experts)
     return None  # full_coverage / balanced / aggregated_only / pd_only / ep_only
@@ -286,7 +303,7 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
     # Jobs morph early: single_test / long_run / config_gen collapse the plan
     goal_stages = _goal_stages(cfg, tp_options, resources=resources,
                                model_config=model_config, is_moe=is_moe,
-                               num_experts=num_experts)
+                               num_experts=num_experts, model_size_gb=model_size_gb)
     if goal_stages is not None:
         stages = goal_stages
         total_tests = sum(s['count'] for s in stages)
@@ -295,17 +312,19 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                         est_gpu_hours=_weighted_gpus(stages),
                         model_config=model_config, tp_options=tp_options)
 
+    model_load_s = _model_load_s(model_size_gb)
+
     # Calibration — decode / prefill
     decode_items = [{'label': f'TP{tp} decode probe', 'tp': tp, 'gpus': tp} for tp in tp_decode]
     stages.append({'name': 'TP calibration — decode', 'kind': 'calibration',
                    'exactness': 'exact', 'items': decode_items, 'count': len(decode_items),
-                   'est_duration_s': len(decode_items) * CALIBRATION_DECODE_S,
-                   'detail': f'{len(decode_items)} decode probes × {CALIBRATION_DECODE_S}s'})
+                   'est_duration_s': len(decode_items) * (CALIBRATION_DECODE_S + model_load_s),
+                   'detail': f'{len(decode_items)} decode probes × ({CALIBRATION_DECODE_S}s + ~{model_load_s // 60} min load)'})
     prefill_items = [{'label': f'TP{tp} prefill probe', 'tp': tp, 'gpus': tp} for tp in tp_prefill]
     stages.append({'name': 'TP calibration — prefill', 'kind': 'calibration',
                    'exactness': 'exact', 'items': prefill_items, 'count': len(prefill_items),
-                   'est_duration_s': len(prefill_items) * CALIBRATION_PREFILL_S,
-                   'detail': f'{len(prefill_items)} prefill probes × {CALIBRATION_PREFILL_S}s'})
+                   'est_duration_s': len(prefill_items) * (CALIBRATION_PREFILL_S + model_load_s),
+                   'detail': f'{len(prefill_items)} prefill probes × ({CALIBRATION_PREFILL_S}s + ~{model_load_s // 60} min load)'})
 
     # Aggregated search — one test per valid TP (full workload)
     include_agg = objective in ('full_coverage', 'balanced', 'throughput', 'aggregated_only')
@@ -322,8 +341,8 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
             agg_items.append(item)
         stages.append({'name': 'Aggregated search (full workload)', 'kind': 'aggregated',
                        'exactness': 'exact', 'items': agg_items, 'count': len(agg_items),
-                       'est_duration_s': len(agg_items) * test_duration,
-                       'detail': f'{len(agg_items)} aggregated configurations × {test_duration}s'})
+                       'est_duration_s': len(agg_items) * (test_duration + model_load_s),
+                       'detail': f'{len(agg_items)} aggregated configurations × ({test_duration}s + ~{model_load_s // 60} min load)'})
 
     # PD candidate pairs — splits adapt after calibration
     include_pd = objective in ('full_coverage', 'balanced', 'ttft', 'pd_only') and has_rdma
@@ -332,11 +351,12 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
         pair_items = [{'label': f'PTP{p}/DTP{d} · split up to {MAX_PD_SPLITS_PER_PAIR}× (est.)',
                        'prefill_tp': p, 'decode_tp': d,
                        'gpus': min(p, d) * 2} for p, d in pairs]
+        pd_deploys = len(pair_items) * MAX_PD_SPLITS_PER_PAIR
         stages.append({'name': 'PD search (candidate pairs)', 'kind': 'pd',
                        'exactness': 'estimate', 'items': pair_items, 'count': len(pair_items),
-                       'est_duration_s': len(pair_items) * MAX_PD_SPLITS_PER_PAIR * test_duration,
-                       'detail': (f'{len(pair_items)} TP pairs × up to {MAX_PD_SPLITS_PER_PAIR} splits each — '
-                                  f'splits adapt after calibration')})
+                       'est_duration_s': pd_deploys * (test_duration + model_load_s),
+                       'detail': (f'{len(pair_items)} TP pairs × up to {MAX_PD_SPLITS_PER_PAIR} splits each × '
+                                  f'({test_duration}s + ~{model_load_s // 60} min load) — splits adapt after calibration')})
 
     # EP search — MoE only, and only with RDMA
     include_ep = objective in ('full_coverage', 'balanced', 'throughput', 'ep_only', 'dpep_only') and has_rdma
@@ -349,8 +369,8 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
         stages.append({'name': 'EP search (expert parallelism)', 'kind': 'ep',
                        'exactness': 'exact' if objective == 'ep_only' else 'estimate',
                        'items': ep_items, 'count': len(ep_items),
-                       'est_duration_s': len(ep_items) * test_duration,
-                       'detail': f'{len(ep_items)} EP splits × {test_duration}s'})
+                       'est_duration_s': len(ep_items) * (test_duration + model_load_s),
+                       'detail': f'{len(ep_items)} EP splits × ({test_duration}s + ~{model_load_s // 60} min load)'})
 
     # 3-way compare — no new deployments
     staged = sum(1 for s in stages)
