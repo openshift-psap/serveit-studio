@@ -157,3 +157,17 @@ Everywhere else it's noise.
 - Updated to production-representative sizes: Quick Chat 1.5K/300; RAG 12K/1.2K; Code Assistant 6K/1.5K; Code Completion 2.5K/150 @ 150 users; Multi-turn Chat 1.5K/600 × 8 turns; SaaS 2K/500; Batch 8K/2K; Batch Offline 4K/1K; Long Context 90K/2K; Agentic Coding 8K/1.5K + 64K first prompt; Agentic Output 425→800.
 
 **Status:** FIXED (pending deploy).
+
+## 13. Deep Research: multi-agent research with parallel agent lanes
+
+**Where:** Step 5 — Workload Configuration → 🎯 Workload Presets → new group 🔬 Research & Multi-Agent.
+
+**Requested change:** Presets for research-type workloads with multiple agents working in parallel, not just the single-shape deck.
+
+**Design (data + schema constraints):**
+- Per-workload `turns` do not exist in the schema — turns is global and shared by every lane, and every lane accumulates history. So the preset sizes the conversation for a 128K+ context model (orchestrator ~70K final turn; synthesizer ~110K) and documents that smaller models get clamped with a banner.
+- The "parallel agents" are seeded into the existing parallel-workload mode: globals = lead orchestrator (2K/800 per turn, ~16K first-turn context, 20 turns, 8s tool delay, 4 concurrent), plus lanes: researcher-1, researcher-2 (2K/600, 3 concurrent each), synthesizer (3K/2.5K, 1 concurrent).
+- Applying a non-multi-agent preset clears seeded lanes (hermetic, same as corpus mode).
+- Lanes are clamped against the model context on seed and on edit (`clampExtraWorkload`).
+
+**Status:** FIXED (pending deploy). Honesty note: this is a synthetic approximation of fan-out research; the honest deep-research benchmark remains AgentX (Trace Replay).

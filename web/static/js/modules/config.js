@@ -2197,6 +2197,34 @@ var WORKLOAD_PRESETS = {
         prefix_tokens: 3000, prefix_count: 1,
         prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
     },
+    deep_research: {
+        // Deep Research: multi-agent research fan-out. The global lane is the
+        // lead orchestrator; parallel_workloads seeds the researcher and
+        // synthesizer lanes against the same deployment (each with its own
+        // shape and concurrency). Applying a non-multi-agent preset clears
+        // the seeded lanes.
+        // Global lane = lead orchestrator. Turns are global and shared by
+        // every lane (per-workload turns are not in the schema), so lane
+        // sizes must satisfy the 20-turn accumulation:
+        // prefix + first + (turns-1) x (isl + osl) <= model context.
+        // Targets 128K+ models (raw context of the final synthesizer turn
+        // ~110K). On smaller models the joint clamp reduces values and the
+        // banner says so — that is the honest answer for a 100K-class workload.
+        isl: 2000, osl: 800, isl_stdev: 800, osl_stdev: 300,
+        isl_min: 500, isl_max: 6000, osl_min: 200, osl_max: 4000,
+        users: 4, turns: 20,
+        turn_delay: 8, turn_delay_stdev: 6, turn_delay_min: 2, turn_delay_max: 60,
+        first_prompt_tokens: 16000, first_prompt_tokens_stdev: 6000,
+        first_prompt_tokens_min: 4000, first_prompt_tokens_max: 60000,
+        prefix_tokens: 2500, prefix_count: 1,
+        prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
+        orchestrator_concurrency: 4,
+        parallel_workloads: [
+            { name: 'researcher-1', isl: 2000, osl: 600, isl_stdev: 800, osl_stdev: 250, concurrency: 3 },
+            { name: 'researcher-2', isl: 2000, osl: 600, isl_stdev: 800, osl_stdev: 250, concurrency: 3 },
+            { name: 'synthesizer', isl: 3000, osl: 2500, isl_stdev: 1000, osl_stdev: 900, concurrency: 1 },
+        ],
+    },
     agentx: {
         // AgentX / WekaTrace trace replay: the corpus carries conversation
         // shape, turn order, session timing and hash-block cache sharing.
@@ -2323,6 +2351,45 @@ function applyWorkloadPreset(name) {
         if (groupsValue) groupsValue.textContent = p.prefix_cache_groups;
     }
 
+    // Multi-agent lanes (Deep Research): seed orchestrator (globals) + parallel
+    // researcher/synthesizer lanes; any other preset clears seeded lanes.
+    if (p.parallel_workloads && Array.isArray(p.parallel_workloads)) {
+        config.workload1 = {
+            name: 'orchestrator',
+            concurrency: p.orchestrator_concurrency != null ? p.orchestrator_concurrency : (p.users || 1),
+            rate_type: null,
+            prefix_tokens: p.prefix_tokens || null,
+            prefix_count: p.prefix_count || null,
+        };
+        var lanes = [workload1FromGlobals()];
+        p.parallel_workloads.forEach(function (lane, idx) {
+            lanes.push({
+                name: lane.name || ('agent-' + (idx + 1)),
+                isl: lane.isl, osl: lane.osl,
+                isl_stdev: lane.isl_stdev != null ? lane.isl_stdev : null,
+                osl_stdev: lane.osl_stdev != null ? lane.osl_stdev : null,
+                isl_min: lane.isl_min != null ? lane.isl_min : null,
+                isl_max: lane.isl_max != null ? lane.isl_max : null,
+                osl_min: lane.osl_min != null ? lane.osl_min : null,
+                osl_max: lane.osl_max != null ? lane.osl_max : null,
+                concurrency: lane.concurrency || 1,
+                rate_type: lane.rate_type || null,
+                prefix_tokens: lane.prefix_tokens != null ? lane.prefix_tokens : null,
+                prefix_count: lane.prefix_count != null ? lane.prefix_count : null,
+            });
+        });
+        config.parallel_workloads = lanes;
+        // Globals go through applyModelMaxClamps later; lanes need their own clamp
+        config.parallel_workloads.forEach(function (lane) { clampExtraWorkload(lane); });
+        if (typeof updateWorkloadModeUI === 'function') updateWorkloadModeUI();
+        if (typeof renderWorkload1Extras === 'function') renderWorkload1Extras();
+        if (typeof renderExtraWorkloads === 'function') renderExtraWorkloads();
+    } else if (config.parallel_workloads) {
+        config.parallel_workloads = null;
+        if (typeof updateWorkloadModeUI === 'function') updateWorkloadModeUI();
+        if (typeof renderExtraWorkloads === 'function') renderExtraWorkloads();
+    }
+
     // Corpus (AgentX / WekaTrace) state — enable when the preset asks for it,
     // otherwise clear any stale corpus mode so presets stay hermetic.
     var pCorpus = !!p.use_corpus;
@@ -2433,6 +2500,7 @@ function applyWorkloadPreset(name) {
         agentic_light: '🤖 <strong>Agentic (Light)</strong> — Tool-calling agent, 30 turns. 2K/2000-token turns, ~16K first-turn context, 15s avg tool latency, 20 sessions.',
         agentic_full: '🧠 <strong>Agentic (Full)</strong> — Long coding sessions (Nemotron). 300 turns, 160K first-turn context (repo/tools), 15s tool latency, 15 sessions.',
         agentic_coding: '👩‍💻 <strong>Agentic Coding</strong> — Repo-context coding loops, ~100 turns, ~64K first-turn context, 15 sessions.',
+        deep_research: '🔬 <strong>Deep Research</strong> — Multi-agent fan-out against one deployment: a lead orchestrator (2K/800 per turn, ~16K first-turn context, 20 turns, 8s tool latency, 4 concurrent), 2 parallel researcher lanes (2K/600 each, 3 concurrent), and a synthesizer lane (3K/2.5K, 1 concurrent). All lanes accumulate turn history — needs a 128K+ context model; smaller contexts get clamped with a banner.',
         agentx: '🪃 <strong>AgentX — Trace Replay</strong> — 393 real Claude Code sessions (SemiAnalysis Weka trace): multi-turn ISL growth (p50 ~142K cumulative), native session timing, hash-block cache sharing. Synthetic settings are ignored — the trace drives the run.',
 
         // Enterprise scale
