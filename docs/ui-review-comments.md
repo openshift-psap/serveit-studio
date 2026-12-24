@@ -190,3 +190,13 @@ Everywhere else it's noise.
 - Existing presets reviewed and kept at production-representative sizes from the previous iteration; 🌐 API (Automated) got `isl_min=50` so the Zipf tail cannot go negative.
 
 **Status:** FIXED (pending deploy).
+
+## 15. Presets felt like one undifferentiated block of 34 buttons
+
+**Where:** Step 5 — Workload Configuration → 🎯 Workload Presets.
+
+**Requested change:** They shouldn't all live inside the same card.
+
+**Fix:** Each of the 7 groups is now its own collapsible panel (native `<details class="preset-group">`, no JS): header row with group name + preset count, collapsed by default except 💬 Chat & Copilots. The single indigo presets card remains as the container — the 34 buttons are now hidden behind one-line headers.
+
+**Status:** FIXED (pending deploy).
