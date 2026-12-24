@@ -572,14 +572,19 @@ def run_optimization_background(data):
             _td = _get("max_test_duration", 300, ui_key="duration")
         test_duration = int(_td)
         max_requests = _get("max_requests")
-        thanos_url = data.get("thanos_url", os.environ.get("THANOS_URL"))
+        # BLIS simulates everything — Prometheus is irrelevant (and Thanos
+        # would only mislead). Skip the whole auto-detect path for sims.
+        if _get("use_blis", False):
+            thanos_url = None
+        else:
+            thanos_url = data.get("thanos_url", os.environ.get("THANOS_URL"))
         # Auto-detect Prometheus if not configured. The local probe only
         # reaches the instance's own cluster — for remote targets (KUBECONFIG
         # env or kubeconfig arg) it can only fail, and worse, could return a
         # URL with no data for the target cluster. Remote clusters need an
         # explicit thanos_url (e.g. a thanos-querier Route) or monitoring
         # RBAC for their workload SA.
-        if not thanos_url and os.environ.get("KUBECONFIG"):
+        if not _get("use_blis", False) and not thanos_url and os.environ.get("KUBECONFIG"):
             log_to_ui(
                 "⚠️ Prometheus auto-detect is disabled for remote targets — metrics collection will be DISABLED "
                 "(EPP tuning and the vLLM Metrics tab will be empty). Fix: set thanos_url in the run config "
@@ -587,7 +592,7 @@ def run_optimization_background(data):
                 "(see docs/security/serveit-scoped-rbac-example.yaml).",
                 "warning",
             )
-        if not thanos_url and not os.environ.get("KUBECONFIG"):
+        if not _get("use_blis", False) and not thanos_url and not os.environ.get("KUBECONFIG"):
             import ssl
             import urllib.request
 

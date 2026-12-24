@@ -2275,6 +2275,10 @@ class RecipeOptimizer(
                                   guidellm_success=False, metrics_collected=False,
                                   deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
             profile['fabric'] = requested_fabric
+            # The override is authoritative — drop the stale "unknown fabric"
+            # warning from the scan (it cannot read link speed from these NICs)
+            profile['warnings'] = [w for w in profile['warnings']
+                                   if 'network fabric or link speed is unknown' not in (w or '')]
             if fabric_type is None:
                 self.log(f'BLIS fabric override: {requested_fabric} (user-asserted; hardware did not provide a fabric type)', 'warning')
             else:

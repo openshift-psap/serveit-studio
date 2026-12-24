@@ -1689,6 +1689,17 @@
             box-shadow: none;
         }
 
+        /* Keep the primary Continue button visible while the panel scrolls */
+        .panel-content .action-button[id^="next-step"] {
+            position: sticky;
+            bottom: 16px;
+            z-index: 20;
+            box-shadow:
+                0 10px 28px rgba(0, 0, 0, 0.35),
+                0 0 0 1px rgba(255, 255, 255, 0.15),
+                inset 0 1px 0 rgba(255, 255, 255, 0.2);
+        }
+
         /* Console */
         .console-window {
             background: #F5F5F5;
