@@ -7,7 +7,8 @@
     <title>ServeIt Studio - llm-d recipe based optimizer</title>
     <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='img/favicon.png') }}">
     <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='img/apple-touch-icon.png') }}">
-    <script src="{{ request.script_root }}/socket.io/socket.io.js"></script>
+    <!-- Socket.IO 4.5.4 client, vendored (offline; integrity-verified from cdn.socket.io at build time) -->
+    <script src="{{ url_for('static', filename='vendor/socket.io-4.5.4.min.js') }}"></script>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" integrity="sha384-cCVCZkAjYNxaYKbM8lsArLznDF/SvMFr1jcZrvOpSTCa0W40ZAdLzHCEulnUa5i7" crossorigin="anonymous" charset="utf-8"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
