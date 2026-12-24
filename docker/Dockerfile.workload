@@ -1,19 +1,6 @@
 # inftune-workload — Guidellm benchmark runner + network debugging
 # Runs as a persistent pod, receives benchmark commands via kubectl exec.
 
-# BLIS (Blackbox Inference Simulator) — CPU-only discrete-event simulator
-# for llm-d deployments (real llm-d router and engine models embedded).
-# Static binary: CGO_ENABLED=0 so it runs on any linux/amd64 host regardless
-# of glibc. Pinned to the commit validated against the ServeIt integration;
-# bump deliberately — Result schema and catalog coverage move with upstream.
-FROM golang:1.27.4 AS blis-builder
-# inference-sim v0.26.2 embeds vLLM 0.35.0+3b3ffc977c2a and the
-# llm-d v1.1.0-blis.1 router. Pin the release commit explicitly.
-RUN git clone https://github.com/inference-sim/inference-sim.git /src && \
-    git -C /src checkout 06a437c0d1cfd482db6440c4ff5114865fed56e3 && \
-    cd /src && CGO_ENABLED=0 GOFLAGS=-trimpath go build -o /blis . && \
-    /blis version --json | grep -q 'v0.26.2+06a437c0d1cfd482db6440c4ff5114865fed56e3'
-
 FROM registry.access.redhat.com/ubi9/ubi:9.4
 ENV LANG="C.UTF-8" LC_ALL="C.UTF-8" PYTHONUNBUFFERED=1
 
@@ -100,10 +87,6 @@ RUN mkdir -p /app/traces && \
     python3.11 -c 'import json; n=sum(1 for _ in open("/app/traces/cc-traces-weka.jsonl")); assert n == 393, n; print("weka corpus: %d sessions" % n)' && \
     test "$(stat -c %s /app/traces/cc-traces-weka.jsonl)" -gt 1500000000
 
-
-# BLIS simulator from the builder stage (see blis-builder above).
-# Catalog + registry + router reference configs are embedded in the binary.
-COPY --from=blis-builder /blis /usr/local/bin/blis
 
 # Keep alive — the server does kubectl exec to run guidellm commands
 CMD ["sleep", "infinity"]

@@ -141,18 +141,6 @@ def test_per_test_load_and_duration_reach_blis(tmp_path):
     assert int(captured[captured.index('--num-requests') + 1]) > 2
 
 
-def test_failed_router_transfer_stops_run(tmp_path):
-    runner = _runner(tmp_path)
-    config = _config('aggregated')
-    path = runner.generate_scenario(config, 'single', str(tmp_path),
-                                    epp_config={'kind': 'EndpointPickerConfig'})
-    runner.kubectl = SimpleNamespace(run=lambda args, **kwargs: SimpleNamespace(
-        returncode=1 if args[0] == 'cp' and 'serveit-epp-' in args[1] else 0))
-    runner.pod_name, runner.namespace = 'pod', 'test'
-    runner._exec_result_file = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('must not execute'))
-    assert runner.run(path, 'single', config) is None
-
-
 def test_distinct_router_configs_do_not_overwrite_each_other(tmp_path):
     runner = _runner(tmp_path)
     config = _config('aggregated')
@@ -171,57 +159,11 @@ def test_embedded_model_does_not_load_unrelated_overlay(tmp_path):
     assert runner._selected_overlay is None
 
 
-def test_failed_workload_copy_stops_before_running_stale_spec(tmp_path):
-    runner = _runner(tmp_path)
-    config = _config('aggregated')
-    path = runner.generate_scenario(config, 'case', str(tmp_path))
-    config.parallel_workloads = [{'name': 'chat', 'isl': 128, 'osl': 32, 'concurrency': 2}]
-    runner.kubectl = SimpleNamespace(run=lambda args, **kwargs: SimpleNamespace(
-        returncode=1 if args[0] == 'cp' and 'serveit-workload-spec-' in args[1] else 0))
-    runner.pod_name, runner.namespace = 'pod', 'test'
-    runner._exec_result_file = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('must not execute'))
-    assert runner.run(path, 'case', config) is None
-
-
 def test_disabled_custom_all_reduce_is_rejected(tmp_path):
     runner = _runner(tmp_path)
     config = _config('aggregated')
     config.disable_custom_all_reduce = True
     assert runner.generate_scenario(config, 'custom-all-reduce', str(tmp_path)) is None
-
-
-def test_failed_scenario_copy_stops_before_running(tmp_path):
-    runner = _runner(tmp_path)
-    config = _config('aggregated')
-    path = runner.generate_scenario(config, 'case', str(tmp_path))
-    runner.kubectl = SimpleNamespace(run=lambda args, **kwargs: SimpleNamespace(returncode=1 if args[0] == 'cp' else 0))
-    runner.pod_name, runner.namespace = 'pod', 'test'
-    runner._exec_result_file = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('must not execute'))
-    assert runner.run(path, 'case', config) is None
-
-
-def test_remote_attempt_directories_are_distinct(tmp_path):
-    runner = _runner(tmp_path)
-    runner.kubectl = SimpleNamespace(run=lambda *args, **kwargs: SimpleNamespace(returncode=0))
-    runner.pod_name, runner.namespace = 'pod', 'test'
-    first, second = runner._new_remote_scenario_dir(), runner._new_remote_scenario_dir()
-    assert first.startswith('/tmp/blis-runs/')
-    assert first != second
-
-
-def test_overlay_copy_failure_cannot_reuse_stale_remote_catalog(tmp_path):
-    runner = _runner(tmp_path)
-    config = _config('aggregated')
-    path = runner.generate_scenario(config, 'overlay-test', str(tmp_path))
-    overlay = tmp_path / 'overlay'
-    overlay.mkdir()
-    runner._selected_overlay = str(overlay)
-    runner.kubectl = SimpleNamespace(run=lambda args, **kwargs: SimpleNamespace(
-        returncode=1 if args[0] == 'cp' and args[1] == str(overlay) else 0))
-    runner.pod_name, runner.namespace = 'pod', 'test'
-    runner._exec_result_file = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('must not execute'))
-    with pytest.raises(ValueError, match='overlay transfer failed'):
-        runner.run(path, 'overlay-test', config)
 
 
 def test_parallel_input_distribution_preserves_mean_stdev_and_bounds(tmp_path):

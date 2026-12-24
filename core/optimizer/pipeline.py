@@ -2026,16 +2026,7 @@ class RecipeOptimizer(
         self.log("🔬 BLIS SIMULATION — CPUs only, no GPU pods will be deployed", 'decision')
         self.log("-" * 80, 'info')
 
-        # The simulator runs on the workload pod (target cluster)
-        pod_name = self.orchestrator._resolve_guidellm_pod_name(require_running=True)
-        kubectl = self.orchestrator.deployment_manager.kubectl
-        if not pod_name:
-            msg = 'BLIS requires an existing running serveit-workload pod in the target namespace'
-            self.log(msg, 'error')
-            return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
-                              deployment_success=False, deployment_ready=False,
-                              guidellm_success=False, metrics_collected=False,
-                              deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
+        # The simulator runs locally on the server pod — no cluster pods needed
         from core.blis import _not_modelled
         unsupported = _not_modelled(test_config)
         if any(getattr(test_config, field, False) for field in
@@ -2295,12 +2286,7 @@ class RecipeOptimizer(
 
         run_dir = f"/mnt/storage/blis/runs/{self.run_id or 'adhoc'}"
         name = (test_config.test_id or "blis-test").replace("/", "-")
-        scenario = runner_scenario = BlisRunner(
-            log=self.log,
-            kubectl=kubectl,
-            namespace=self.config.namespace,
-            pod_name=pod_name,
-        )
+        scenario = runner_scenario = BlisRunner(log=self.log)
         scenario = runner_scenario.generate_scenario(
             test_config, name, run_dir,
             gpu_type=profile['hardware'],

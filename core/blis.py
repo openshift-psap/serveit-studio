@@ -20,7 +20,6 @@ import json
 import math
 import copy
 import hashlib
-import gzip
 import os
 import subprocess
 import uuid
@@ -303,21 +302,10 @@ def _not_modelled(cfg):
 class BlisRunner:
     """Thin wrapper around the blis binary for scenario generation and runs.
 
-    Execution modes:
-      local  — subprocess on this host (binary at BLIS_HOME/blis)
-      remote — kubectl exec into the workload pod on the target cluster
-               (binary baked into the workload image at /usr/local/bin/blis,
-               with the shared-storage copy as fallback)
-
-    Scenarios and Result documents live on shared storage so both the
-    server and the workload pod see the same paths.
+    Runs locally on the server (subprocess; binary at /usr/local/bin/blis
+    from the server image, or BLIS_HOME/blis as a fallback). Scenarios and
+    Result documents live on BLIS_HOME (shared storage).
     """
-
-    # in-image binary (workload-v4+); the pod's /mnt/storage is node-local,
-    # so the server-side shared-storage copy is NOT visible there
-    # in-image binary (workload-v4+); the pod's /mnt/storage is node-local,
-    # so the server-side shared-storage copy is NOT visible there
-    REMOTE_BINARY_FALLBACK = "/usr/local/bin/blis"
 
     # Catalog overlays: the repo ships entries the embedded catalog lacks
     # (deployed with the code — no manual staging); the shared-storage dir
@@ -333,15 +321,11 @@ class BlisRunner:
             return self.REPO_OVERLAY_DIR
         return None
 
-    def __init__(self, log=None, blis_home=None, kubectl=None, namespace=None, pod_name=None):
+    def __init__(self, log=None, blis_home=None):
         self.home = blis_home or BLIS_HOME
-        self.binary = os.path.join(self.home, "blis")
+        self.binary = self._resolve_binary()
         self.scenarios_dir = os.path.join(self.home, "scenarios")
         self._log = log or (lambda msg, level="info": None)
-        # remote mode: kubectl runner + workload pod on the target cluster
-        self.kubectl = kubectl
-        self.namespace = namespace
-        self.pod_name = pod_name
         # Last command line handed to the simulator (populated by run /
         # run_replay). Callers record it in the report; no monkeypatching.
         self.last_command = None
@@ -355,34 +339,19 @@ class BlisRunner:
         # settings BLIS cannot model, and P/D instance counts
         self.last_engine_settings = None
         self.last_not_modelled = []
-        self._remote_attempt_dirs = []
         self.last_scenario_arch = None
         self.last_instance_counts = (0, 0)
 
-    @property
-    def remote(self):
-        return bool(self.kubectl and self.pod_name)
+    def _resolve_binary(self) -> str:
+        for candidate in ("/usr/local/bin/blis", os.path.join(self.home, "blis")):
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+        return os.path.join(self.home, "blis")
 
     # -- environment ----------------------------------------------------
 
     def available(self) -> bool:
-        if self.remote:
-            return True  # workload pod guarantees the binary (image or NFS)
         return os.path.isfile(self.binary) and os.access(self.binary, os.X_OK)
-
-    def _cleanup_remote_attempt(self, directory):
-        """Stop attempt-scoped simulators and remove their staging directory."""
-        if not self.remote or not directory or not directory.startswith('/tmp/blis-runs/'):
-            return
-        import shlex
-        marker = directory.rsplit('/', 1)[-1]
-        command = f'pkill -f "[b]lis .*blis-runs/{marker}" 2>/dev/null || true; rm -rf {shlex.quote(directory)}'
-        try:
-            self.kubectl.run(["exec", self.pod_name, "-n", self.namespace,
-                              "--", "bash", "-c", command],
-                             check=False, timeout=30)
-        except Exception as exc:
-            self._log(f"BLIS: could not clean remote attempt directory: {exc}", "warn")
 
     def _cleanup_local_artifacts(self, out_file):
         """Best-effort removal of local transfer artifacts next to out_file.
@@ -408,156 +377,15 @@ class BlisRunner:
         except OSError:
             pass
 
-    def _cleanup_remote_files(self, paths):
-        """Best-effort removal of attempt-owned files from the workload pod."""
-        if not self.remote or not paths:
-            return
-        try:
-            self.kubectl.run(["exec", self.pod_name, "-n", self.namespace, "--",
-                              "rm", "-f", *paths], check=False, timeout=30)
-        except Exception as exc:
-            self._log(f"BLIS: could not remove remote result files: {exc}", "warn")
-
     def _exec_result_file(self, args, out_file, timeout=600, stop_check=None):
-        """Execute writing the Result to a file, then copy it back.
-
-        A Result with thousands of request rows is ~10 MB of JSON; streaming
-        that through kubectl exec's stdout intermittently dies with
-        'error reading from error stream: unexpected EOF' (client-go v2
-        stream). Writing to a file inside the pod keeps exec stdout to a
-        single EXIT line, and the copy is a plain file transfer.
-        """
-        if not self.remote:
-            cmd = [self.binary] + args
-            if stop_check is not None:
-                from core.k8s_utils import _run_stoppable
-                return _run_stoppable(cmd, None, False, timeout, None, stop_check)
-            return subprocess.run(cmd, capture_output=True,
-                                  text=True, timeout=timeout)
-        import shlex
-        # out_file is a *server-side* path; /mnt/storage is not mounted in
-        # the workload pod, so the pod writes under /tmp and we copy back
-        _base = os.path.basename(out_file)
-        attempt = uuid.uuid4().hex
-        remote_out = f"/tmp/{_base}.{attempt}.pod.json"
-        remote_err = f"/tmp/{_base}.{attempt}.pod.stderr"
-        remote_files = [remote_out, remote_err, remote_out + '.gz']
-        self._last_remote_result_files = remote_files
-        cmd_str = (
-            'B=$(command -v blis || echo ' + shlex.quote(self.REMOTE_BINARY_FALLBACK) + '); '
-            '"$B" ' + " ".join(shlex.quote(a) for a in args) +
-            ' > ' + shlex.quote(remote_out) +
-            ' 2> ' + shlex.quote(remote_err) + '; echo "EXIT:$?"'
-        )
-        r = self.kubectl.run(
-            ["exec", self.pod_name, "-n", self.namespace, "--", "bash", "-c", cmd_str],
-            check=False, timeout=timeout, stop_check=stop_check,
-        )
-        rc = 1
-        for line in (r.stdout or "").splitlines() if r.returncode == 0 else ():
-            if line.startswith("EXIT:"):
-                try:
-                    rc = int(line.split(":", 1)[1].strip())
-                except ValueError:
-                    rc = 1
-        err_text = ""
-        try:
-            er = self.kubectl.run(
-                ["exec", self.pod_name, "-n", self.namespace, "--", "cat", remote_err],
-                check=False, timeout=120)
-            err_text = er.stdout or ""
-        except Exception:
-            pass
-        stdout_text = ""
-        if rc == 0:
-            # The Result for a high-concurrency run is ~70 MB of JSON. A
-            # plain `kubectl cp` of that tar stream intermittently truncates
-            # while returning success-like output, which surfaced as
-            # "result parse failed: Unterminated string" on 2 of 10 cycles
-            # (run 327). Compress in the pod first, verify the copy's exit
-            # code, and fall back to the raw transfer before giving up.
-            _gz_remote = remote_out + ".gz"
-            _gz_local = out_file + f".{attempt}.gz"
-            _copied = False
-            try:
-                # gzip INSIDE the pod, then kubectl cp the archive file —
-                # no large JSON crosses an exec stdout stream.
-                self.kubectl.run(
-                    ["exec", self.pod_name, "-n", self.namespace, "--",
-                     "gzip", "-kf", remote_out],
-                    check=False, timeout=timeout)
-                cr = self.kubectl.run(
-                    ["cp", f"{self.pod_name}:{_gz_remote}", _gz_local,
-                     "-n", self.namespace], check=False, timeout=timeout)
-                if getattr(cr, "returncode", 1) == 0 and os.path.isfile(_gz_local):
-                    with gzip.open(_gz_local, "rb") as f:
-                        stdout_text = f.read().decode("utf-8", "replace")
-                    _copied = True
-            except (OSError, ValueError, EOFError):
-                _copied = False
-            if not _copied:
-                try:
-                    raw_local = out_file + f".{attempt}.raw"
-                    cr = self.kubectl.run(
-                        ["cp", f"{self.pod_name}:{remote_out}", raw_local,
-                          "-n", self.namespace], check=False, timeout=timeout)
-                    if getattr(cr, "returncode", 1) == 0:
-                        with open(raw_local) as f:
-                            stdout_text = f.read()
-                except OSError:
-                    stdout_text = ""
-            else:
-                try:
-                    with open(out_file, "w") as f:
-                        f.write(stdout_text)
-                except OSError:
-                    pass
-            if stdout_text:
-                try:
-                    json.loads(stdout_text)
-                except json.JSONDecodeError as e:
-                    # Truncated transfer: try the raw copy once more.
-                    try:
-                        raw_local = out_file + f".{attempt}.retry"
-                        cr = self.kubectl.run(
-                            ["cp", f"{self.pod_name}:{remote_out}", raw_local,
-                              "-n", self.namespace], check=False,
-                            timeout=timeout)
-                        if getattr(cr, "returncode", 1) == 0:
-                            with open(raw_local) as f:
-                                stdout_text = f.read()
-                        else:
-                            stdout_text = ""
-                    except OSError:
-                        stdout_text = ""
-                    if stdout_text:
-                        try:
-                            json.loads(stdout_text)
-                        except json.JSONDecodeError:
-                            self._log(
-                                "BLIS: Result transfer is truncated "
-                                f"({e}); retrying the copy did not help", "warn")
-        class _R:
-            pass
-        o = _R()
-        o.returncode = rc
-        o.stdout = stdout_text
-        o.stderr = err_text
-        return o
-
+        """Execute the simulation, writing the Result to a file."""
+        cmd = [self.binary] + args
+        if stop_check is not None:
+            from core.k8s_utils import _run_stoppable
+            return _run_stoppable(cmd, None, False, timeout, None, stop_check)
+        return subprocess.run(cmd, capture_output=True,
+                              text=True, timeout=timeout)
     def _exec(self, args, timeout=600):
-        if self.remote:
-            import shlex
-            # prefer the in-image binary; fall back to the shared-storage
-            # copy for workload pods built before BLIS was baked in
-            cmd_str = (
-                'B=$(command -v blis || echo ' + shlex.quote(self.REMOTE_BINARY_FALLBACK) + '); '
-                '"$B" ' + " ".join(shlex.quote(a) for a in args)
-            )
-            return self.kubectl.run(
-                ["exec", self.pod_name, "-n", self.namespace, "--", "bash", "-c", cmd_str],
-                check=False, timeout=timeout,
-            )
         cmd = [self.binary] + args
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
@@ -931,44 +759,19 @@ pools:
         except OSError:
             self.last_epp_config = None
 
-    def _stage_catalog_overlay(self, overlay, pod_scenarios_dir):
-        """Stage an overlay in a fresh remote directory; never reuse stale files."""
+    def _stage_catalog_overlay(self, overlay):
         if not overlay:
             return None
         if not os.path.isdir(overlay):
             raise ValueError(f'BLIS: catalog overlay not found: {overlay}')
-        if not self.remote:
-            return overlay
-        dest = f'{pod_scenarios_dir}/catalog-overlay-{uuid.uuid4().hex}'
-        staged = self.kubectl.run(['cp', overlay, f'{self.pod_name}:{dest}',
-                                   '-n', self.namespace], check=False, timeout=300)
-        if staged.returncode != 0:
-            raise ValueError('BLIS: catalog overlay transfer failed')
-        return dest
-
-    def _new_remote_scenario_dir(self):
-        """Allocate an isolated staging directory for one simulation attempt."""
-        directory = f'/tmp/blis-runs/{uuid.uuid4().hex}'
-        staged = self.kubectl.run(['exec', self.pod_name, '-n', self.namespace, '--',
-                                   'mkdir', '-p', directory + '/router'], check=False)
-        if staged.returncode:
-            self._log('BLIS: scenario staging directory failed', 'warn')
-            return None
-        return directory
+        return overlay
 
     def run(self, scenario_path: str, scenario_name: str, cfg,
             seed: int = 42, timeout: int = 900, instances: int = None,
             stop_check=None):
-        """Run once, always cleaning attempt-owned remote state."""
-        self._remote_attempt_dirs = []
-        try:
-            return self._run_attempt(scenario_path, scenario_name, cfg,
-                                     seed=seed, timeout=timeout, instances=instances,
-                                     stop_check=stop_check)
-        finally:
-            for directory in self._remote_attempt_dirs:
-                self._cleanup_remote_attempt(directory)
-            self._remote_attempt_dirs = []
+        return self._run_attempt(scenario_path, scenario_name, cfg,
+                                 seed=seed, timeout=timeout, instances=instances,
+                                 stop_check=stop_check)
 
     def _run_attempt(self, scenario_path: str, scenario_name: str, cfg,
                      seed: int = 42, timeout: int = 900, instances: int = None,
@@ -1011,51 +814,7 @@ pools:
         if not scenario_name.endswith(".yaml"):
             scenario_name += ".yaml"
 
-        # Remote mode: /mnt/storage is NOT shared between the server and
-        # the target cluster — stage the scenario (and any router config
-        # it references) onto the workload pod, and parse the Result
-        # document from stdout so nothing needs copying back.
-        pod_scenarios_dir = None
-        if self.remote:
-            pod_scenarios_dir = self._new_remote_scenario_dir()
-            if not pod_scenarios_dir:
-                return None
-            self._remote_attempt_dirs.append(pod_scenarios_dir)
-            staged = self.kubectl.run(
-                ["cp", scenario_path,
-                  f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
-                  "-n", self.namespace], check=False, timeout=120)
-            if staged.returncode != 0:
-                self._log("BLIS: scenario transfer failed", "warn")
-                return None
-            import re as _re
-            with open(scenario_path) as f:
-                _scn = f.read()
-            _m = _re.search(r"endpoint_picker_config:\s*(\S+)", _scn)
-            if _m:
-                _ref = _m.group(1).strip("\"'")
-                _local_router = os.path.join(os.path.dirname(scenario_path), _ref)
-                if not os.path.isfile(_local_router):
-                    self._log(f"BLIS: EPP configuration not found: {_local_router}", "warn")
-                    return None
-                if os.path.isfile(_local_router):
-                    staged = self.kubectl.run(
-                        ["exec", self.pod_name, "-n", self.namespace, "--",
-                         "mkdir", "-p",
-                         f"{pod_scenarios_dir}/{os.path.dirname(_ref) or '.'}"],
-                        check=False)
-                    if staged.returncode != 0:
-                        self._log("BLIS: EPP directory staging failed", "warn")
-                        return None
-                    staged = self.kubectl.run(
-                        ["cp", _local_router,
-                         f"{self.pod_name}:{pod_scenarios_dir}/{_ref}",
-                         "-n", self.namespace], check=False, timeout=120)
-                    if staged.returncode != 0:
-                        self._log("BLIS: EPP configuration transfer failed", "warn")
-                        return None
-
-        scenarios_dir = pod_scenarios_dir or os.path.dirname(scenario_path)
+        scenarios_dir = os.path.dirname(scenario_path)
         # parallel-workload shapes run via a BLIS workload spec (one
         # closed-loop client per shape) instead of single-shape flags
         workload_spec_flag = None
@@ -1072,18 +831,8 @@ pools:
                         self.last_workload_spec = _f.read()
                 except OSError:
                     self.last_workload_spec = None
-                if self.remote:
-                    staged = self.kubectl.run(
-                        ["cp", spec_path,
-                         f"{self.pod_name}:{pod_scenarios_dir}/serveit-workload-spec.yaml",
-                          "-n", self.namespace], check=False, timeout=120)
-                    if staged.returncode != 0:
-                        self._log("BLIS: workload specification transfer failed", "warn")
-                        return None
-                    workload_spec_flag = f"{pod_scenarios_dir}/serveit-workload-spec.yaml"
-                else:
-                    workload_spec_flag = spec_path
-        overlay_flag = self._stage_catalog_overlay(getattr(self, '_selected_overlay', None), pod_scenarios_dir)
+                workload_spec_flag = spec_path
+        overlay_flag = self._stage_catalog_overlay(getattr(self, '_selected_overlay', None))
         args = [
             "run",
             "--scenarios", scenarios_dir,
@@ -1109,8 +858,7 @@ pools:
                 args += ["--horizon", str(duration * 1_000_000)]
         if overlay_flag:
             args += ["--catalog-overlay", overlay_flag]
-        if not self.remote:
-            args += ["--output", out_file]
+        args += ["--output", out_file]
         if not workload_spec_flag:
             if rate_type == "concurrent":
                 args += ["--concurrency", str(int(qps))]
@@ -1143,18 +891,12 @@ pools:
 
         self._record_scenario_epp(scenario_path)
         self.last_command = " ".join(str(a) for a in args)
-        self._last_remote_result_files = []
         try:
-            try:
-                r = self._exec_result_file(args, out_file, timeout=timeout,
-                                           stop_check=stop_check)
-            except subprocess.TimeoutExpired:
-                self._log(f"BLIS: simulation timed out after {timeout}s", "warn")
-                return None
-        finally:
-            self._cleanup_remote_files(getattr(self, '_last_remote_result_files', []))
-            self._last_remote_result_files = []
-
+            r = self._exec_result_file(args, out_file, timeout=timeout,
+                                       stop_check=stop_check)
+        except subprocess.TimeoutExpired:
+            self._log(f"BLIS: simulation timed out after {timeout}s", "warn")
+            return None
         if r.returncode != 0:
             _err = r.stderr or r.stdout or ""
             # Warnings dominate the head of stderr; the actual error is at
@@ -1176,11 +918,8 @@ pools:
             self._cleanup_local_artifacts(out_file)
             return None
         try:
-            if self.remote:
-                result = json.loads(r.stdout)
-            else:
-                with open(out_file) as f:
-                    result = json.load(f)
+            with open(out_file) as f:
+                result = json.load(f)
         except (OSError, json.JSONDecodeError) as e:
             self._log(f"BLIS: result parse failed: {e}", "warn")
             self._cleanup_local_artifacts(out_file)
@@ -1191,29 +930,11 @@ pools:
     def fetch_traces(self, traces_path: str) -> Optional[str]:
         """Return a server-readable path for the traces file.
 
-        The wizard's default WekaTrace source is the path baked into the
-        WORKLOAD image (/app/traces/...), which the server cannot read.
-        When the file is missing server-side and we run remotely, pull it
-        from the workload pod once into a shared-storage cache.
+        The traces bundle lives on shared storage (/mnt/storage/blis/traces).
+        Returns the path as-is when readable, otherwise None.
         """
         if os.path.isfile(traces_path):
             return traces_path
-        if not self.remote:
-            return None
-        cached = os.path.join(self.home, "traces", os.path.basename(traces_path))
-        if os.path.isfile(cached):
-            return cached
-        try:
-            os.makedirs(os.path.dirname(cached), exist_ok=True)
-            self.kubectl.run(
-                ["cp", f"{self.pod_name}:{traces_path}", cached,
-                 "-n", self.namespace], check=False, timeout=600)
-            if os.path.isfile(cached):
-                self._log(f"   BLIS: pulled traces from the workload pod "
-                          f"({os.path.basename(traces_path)}, {os.path.getsize(cached)//1024//1024}MB)", "info")
-                return cached
-        except Exception as e:
-            self._log(f"   BLIS: traces fetch failed: {e}", "warn")
         return None
 
     @staticmethod
@@ -1527,93 +1248,26 @@ pools:
     def run_replay(self, scenario_path: str, scenario_name: str,
                    trace_header: str, trace_data: str, timeout: int = 1800,
                    instances: int = None, slo_ttft_ms: int = None):
-        """Replay once, always cleaning attempt-owned remote state."""
-        self._remote_attempt_dirs = []
-        try:
-            return self._run_replay_attempt(scenario_path, scenario_name,
-                                            trace_header, trace_data, timeout=timeout,
-                                            instances=instances, slo_ttft_ms=slo_ttft_ms)
-        finally:
-            for directory in self._remote_attempt_dirs:
-                self._cleanup_remote_attempt(directory)
-            self._remote_attempt_dirs = []
-
+        """Replay a TraceV2 file through the scenario (blis replay)."""
     def _run_replay_attempt(self, scenario_path: str, scenario_name: str,
                             trace_header: str, trace_data: str, timeout: int = 1800,
                             instances: int = None, slo_ttft_ms: int = None):
-        """Replay a TraceV2 file through the scenario (blis replay).
-
-        Stages scenario, router config, catalog overlay and both trace
-        files to the workload pod in remote mode; Result parsed from
-        stdout like run().
-        """
+        """Replay a TraceV2 file through the scenario (blis replay)."""
         if not scenario_name.endswith(".yaml"):
             scenario_name += ".yaml"
         if not self.available():
             self._log("BLIS: binary not found — skipping replay", "warn")
             return None
 
-        pod_scenarios_dir = None
-        if self.remote:
-            pod_scenarios_dir = self._new_remote_scenario_dir()
-            if not pod_scenarios_dir:
-                return None
-            self._remote_attempt_dirs.append(pod_scenarios_dir)
-            staged = self.kubectl.run(
-                ["cp", scenario_path,
-                 f"{self.pod_name}:{pod_scenarios_dir}/{scenario_name}",
-                 "-n", self.namespace], check=False, timeout=120)
-            if staged.returncode != 0:
-                self._log("BLIS: replay scenario transfer failed", "warn")
-                return None
-            import re as _re
-            with open(scenario_path) as f:
-                _scn = f.read()
-            _m = _re.search(r"endpoint_picker_config:\s*(\S+)", _scn)
-            if _m:
-                _ref = _m.group(1).strip("\"'")
-                _local_router = os.path.join(os.path.dirname(scenario_path), _ref)
-                if not os.path.isfile(_local_router):
-                    self._log(f"BLIS: EPP configuration not found: {_local_router}", "warn")
-                    return None
-                if os.path.isfile(_local_router):
-                    staged = self.kubectl.run(
-                        ["exec", self.pod_name, "-n", self.namespace, "--",
-                         "mkdir", "-p",
-                         f"{pod_scenarios_dir}/{os.path.dirname(_ref) or '.'}"],
-                        check=False)
-                    if staged.returncode != 0:
-                        self._log("BLIS: replay EPP directory staging failed", "warn")
-                        return None
-                    staged = self.kubectl.run(
-                        ["cp", _local_router,
-                         f"{self.pod_name}:{pod_scenarios_dir}/{_ref}",
-                         "-n", self.namespace], check=False, timeout=120)
-                    if staged.returncode != 0:
-                        self._log("BLIS: replay EPP configuration transfer failed", "warn")
-                        return None
-            for local in (trace_header, trace_data):
-                staged = self.kubectl.run(
-                    ["cp", local,
-                     f"{self.pod_name}:{pod_scenarios_dir}/{os.path.basename(local)}",
-                     "-n", self.namespace], check=False, timeout=600)
-                if staged.returncode != 0:
-                    self._log("BLIS: replay trace transfer failed", "warn")
-                    return None
-            _th = f"{pod_scenarios_dir}/{os.path.basename(trace_header)}"
-            _td = f"{pod_scenarios_dir}/{os.path.basename(trace_data)}"
-        else:
-            _th, _td = trace_header, trace_data
-
-        scenarios_dir = pod_scenarios_dir or os.path.dirname(scenario_path)
-        overlay_flag = self._stage_catalog_overlay(getattr(self, '_selected_overlay', None), pod_scenarios_dir)
+        scenarios_dir = os.path.dirname(scenario_path)
+        overlay_flag = self._stage_catalog_overlay(getattr(self, '_selected_overlay', None))
 
         args = [
             "replay",
             "--scenarios", scenarios_dir,
             "--scenario", scenario_name,
-            "--trace-header", _th,
-            "--trace-data", _td,
+            "--trace-header", trace_header,
+            "--trace-data", trace_data,
         ]
         if getattr(self, "last_scenario_arch", None) in ("pd", "ep"):
             pre, dec = getattr(self, 'last_instance_counts', (0, 0))
@@ -1634,8 +1288,6 @@ pools:
         # inference-sim v0.18.1 replaced the composite/threshold/backlog
         # detectors with "settle"; any other value is a fatal error.
         args += ["--detectors", "settle"]
-        if self.remote:
-            args += ["--saturation-report", f"{pod_scenarios_dir}/saturation.json"]
 
         self._record_scenario_epp(scenario_path)
         self.last_command = " ".join(str(a) for a in args)
@@ -1652,17 +1304,6 @@ pools:
         except (OSError, json.JSONDecodeError) as e:
             self._log(f"BLIS: replay result parse failed: {e}", "warn")
             return None
-        # merge the saturation verdict (written to a file, not the Result)
-        if self.remote:
-            _sat = self.kubectl.run(
-                ["exec", self.pod_name, "-n", self.namespace, "--",
-                 "cat", f"{pod_scenarios_dir}/saturation.json"],
-                check=False, timeout=60)
-            if _sat.returncode == 0 and _sat.stdout.strip():
-                try:
-                    result["saturation"] = json.loads(_sat.stdout)
-                except json.JSONDecodeError:
-                    pass
         return result
 
     # -- results ----------------------------------------------------------
