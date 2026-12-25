@@ -1225,7 +1225,7 @@ data:
                 recipe_config._model_config_loader = lambda: read_config_from_pvc(
                     recipe_config.pvc_name, recipe_config.model_name, namespace=recipe_config.namespace, quiet=True)
             optimizer = RecipeOptimizer(
-                config=recipe_config, log_callback=log_to_ui, run_id=run_id, db_path=DB_PATH, stop_check=check_stopped
+                config=recipe_config, log_callback=lambda msg, lvl='info': log_to_ui(msg, lvl, run_id=run_id), run_id=run_id, db_path=DB_PATH, stop_check=check_stopped
             )
 
             # Re-save config after optimizer init — auto-detection (network_type,

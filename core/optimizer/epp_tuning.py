@@ -768,13 +768,15 @@ class EPPTuningMixin:
         _pods_running = False
         if not simulated:
             try:
-                _lbl = f"architecture={arch},component=serveit-test"
+                # LWS pods carry llm-d.ai/test-id (the lws name is the test
+                # id for non-per-node deployments) — the pod NAME also starts
+                # with it. Sibling EPP deployments share the step prefix.
                 _r = self.orchestrator.deployment_manager.kubectl.run(
-                    ["get", "pods", "-n", self.orchestrator.namespace, "-l", _lbl, "-o",
-                     'jsonpath={.items[?(@.status.phase=="Running")].metadata.labels.test-id}'],
+                    ["get", "pods", "-n", self.orchestrator.namespace, "-l",
+                     "llm-d.ai/test-id", "-o", "name"],
                     check=False, timeout=10,
                 )
-                _names = (_r.stdout or "").split()
+                _names = [line.split('/', 1)[-1] for line in (_r.stdout or "").splitlines()]
                 _prefix = '-'.join(str(epp_test_config.test_id).split('-')[:3]) + '-'
                 _pods_running = any(n.startswith(_prefix) for n in _names)
             except Exception:
