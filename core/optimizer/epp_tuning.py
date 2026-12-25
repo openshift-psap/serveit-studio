@@ -1632,16 +1632,27 @@ class EPPTuningMixin:
             try:
                 self.epp_benchmark_results[arch] = self._run_epp_search(prereq_mgr, arch, base_cfg, concurrency, arch_pods)
             finally:
-                # Clean up the reused deployment after all variants for this arch
+                # Clean up the reused deployment after all variants for this arch.
+                # Variants deploy under step11-epp-<arch>-<variant> — delete ALL
+                # siblings of this arch (the base PD/agg search deployment,
+                # base_cfg.test_id, is already gone and never matched these).
                 if not getattr(self.config, 'use_blis', False):
                     self.log("  🧹 Cleaning up deployment after EPP tuning variants", "info")
                     try:
-                        self.orchestrator.deployment_manager.delete_deployment(
-                            base_cfg.test_id, base_cfg.architecture, log_callback=lambda msg: self.log(msg, "info")
-                        )
-                        self.orchestrator.deployment_manager.wait_for_pods_terminated(
-                            base_cfg.test_id, timeout=300, log_callback=lambda msg: self.log(msg, "info")
-                        )
+                        prefix = f"step11-epp-{arch}-"
+                        lws = self.orchestrator.deployment_manager.kubectl.run(
+                            ["get", "leaderworkerset", "-n", self.orchestrator.namespace, "-o", "name"],
+                            check=False)
+                        siblings = [n.split('/', 1)[-1] for n in (lws.stdout or "").split()
+                                    if n.split('/', 1)[-1].startswith(prefix)]
+                        for name in siblings:
+                            self.orchestrator.deployment_manager.delete_deployment(
+                                name, arch, log_callback=lambda msg: self.log(msg, "info")
+                            )
+                        for name in siblings:
+                            self.orchestrator.deployment_manager.wait_for_pods_terminated(
+                                name, timeout=300, log_callback=lambda msg: self.log(msg, "info")
+                            )
                     except Exception as e:
                         self.log(f"  ⚠️  Post-EPP cleanup failed: {e}", "warning")
 
