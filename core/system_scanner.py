@@ -496,10 +496,27 @@ class SystemScanner:
         result = runner.run(['exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
             'for f in /sys/class/infiniband/*/ports/*/rate; do [ -r "$f" ] && cat "$f"; done'],
             check=False, timeout=15)
+        rates = [float(m.group(1)) for line in result.stdout.splitlines()
+                 if (m := re.match(r'\s*(\d+(?:\.\d+)?)\s+Gb/sec\b', line))]
+        if result.returncode == 0 and rates:
+            return rates
+        # Fallback for non-IB fabrics (e.g. Ethernet/RoCE on plain netdevs):
+        # read host netdev link speeds; keep only rail-class links (>=25G),
+        # since container veths are typically 10G and carry no fabric meaning.
+        result = runner.run(['exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
+            'for f in /sys/class/net/*/speed; do [ -r "$f" ] && cat "$f"; done'],
+            check=False, timeout=15)
         if result.returncode:
             return []
-        return [float(m.group(1)) for line in result.stdout.splitlines()
-                if (m := re.match(r'\s*(\d+(?:\.\d+)?)\s+Gb/sec\b', line))]
+        netdev_rates = []
+        for line in result.stdout.splitlines():
+            try:
+                mbps = float(line.strip())
+            except ValueError:
+                continue
+            if mbps >= 25000:  # Mbits/s -> 25G rail class or faster
+                netdev_rates.append(mbps / 1000.0)
+        return netdev_rates
 
     @staticmethod
     def _uniform_port_rate(measured, expected):
@@ -508,24 +525,31 @@ class SystemScanner:
         return None
 
     def _rdma_port_rates(self, kubectl=None):
-        """Read negotiated IB port rates visible to existing workload pods.
+        """Read negotiated port rates visible to running pods.
 
-        No probe pods or GPU allocations are created. Missing permissions or
-        inaccessible sysfs leave rates unknown rather than guessing a speed.
+        No probe pods or GPU allocations are created. IB sysfs rates are
+        read from any running pod that yields them (the workload pod sees
+        host infiniband sysfs even inside the container); checking every
+        pod covers multi-node clusters where several pods see the host.
+        Missing permissions or inaccessible sysfs leave rates unknown
+        rather than guessing a speed.
         """
         rates = {}
         runner = kubectl or self.kubectl
         try:
-            # Prefer ServeIt's own workload pod: target-cluster credentials
-            # may not have exec access to the GPU operator namespace.
             pods = runner.run_json(['get', 'pods', '-n', self.namespace])
-            for pod in pods.get('items', []):
+            # Prefer ServeIt's own workload pod but accept any pod whose
+            # sysfs yields rates (gaie pods etc.) — exec failures are cheap.
+            pod_items = pods.get('items', [])
+            pod_items.sort(key=lambda p: 0 if (p.get('metadata', {}).get('labels', {}).get('app') == 'serveit-workload') else 1)
+            for pod in pod_items:
                 node = pod.get('spec', {}).get('nodeName')
                 if not node or pod.get('status', {}).get('phase') != 'Running':
                     continue
                 meta = pod['metadata']
-                if (meta.get('namespace') != self.namespace
-                        or meta.get('labels', {}).get('app') != 'serveit-workload'):
+                if meta.get('namespace') != self.namespace:
+                    continue
+                if node in rates:
                     continue
                 values = self._read_rdma_port_rates(runner, pod)
                 if values:
@@ -534,16 +558,52 @@ class SystemScanner:
             logger.debug('RDMA port-rate discovery unavailable: %s', exc)
         return rates
 
+    @staticmethod
+    def _apply_node_rates(node, measured, source):
+        """Apply a uniform measured rate to the node's RDMA/RoCE NICs.
+
+        The same physical ports usually appear as two virtual groups (device
+        plugin + DRA names) with identical counts — both describe the same
+        hardware, so every RDMA/RoCE entry whose count matches the measured
+        rate applies.  Never overwrites an existing speed.
+        """
+        if not measured or len(set(measured)) != 1:
+            return False
+        rate = measured[0]
+        nics = [nic for nic in node.network_interfaces
+                if nic.type.lower() in ('roce', 'infiniband', 'rdma')
+                and not nic.speed_gbps and nic.count == len(measured)]
+        for nic in nics:
+            nic.speed_gbps = rate
+        if nics:
+            logger.info(f"NIC speed {rate}Gbps applied to {node.name} from {source}")
+            return True
+        return False
+
     def enrich_rdma_port_rates(self, nodes, kubectl=None):
-        """Enrich scanned DRA NICs from the authorized workload pod only."""
+        """Fill NIC speeds from sysfs reads; fill identical sibling GPU
+        nodes from covered siblings (same GPU model + count)."""
         rates = self._rdma_port_rates(kubectl)
-        for node in nodes:
-            measured = rates.get(node.name, [])
-            nics = [nic for nic in node.network_interfaces if nic.type.lower() in ('roce', 'infiniband', 'rdma')]
-            rate = self._uniform_port_rate(measured, sum(nic.count for nic in nics))
-            if rate is not None and all(not nic.speed_gbps for nic in nics):
-                for nic in nics:
-                    nic.speed_gbps = rate
+        gpu_nodes = [n for n in nodes if n.gpus]
+        # Group identical GPU nodes — identical hardware implies identical NICs
+        by_hw = {}
+        for node in gpu_nodes:
+            by_hw.setdefault((node.gpu_model, node.gpus), []).append(node)
+
+        for (_model, _gpus), group in by_hw.items():
+            measured = None
+            source_node = None
+            for node in group:
+                if rates.get(node.name):
+                    measured = rates[node.name]
+                    source_node = node.name
+                    break
+            for node in group:
+                if measured and node.name == source_node:
+                    self._apply_node_rates(node, measured, 'sysfs rate')
+                elif measured:
+                    if self._apply_node_rates(node, measured, f'sibling node {source_node} (identical hardware)'):
+                        logger.warning(f"NIC speed assumed for {node.name} from sibling {source_node} (identical GPU model/count); no sysfs read possible on that node")
 
     def _count_physical_nics(self, node_data: Dict, resource_name: str, interface_type: str) -> int:
         """

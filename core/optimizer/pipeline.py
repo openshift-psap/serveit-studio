@@ -193,7 +193,10 @@ class RecipeOptimizer(
             self.log(f"BLIS manual cluster: {self.cluster_resources.node_count} node(s) x "
                      f"{self.cluster_resources.gpus_per_node['blis-node-1']} {self.cluster_resources.gpu_model} "
                      f"(VRAM {self.cluster_resources.gpu_memory_per_gpu_mb} MB/GPU)", 'info')
-        if self.cluster_resources and getattr(config, 'use_blis', False) and not _blis_manual:
+        # NIC speed enrichment runs for every run, not just BLIS: the exec-
+        # capable deployment kubeconfig reads host sysfs port rates, sibling
+        # GPU nodes fill from identical covered siblings.
+        if self.cluster_resources:
             self.scanner.enrich_rdma_port_rates(
                 self.cluster_resources.nodes, self.orchestrator.deployment_manager.kubectl)
 
