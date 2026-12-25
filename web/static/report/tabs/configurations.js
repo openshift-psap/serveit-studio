@@ -146,17 +146,26 @@
     s += chartCardLocal('GPU Efficiency (req/s per GPU)', 'Shows how many requests each configuration can serve per GPU. <strong>Higher bars = better value for money.</strong>', 'chart-efficiency');
     s += chartCardLocal('Per-User Token Throughput (tokens/s per user)', 'Shows how many output tokens each concurrent user receives per second. <strong>Higher = faster streaming for each user.</strong>', 'chart-per-user-efficiency');
 
-    // Cache Hit Rate per configuration
+    // Cache Hit Rate per configuration — only chart configs with measured hits
+    // (hits > 0); zero bars look like missing results. The table/data keep everything.
     var cfgCacheData = coreResults.filter(function(r) { return r.cache_hit_pct != null; });
+    var cfgCachePositive = cfgCacheData.filter(function(r) { return r.cache_hit_pct > 0; });
     if (cfgCacheData.length) {
+        if (!cfgCachePositive.length) {
+            s += '<div class="chart-card"><div class="chart-card-header">Prefix Cache Hit Rate per Configuration</div>';
+            s += '<div style="padding:12px 20px;color:#475569;font-size:0.93em;line-height:1.6;">Every configuration in this run measured 0% prefix cache hits — no cached prefixes were served, so there is nothing to chart. The per-configuration values remain in the configuration table.</div></div>';
+        } else {
         s += '<div class="chart-card"><div class="chart-card-header">Prefix Cache Hit Rate per Configuration</div>';
-        s += '<div style="padding:8px 20px 0;color:#1e293b;font-size:0.92em;">Actual prefix cache hit percentage measured by vLLM during each test. Higher = more requests served from cached KV data.</div>';
+        s += '<div style="padding:8px 20px 0;color:#1e293b;font-size:0.92em;">Actual prefix cache hit percentage measured by vLLM during each test. Higher = more requests served from cached KV data. ' +
+            (cfgCachePositive.length < cfgCacheData.length
+                ? 'Configurations with 0% hits are omitted — showing only the ' + cfgCachePositive.length + ' config(s) with real hits.'
+                : 'Every configuration in this run served some cached prefixes.') + '</div>';
         s += '<div class="chart-card-body"><div id="chart-cfg-cache-hit' + _sfx + '" style="width:100%;height:850px;"></div></div></div>';
         var archColors3 = { AGGREGATED: '#1f77b4', PD: '#ff7f0e', EP: '#2ca02c' };
         _renders.push(function() {
             var traces = [];
             ['AGGREGATED', 'PD', 'EP'].forEach(function(arch) {
-                var ar = cfgCacheData.filter(function(r) { return r.architecture === arch; });
+                var ar = cfgCachePositive.filter(function(r) { return r.architecture === arch; });
                 if (!ar.length) return;
                 traces.push({
                     x: ar.map(function(r) { return _tagLabel(r.config_name, r.architecture); }),
@@ -177,6 +186,7 @@
                 plot_bgcolor: '#f8fafc', paper_bgcolor: '#fff',
             }, { responsive: true });
         });
+        }
     }
 
 

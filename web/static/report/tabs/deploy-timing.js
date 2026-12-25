@@ -18,17 +18,26 @@
         return out;
     }
 
+    // Charts omit reused deployments (0s, e.g. prefill trials re-using the decode
+    // deployment or EPP variants re-using the winner) — zero-height bars look
+    // like missing results. The table keeps them, labeled "reused".
+    function chartTimings(data) {
+        return timingData(data).filter(function(d) { return d.load_s > 0; });
+    }
+
     function build(data, ctx) {
-        var timings = timingData(data);
-        if (!timings.length) return '';
+        var timings = chartTimings(data);
+        var allTimings = timingData(data);
+        if (!allTimings.length) return '';
 
         var dtTblId = ctx.chartId('deploy-timing-tbl');
         var s = '';
         s += '<div class="chart-card" style="border-left:6px solid #475569;">' +
             '<div class="chart-card-header" style="background:linear-gradient(135deg,#475569,#64748b); color:white;">Deploy Timing</div>' +
             '<div style="padding:12px 20px; color:#1e293b; font-size:0.93em; line-height:1.6;">' +
-            'Pod startup and <strong>model loading times</strong> for each tested configuration. ' +
-            'Larger TP values typically load faster (fewer replicas), while smaller TP with more replicas takes longer as each pod loads the model independently.' +
+            'Pod startup and <strong>model loading times</strong> for each configuration that loaded a model. ' +
+            'Larger TP values typically load faster (fewer replicas), while smaller TP with more replicas takes longer as each pod loads the model independently. ' +
+            'Configurations re-using a running deployment (prefill trials re-use the decode deployment; EPP variants re-use the tuned winner) are shown in the table as <em>reused</em> and omitted from the chart.' +
             '</div></div>';
 
         s += '<div class="chart-card" style="margin-top:24px; border-left:6px solid #d97706;">';
@@ -44,7 +53,7 @@
         s += '<th style="cursor:pointer;" onclick="sortReportTable(\'' + dtTblId + '\',2,\'num\')">Pods &#x21C5;</th>';
         s += '<th style="cursor:pointer;" onclick="sortReportTable(\'' + dtTblId + '\',3,\'num\')">Model Load Time &#x21C5;</th>';
         s += '</tr>';
-        timings.slice().sort(function(a, b) { return a.load_s - b.load_s; }).forEach(function(d) {
+        allTimings.slice().sort(function(a, b) { return a.load_s - b.load_s; }).forEach(function(d) {
             var mins = Math.floor(d.load_s / 60);
             var secs = d.load_s % 60;
             var timeStr = d.reused ? 'reused' : (mins > 0 ? mins + 'm ' + secs + 's' : secs + 's');
@@ -57,7 +66,7 @@
     }
 
     function render(data, ctx) {
-        var timings = timingData(data);
+        var timings = chartTimings(data);
         if (!timings.length) return;
         var el = document.getElementById(ctx.chartId('deploy-timing'));
         if (!el || typeof Plotly === 'undefined') return;

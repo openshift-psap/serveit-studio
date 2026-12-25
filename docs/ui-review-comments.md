@@ -307,3 +307,15 @@ Everywhere else it's noise.
 **Fix:** The eight sections now live inside one `<details id="testconfig-advanced">` (native collapse, no JS) — "⚙️ Advanced settings — sweep breadth, LoRA, latency SLA, calibrated load, sweeps, profiling & engine overrides". Benchmark Settings stays top-level; Continue button remains outside the wrapper.
 
 **Status:** FIXED (pending deploy).
+
+## 23. Reused-deployment rows look like missing data in Deploy Timing / Cache Hit charts
+
+**Where:** Report → Recommendation tab → "Prefix Cache Hit Rate per Configuration" chart; Report → Deploy Timing tab → "Deployment Timing" chart.
+
+**What I see:** Many configurations with zero-height bars — Deploy Timing shows 12 of 24 tests at 0s (prefill trials re-use the decode deployment; EPP variants re-use the tuned winner deployment) and the cache-hit chart shows most configs at 0% (this run configured `prefix_cache_hit_pct=0`). The bars read as "these tests never ran".
+
+**Fixes (this commit):**
+- Deploy Timing chart: zero/reused rows omitted from the chart (footnote explains reused deployments); the table below keeps all rows labeled "reused".
+- Prefix Cache Hit Rate chart: only configs with hits > 0 are plotted; when the whole run measured 0%, the chart is replaced by an explanatory empty state instead of rendering an empty plot. Config table keeps every row.
+
+**Status:** FIXED (pending deploy).
