@@ -174,9 +174,13 @@ function _renderChartsImpl(data, runId, content) {
         const gColors = window.GOAL_COLORS;
         const gIcons = window.GOAL_ICONS;
         const gc = (gColors && gColors[rec.goal]) || '#10b981';
+        const _rcBanner = data.run_config || {};
+        const _bannerBlis = _rcBanner.use_blis === 1 || _rcBanner.use_blis === true || _rcBanner.use_blis === '1' || _rcBanner.use_blis === 'true';
+        const _gNames = window.GOAL_NAMES || {};
+        const _typeLabel = _bannerBlis ? 'BLIS Simulation' : (_gNames[rec.goal] || String(rec.goal || 'Run').replace(/[^a-zA-Z0-9 _-]/g, ''));
         html += `<div class="chart-card" style="border: 3px solid ${gc}; border-left: 8px solid ${gc};">`;
         html += `<div class="chart-card-header" style="background: ${gc}; color: white; font-size: 1.3em;">`;
-        html += `Deployment Recommendation <span style="font-size:0.7em;font-weight:400;opacity:0.85;">&mdash; ${rec.goal_info.name}</span></div>`;
+        html += `Full Data Report <span style="font-size:0.7em;font-weight:400;opacity:0.85;">&mdash; ${_typeLabel}</span></div>`;
         html += `<div style="background:${gc}dd; color:white; padding:8px 20px; font-size:0.92em; display:flex; flex-wrap:wrap; gap:6px 20px;">`;
         html += `<span>Model: <strong>${rec.model}</strong></span>`;
         var bCpt = rec.workload.chars_per_token || 4.5;
@@ -201,7 +205,7 @@ function _renderChartsImpl(data, runId, content) {
         if (rec.total_duration) html += `<span>Duration: <strong>${rec.total_duration}</strong></span>`;
         html += '</div>';
         html += '<div class="chart-card-body" style="padding: 20px;">';
-        html += `<p style="color:#334155; margin:0; font-size:0.95em; line-height:1.6;">${rec.goal_info.description}</p>`;
+        html += `<p style="color:#334155; margin:0; font-size:0.95em; line-height:1.6;">Every chart, table and metric this run produced — latency, throughput, efficiency and per-configuration breakdowns. Drill into the tabs on the left; the <strong>Deployment Recommendation</strong> tab names a winner per criterion (TTFT, throughput, ITL, cost).</p>`;
         html += '</div></div>';
     }
 

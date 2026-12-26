@@ -136,10 +136,10 @@ socket.on('connect', () => {
     initialConnectDone = true;
 });
 
-// Shared goal labels — single source used by config.js / settings.js / resume.js
+// Shared test-type labels — single source used by config.js / settings.js / resume.js
 var GOAL_NAMES = {
-    'full_coverage': 'Full Benchmark (Aggregated + PD + EP)',
-    'balanced': 'Full Benchmark (Aggregated + PD + EP)',
+    'full_coverage': 'Full Coverage',
+    'balanced': 'Full Coverage',
     'throughput': 'Throughput',
     'ttft': 'Response Time',
     'aggregated_only': 'Aggregated Only',

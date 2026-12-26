@@ -345,3 +345,28 @@ Everywhere else it's noise.
 - Tests (`test_run_liveness.py`) still pass; full suite 671 passed.
 
 **Status:** FIXED (needs deploy).
+
+## 26. Manage Runs showed a stale "Priority" column
+
+**Where:** Manage Runs table.
+
+**What I see:** Column header "Priority" with labels from the legacy goal catalog ("Response Time", "Full Benchmark (Aggregated + PD + EP)") — the product now has test types (Full Coverage / BLIS Simulation / Generate Configs / Single Test / Soak Test), not priorities.
+
+**Fix (this commit):**
+- Header is now "Type". Rows show the current test type: `BLIS Simulation` when `use_blis` is set (new `use_blis` field from `/api/runs_for_resume`, read from the run's `config_json`), otherwise the shared `GOAL_NAMES` label (Full Coverage / Generate Configs / Single Test / Soak Test; legacy goals keep their historic labels).
+- `GOAL_NAMES` updated to the new wording (full_coverage/balanced → "Full Coverage"), shared by the wizard log and Manage Runs.
+
+**Status:** FIXED (pending verification).
+
+## 27. Optimization Report banner said "Deployment Recommendation — Response Time Priority"
+
+**Where:** Optimization Report, top banner (any tab, any run).
+
+**What I see:** The generic banner claimed "Deployment Recommendation" and described a TTFT-focused run regardless of what actually ran. "Deployment Recommendation" only makes sense after the user picks that tab.
+
+**Fix (this commit):**
+- The banner is retitled **Full Data Report — \<test type\>** (BLIS Simulation / Full Coverage / …), matching the Manage Runs Type column; the body is a generic description of the report and points to the Deployment Recommendation tab for winners.
+- "Deployment Recommendation" wording remains only in the Deployment Recommendation tab, where it belongs.
+- `goal_info` rewritten in `core/report_analysis.py`: accurate, generic name+description per goal, new entries for `single_test`/`long_run`/`config_gen`, `balanced` aliased to `full_coverage`, and a neutral fallback for unknown goals (no more "TTFT" mislabeling).
+
+**Status:** FIXED (pending verification).

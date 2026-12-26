@@ -488,51 +488,59 @@ class ReportAnalyzer:
 
         goal_info = {
             'ttft': {
-                'name': 'Response Time Priority',
-                'description': ('This optimization focused on minimizing Time-to-First-Token '
-                                '(TTFT) — how quickly the model starts responding. It compared '
-                                'Aggregated inference against Prefill/Decode (PD) disaggregation. '
-                                'PD separates the work into specialized prefill and decode pods '
-                                'so that new requests don\'t wait behind ongoing generation.'),
+                'name': 'Response Time',
+                'description': ('Minimized time-to-first-token across Aggregated inference and '
+                                'Prefill/Decode (PD) disaggregation — PD separates input '
+                                'processing from text generation so new requests don’t wait '
+                                'behind ongoing generation.'),
             },
             'throughput': {
-                'name': 'Throughput Priority',
-                'description': ('This optimization focused on maximizing requests per second. '
-                                'It compared Aggregated inference against Expert Parallelism '
-                                '(EP) — a pool of independent pods with expert-level prefill '
-                                'load balancing (EPLB). EP varies tensor parallelism to find '
-                                'the optimal balance between per-pod efficiency and replica count.'),
+                'name': 'Throughput',
+                'description': ('Maximized requests per second across Aggregated inference and '
+                                'Expert Parallelism (EP) — EP serves MoE models with independent '
+                                'pods and expert-level prefill load balancing (EPLB).'),
             },
             'full_coverage': {
-                'name': 'Full Benchmark',
-                'description': ('This optimization compared all three architectures: '
-                                'Aggregated (baseline), Prefill/Decode disaggregation (PD), '
-                                'and Expert Parallelism (EP). It finds the best architecture '
-                                'for your specific model and workload across both latency '
-                                'and throughput.'),
+                'name': 'Full Coverage',
+                'description': ('Compared the architectures end to end — Aggregated, PD '
+                                'disaggregation and EP — across TP values, the P/D split search, '
+                                'EPP routing tuning and concurrency calibration.'),
             },
             'aggregated_only': {
                 'name': 'Aggregated Only',
-                'description': ('This optimization tested only the standard Aggregated '
-                                'architecture — all GPUs share the same workload with no '
-                                'architecture comparison. It searched across TP values to '
-                                'find the best aggregated configuration for your workload.'),
+                'description': ('Tested only the standard Aggregated architecture — all GPUs '
+                                'share the same workload with no architecture comparison, '
+                                'searching TP values for the best configuration.'),
             },
             'pd_only': {
-                'name': 'Prefill/Decode Only',
-                'description': ('This optimization tested only Prefill/Decode (PD) '
-                                'disaggregation — separate GPU groups handle input processing '
-                                'and text generation. It searched across P/D splits to find '
-                                'the optimal ratio for your workload.'),
+                'name': 'PD Only',
+                'description': ('Tested only Prefill/Decode disaggregation — separate GPU '
+                                'groups handle input processing and text generation, searching '
+                                'P/D splits for the optimal ratio.'),
             },
             'ep_only': {
-                'name': 'Expert Parallelism Only',
-                'description': ('This optimization tested only Expert Parallelism (EP) '
-                                '— a pool of independent pods with expert-level load balancing. '
-                                'It searched across TP values and replica counts to find '
-                                'the best EP configuration for your workload.'),
+                'name': 'EP Only',
+                'description': ('Tested only Expert Parallelism — a pool of independent pods '
+                                'with expert-level load balancing, searching TP values and '
+                                'replica counts for the best EP configuration.'),
+            },
+            'single_test': {
+                'name': 'Single Test',
+                'description': ('Benchmarked one exact architecture, TP and pod count — '
+                                'no search, just the requested configuration measured end to end.'),
+            },
+            'long_run': {
+                'name': 'Soak Test',
+                'description': ('Ran one deployment for several cycles against the same '
+                                'workload to catch leaks and drift over time.'),
+            },
+            'config_gen': {
+                'name': 'Generate Configs',
+                'description': ('Rendered deployable configurations for this model and cluster — '
+                                'nothing was deployed or benchmarked.'),
             },
         }
+        goal_info['balanced'] = goal_info['full_coverage']
 
         # Categorize tests by step
         step2_tests = []
@@ -1058,7 +1066,10 @@ class ReportAnalyzer:
             },
             'total_duration': total_duration_str,
             'goal': goal,
-            'goal_info': goal_info.get(goal, goal_info['ttft']),
+            'goal_info': goal_info.get(goal) or {
+                'name': str(goal or 'Run').replace('_', ' ').title(),
+                'description': 'Ran the requested test type.',
+            },
             'optimal_decode_tp': optimal_decode,
             'optimal_prefill_tp': optimal_prefill,
             'decode_tp_all': sorted(decode_tp_results, key=lambda x: x['tp']),

@@ -22,7 +22,7 @@ function loadResumeRuns() {
 
             let html2 = '<table class="resume-table"><thead><tr>';
             html2 += '<th style="width:28px;"><input type="checkbox" id="select-all-runs" title="Select all non-running runs" style="cursor:pointer;"></th>';
-            html2 += '<th>ID</th><th>Date</th><th>Description</th><th>Priority</th><th>Model</th>';
+            html2 += '<th>ID</th><th>Date</th><th>Description</th><th>Type</th><th>Model</th>';
             html2 += '<th>Workload</th><th>GPUs</th><th>Status</th><th>Progress</th><th>Actions</th>';
             html2 += '</tr></thead><tbody>';
             html = html + html2;
@@ -33,10 +33,12 @@ function loadResumeRuns() {
                     hour: '2-digit', minute: '2-digit'
                 });
 
-                // Goal display name — single source of truth
-                const _goalNames = (typeof window !== 'undefined' && window.GOAL_NAMES) || {};
+                // Test type — the current catalog (Full Coverage / BLIS Simulation /
+                // Generate Configs / Single Test / Soak Test); legacy goals fall back.
+                const _typeNames = (typeof window !== 'undefined' && window.GOAL_NAMES) || {};
                 const _goalNorm = (run.goal || '').toLowerCase();
-                let goalLabel = _goalNames[_goalNorm] || run.goal || 'Unknown';
+                const _isBlis = run.use_blis === 1 || run.use_blis === true || run.use_blis === '1' || run.use_blis === 'true';
+                const typeLabel = _isBlis ? 'BLIS Simulation' : (_typeNames[_goalNorm] || (run.goal ? String(run.goal).replace(/_/g, ' ') : 'Unknown'));
                 let goalClass = (_goalNorm === 'ttft' || _goalNorm === 'pd_only') ? 'ttft' : 'throughput';
 
                 const statusClass = escapeHtml(run.status || 'running');
@@ -94,7 +96,7 @@ function loadResumeRuns() {
                 html += `<span class="run-notes-text" data-run-id="${run.id}" style="vertical-align:middle;" title="${notesEsc}">${notesEsc || '<span style="color:#cbd5e1;">—</span>'}</span>`;
                 html += ` <span class="run-notes-edit" data-run-id="${run.id}" style="cursor:pointer;color:#94a3b8;font-size:1.1em;vertical-align:middle;" title="Edit description">&#9998;</span>`;
                 html += `</td>`;
-                html += `<td><span class="resume-goal-badge ${goalClass}">${escapeHtml(goalLabel)}</span></td>`;
+                html += `<td><span class="resume-goal-badge ${goalClass}">${escapeHtml(typeLabel)}</span></td>`;
                 html += `<td style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(run.model || '')}">${escapeHtml(modelShort)}</td>`;
                 html += `<td style="white-space: nowrap; font-size: 0.85em; color: #475569;">${escapeHtml(workload)}</td>`;
                 html += `<td style="text-align: center; font-weight: 600;">${escapeHtml(gpus)}</td>`;

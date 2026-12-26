@@ -590,6 +590,7 @@ def get_runs_for_resume():
                        r.test_duration, r.max_gpus, r.isl_stdev, r.osl_stdev,
                        r.turns, r.rate_type, r.workload_mode,
                        r.prefix_cache_hit_pct, r.stop_mode,
+                       json_extract(r.config_json, '$.use_blis') AS use_blis,
                        COUNT(tc.id) as completed_tests
                 FROM optimization_runs r
                 LEFT JOIN test_configurations tc ON tc.run_id = r.id AND tc.status = 'completed'
