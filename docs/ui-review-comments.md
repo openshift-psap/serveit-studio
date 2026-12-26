@@ -370,3 +370,13 @@ Everywhere else it's noise.
 - `goal_info` rewritten in `core/report_analysis.py`: accurate, generic name+description per goal, new entries for `single_test`/`long_run`/`config_gen`, `balanced` aliased to `full_coverage`, and a neutral fallback for unknown goals (no more "TTFT" mislabeling).
 
 **Status:** FIXED (pending verification).
+
+## 28. Deploy Timing tab shown for BLIS runs
+
+**Where:** Optimization Report — Deploy Timing tab.
+
+**What I see:** BLIS runs never deploy anything, but the tab still appeared with all-zero/"reused" bars.
+
+**Fix (this commit):** the tab is hidden entirely for BLIS runs — `build()` returns `''`, which omits both the subtab button and the pane (live + offline reports). BLIS detection checks `run_config.use_blis` first, then falls back to scanning `all_results[].metrics_json` for `measurement_end_reason == 'blis_simulation'` or `additional_metrics.blis`. Real runs render as before.
+
+**Status:** FIXED (committed; deploy after the in-flight run finishes — re-rolling the pod would kill it).

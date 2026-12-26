@@ -2,6 +2,24 @@
 // live + offline reports.
 (function() {
 
+    // BLIS runs never deploy anything — deployment timing is meaningless
+    // (all-zero / always "reused" bars), so the whole tab is hidden.
+    function isBlisRun(data) {
+        var rc = (data && data.run_config) || {};
+        if (rc.use_blis === 1 || rc.use_blis === true || rc.use_blis === '1' || rc.use_blis === 'true') return true;
+        var res = (data && data.all_results) || [];
+        for (var i = 0; i < res.length; i++) {
+            var mj = res[i] && res[i].metrics_json;
+            if (!mj) continue;
+            try {
+                var m = (typeof mj === 'string') ? JSON.parse(mj) : mj;
+                var am = (m && m.additional_metrics) || {};
+                if (am.blis === true || m.measurement_end_reason === 'blis_simulation') return true;
+            } catch (e) { /* ignore malformed metrics_json */ }
+        }
+        return false;
+    }
+
     function timingData(data) {
         var out = [];
         (data.all_results || []).forEach(function(r) {
@@ -26,6 +44,7 @@
     }
 
     function build(data, ctx) {
+        if (isBlisRun(data)) return '';
         var timings = chartTimings(data);
         var allTimings = timingData(data);
         if (!allTimings.length) return '';
