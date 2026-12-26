@@ -47,7 +47,7 @@ recipe:
   asymmetric_allow_decode_gt_prefill: true
   asymmetric_allow_prefill_gt_decode: true
   image: quay.io/bbenshab/vllm:llm-d-cuda-asym-mla
-  scheduler_image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v0.11.0
+  scheduler_image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0
   # EPP
   epp_preset: cache_optimized        # balanced | cache_optimized | queue_balanced | latency_aware | auto
   epp_custom_enabled: true

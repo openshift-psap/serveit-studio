@@ -172,7 +172,7 @@ rates; internal `_*` keys dropped) and then applied on top of engine defaults.
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `image` | string | `vllm/vllm-openai:v0.31.0` | model server image (pin it for reproducibility) |
-| `scheduler_image` | string | `ghcr.io/llm-d/llm-d-router-endpoint-picker:v0.11.0` | EPP image |
+| `scheduler_image` | string | `ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0` | EPP image |
 | `epp_preset` | string | `balanced` | `auto` \| `balanced` \| `cache_optimized` \| `queue_balanced` \| `latency_aware` \| `custom` |
 | `epp_custom_enabled` | bool | true | false = upstream default EPP |
 | `epp_config` | map/string | — | explicit plugin weights, or raw YAML for `custom` |

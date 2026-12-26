@@ -33,7 +33,7 @@ class PrereqManager:
             namespace: Kubernetes namespace
             kubeconfig: Path to kubeconfig file
             kubectl_runner: Existing KubectlRunner to reuse (creates new if None)
-            scheduler_image: Custom EPP scheduler image (default: llm-d-router-endpoint-picker:v0.11.0)
+            scheduler_image: Custom EPP scheduler image (default: llm-d-router-endpoint-picker:v1.1.0)
         """
         self.namespace = namespace
         self.kubectl = kubectl_runner or KubectlRunner(kubeconfig=kubeconfig, namespace=namespace)

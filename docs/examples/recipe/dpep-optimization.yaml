@@ -37,7 +37,7 @@ recipe:
   skip_tp16: false
   allow_asymmetric_tp: true
   image: quay.io/bbenshab/vllm:llm-d-cuda-asym-mla-v12
-  scheduler_image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v0.11.0
+  scheduler_image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0
   epp_preset: cache_optimized
   advanced_vllm:
     all2all_backend: {mode: custom, value: deepep_low_latency}

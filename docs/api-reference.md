@@ -953,7 +953,7 @@ sio.emit('start_optimization', {
 
     # Images
     'image': 'ghcr.io/llm-d/llm-d-cuda:v0.8.0',
-    'scheduler_image': 'ghcr.io/llm-d/llm-d-router-endpoint-picker:v0.9.0',
+    'scheduler_image': 'ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0',
 })
 ```
 
@@ -1308,7 +1308,7 @@ sio.emit('start_optimization', {
     'epp_preset': 'balanced',
     'advanced_vllm_custom_enabled': True,
     'image': 'ghcr.io/llm-d/llm-d-cuda:v0.8.0',
-    'scheduler_image': 'ghcr.io/llm-d/llm-d-router-endpoint-picker:v0.9.0',
+    'scheduler_image': 'ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0',
 })
 
 # Wait for completion

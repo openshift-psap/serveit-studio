@@ -54,7 +54,7 @@ recipe:                                    # wizard-payload keys (see docs/recip
   #   max_model_len: {mode: custom, value: 8192}
   # epp_preset: balanced
   # image: vllm/vllm-openai:v0.31.0
-  # scheduler_image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v0.11.0
+  # scheduler_image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0
   # prefix_cache_hit_pct: 0
   # network_type: eth0
   # storage_class: serveit-local
