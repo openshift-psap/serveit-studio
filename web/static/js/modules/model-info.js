@@ -256,6 +256,11 @@
                 delete config.model_max_tokens_model;
                 if (typeof saveConfig === 'function') saveConfig();
             }
+            if (config.supports_mtp) {
+                config.supports_mtp = false;
+                if (typeof saveConfig === 'function') saveConfig();
+                if (typeof updateStartStepVisibility === 'function') updateStartStepVisibility();
+            }
             if (typeof window.applyModelMaxClamps === 'function') window.applyModelMaxClamps(true);
             renderDetected();
             return;
@@ -270,6 +275,11 @@
             .then(function (d) {
                 if (seq !== fetchSeq) return;   // stale response
                 info = d || { known: false };
+                if (info.known && config.supports_mtp !== !!info.supports_mtp) {
+                    config.supports_mtp = !!info.supports_mtp;
+                    if (typeof saveConfig === 'function') saveConfig();
+                    if (typeof updateStartStepVisibility === 'function') updateStartStepVisibility();
+                }
                 var mm = (info && info.known) ? (info.max_position_embeddings || null) : null;
                 if (mm) {
                     if (config.model_max_tokens !== mm || config.model_max_tokens_model !== model) {

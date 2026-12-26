@@ -932,6 +932,22 @@ function validateNodeSelection() {
     saveConfig();
 }
 
+// Show only the "What happens when you click Start" cards whose feature is
+// actually enabled for this run. Sweep-only cards stay gated by the goal check
+// below; these conditions layer the per-feature gates on top of it.
+function updateStartStepVisibility() {
+    var gate = function (cls, on) {
+        document.querySelectorAll('.' + cls).forEach(function (el) { el.style.display = on ? '' : 'none'; });
+    };
+    gate('step0-card', !config.use_blis);                    // nothing is deployed in BLIS mode
+    gate('cond-step9', !!config.epp_benchmark);              // EPP tuning only runs when enabled
+    gate('cond-step10', !!config.latency_constraint_enabled); // latency-bounded throughput search
+    gate('cond-step11', !!(config.calibrated_load_enabled || config.inferencex_sweep_enabled));
+    gate('cond-step12', !!config.supports_mtp);              // model must support MTP
+    gate('cond-step13', !!config.cache_sweep_enabled);       // cache-hit sweep
+}
+window.updateStartStepVisibility = updateStartStepVisibility;
+
 // Restore Configuration Summary in Review & Run (step 8)
 function restoreConfigSummary() {
     const goalNames = window.GOAL_NAMES || {};
@@ -972,6 +988,7 @@ function restoreConfigSummary() {
         const cyc = document.getElementById('st-long-cycles');
         if (cyc) cyc.textContent = config.long_run_cycles || 10;
     }
+    updateStartStepVisibility();
     document.getElementById('config-summary-model').textContent = config.model;
     document.getElementById('config-summary-isl').textContent = config.isl;
     document.getElementById('config-summary-osl').textContent = config.osl;

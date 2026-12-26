@@ -1143,12 +1143,23 @@ def get_model_info():
         cfg = load_model_config(model, token=hf_token)
         text = cfg.get('text_config') if isinstance(cfg.get('text_config'), dict) else cfg
         archs = text.get('architectures') or cfg.get('architectures') or []
+        arch = archs[0] if archs else None
+        # Mirror the pipeline's MTP detection (core/optimizer/pipeline.py)
+        mtp_layers = (cfg.get('num_nextn_predict_layers')
+                      or cfg.get('mtp_num_hidden_layers')
+                      or (text.get('num_nextn_predict_layers') if isinstance(text, dict) else None)
+                      or (text.get('mtp_num_hidden_layers') if isinstance(text, dict) else None))
+        mtp_archs = ('Glm4ForCausalLM', 'DeepseekV3ForCausalLM', 'Qwen3ForCausalLM',
+                     'Qwen3NextForCausalLM', 'Qwen3_5ForConditionalGeneration', 'Qwen3_5ForCausalLM')
+        supports_mtp = bool(mtp_layers) or any(a in (arch or '') for a in mtp_archs)
         result = {
             'known': True,
             'model': model,
-            'architecture': archs[0] if archs else None,
+            'architecture': arch,
             'model_type': text.get('model_type'),
             'max_position_embeddings': text.get('max_position_embeddings'),
+            'num_nextn_predict_layers': mtp_layers,
+            'supports_mtp': supports_mtp,
         }
     except Exception as e:
         # Unknown config.json / gated model / network hiccup → wizard continues unclamped.

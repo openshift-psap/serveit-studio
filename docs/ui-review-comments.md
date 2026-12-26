@@ -319,3 +319,15 @@ Everywhere else it's noise.
 - Prefix Cache Hit Rate chart: only configs with hits > 0 are plotted; when the whole run measured 0%, the chart is replaced by an explanatory empty state instead of rendering an empty plot. Config table keeps every row.
 
 **Status:** FIXED (pending deploy).
+
+## 24. "What happens when you click Start" showed every possible phase regardless of what's enabled
+
+**Where:** Step 8 — Review & Start Optimization.
+
+**What I see:** All 13 phases listed verbatim, including conditional ones the user never enabled (EPP tuning, latency SLA, concurrency sweep, MTP, cache hit sweep) and the Infrastructure Setup card in BLIS mode where nothing deploys.
+
+**Fix (this commit):**
+- Step cards are gated by the feature that actually triggers them: 9 → `epp_benchmark`; 10 → `latency_constraint_enabled`; 11 → `calibrated_load_enabled || inferencex_sweep_enabled`; 12 → `supports_mtp` (stamped on the config from `/api/model-info`, which now returns `num_nextn_predict_layers` + `supports_mtp` mirroring the pipeline's MTP detection); 13 → `cache_sweep_enabled`; 0 → hidden in BLIS mode (nothing is deployed).
+- `updateStartStepVisibility()` in config.js applies the gates on restore and whenever model-info refreshes; `restoreConfigSummary()` calls it; model removal clears the MTP stamp.
+
+**Status:** FIXED (pending deploy — intlab currently unreachable).
