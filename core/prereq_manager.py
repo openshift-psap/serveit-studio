@@ -14,6 +14,11 @@ from .template_manager import TemplateManager
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
+_DEFAULT_EPP_IMAGE = (
+    "ghcr.io/llm-d/llm-d-router-endpoint-picker@"
+    "sha256:873179822ab0895a37ea09f2112ca39a6ae50a26612561c8bfad7f9a8c5af6f5"
+)
+
 
 class PrereqManager:
     """Manages prerequisite infrastructure deployment."""
@@ -41,6 +46,56 @@ class PrereqManager:
         self.scheduler_image = scheduler_image
         self.gateway_class = gateway_class or self._detect_gateway_class()
         self.last_epp_configmap_yaml = None
+
+    def _reconcile_epp_images(self, current_architecture: str, log) -> bool:
+        """Re-roll sibling GAIE EPP deployments whose image drifted from the
+        requested scheduler image.
+
+        The per-architecture deploy path re-applies only the architecture
+        being tested, so persistent gateways (e.g. gaie-pd-epp, gaie-ep-epp)
+        silently stay on an old router image until their own phase runs.
+        Every prereq deploy therefore converges all three persistent EPPs to
+        the requested image; the current architecture is skipped (its image
+        is converged by the normal apply). Config convergence for the other
+        architectures stays lazy and is handled by their own phase deploys.
+        """
+        desired = (self.scheduler_image or "").strip() or _DEFAULT_EPP_IMAGE
+        ok = True
+        for arch in ("aggregated", "ep", "pd"):
+            if arch == current_architecture:
+                continue
+            name = f"gaie-{arch}-epp"
+            r = self.kubectl.run(
+                ["get", "deployment", name, "-n", self.namespace,
+                 "-o", "jsonpath={.spec.template.spec.containers[0].image}"],
+                check=False,
+            )
+            if r.returncode != 0 or not (r.stdout or "").strip():
+                log(f"   ⏭️  {name} not found — will be created by its own phase deploy")
+                continue
+            current = r.stdout.strip()
+            if current == desired:
+                log(f"   ✅ {name} image up to date ({desired})")
+                continue
+            log(f"   🔄 {name} image drifted: {current} → {desired} — re-rolling")
+            r = self.kubectl.run(
+                ["set", "image", f"deployment/{name}", f"epp={desired}", "-n", self.namespace],
+                check=False,
+            )
+            if r.returncode != 0:
+                log(f"   ❌ {name} image update failed: {(r.stderr or '').strip()}")
+                ok = False
+                continue
+            r = self.kubectl.run(
+                ["rollout", "status", f"deployment/{name}", "-n", self.namespace, "--timeout=300s"],
+                check=False,
+            )
+            if r.returncode != 0:
+                log(f"   ❌ {name} rollout did not complete: {(r.stderr or '').strip()}")
+                ok = False
+                continue
+            log(f"   ✅ {name} re-rolled onto {desired}")
+        return ok
 
     def _revert_epp_configmap(self, gaie_name: str, previous_yaml: str, log_callback=None) -> bool:
         """Revert the EPP configmap and verify the router recovers."""
@@ -249,6 +304,8 @@ class PrereqManager:
                 return False
 
             config = arch_config[architecture]
+            if not self._reconcile_epp_images(architecture, log):
+                return False
 
             log(f"📦 Deploying prerequisite infrastructure for {architecture} architecture...")
 
@@ -508,12 +565,8 @@ class PrereqManager:
                 "gaie_guide_label": config.get("gaie_guide_label", "serveit-aggregated"),
                 "config_file": "default-plugins.yaml" if epp_use_defaults else config["config_file"],
                 "gaie_replicas": 1,
-                "gaie_image": self.scheduler_image
-                or "ghcr.io/llm-d/llm-d-router-endpoint-picker@sha256:873179822ab0895a37ea09f2112ca39a6ae50a26612561c8bfad7f9a8c5af6f5",
-                "epp_v011_plus": is_epp_v011_plus(
-                    self.scheduler_image
-                    or "ghcr.io/llm-d/llm-d-router-endpoint-picker@sha256:873179822ab0895a37ea09f2112ca39a6ae50a26612561c8bfad7f9a8c5af6f5"
-                ),
+                "gaie_image": self.scheduler_image or _DEFAULT_EPP_IMAGE,
+                "epp_v011_plus": is_epp_v011_plus(self.scheduler_image or _DEFAULT_EPP_IMAGE),
                 "gateway_name": config["gateway_name"],
                 "gateway_class": self.gateway_class,
                 "prefix_cache_weight": epp_weights.get("prefix_cache_weight", 2.0),
