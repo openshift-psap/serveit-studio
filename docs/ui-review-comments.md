@@ -331,3 +331,17 @@ Everywhere else it's noise.
 - `updateStartStepVisibility()` in config.js applies the gates on restore and whenever model-info refreshes; `restoreConfigSummary()` calls it; model removal clears the MTP stamp.
 
 **Status:** FIXED (pending deploy — intlab currently unreachable).
+
+## 25. MCP-applied run stopped itself ~12 min in; console said "Optimization stopped by user" nobody clicked
+
+**Where:** Review & Run page / full-coverage run launched via instance MCP `apply_recipe` (run #500), decode-tp1 failed "model did not finish loading in time", then retry aborted "stopped before test started".
+
+**What happened:** `/api/recipe/apply` (the MCP path) spawned the run worker greenlet but never stored it in `state['_optimization_greenlet']` — unlike the UI start paths. `_replay_state_to_client()` (runs on every WebSocket connect) therefore fell back to "was there a console_log in the last 2 minutes?" as proof of life. The run went silent for >2 min during cold load/CUDA-graph capture, a browser reconnect concluded the run was dead, and force-stopped it (`optimization_running=False`, DB run marked `stopped`). The run's own `stop_check` then cancelled the in-flight model-load wait — surfacing as "stopped by user" with no user action. The UI also never entered the running state because the in-memory flag alone doesn't drive `/api/status` when `ui_session_state.optimization_running` is 0.
+
+**Fixes:**
+- Recipe apply stores the worker greenlet in `_optimization_greenlet` (and clears it + `ui_session_state.optimization_running=0` in `finally`), mirroring the UI path.
+- The recipe worker now writes `ui_session_state.optimization_running=1, current_step=8` at start, so the wizard enters the running state (same as UI-started runs); `_replay_state_to_client`'s fast path then keeps it there.
+- `_run_greenlet_alive()` log-recency window is status-aware: 10 min for `running` runs (cold loads can be silent), 2 min otherwise (a user-stopped run must not linger as running).
+- Tests (`test_run_liveness.py`) still pass; full suite 671 passed.
+
+**Status:** FIXED (needs deploy).

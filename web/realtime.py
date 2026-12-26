@@ -136,9 +136,13 @@ def _run_greenlet_alive():
     overwriting the entry, an in-memory state reset, or a bookkeeping race).
     Before force-stopping a run we also look for recent run activity in
     console_logs — an actively working run writes logs at least every ~35s
-    (pod waits, load polls, benchmark monitor). The window is deliberately
-    SHORT (2 minutes): a user-stopped run also has recent logs while its
-    cleanup winds down, and must not keep reporting as running on refresh.
+    (pod waits, load polls, benchmark monitor).
+
+    The recency window scales with the latest run's status: a 'running' run
+    can go quiet for minutes during cold model loads, image pulls and
+    CUDA-graph capture, so it gets 10 minutes; anything else (stopped/empty)
+    keeps the short 2-minute window so a stopped run does not linger as
+    running on refresh.
 
     A run whose latest DB row is 'completed' is definitively finished — its
     completion logs are recent but must NOT keep the UI in the running state.
@@ -151,6 +155,7 @@ def _run_greenlet_alive():
             run_row = conn.execute(
                 'SELECT status FROM optimization_runs ORDER BY id DESC LIMIT 1'
             ).fetchone()
+            window_minutes = 10 if (run_row and run_row['status'] == 'running') else 2
             if run_row and run_row['status'] == 'completed':
                 return False
             row = conn.execute(
@@ -159,7 +164,7 @@ def _run_greenlet_alive():
         if row and row['timestamp']:
             from datetime import datetime, timedelta
             ts = datetime.fromisoformat(row['timestamp'])
-            if (datetime.now() - ts) < timedelta(minutes=2):
+            if (datetime.now() - ts) < timedelta(minutes=window_minutes):
                 return True
     except Exception:
         pass

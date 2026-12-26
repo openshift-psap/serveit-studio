@@ -688,6 +688,14 @@ def api_recipe_apply():
     def _worker():
         with state_lock:
             state['optimization_running'] = True
+        try:
+            with get_db() as conn:
+                conn.execute(
+                    'UPDATE ui_session_state SET optimization_running = 1, current_step = 8, updated_at = ? WHERE id = 1',
+                    (datetime.now().isoformat(),),
+                )
+        except Exception:
+            pass
 
         def _log(message):
             try:
@@ -701,12 +709,22 @@ def api_recipe_apply():
         finally:
             with state_lock:
                 state['optimization_running'] = False
+                state['_optimization_greenlet'] = None
+            try:
+                with get_db() as conn:
+                    conn.execute(
+                        'UPDATE ui_session_state SET optimization_running = 0, updated_at = ? WHERE id = 1',
+                        (datetime.now().isoformat(),),
+                    )
+            except Exception:
+                pass
             try:
                 socketio.emit('status_update', {'running': False})
             except Exception:
                 pass
 
-    gspawn(_worker)
+    with state_lock:
+        state['_optimization_greenlet'] = gspawn(_worker)
     try:
         socketio.emit('status_update', {'running': True, 'message': 'Recipe run started'})
     except Exception:
