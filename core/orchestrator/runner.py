@@ -1918,6 +1918,33 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                 return result
 
             if skip_deploy:
+                # Same-selector reuse (long_run cycles, sweeps) only makes sense
+                # when the reused pods actually serve — a deployment left behind
+                # by a failed readiness probe would otherwise fail every
+                # subsequent cycle's smoke test.
+                from core.pod_health import pods_serving
+                _sel = getattr(config, "deploy_selector_id", None) or config.test_id
+                try:
+                    _r = self.deployment_manager.kubectl.run(
+                        ["get", "pods", "-n", self.namespace,
+                         "-l", f"llm-d.ai/test-id={_sel}",
+                         "-o", "jsonpath={range .items[*]}{.metadata.name}{' '}{end}"],
+                        check=False, timeout=15)
+                    _pods = [p for p in (_r.stdout or "").split() if p]
+                except Exception:
+                    _pods = []
+                if _pods and not pods_serving(self.deployment_manager.kubectl, self.namespace, _pods):
+                    if log_callback:
+                        log_callback("⚠️  Reused deployment is not serving — deleting it and re-deploying from scratch")
+                    try:
+                        self.deployment_manager.delete_deployment(_sel, config.architecture, log_callback)
+                        self.deployment_manager.wait_for_pods_terminated(_sel, timeout=120, log_callback=log_callback)
+                    except Exception as e:
+                        if log_callback:
+                            log_callback(f"⚠️  Sweep teardown failed: {e}")
+                    skip_deploy = False
+
+            if skip_deploy:
                 if log_callback:
                     log_callback("⏩ Reusing existing deployment (sweep mode)")
                 result.deployment_success = True

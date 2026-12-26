@@ -543,6 +543,45 @@ class EPPTuningMixin:
             ttft = self._prom_ttft_fallback(test_result)
         return ttft or float("inf")
 
+    def _teardown_sweep_deployments(self, arch: str, reason: str = None) -> None:
+        """Delete the sibling LWS deployments of an EPP sweep for one arch.
+
+        Variants deploy under step11-epp-<arch>-<variant> — every sibling
+        LWS and the services it owns are removed and pod termination is
+        awaited (DRA resources are not released until pods are gone).
+        """
+        if getattr(self.config, 'use_blis', False):
+            return
+        prefix = f"step11-epp-{arch}-"
+        self.log(f"  🧹 {reason or 'Cleaning up'} {arch} sweep deployment", "info")
+        try:
+            lws = self.orchestrator.deployment_manager.kubectl.run(
+                ["get", "leaderworkerset", "-n", self.orchestrator.namespace, "-o", "name"],
+                check=False)
+            siblings = [n.split('/', 1)[-1] for n in (lws.stdout or "").split()
+                        if n.split('/', 1)[-1].startswith(prefix)]
+            for name in siblings:
+                lab_r = self.orchestrator.deployment_manager.kubectl.run(
+                    ["get", "leaderworkerset", name, "-n", self.orchestrator.namespace,
+                     "-o", "jsonpath={.metadata.labels.test-id}"], check=False)
+                lab = (lab_r.stdout or "").strip() or name
+                self.log(f"🗑️ Deleting {arch} deployment: {name} (test-id={lab})", "info")
+                self.orchestrator.deployment_manager.kubectl.run(
+                    ["delete", "leaderworkerset", name, "-n", self.orchestrator.namespace,
+                     "--wait=false"], check=False)
+                self.orchestrator.deployment_manager.kubectl.run(
+                    ["delete", "service", "-l", f"test-id={lab}", "-n",
+                     self.orchestrator.namespace], check=False)
+            for name in siblings:
+                lab_r = self.orchestrator.deployment_manager.kubectl.run(
+                    ["get", "leaderworkerset", name, "-n", self.orchestrator.namespace,
+                     "-o", "jsonpath={.metadata.labels.test-id}"], check=False)
+                lab = (lab_r.stdout or "").strip() or name
+                self.orchestrator.deployment_manager.wait_for_pods_terminated(
+                    lab, timeout=300, log_callback=lambda msg: self.log(msg, "info"))
+        except Exception as e:
+            self.log(f"  ⚠️  Sweep cleanup failed: {e}", "warning")
+
     def _epp_tokens_per_second(self, test_result) -> Optional[float]:
         """Total token throughput (prompt + generation).
 
@@ -778,9 +817,22 @@ class EPPTuningMixin:
                 )
                 _names = [line.split('/', 1)[-1] for line in (_r.stdout or "").splitlines()]
                 _prefix = '-'.join(str(epp_test_config.test_id).split('-')[:3]) + '-'
-                _pods_running = any(n.startswith(_prefix) for n in _names)
+                _siblings = [n for n in _names if n.startswith(_prefix)]
+                if _siblings:
+                    # Reuse only a deployment whose pods actually serve — a
+                    # dead deployment left behind by a readiness-timeout poisons
+                    # every later variant (observed: 4p3d ptp1-dtp4 stuck for
+                    # 1080s, all sweep variants then 503'd the smoke test).
+                    from core.pod_health import pods_serving
+                    if pods_serving(self.orchestrator.deployment_manager.kubectl,
+                                    self.orchestrator.namespace, _siblings):
+                        _pods_running = True
+                    else:
+                        self.log(f"  ⚠️  Sweep deployment ({_prefix}*) is not serving — "
+                                 "tearing it down and re-deploying from scratch", "warning")
+                        self._teardown_sweep_deployments(arch, "sweep deployment not serving")
             except Exception:
-                pass
+                _pods_running = False
         if not _pods_running and not simulated:
             self.log(f"  📦 No running pods for {base_cfg.test_id} — deploying for EPP variant", "info")
 
@@ -1633,41 +1685,7 @@ class EPPTuningMixin:
                 self.epp_benchmark_results[arch] = self._run_epp_search(prereq_mgr, arch, base_cfg, concurrency, arch_pods)
             finally:
                 # Clean up the reused deployment after all variants for this arch.
-                # Variants deploy under step11-epp-<arch>-<variant> — delete ALL
-                # siblings of this arch. Delete the LWS by object NAME (the
-                # object name carries a trailing '-<arch>' suffix that the
-                # test-id label does not, so a label selector silently deletes
-                # nothing) and the services by the LWS's actual test-id label.
-                if not getattr(self.config, 'use_blis', False):
-                    self.log("  🧹 Cleaning up deployment after EPP tuning variants", "info")
-                    try:
-                        prefix = f"step11-epp-{arch}-"
-                        lws = self.orchestrator.deployment_manager.kubectl.run(
-                            ["get", "leaderworkerset", "-n", self.orchestrator.namespace, "-o", "name"],
-                            check=False)
-                        siblings = [n.split('/', 1)[-1] for n in (lws.stdout or "").split()
-                                    if n.split('/', 1)[-1].startswith(prefix)]
-                        for name in siblings:
-                            lab_r = self.orchestrator.deployment_manager.kubectl.run(
-                                ["get", "leaderworkerset", name, "-n", self.orchestrator.namespace,
-                                 "-o", "jsonpath={.metadata.labels.test-id}"], check=False)
-                            lab = (lab_r.stdout or "").strip() or name
-                            self.log(f"🗑️ Deleting {arch} deployment: {name} (test-id={lab})", "info")
-                            self.orchestrator.deployment_manager.kubectl.run(
-                                ["delete", "leaderworkerset", name, "-n", self.orchestrator.namespace,
-                                 "--wait=false"], check=False)
-                            self.orchestrator.deployment_manager.kubectl.run(
-                                ["delete", "service", "-l", f"test-id={lab}", "-n",
-                                 self.orchestrator.namespace], check=False)
-                        for name in siblings:
-                            lab_r = self.orchestrator.deployment_manager.kubectl.run(
-                                ["get", "leaderworkerset", name, "-n", self.orchestrator.namespace,
-                                 "-o", "jsonpath={.metadata.labels.test-id}"], check=False)
-                            lab = (lab_r.stdout or "").strip() or name
-                            self.orchestrator.deployment_manager.wait_for_pods_terminated(
-                                lab, timeout=300, log_callback=lambda msg: self.log(msg, "info"))
-                    except Exception as e:
-                        self.log(f"  ⚠️  Post-EPP cleanup failed: {e}", "warning")
+                self._teardown_sweep_deployments(arch, "Cleaning up deployment after EPP tuning variants")
 
     def _epp_tuned_config_for(self, arch: str, best_weights: Dict) -> Dict:
         """Rebuild the tuned epp_config for later steps (step 10 re-tests).
