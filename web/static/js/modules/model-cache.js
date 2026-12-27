@@ -251,6 +251,7 @@
 
     function _setReadyStateIdle() {
         config.model_cache_ready = true;
+        if (typeof saveConfig === 'function') saveConfig();
         _setNextEnabled(true);
         _renderStatus('', 'ok');
     }
