@@ -46,6 +46,21 @@
             : (window._modelDownloadState === 'downloading' ? 'Downloading model…' : 'Download the model to continue');
     }
 
+    // Block the selection UI while a download is in flight — no more
+    // stacking popups on every card click.
+    function _setModelStepLocked(locked) {
+        ['model-or-divider', 'model-gallery-section', 'custom-model-toggle', 'custom-model-body', 'model-search'].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (!el) return;
+            el.style.opacity = locked ? '0.45' : '1';
+            el.style.pointerEvents = locked ? 'none' : '';
+        });
+        ['model-search', 'custom-model'].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.disabled = !!locked;
+        });
+    }
+
     function _setState(state) {
         window._modelDownloadState = state;
         config.model_cache_ready = (state === 'ready');
@@ -54,6 +69,18 @@
 
     function _readyHtml(model) {
         return '✅ <strong>' + escapeHtml(model) + '</strong> is on the node caches.';
+    }
+
+    // On completion, advance to the next step automatically (if still on the
+    // model step) — the user asked for this so the flow keeps moving.
+    function _autoAdvance() {
+        var step = (typeof currentStep !== 'undefined') ? currentStep : null;
+        if (step === 3) {
+            setTimeout(function () {
+                var btn = document.getElementById('next-step3');
+                if (btn && !btn.disabled) btn.click();
+            }, 800);
+        }
     }
 
     function _pendingHtml(model) {
@@ -79,6 +106,12 @@
 
     // ── Selection entry point ─────────────────────────────────────────────
     window.onModelSelectionChanged = function () {
+        if (window._modelDownloadState === 'downloading') {
+            if (typeof logToConsole === 'function') {
+                logToConsole('⏳ A model download is already in progress — wait for it to complete', 'warning');
+            }
+            return;
+        }
         var model = (config.model || '').trim();
         var isBlis = !!config.use_blis;
         if (isBlis || !model) {
@@ -118,6 +151,7 @@
         }
         _downloading = true;
         _setState('downloading');
+        _setModelStepLocked(true);
         _renderStatus('⬇️ Downloading <strong>' + escapeHtml(model) + '</strong> to all node caches… progress appears in the console.', 'working');
         socket.emit('download_model_now', { model: model, hf_token: config.hf_token });
     };
@@ -130,6 +164,7 @@
 
     window.cancelModelDownload = function () {
         document.getElementById('model-download-modal').classList.remove('active');
+        if (typeof _setModelStepLocked === 'function') _setModelStepLocked(false);
         config.model = null;
         document.querySelectorAll('.model-card').forEach(function (c) { c.classList.remove('selected'); });
         var cm = document.getElementById('custom-model');
@@ -154,22 +189,27 @@
                     config.model_cache_verified = false;
                     saveConfig();
                     _setState('ready');
+                    _setModelStepLocked(false);
                     _renderStatus(_deferredHtml(model), 'info');
                     if (typeof refreshModelInfo === 'function') refreshModelInfo();
                     if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
+                    _autoAdvance();
                     return;
                 }
                 config.model_cache_ready = true;
                 config.model_cache_verified = true;
                 saveConfig();
                 _setState('ready');
+                _setModelStepLocked(false);
                 _renderStatus(_readyHtml(model), 'ok');
                 if (typeof refreshModelInfo === 'function') refreshModelInfo();
                 if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
                 if (typeof logToConsole === 'function') logToConsole('✅ Model download complete', 'success');
+                _autoAdvance();
                 return;
             }
             _setState('error');
+            _setModelStepLocked(false);
             _renderStatus('❌ Model download failed' + (data && data.error ? ': ' + escapeHtml(data.error) : '') + '. Check the console, then retry — or pick another model.', 'error');
         });
     }
