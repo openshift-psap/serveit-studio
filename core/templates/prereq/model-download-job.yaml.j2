@@ -244,7 +244,7 @@ spec:
                   # write /model-cache. One actionable line — a traceback adds
                   # nothing here. The fix is server-side (chown the export or
                   # run the job as its owner), not a retry.
-                  print(f'\n❌ The model cache /model-cache is not writable by this job: {e}. The per-node model-cache PVCs are on an NFS export (nfs-rwx) — the tree must be writable by the UID the job runs as (root gets squashed to nobody). Ask the storage/NFS admin to chown the export tree, or stage with local_disk_path (hostPath) instead.', flush=True)
+                  print(f'\n❌ The model cache /model-cache is not writable by this job: {e}. The per-node model-cache PVCs are on an NFS export (nfs-rwx) — the tree must be writable by the UID the job runs as (root gets squashed to nobody). Ask the storage/NFS admin to chown the export tree, or use local-disk staging (local_disk_path) instead.', flush=True)
                   sys.exit(3)
               except Exception as e:
                   _name = type(e).__name__
