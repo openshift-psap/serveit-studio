@@ -51,3 +51,16 @@ def test_job_template_prints_one_line_and_exits_3_for_not_accessible():
     # The full traceback survives only for non-HF-classified errors.
     assert 'traceback.print_exc()' in TEMPLATE
     assert "Pick a different model" in TEMPLATE
+
+
+def test_hard_refresh_resume_asks_server_before_relocking():
+    js = (ROOT / 'web' / 'static' / 'js' / 'modules' / 'model-cache.js').read_text()
+    rt = (ROOT / 'web' / 'realtime.py').read_text()
+    # Server exposes the in-flight truth…
+    assert "/api/model-download/status" in rt
+    assert "model_download_status" in rt
+    # …and the client consults it before re-locking on the persisted record.
+    assert "fetch('/api/model-download/status')" in js
+    assert "st.in_flight" in js
+    # No live download -> drop the stale resume record instead of re-locking.
+    assert "localStorage.removeItem('serveit-model-download')" in js

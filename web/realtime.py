@@ -529,6 +529,19 @@ def _emit_download_rejection(model):
                                    'error': 'A model download is already in progress'})
 
 
+@app.route('/api/model-download/status')
+def model_download_status():
+    """Is a model download in flight right now?
+
+    The hard-refresh resume path keys off this: a persisted 'downloading'
+    record in the browser must not re-lock the step when the server already
+    knows the download is over (terminal failure consumed by no live tab).
+    """
+    with state_lock:
+        in_flight = bool(state.get('_model_download_in_flight'))
+    return jsonify({'in_flight': in_flight})
+
+
 @socketio.on('download_model_now')
 def handle_download_model_now(data):
     """Stage the selected model into the Step-2 storage (PVC or hostPath).

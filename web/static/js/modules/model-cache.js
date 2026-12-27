@@ -523,13 +523,34 @@
                         _renderStatus(_readyHtml(verifiedFor), 'ok');
                         restored = true;
                     } else if (rec && rec.model === (config.model || '').trim() && (Date.now() - rec.ts) < 60 * 60 * 1000) {
-                        window._downloadingModel = rec.model;
-                        _downloading = true;
-                        _setState('downloading');
-                        _setModelStepLocked(true);
-                        _armDownloadWatchdog('downloading', _makeDownloadTimeoutReset());
-                        _renderStatus('⬇️ Downloading <strong>' + escapeHtml(rec.model) + '</strong> — progress appears in the console (resumed after refresh).', 'working');
+                        // Before re-locking, ask the server whether a download is
+                        // actually in flight — a terminal failure consumed by no
+                        // live tab would otherwise re-lock the step for up to an
+                        // hour after every refresh.
                         restored = true;
+                        var _lock = function () {
+                            window._downloadingModel = rec.model;
+                            _downloading = true;
+                            _setState('downloading');
+                            _setModelStepLocked(true);
+                            _armDownloadWatchdog('downloading', _makeDownloadTimeoutReset());
+                            _renderStatus('⬇️ Downloading <strong>' + escapeHtml(rec.model) + '</strong> — progress appears in the console (resumed after refresh).', 'working');
+                        };
+                        var _unlock = function () {
+                            try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
+                            window._modelDownloadState = 'idle';
+                            if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
+                        };
+                        try {
+                            fetch('/api/model-download/status')
+                                .then(function (r) { return r.ok ? r.json() : null; })
+                                .then(function (st) {
+                                    if (st && st.in_flight) _lock(); else _unlock();
+                                })
+                                .catch(_lock); // status unreachable — keep the lock; watchdog is the backstop
+                        } catch (e) {
+                            _lock();
+                        }
                     } else if (rec) {
                         localStorage.removeItem('serveit-model-download');
                     }
