@@ -620,3 +620,25 @@ def test_36_template_keeps_default_picker_with_exploration(tm):
     assert "random-picker" not in rendered
     assert "type: max-score-picker" in rendered
     assert "pluginRef: max-score-picker" in rendered
+
+
+def test_download_job_user_token_never_inline(tm):
+    """A user-supplied HF token must be referenced via secretKeyRef — never
+    embedded in the Job object (kubectl get job -o yaml is cluster-wide)."""
+    result = tm.render_template('prereq/model-download-job.yaml.j2',
+        job_name='test', namespace='serveit', test_id='test',
+        model_name='test', pvc_name='my-pvc',
+        hf_token_secret='hf-token-test',
+        hf_token='supersecret-token-value')
+    assert 'supersecret-token-value' not in result
+    assert 'hf-token-test' in result
+    assert 'secretKeyRef' in result
+
+
+def test_download_job_without_secret_falls_back_to_cluster_token(tm):
+    """Without a user token the pod reads the cluster llm-d-hf-token secret."""
+    result = tm.render_template('prereq/model-download-job.yaml.j2',
+        job_name='test', namespace='serveit', test_id='test',
+        model_name='test', pvc_name='my-pvc')
+    assert 'llm-d-hf-token' in result
+    assert 'secretKeyRef' in result

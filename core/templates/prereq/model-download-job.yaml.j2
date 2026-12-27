@@ -321,9 +321,16 @@ spec:
               echo ""
               echo "✅ Download job completed successfully"
           env:
-            {% if hf_token %}
+            # The user's HF token is staged in a job-scoped Secret (see
+            # core/token_secret.py) — it never appears in the Job object.
+            # When no user token was supplied, fall back to the cluster-level
+            # secret; optional so pods start fine when it doesn't exist.
+            {% if hf_token_secret %}
             - name: HF_TOKEN
-              value: {{ hf_token | tojson }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ hf_token_secret | tojson }}
+                  key: HF_TOKEN
             {% else %}
             - name: HF_TOKEN
               valueFrom:

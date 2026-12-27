@@ -266,6 +266,19 @@
     };
 
     // ── Server result ─────────────────────────────────────────────────────
+    // Drop the persisted resume record only when the result names the exact
+    // tracked model. In-flight rejections and empty-model failures can't
+    // identify it — and neither can an unidentifiable (model-less) record —
+    // so they never wipe another tab's resume state.
+    function _dropResumeRecordIfModel(resultModel) {
+        var rec = null;
+        try { rec = JSON.parse(localStorage.getItem('serveit-model-download') || 'null'); } catch (e) {}
+        var target = (resultModel || '').trim();
+        if (rec && rec.model && target && rec.model === target) {
+            try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
+        }
+    }
+
     function _resetForFailure(model, data) {
         if (data && data.mode === 'in_flight') {
             // Not a terminal failure — an in-flight rejection never resets the
@@ -273,12 +286,7 @@
             return;
         }
         _setState('error');
-        // Only drop the resume record if this failure is for the tracked model.
-        var _rec = null;
-        try { _rec = JSON.parse(localStorage.getItem('serveit-model-download') || 'null'); } catch (e) {}
-        if (!_rec || !_rec.model || _rec.model === model) {
-            try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
-        }
+        _dropResumeRecordIfModel(model);
         window._clearStagedModel();
         window._lastDownloadErrorModel = model;
         window._lastDownloadError = (data && (data.error || data.reason)) || 'unknown error';
@@ -311,15 +319,8 @@
             // Only clear the persisted download record when the result is for
             // the model the record tracks — an unrelated tab's result (or its
             // in-flight rejection) must not wipe another tab's resume state.
-            var _rec = null;
-            try { _rec = JSON.parse(localStorage.getItem('serveit-model-download') || 'null'); } catch (e) {}
-            var _resultModel = (data && data.model) || '';
-            // Empty-model failures (e.g. another tab's 'No model selected')
-            // never clear a record they can't identify — only a result that
-            // names the tracked model may drop it.
-            if (!_isInFlight && (!_rec || (_resultModel && _resultModel === _rec.model))) {
-                try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
-            }
+            // Empty-model failures never clear a record they can't identify.
+            if (!_isInFlight) _dropResumeRecordIfModel((data && data.model) || '');
             _downloading = false;
             // Terminal result — drop the per-download model marker. The
             // blocked/pending branches below still track the model they

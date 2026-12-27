@@ -253,7 +253,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     # Always surface: the storage-setup path waits for this to
                     # re-enable Start; the selection-time path waits for it so
                     # the staging banner clears. Never wedge either UI.
-                    _emit_stream_failure(job_name, mode, pvcs, _reason or None, auto_start, storage_setup, model=model)
+                    _emit_stream_failure(job_name, mode, pvcs, _reason or f'pod {pod_name} failed', auto_start, storage_setup, model=model)
                     return
                 elif phase == "Succeeded":
                     # Warm cache: the pod exited before we could attach to its

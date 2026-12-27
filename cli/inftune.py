@@ -671,16 +671,26 @@ def ensure_model_ready(config, log_fn):
     ts = datetime.now().strftime('%Y%m%d-%H%M%S')
     job_name = f'serveit-model-download-{ts}'
 
+    # The user's HF token is staged in a job-scoped Secret — it never appears
+    # in the Job object (kubectl get job -o yaml is cluster-wide).
+    from core.token_secret import stage_user_token_secret, pin_user_token_secret
+    _tok = config.hf_token or os.environ.get('HF_TOKEN', '')
+    _secret, _tok_err = stage_user_token_secret(namespace, job_name, _tok)
+    if _tok_err:
+        log_fn(f'Error: {_tok_err}', 'error')
+        return False
+
     job_yaml = tmgr.render_template('prereq/model-download-job.yaml.j2',
         job_name=job_name, namespace=namespace,
         test_id=f'cli-download-{ts}', model_name=model,
-        pvc_name=pvc_name, hf_token=config.hf_token or os.environ.get('HF_TOKEN', ''))
+        pvc_name=pvc_name, hf_token_secret=_secret)
 
     r = _sp.run(['kubectl', 'apply', '-f', '-'], input=job_yaml.encode(),
                 capture_output=True, timeout=30)
     if r.returncode != 0:
         log_fn(f'Failed to create download job: {r.stderr.decode()}', 'error')
         return False
+    pin_user_token_secret(namespace, job_name, _secret)
 
     log_fn('Waiting for model download (this may take several minutes)...', 'info')
     import time as _time
