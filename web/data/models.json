@@ -6,18 +6,6 @@
     "category": "Small (1B-3B)"
   },
   {
-    "id": "RedHatAI/granite-3.0-2b-base",
-    "name": "Granite 3.0 2B Base",
-    "description": "IBM Granite 3.0 2B base model",
-    "category": "Small (1B-3B)"
-  },
-  {
-    "id": "RedHatAI/granite-3.0-2b-instruct",
-    "name": "Granite 3.0 2B Instruct",
-    "description": "IBM Granite 3.0 2B instruction model",
-    "category": "Small (1B-3B)"
-  },
-  {
     "id": "RedHatAI/Llama-3.2-1B-Instruct-FP8",
     "name": "Llama 3.2 1B FP8",
     "description": "Tiny model with static FP8 quantization",
@@ -78,22 +66,10 @@
     "category": "Small (1B-3B)"
   },
   {
-    "id": "RedHatAI/SmolLM2-1.7B-Instruct-FP8",
-    "name": "SmolLM2 1.7B FP8",
-    "description": "Compact SmolLM2 1.7B model",
-    "category": "Small (1B-3B)"
-  },
-  {
     "id": "RedHatAI/SmolLM3-3B-FP8-dynamic",
     "name": "SmolLM3 3B FP8 Dynamic",
     "description": "SmolLM3 3B, dynamic FP8",
     "category": "Small (1B-3B)"
-  },
-  {
-    "id": "RedHatAI/aya-expanse-8b-FP8",
-    "name": "Aya Expanse 8B FP8",
-    "description": "Multilingual Aya Expanse 8B",
-    "category": "Medium (8B)"
   },
   {
     "id": "RedHatAI/gemma-2-9b-it-FP8",
@@ -105,18 +81,6 @@
     "id": "RedHatAI/gemma-2-9b-it-quantized.w4a16",
     "name": "Gemma 2 9B w4a16",
     "description": "Google Gemma 2 9B with 4-bit quantization",
-    "category": "Medium (8B)"
-  },
-  {
-    "id": "RedHatAI/granite-3.0-8b-base",
-    "name": "Granite 3.0 8B Base",
-    "description": "IBM Granite 3.0 8B base model",
-    "category": "Medium (8B)"
-  },
-  {
-    "id": "RedHatAI/granite-3.0-8b-instruct",
-    "name": "Granite 3.0 8B Instruct",
-    "description": "IBM Granite 3.0 8B instruction model",
     "category": "Medium (8B)"
   },
   {
@@ -153,12 +117,6 @@
     "id": "RedHatAI/Meta-Llama-3.1-8B-Instruct-quantized.w4a16",
     "name": "Llama 3.1 8B w4a16",
     "description": "8B model with aggressive 4-bit weight quantization",
-    "category": "Medium (8B)"
-  },
-  {
-    "id": "RedHatAI/Ministral-8B-Instruct-2410-FP8",
-    "name": "Ministral 8B FP8",
-    "description": "Mistral mini 8B instruction model",
     "category": "Medium (8B)"
   },
   {
@@ -238,24 +196,6 @@
     "name": "Qwen 3.5 9B FP8 Dynamic",
     "description": "9B model with dynamic FP8",
     "category": "Medium (8B-14B)"
-  },
-  {
-    "id": "RedHatAI/aya-expanse-32b-FP8",
-    "name": "Aya Expanse 32B FP8",
-    "description": "Multilingual Aya Expanse 32B",
-    "category": "Large (32B-70B)"
-  },
-  {
-    "id": "RedHatAI/c4ai-command-r-08-2024-FP8",
-    "name": "Command R 08-2024 FP8",
-    "description": "Cohere Command R model",
-    "category": "Large (32B-70B)"
-  },
-  {
-    "id": "RedHatAI/c4ai-command-r-08-2024-quantized.w4a16",
-    "name": "Command R 08-2024 w4a16",
-    "description": "Cohere Command R with 4-bit quantization",
-    "category": "Large (32B-70B)"
   },
   {
     "id": "RedHatAI/DeepSeek-R1-Distill-Qwen-32B-FP8-dynamic",
@@ -396,18 +336,6 @@
     "category": "Large (70B+)"
   },
   {
-    "id": "RedHatAI/c4ai-command-r-plus-08-2024-FP8",
-    "name": "Command R Plus 08-2024 FP8",
-    "description": "Cohere Command R Plus model",
-    "category": "Large (70B+)"
-  },
-  {
-    "id": "RedHatAI/c4ai-command-r-plus-08-2024-quantized.w4a16",
-    "name": "Command R Plus 08-2024 w4a16",
-    "description": "Cohere Command R Plus with 4-bit quantization",
-    "category": "Large (70B+)"
-  },
-  {
     "id": "RedHatAI/DeepSeek-V2.5-1210-FP8",
     "name": "DeepSeek V2.5 FP8",
     "description": "DeepSeek V2.5 with FP8 quantization",
@@ -465,12 +393,6 @@
     "id": "RedHatAI/Llama-3.3-70B-Instruct-NVFP4",
     "name": "Llama 3.3 70B NVFP4",
     "description": "70B model with NVIDIA FP4",
-    "category": "Large (70B+)"
-  },
-  {
-    "id": "RedHatAI/Meta-Llama-3.3-70B-Instruct-quantized.w4a16",
-    "name": "Llama 3.3 70B w4a16",
-    "description": "Latest Llama 70B with 4-bit quantization",
     "category": "Large (70B+)"
   },
   {
@@ -570,12 +492,6 @@
     "category": "MoE (Mixture of Experts)"
   },
   {
-    "id": "RedHatAI/OLMoE-1B-7B-0924-Instruct-FP8",
-    "name": "OLMoE 1B-7B FP8",
-    "description": "Open Language MoE 1B-7B model",
-    "category": "MoE (Mixture of Experts)"
-  },
-  {
     "id": "RedHatAI/Qwen3-235B-A22B-FP8-dynamic",
     "name": "Qwen 3 235B A22B FP8 Dynamic",
     "description": "235B MoE model (22B active), dynamic FP8 quantization",
@@ -670,18 +586,6 @@
     "name": "DeepSeek R1 Distill Qwen 7B FP8",
     "description": "R1 distilled to Qwen 7B",
     "category": "DeepSeek R1"
-  },
-  {
-    "id": "RedHatAI/Codestral-22B-v0.1-FP8",
-    "name": "Codestral 22B FP8",
-    "description": "Mistral code-specialized 22B model",
-    "category": "Code Specialists"
-  },
-  {
-    "id": "RedHatAI/Codestral-22B-v0.1-quantized.w4a16",
-    "name": "Codestral 22B w4a16",
-    "description": "Code-specialized 22B with 4-bit quantization",
-    "category": "Code Specialists"
   },
   {
     "id": "RedHatAI/DeepSeek-Coder-V2-Lite-Instruct-FP8",
