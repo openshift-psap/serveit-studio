@@ -38,6 +38,7 @@ function loadResumeRuns() {
                 const _typeNames = (typeof window !== 'undefined' && window.GOAL_NAMES) || {};
                 const _goalNorm = (run.goal || '').toLowerCase();
                 const _isBlis = run.use_blis === 1 || run.use_blis === true || run.use_blis === '1' || run.use_blis === 'true';
+                const _isAsym = run.asym_tp === 1 || run.asym_tp === true || run.asym_tp === '1' || run.asym_tp === 'true';
                 const typeLabel = _isBlis ? 'BLIS Simulation' : (_typeNames[_goalNorm] || (run.goal ? String(run.goal).replace(/_/g, ' ') : 'Unknown'));
                 let goalClass = (_goalNorm === 'ttft' || _goalNorm === 'pd_only') ? 'ttft' : 'throughput';
 
@@ -96,7 +97,7 @@ function loadResumeRuns() {
                 html += `<span class="run-notes-text" data-run-id="${run.id}" style="vertical-align:middle;" title="${notesEsc}">${notesEsc || '<span style="color:#cbd5e1;">—</span>'}</span>`;
                 html += ` <span class="run-notes-edit" data-run-id="${run.id}" style="cursor:pointer;color:#94a3b8;font-size:1.1em;vertical-align:middle;" title="Edit description">&#9998;</span>`;
                 html += `</td>`;
-                html += `<td><span class="resume-goal-badge ${goalClass}">${escapeHtml(typeLabel)}</span></td>`;
+                html += `<td><span class="resume-goal-badge ${goalClass}">${escapeHtml(typeLabel)}</span>${_isAsym ? ' <span class="resume-goal-badge asym" title="Asymmetric tensor parallelism enabled in the P/D search">asym TP</span>' : ''}</td>`;
                 html += `<td style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(run.model || '')}">${escapeHtml(modelShort)}</td>`;
                 html += `<td style="white-space: nowrap; font-size: 0.85em; color: #475569;">${escapeHtml(workload)}</td>`;
                 html += `<td style="text-align: center; font-weight: 600;">${escapeHtml(gpus)}</td>`;
