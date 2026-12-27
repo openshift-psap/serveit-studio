@@ -98,12 +98,6 @@
         }
     }
 
-    function _pendingHtml(model) {
-        return '📦 <strong>' + escapeHtml(model) + '</strong> is not downloaded to the model cache yet. ' +
-            '<button type="button" class="action-button" style="margin-left:8px;padding:6px 14px;font-size:0.85em;" ' +
-            'onclick="showModelDownloadModal()">⬇ Download now</button>';
-    }
-
     function _storageLabel() {
         var c = config || {};
         if (c.use_existing_pvc && (c.existing_pvc_name || c.pvc_name)) return 'the existing PVC <strong>' + escapeHtml(c.existing_pvc_name || c.pvc_name) + '</strong> you selected';
@@ -196,8 +190,11 @@
             if (opts && opts.popup) _openDownloadPopup(model);
             return;
         }
+        // No inline "not downloaded yet" box — the popup is the affordance
+        // (it opens on every explicit selection, including a re-click of the
+        // selected card); the locked Next button carries the state.
         _setState('pending');
-        _renderStatus(_pendingHtml(model), 'info');
+        _renderStatus('', 'info');
         if (opts && opts.popup) _openDownloadPopup(model);
     };
 
