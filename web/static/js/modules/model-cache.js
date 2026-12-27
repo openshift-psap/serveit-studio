@@ -57,9 +57,24 @@
     }
 
     function _pendingHtml(model) {
-        return '📦 <strong>' + escapeHtml(model) + '</strong> is not downloaded to the node caches yet. ' +
+        return '📦 <strong>' + escapeHtml(model) + '</strong> is not downloaded to the model cache yet. ' +
             '<button type="button" class="action-button" style="margin-left:8px;padding:6px 14px;font-size:0.85em;" ' +
             'onclick="startModelDownload()">⬇ Download now</button>';
+    }
+
+    function _storageLabel() {
+        var c = config || {};
+        if (c.use_existing_pvc && (c.existing_pvc_name || c.pvc_name)) return 'the existing PVC <strong>' + escapeHtml(c.existing_pvc_name || c.pvc_name) + '</strong> you selected';
+        if (c.per_node_storage) return 'each node\'s model-cache PVC (<strong>model-cache-&lt;node&gt;</strong>)';
+        if (c.local_disk_path) return '<strong>' + escapeHtml(c.local_disk_path) + '/model-cache</strong> on each GPU node (at storage setup)';
+        return 'the shared <strong>' + escapeHtml(c.pvc_name || 'serveit-cache') + '</strong> PVC';
+    }
+
+    function _deferredHtml(model) {
+        if ((config || {}).local_disk_path) {
+            return 'ℹ️ <strong>' + escapeHtml(model) + '</strong> will be downloaded at storage setup to ' + _storageLabel() + '. You can continue.';
+        }
+        return 'ℹ️ <strong>' + escapeHtml(model) + '</strong> will be staged at storage setup on ' + _storageLabel() + '. You can continue.';
     }
 
     // ── Selection entry point ─────────────────────────────────────────────
@@ -71,6 +86,15 @@
             _renderStatus('', 'ok');
             return;
         }
+        // Local-disk staging happens at storage setup; don't stage here.
+        if ((config || {}).local_disk_path) {
+            config.model_cache_ready = true;
+            config.model_cache_verified = false;
+            saveConfig();
+            _setState('ready');
+            _renderStatus(_deferredHtml(model), 'info');
+            return;
+        }
         if (config.model_cache_verified === true && config.model_cache_ready === true) {
             _setState('ready');
             _renderStatus(_readyHtml(model), 'ok');
@@ -79,6 +103,8 @@
         _setState('pending');
         _renderStatus(_pendingHtml(model), 'info');
         // Open the confirmation popup right away
+        var dest = document.getElementById('model-download-dest');
+        if (dest) dest.innerHTML = _storageLabel();
         document.getElementById('model-download-model').textContent = model;
         document.getElementById('model-download-modal').classList.add('active');
     };
@@ -121,6 +147,18 @@
             _downloading = false;
             var model = (config.model || '').trim();
             if (data && data.success) {
+                if (data.staged === false) {
+                    // Staged at storage setup instead — unblock Next but
+                    // don't mark verified (the storage step still needs to run).
+                    config.model_cache_ready = true;
+                    config.model_cache_verified = false;
+                    saveConfig();
+                    _setState('ready');
+                    _renderStatus(_deferredHtml(model), 'info');
+                    if (typeof refreshModelInfo === 'function') refreshModelInfo();
+                    if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
+                    return;
+                }
                 config.model_cache_ready = true;
                 config.model_cache_verified = true;
                 saveConfig();

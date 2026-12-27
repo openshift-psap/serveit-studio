@@ -494,17 +494,7 @@ def handle_download_model_now(data):
     # No pre-flight verification: the download jobs skip files already present
     # (HF snapshot_download verifies etags/sizes), so re-running is cheap and
     # avoids the flaky per-PVC verify pods (kubectl timeouts on a busy cluster).
-    log_to_ui(f'📦 Downloading {model} to all node caches… (already-present files are skipped)', 'info')
-    try:
-        pvcs = _node_cache_pvcs(TARGET_NAMESPACE)
-    except Exception as e:
-        log_to_ui(f'❌ Could not list model-cache PVCs: {e}', 'error')
-        socketio.emit('model_download_result', {'success': False, 'error': str(e)})
-        return
-    if not pvcs:
-        log_to_ui('❌ No model-cache-* PVCs found in the target namespace', 'error')
-        socketio.emit('model_download_result', {'success': False, 'error': 'no model-cache PVCs'})
-        return
+    # Destination honors the Step-2 storage decision.
     saved_cfg = {}
     try:
         with get_db() as conn:
@@ -512,13 +502,44 @@ def handle_download_model_now(data):
             saved_cfg = json.loads(row['config_json']) if row and row['config_json'] else {}
     except Exception:
         saved_cfg = {}
+
+    existing_pvc = saved_cfg.get('existing_pvc_name') or (saved_cfg.get('pvc_name') if saved_cfg.get('use_existing_pvc') else None)
+    mode = None
+    if existing_pvc:
+        pvcs = [existing_pvc]
+        mode = 'existing'
+        log_to_ui(f'📦 Downloading {model} into existing PVC {existing_pvc}… (already-present files are skipped)', 'info')
+    elif saved_cfg.get('per_node_storage'):
+        pvcs = _node_cache_pvcs(TARGET_NAMESPACE)
+        mode = 'per_node'
+        if not pvcs:
+            log_to_ui('❌ No model-cache-* PVCs found yet — per-node storage PVCs are created at storage setup; download will happen then', 'warning')
+            socketio.emit('model_download_result', {'success': True, 'staged': False, 'mode': 'deferred'})
+            return
+        log_to_ui(f'📦 Downloading {model} to {len(pvcs)} node cache PVC(s)… (already-present files are skipped)', 'info')
+    elif saved_cfg.get('local_disk_path'):
+        log_to_ui(f'📦 Local NVMe selected — the model will be downloaded to {saved_cfg["local_disk_path"]}/model-cache on each GPU node at storage setup', 'info')
+        socketio.emit('model_download_result', {'success': True, 'staged': False, 'mode': 'local_disk'})
+        return
+    else:
+        pvc_name = saved_cfg.get('pvc_name') or 'serveit-cache'
+        if not _ensure_shared_pvc(pvc_name, TARGET_NAMESPACE,
+                                  saved_cfg.get('storage_class') or '',
+                                  saved_cfg.get('pvc_size') or '256'):
+            socketio.emit('model_download_result', {'success': False, 'error': f'could not create shared PVC {pvc_name}'})
+            return
+        pvcs = [pvc_name]
+        mode = 'shared'
+        log_to_ui(f'📦 Downloading {model} into shared PVC {pvc_name}… (already-present files are skipped)', 'info')
+    if mode in ('existing', 'shared'):
+        pass
     lora_gen = dict(
         lora_generate_adapters=bool(saved_cfg.get('lora_enabled')) and int(saved_cfg.get('lora_num_adapters') or 0) > 0,
         lora_num_adapters=int(saved_cfg.get('lora_num_adapters') or 0),
         lora_rank=int(saved_cfg.get('lora_max_rank') or 16),
     )
     ok = _download_model_to_pvcs(model, pvcs, TARGET_NAMESPACE, hf_token, **lora_gen)
-    socketio.emit('model_download_result', {'success': bool(ok), 'pvcs': pvcs})
+    socketio.emit('model_download_result', {'success': bool(ok), 'pvcs': pvcs, 'mode': mode})
 
 
 @socketio.on('start_optimization')
@@ -2672,6 +2693,55 @@ def _pvc_node(namespace, pvc_name):
     except Exception:
         pass
     return None
+
+
+def _ensure_shared_pvc(name, namespace, storage_class, pvc_size):
+    """Create the shared model-cache PVC if missing (mirrors the storage-step
+    behavior). Returns True when the PVC exists afterwards."""
+    import subprocess as _sp
+    from core import TemplateManager
+    r = _sp.run(['kubectl', 'get', 'pvc', name, '-n', namespace,
+                 '-o', 'jsonpath={.status.phase}'],
+                capture_output=True, text=True, timeout=15, check=False)
+    phase = (r.stdout or '').strip()
+    if r.returncode == 0 and phase == 'Bound':
+        log_to_ui(f'✅ Using existing PVC {name} ({phase})', 'success')
+        return True
+    if r.returncode == 0:
+        log_to_ui(f'⚠️ PVC {name} exists but is {phase or "not Bound"} — selection-time download skipped; it will be resolved at storage setup', 'warning')
+        return False
+    try:
+        size = str(pvc_size).replace('Gi', '').replace('gi', '')
+        if not size.isdigit():
+            size = '256'
+        access_mode = 'ReadWriteOnce'  # RWX assumed handled at storage setup; RWO is the safe default for new shared caches
+        if storage_class:
+            sc_r = _sp.run(['kubectl', 'get', 'sc', storage_class, '-o', 'jsonpath={.provisioner}'],
+                           capture_output=True, text=True, timeout=10, check=False)
+            # TopoloVM/EBS-class provisioners are RWO; cloud-block defaults RWO too
+            if any(p in (sc_r.stdout or '') for p in ('topolvm.io', 'ebs.csi', 'disk.csi', 'vpc.block', 'no-provisioner')):
+                access_mode = 'ReadWriteOnce'
+        tm = TemplateManager()
+        pvc_yaml = tm.render_template(
+            'prereq/model-cache-pvc.yaml.j2',
+            pvc_name=name, namespace=namespace,
+            test_id=f'model-select-{datetime.now().strftime("%Y%m%d-%H%M%S")}',
+            model_name='selection',
+            storage_class=storage_class,
+            storage_size=size,
+            pvc_access_mode=access_mode,
+        )
+        r = _sp.run(['kubectl', 'apply', '-f', '-'],
+                    input=pvc_yaml.encode() if isinstance(pvc_yaml, str) else pvc_yaml,
+                    capture_output=True, timeout=120, check=False)
+        if r.returncode != 0:
+            log_to_ui(f'❌ Could not create PVC {name}: {(r.stderr or r.stdout).decode()[:200] if isinstance(r.stderr, bytes) else r.stderr[:200]}', 'error')
+            return False
+        log_to_ui(f'✅ Created PVC {name} ({size}Gi)', 'success')
+        return True
+    except Exception as e:
+        log_to_ui(f'❌ PVC check/create failed: {e}', 'error')
+        return False
 
 
 def _node_cache_pvcs(namespace, include_pvc=None):
