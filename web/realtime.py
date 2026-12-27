@@ -2,6 +2,7 @@
 
 import dataclasses
 import os
+import re
 import sys
 import json
 import time
@@ -509,6 +510,11 @@ def _download_model_now_inner(data):
         emit('error', {'message': 'Model name too long'})
         socketio.emit('model_download_result', {'model': model, 'success': False, 'error': 'Model name too long'})
         return
+    if not _validate_model_id(model):
+        err = f'Invalid model id {model!r} — expected org/name (e.g. meta-llama/Llama-3.1-8B-Instruct)'
+        emit('error', {'message': err})
+        socketio.emit('model_download_result', {'model': model, 'success': False, 'error': err})
+        return
     from web.benchmark_jobs import active_handoff
     if active_handoff():
         emit('error', {'message': 'A benchmark handoff is already running'})
@@ -545,9 +551,10 @@ def _download_model_now_inner(data):
     elif mode == 'per_node':
         try:
             pvcs = _node_cache_pvcs(TARGET_NAMESPACE)
-        except Exception:
-            log_to_ui('❌ Could not list per-node model-cache PVCs', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'error': 'could not list model-cache PVCs'})
+        except Exception as e:
+            logger.exception('could not list per-node model-cache PVCs')
+            log_to_ui(f'❌ Could not list per-node model-cache PVCs: {e}', 'error')
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'error': f'could not list per-node model-cache PVCs: {e}'})
             return
         configured = saved_cfg.get('node_nfs_pvcs') or []
         configured_names = [e.get('pvc_name') for e in configured if e.get('pvc_name')]
@@ -602,7 +609,7 @@ def _download_model_now_inner(data):
         failed_list = failed_pvcs or pvcs
         socketio.emit('model_download_result', {'model': model, 'success': False, 'pvcs': failed_list, 'mode': mode,
                                        'jobs': [_job_name(p) for p in failed_list],
-                                       'error': f'Download failed on: {", ".join(failed_list) if failed_list else "unknown"} — job name: {", ".join(_job_name(p) for p in failed_list)} — see console for job logs (e.g. 401/token, disk, network)'})
+                                       'error': f'Download failed on: {", ".join(failed_list) if failed_list else "unknown"} — job name: {", ".join(_job_name(p) for p in failed_list)} — see console for the job logs'})
         return
     try:
         dest = _dest_key({**saved_cfg, **data})
@@ -1588,6 +1595,15 @@ def _pvc_uid(name, namespace):
         ['get', 'pvc', name, '-o', 'jsonpath={.metadata.uid}'], check=False, timeout=10)
     uid = (r.stdout or '').strip()
     return uid or None
+
+
+_MODEL_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$')
+
+
+def _validate_model_id(model):
+    """HF hub repo ids (org/name). Enforced before the value is injected into
+    the download-job template (YAML + bash + Python)."""
+    return bool(model) and bool(_MODEL_ID_RE.match(model))
 
 
 def _job_name(pvc):
@@ -2985,6 +3001,8 @@ def _abandon_remaining_jobs(namespace, remaining):
 def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
     """Download the model into the given model-cache PVCs (jobs).
 
+    Raises ValueError on an unsafe model id — callers must surface it.
+
     Extra keyword arguments are forwarded to the job template render
     (e.g. lora_generate_adapters / lora_num_adapters / lora_rank).
 
@@ -2992,6 +3010,9 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
     completed successfully; failed_pvcs lists the destinations whose jobs
     could not be created or exhausted retries.
     """
+
+    if not _validate_model_id(model):
+        raise ValueError(f'unsafe model id {model!r} — expected org/name from the Hugging Face hub')
     from core import TemplateManager
     tm = TemplateManager()
     jobs = []            # job names, in order
@@ -3567,11 +3588,7 @@ def handle_setup_storage(data):
             from core.prereq_manager import PrereqManager
             from core import TemplateManager
 
-            prereq_kubectl = None
-            try:
-                        prereq_kubectl = KubectlRunner(namespace=namespace)
-            except Exception:
-                pass
+            prereq_kubectl = KubectlRunner(namespace=namespace)
             if prereq_kubectl:
                 pm = PrereqManager(namespace=namespace, kubectl_runner=prereq_kubectl)
                 class _PvcCfg:

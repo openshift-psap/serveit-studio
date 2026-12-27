@@ -8,7 +8,7 @@ metadata:
     component: serveit-benchmark
     test-id: {{ test_id }}
   annotations:
-    description: "Model download job for {{ model_name }}"
+    description: {{ ("Model download job for " ~ model_name) | tojson }}
 spec:
   backoffLimit: 3
   ttlSecondsAfterFinished: 900  # keep the Job around long enough for the server poller to observe success
@@ -64,7 +64,7 @@ spec:
               set -e
               echo "========================================="
               echo "ServeIt Studio Model Download Job"
-              echo "Model: {{ model_name }}"
+              echo "Model: {{ model_name | tojson }}"
               echo "Cache Directory: /model-cache"
               echo "========================================="
 

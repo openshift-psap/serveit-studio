@@ -203,7 +203,13 @@
 
     window.startModelDownload = function () {
         var model = (config.model || '').trim();
-        if (!model || _downloading) return;
+        if (!model) return;
+        if (_downloading) {
+            if (typeof logToConsole === 'function') {
+                logToConsole('⏳ A model download is already in progress — wait for it to complete', 'warning');
+            }
+            return;
+        }
         if (typeof socket === 'undefined' || !socket.connected) {
             _renderStatus('⚠️ Not connected to the server — refresh and try again.', 'error');
             return;
@@ -365,17 +371,13 @@
         // Any server-side error during the download window (e.g. handoff
         // running, no model) must unlock the wizard instead of hanging it.
         socket.on('error', function (data) {
-            // This tab owns the download (blocked tabs are governed by the
-            // broadcast and the watchdog). Any server error during the window is
-            // almost certainly the download — model_download_result remains the
-            // authority, but never sit silently at "Downloading…".
-            if (window._modelDownloadState !== 'downloading') return;
-            var msg = (data && (data.message || data.error || '')) + '';
-            _downloading = false;
-            _setModelStepLocked(false);
-            _resetForFailure(window._downloadingModel || (config.model || '').trim(), {
-                error: msg || 'Server error during the download — see console',
-            });
+            // Surface any server error in the console but never flip an
+            // in-flight download to failed — model_download_result is the
+            // single authority for that (unrelated errors would poison it).
+            if (typeof logToConsole === 'function') {
+                var msg = (data && (data.message || data.error)) || 'Server error';
+                logToConsole('⚠️ ' + msg + ' (see server logs)', 'warning');
+            }
         });
     }
 

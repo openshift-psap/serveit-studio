@@ -167,7 +167,12 @@ document.getElementById('custom-model').addEventListener('input', (e) => {
     }
 });
 document.getElementById('custom-model').addEventListener('change', (e) => {
-    if (window._modelDownloadActive()) return;
+    if (window._modelDownloadActive()) {
+        if (typeof logToConsole === 'function') {
+            logToConsole('⏳ A model download is already in progress — wait for it to complete before switching models', 'warning');
+        }
+        return;
+    }
     const val = _orgNameOf(e.target.value);
     if (val && config.model === val) {
         // Selection settled — this is the explicit "selection" moment for
