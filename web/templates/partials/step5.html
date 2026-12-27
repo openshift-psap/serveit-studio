@@ -128,9 +128,11 @@
                             config.prefix_cache_mode = c.prefix_cache_mode || c.cache_mode || 'identical';
                             config.prefix_cache_groups = c.prefix_cache_groups || c.prefix_groups || 5;
                             config.structured_prefix = c.structured_prefix || false;
-                            if (c.model) {
+                            if (c.model && window._modelDownloadState !== 'downloading' && window._modelDownloadState !== 'blocked') {
                                 config.model = c.model;
                                 if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
+                            } else if (c.model && typeof logToConsole === 'function') {
+                                logToConsole('⏳ A model download is in progress — not switching the model until it finishes', 'warning');
                             }
 
                             // Reset collapsed sections before loadSavedConfig re-expands them
