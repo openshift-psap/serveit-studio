@@ -66,8 +66,16 @@ def stage_user_token_secret(namespace, job_name, hf_token):
         'stringData:\n'
         f'  HF_TOKEN: {json.dumps(token)}\n'
     )
-    r = KubectlRunner(namespace=namespace).run(
-        ['apply', '-f', '-'], input_data=secret_yaml, check=False, timeout=20)
+    try:
+        r = KubectlRunner(namespace=namespace).run(
+            ['apply', '-f', '-'], input_data=secret_yaml, check=False, timeout=20)
+    except Exception:
+        # Runner/timeout/unknown — the server may still have committed the
+        # object; delete unconditionally (ignore-not-found) and report the
+        # generic WHY. The token is never echoed either way.
+        KubectlRunner(namespace=namespace).run(
+            ['delete', 'secret', secret_name, '--ignore-not-found'], check=False, timeout=10)
+        return None, f'could not stage the Hugging Face token Secret {secret_name} — check that this namespace allows Secret creation'
     if r.returncode != 0:
         # kubectl failing client-side says nothing about whether the object
         # landed — delete unconditionally (ignore-not-found) so a partially

@@ -51,7 +51,7 @@ from core.k8s_utils import KubectlRunner
 from core.token_secret import stage_user_token_secret, link_user_token_secret, delete_user_token_secret
 from core.config_redaction import redact_config
 
-from web.optimization import log_to_ui, run_optimization_background, stream_job_logs, reset_optimization_state
+from web.optimization import log_to_ui, run_optimization_background, stream_job_logs, reset_optimization_state, mark_jobs_abandoned
 from web.database import save_state, save_deployment_template, get_resumable_run
 
 logger = logging.getLogger(__name__)
@@ -3158,6 +3158,7 @@ def _abandon_remaining_jobs(namespace, remaining):
     they'd otherwise linger until TTL. Returns the job names it deleted so the
     caller can surface them in the failure WHY."""
     abandoned = list(remaining)
+    mark_jobs_abandoned(abandoned)  # their streamers must stay silent
     for jn in abandoned:
         KubectlRunner(namespace=namespace).run(
             ['delete', 'job', jn, '--ignore-not-found'], check=False, timeout=10)
@@ -3318,10 +3319,13 @@ def _emit_download_failure(model, error, mode=None, pvcs=None, jobs=None):
     text carries the reason so a blocked tab never sits silently for an hour.
     In-flight REJECTIONS are not failures — see _emit_download_rejection.
     """
+    pvcs = list(pvcs or [])
+    _jobs = list(jobs or [])
+    error = _redact_objects(error, *pvcs, *_jobs)
     socketio.emit('model_download_result', {'model': model, 'success': False,
                                             'mode': mode,
-                                            'pvcs': list(pvcs or []),
-                                            'jobs': list(jobs or []),
+                                            'pvcs': pvcs,
+                                            'jobs': _jobs,
                                             'job_name': None,
                                             'reason': error,
                                             'auto_start': False,
@@ -3335,9 +3339,11 @@ def _emit_staging_failure(mode, pvcs, jobs, error, job_name=None, auto_start=Fal
     mode, which PVCs, which job to inspect). `error` is kept for the
     existing clients; `reason` is the same text for the spec contract."""
     _jobs = list(jobs or [])
+    pvcs = list(pvcs or [])
+    error = _redact_objects(error, *pvcs, *_jobs, *([job_name] if job_name else []))
     payload = {'success': False,
                'mode': mode,
-               'pvcs': list(pvcs or []),
+               'pvcs': pvcs,
                'jobs': _jobs,
                'job_name': job_name if job_name is not None else (_jobs[0] if _jobs else None),
                'reason': error,
@@ -3366,12 +3372,14 @@ def _recreate_done_failure(run_id, error, mode, pvcs, jobs):
     auto_start/storage_setup alongside mode/pvcs/jobs and error), so the
     client can render mode/jobs/PVCs exactly once and decide WHY by flow."""
     _jobs = list(jobs or [])
+    pvcs = list(pvcs or [])
+    error = _redact_objects(error, *pvcs, *_jobs)
     emit('recreate_storage_done', {
         'run_id': run_id,
         'success': False,
         'error': error,
         'mode': mode,
-        'pvcs': list(pvcs or []),
+        'pvcs': pvcs,
         'jobs': _jobs,
         'job_name': _jobs[0] if _jobs else None,
         'reason': error,

@@ -122,6 +122,11 @@ class KubectlRunner:
         else:
             self._env.pop('KUBECONFIG', None)
 
+    @property
+    def env(self):
+        """Environment for kubectl subprocesses (KUBECONFIG resolved)."""
+        return dict(self._env)
+
     def run(
         self,
         args: List[str],
