@@ -591,8 +591,12 @@ def _download_model_now_inner(data):
         emit('model_download_result', {'success': False, 'pvcs': failed_pvcs or pvcs, 'mode': mode,
                                        'error': f'Download failed on: {", ".join(failed_pvcs) if failed_pvcs else "unknown"} — see console for job logs (e.g. 401/token, disk, network)'})
         return
-    emit('model_download_result', {'success': True, 'pvcs': pvcs, 'mode': mode,
-                                   'dest': _dest_key({**saved_cfg, **data})})
+    try:
+        dest = _dest_key({**saved_cfg, **data})
+    except Exception:
+        logger.warning('dest-key resolution failed after a successful download — client will re-stage at storage setup', exc_info=True)
+        dest = None
+    emit('model_download_result', {'success': True, 'pvcs': pvcs, 'mode': mode, 'dest': dest})
 
 
 @socketio.on('start_optimization')
@@ -2933,8 +2937,11 @@ def _node_cache_pvcs(namespace, include_pvc=None):
     return pvcs
 
 
-def _download_model_to_pvcs(model, pvcs, namespace, hf_token):
+def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
     """Download the model into the given model-cache PVCs (jobs).
+
+    Extra keyword arguments are forwarded to the job template render
+    (e.g. lora_generate_adapters / lora_num_adapters / lora_rank).
 
     Returns (ok, failed_pvcs): ok is True only when every destination job
     completed successfully; failed_pvcs lists the destinations whose jobs
@@ -2956,7 +2963,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token):
             'prereq/model-download-job.yaml.j2',
             job_name=job_name, namespace=namespace, test_id='model-select',
             model_name=model, pvc_name=pvc, hf_token=hf_token,
-            tolerate_all_taints=True)
+            tolerate_all_taints=True, **render_kwargs)
         KubectlRunner(namespace=namespace).run(
             ['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
         r = KubectlRunner(namespace=namespace).run(
@@ -2968,7 +2975,10 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token):
         else:
             log_to_ui(f'   ❌ download job failed to start on {pvc}: {r.stderr.strip()[:150]}', 'error')
     if len(jobs) != len(pvcs):
-        failed = [job_pvc[jn] for jn in jobs] + [p for p in pvcs if p not in job_pvc.values()]
+        def _job_name_for(pvc):
+            full = f'model-download-{pvc}'
+            return full if len(full) <= 63 else 'model-download-' + pvc[-48:]
+        failed = [p for p in pvcs if _job_name_for(p) not in jobs]
         log_to_ui(f'❌ Download aborted — could not start jobs on: {failed}; cleaning up partial jobs', 'error')
         for jn in jobs:
             KubectlRunner(namespace=namespace).run(
@@ -3005,7 +3015,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token):
                 if any(w in ('ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'CrashLoopBackOff', 'RunContainerError') for w in waiting_reasons):
                     reason = sorted(set(waiting_reasons))[0]
                     log_to_ui(f'   ❌ {job_name} pod wedged ({reason}) — failing fast instead of hanging for an hour', 'error')
-                    return False, [job_name.removeprefix('model-download-')]
+                    return False, [job_pvc.get(job_name, job_name)]
         else:
             log_to_ui(f'   ❌ {job_name} timed out', 'error')
             return False, [job_pvc.get(job_name, job_name)]
