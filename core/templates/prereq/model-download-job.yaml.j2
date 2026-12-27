@@ -215,7 +215,10 @@ spec:
                       sys.exit(1)
                   weights = [f for f in snap.rglob('*.safetensors') if f.stat().st_size > 0] + \
                             [f for f in snap.rglob('*.bin') if f.stat().st_size > 0] + \
-                            [f for f in snap.rglob('*.gguf') if f.stat().st_size > 0]
+                            [f for f in snap.rglob('*.gguf') if f.stat().st_size > 0] + \
+                            [f for f in snap.rglob('*.pt') if f.stat().st_size > 0] + \
+                            [f for f in snap.rglob('*.pth') if f.stat().st_size > 0] + \
+                            [f for f in snap.rglob('*.msgpack') if f.stat().st_size > 0]
                   if not weights:
                       print('❌ Verification failed: no non-empty weight files found — the download produced nothing usable (check HF_TOKEN/access)', flush=True)
                       sys.exit(1)
