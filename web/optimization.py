@@ -119,7 +119,7 @@ def _wait_for_jobs(kubectl, jobs, timeout_s=1800):
     return True
 
 
-def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_start: bool = True, wait_for: list = None):
+def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_start: bool = True, wait_for: list = None, mode: str = None, pvcs: list = None):
     """
     Stream Kubernetes job logs to UI in real-time.
 
@@ -301,8 +301,11 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     socketio.emit("storage_download_complete", {
                         "success": False,
                         "job_name": ", ".join(wait_for),
+                        "mode": mode,
+                        "pvcs": list(pvcs or []),
                         "jobs": wait_for,
                         "reason": f"auxiliary job(s) {', '.join(wait_for)} did not complete — see console for pod status",
+                        "auto_start": True,
                     })
                     reset_optimization_state("Draft/auxiliary model download failed")
                     return
@@ -450,17 +453,19 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     )
                 else:
                     state["_optimization_greenlet"] = spawn(run_optimization_background, optimization_data)
-            else:
+            elif auto_start:
                 # Never wedge silently: storage_download_complete{success:true}
                 # already went out, but no run can start without the model name.
+                # Selection-time staging (auto_start=False) stays silent — it
+                # never claimed a run would happen — and must not clobber run state.
                 log_to_ui("❌ Could not determine the model name — the optimization was NOT started", "error", job_name=job_name)
                 log_to_ui("   CURRENT_TEST_PLAN is None or has no model_name", "error", job_name=job_name)
                 reset_optimization_state("Model name unresolvable — optimization not launched")
-                socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "reason": "model name unresolvable after download"})
+                socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "mode": mode, "pvcs": list(pvcs or []), "jobs": [job_name], "reason": "model name unresolvable after download", "auto_start": True})
         else:
             log_to_ui(f"⚠️ Pod did not reach Succeeded status (current: {pod_phase})", "warning", job_name=job_name)
             if auto_start:
-                socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "reason": f"pod phase {pod_phase}"})
+                socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "mode": mode, "pvcs": list(pvcs or []), "jobs": [job_name], "reason": f"pod phase {pod_phase}", "auto_start": True})
                 log_to_ui("   Deployment will not be triggered automatically", "warning", job_name=job_name)
                 reset_optimization_state("Model download did not complete")
 
