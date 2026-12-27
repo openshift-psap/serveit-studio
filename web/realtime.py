@@ -2926,30 +2926,30 @@ def handle_recreate_storage(data):
                     remaining = set(download_jobs)
                     for _ in range(3600):
                         gsleep(5)
-                    done = set()
-                    for jn in remaining:
-                        r = KubectlRunner(namespace=namespace).run(
-                            ['get', 'job', jn, '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
-                            check=False, timeout=10)
-                        parts = r.stdout.strip().split(',') if r.stdout else []
-                        succeeded = parts[0] if parts else ''
-                        failed = parts[1] if len(parts) > 1 else ''
-                        try:
-                            failed_n = int(failed) if failed not in ('', 'None') else 0
-                        except ValueError:
-                            failed_n = 0
-                        if succeeded == '1':
-                            done.add(jn)
-                        elif failed_n > 0:
-                            log_to_ui(f"   ❌ Download job {jn} failed", 'error')
-                            _recreate_done_failure(run_id, 'A download job failed — see Job(s)/PVC(s) below', 'per_node',
-                                                       [e.get('pvc_name') for e in node_nfs_pvcs], [jn])
+                        done = set()
+                        for jn in remaining:
+                            r = KubectlRunner(namespace=namespace).run(
+                                ['get', 'job', jn, '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
+                                check=False, timeout=10)
+                            parts = r.stdout.strip().split(',') if r.stdout else []
+                            succeeded = parts[0] if parts else ''
+                            failed = parts[1] if len(parts) > 1 else ''
+                            try:
+                                failed_n = int(failed) if failed not in ('', 'None') else 0
+                            except ValueError:
+                                failed_n = 0
+                            if succeeded == '1':
+                                done.add(jn)
+                            elif failed_n > 0:
+                                log_to_ui(f"   ❌ Download job {jn} failed", 'error')
+                                _recreate_done_failure(run_id, 'A download job failed — see Job(s)/PVC(s) below', 'per_node',
+                                                           [e.get('pvc_name') for e in node_nfs_pvcs], [jn])
+                                return
+                        remaining -= done
+                        if not remaining:
+                            log_to_ui(f"   ✅ All {len(download_jobs)} model downloads completed", 'success')
+                            socketio.emit('recreate_storage_done', {'run_id': run_id})
                             return
-                    remaining -= done
-                    if not remaining:
-                        log_to_ui(f"   ✅ All {len(download_jobs)} model downloads completed", 'success')
-                        socketio.emit('recreate_storage_done', {'run_id': run_id})
-                        return
                     log_to_ui("   ⚠️  Model download timed out (~5h)", 'warning')
                     _recreate_done_failure(run_id, 'Timed out waiting for the download jobs to complete', 'per_node',
                                            [e.get('pvc_name') for e in node_nfs_pvcs], list(download_jobs))
@@ -3013,25 +3013,25 @@ def handle_recreate_storage(data):
                     log_to_ui("   ⏳ Waiting for model download to complete...", 'info')
                     for _ in range(3600):
                         gsleep(5)
-                    r = KubectlRunner(namespace=namespace).run(
-                        ['get', 'job', job_name, '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
-                        check=False, timeout=10)
-                    parts = r.stdout.strip().split(',') if r.stdout else []
-                    succeeded = parts[0] if parts else ''
-                    failed = parts[1] if len(parts) > 1 else ''
-                    try:
-                        failed_n = int(failed) if failed not in ('', 'None') else 0
-                    except ValueError:
-                        failed_n = 0
-                    if succeeded == '1':
-                        log_to_ui("   ✅ Model download completed", 'success')
-                        socketio.emit('recreate_storage_done', {'run_id': run_id})
-                        return
-                    if failed_n > 0:
-                        log_to_ui("   ❌ Model download failed", 'error')
-                        _recreate_done_failure(run_id, 'Download job failed — see console for its pod status', 'shared',
-                                                [pvc_name], [job_name])
-                        return
+                        r = KubectlRunner(namespace=namespace).run(
+                            ['get', 'job', job_name, '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
+                            check=False, timeout=10)
+                        parts = r.stdout.strip().split(',') if r.stdout else []
+                        succeeded = parts[0] if parts else ''
+                        failed = parts[1] if len(parts) > 1 else ''
+                        try:
+                            failed_n = int(failed) if failed not in ('', 'None') else 0
+                        except ValueError:
+                            failed_n = 0
+                        if succeeded == '1':
+                            log_to_ui("   ✅ Model download completed", 'success')
+                            socketio.emit('recreate_storage_done', {'run_id': run_id})
+                            return
+                        if failed_n > 0:
+                            log_to_ui("   ❌ Model download failed", 'error')
+                            _recreate_done_failure(run_id, 'Download job failed — see console for its pod status', 'shared',
+                                                    [pvc_name], [job_name])
+                            return
                     log_to_ui("   ⚠️  Model download timed out (~5h)", 'warning')
                     _recreate_done_failure(run_id, 'Timed out waiting for the download job to complete', 'shared',
                                             [pvc_name], [job_name])

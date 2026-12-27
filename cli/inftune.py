@@ -659,7 +659,7 @@ def ensure_model_ready(config, log_fn):
 
         r = _run.run(['apply', '-f', '-'], input_data=pvc_yaml, check=False, timeout=30)
         if r.returncode != 0:
-            log_fn(f'Failed to create PVC: {r.stderr.decode()}', 'error')
+            log_fn(f'Failed to create PVC: {r.stderr}', 'error')
             return False
         log_fn(f'PVC {pvc_name} created', 'success')
     else:
@@ -692,7 +692,7 @@ def ensure_model_ready(config, log_fn):
     r = _run.run(['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
     if r.returncode != 0:
         delete_user_token_secret(namespace, _secret)
-        log_fn(f'Failed to create download job: {r.stderr.decode()}', 'error')
+        log_fn(f'Failed to create download job: {r.stderr}', 'error')
         return False
     link_user_token_secret(namespace, job_name, _secret)
 
@@ -706,7 +706,7 @@ def ensure_model_ready(config, log_fn):
             log_fn('Model download complete', 'success')
             return True
         if status == 'Failed':
-            log_fn('Model download failed', 'error')
+            log_fn(f'Model download failed (job: {job_name}) — see `kubectl logs -n {namespace} -l job-name={job_name}` for the cause', 'error')
             return False
         if r.returncode != 0 and i > 5:
             pod_r = _run.run(['get', 'pods', '-l', f'job-name={job_name}',
@@ -720,13 +720,13 @@ def ensure_model_ready(config, log_fn):
                 log_fn('Model download complete', 'success')
                 return True
             if pod_phase == 'Failed':
-                log_fn('Model download failed', 'error')
+                log_fn(f'Model download failed (job: {job_name}, pod: {job_name}-*) — see `kubectl describe job {job_name} -n {namespace}` for the cause', 'error')
                 return False
         if i > 0 and i % 12 == 0:
             log_fn(f'   Still downloading... ({i * 5}s)', 'info')
         _time.sleep(5)
 
-    log_fn('Model download timed out after 30 minutes', 'error')
+    log_fn(f'Model download timed out after 30 minutes (job: {job_name}) — job may still be running; inspect with `kubectl get job {job_name} -n {namespace}`', 'error')
     return False
 
 
