@@ -1149,12 +1149,13 @@ def _model_info_key(model, token):
 _hf_fallback_cache = TtlCache(1, 300)
 
 def _get_hf_token_fallback():
+    # Cluster-level llm-d-hf-token — the same credential the model-download jobs
+    # use. Only successes are cached; failures are retried on the next call.
     cached = _hf_fallback_cache.get('llm-d-hf-token')
-    if cached is not None:
-        return cached or None
+    if cached:
+        return cached
     import base64 as _b64
     import subprocess as _sp
-    token = ''
     try:
         r = _sp.run(['kubectl', 'get', 'secret', 'llm-d-hf-token', '-n', TARGET_NAMESPACE,
                      '-o', 'jsonpath={.data.HF_TOKEN}'],
@@ -1162,10 +1163,13 @@ def _get_hf_token_fallback():
         tok = (r.stdout or '').strip()
         if r.returncode == 0 and tok:
             token = _b64.b64decode(tok).decode().strip()
+            if token:
+                _hf_fallback_cache.put('llm-d-hf-token', token)
+                return token
+        logging.getLogger(__name__).info('llm-d-hf-token not available (rc=%s)', r.returncode)
     except Exception:
-        token = ''
-    _hf_fallback_cache.put('llm-d-hf-token', token or '')
-    return token or None
+        logging.getLogger(__name__).warning('llm-d-hf-token unreadable', exc_info=True)
+    return None
 
 
 @app.route('/api/model-info')
@@ -1180,6 +1184,9 @@ def get_model_info():
 
     # Prefer the caller's token; fall back to the instance token, then the
     # cluster-level llm-d-hf-token secret the download jobs trust.
+    # NOTE: this instance is single-admin — the cluster fallback serves whatever
+    # that secret can reach; revisit this before exposing model-info to
+    # non-admin tenants in a multi-tenant deployment.
     hf_token = request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN') or _get_hf_token_fallback()
     cached = _model_info_cache.get(_model_info_key(model, hf_token))
     if cached is not None:
@@ -1187,7 +1194,18 @@ def get_model_info():
 
     try:
         from core.model_config import load_model_config
-        cfg = load_model_config(model, token=hf_token)
+        try:
+            cfg = load_model_config(model, token=hf_token)
+        except Exception as e:
+            # Present-but-invalid token (e.g. 401 on a gated repo): retry with the
+            # cluster-level secret before giving up.
+            fallback = _get_hf_token_fallback()
+            if fallback and fallback != hf_token:
+                logging.getLogger(__name__).info('model-info for %s: retrying with cluster fallback token after %s', model, type(e).__name__)
+                cfg = load_model_config(model, token=fallback)
+                hf_token = fallback
+            else:
+                raise
         text = cfg.get('text_config') if isinstance(cfg.get('text_config'), dict) else cfg
         archs = text.get('architectures') or cfg.get('architectures') or []
         arch = archs[0] if archs else None

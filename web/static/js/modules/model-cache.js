@@ -219,7 +219,10 @@
                 _autoAdvance();
                 return;
             }
-            _resetForFailure(model, data);
+            _resetForFailure(model, Object.assign({}, data, {
+                error: (data && data.error ? data.error : 'Download failed')
+                    + ((data && data.pvcs && data.pvcs.length) ? ' (pvcs: ' + data.pvcs.join(', ') + ')' : ''),
+            }));
         });
         // Any server-side error during the download window (e.g. handoff
         // running, no model) must unlock the wizard instead of hanging it.

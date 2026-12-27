@@ -466,10 +466,11 @@ def _kill_existing_run():
 
 @socketio.on('download_model_now')
 def handle_download_model_now(data):
-    """Manually trigger the model-cache download jobs for the selected model.
+    """Stage the selected model into the Step-2 storage (PVC or hostPath).
 
-    Same mechanism as the automatic path in handle_setup_storage, but for the
-    wizard's on-selection flow: verify -> download missing PVCs -> emit result.
+    Selection-time staging: jobs are created for the chosen destination and
+    HF snapshot_download skips files already present. Failures surface as
+    model_download_result{success: false, error: ...}; never hangs silently.
     """
     from web.benchmark_jobs import active_handoff
     if active_handoff():
@@ -520,10 +521,10 @@ def handle_download_model_now(data):
             return
         mode = 'per_node'
         if not pvcs:
-            created = _ensure_node_cache_pvcs(saved_cfg, TARGET_NAMESPACE)
-            if created:
+            node_pvcs_ready = _ensure_node_cache_pvcs(saved_cfg, TARGET_NAMESPACE)
+            if node_pvcs_ready:
                 pvcs = _node_cache_pvcs(TARGET_NAMESPACE)
-                log_to_ui(f'✅ Created {len(pvcs)} model-cache PVC(s) for per-node storage', 'success')
+                log_to_ui(f'✅ Per-node cache PVCs present ({len(pvcs)})', 'success')
         if not pvcs:
             log_to_ui('📦 Per-node cache PVCs missing — the model will be staged at storage setup', 'info')
             emit('model_download_result', {'success': True, 'staged': False, 'mode': 'deferred'})
@@ -1538,6 +1539,15 @@ spec:
         # Cleanup pod if it exists
         kubectl.run(['delete', 'pod', pod_name, '-n', namespace], check=False)
         return None
+
+def _model_staging_verified(data, saved, model):
+    """True when the exact model was staged this session (model-scoped flag)."""
+    return ((bool((data or {}).get('model_cache_verified')) and (data or {}).get('model_cache_verified_for') == model)
+            or (bool((saved or {}).get('model_cache_verified')) and (saved or {}).get('model_cache_verified_for') == model))
+
+def _normalize_pvc_size(value, default='256'):
+    size = str(value or default).replace('Gi', '').replace('gi', '')
+    return size if size.isdigit() else default
 
 def _detect_pvc_access_mode(storage_class):
     """Detect the access mode supported by the storage class.
@@ -2726,14 +2736,13 @@ def _ensure_node_cache_pvcs(saved_cfg, namespace):
     if not nfs:
         return False
     tm = TemplateManager()
-    size = str(saved_cfg.get('pvc_size') or '256').replace('Gi', '').replace('gi', '')
-    if not size.isdigit():
-        size = '256'
+    size = _normalize_pvc_size(saved_cfg.get('pvc_size'))
     for entry in nfs:
         name = entry.get('pvc_name')
         suffix = entry.get('suffix')
         if not name or not suffix:
-            continue
+            log_to_ui('❌ Per-node NFS entry missing suffix/pvc_name — cannot create the node cache PVC', 'error')
+            return False
         storage_class = f'nfs-{suffix}'
         r = _sp.run(['kubectl', 'get', 'pvc', name, '-n', namespace, '-o', 'name'],
                     capture_output=True, text=True, timeout=10, check=False)
@@ -2772,9 +2781,7 @@ def _ensure_shared_pvc(name, namespace, storage_class, pvc_size):
         log_to_ui(f'⚠️ PVC {name} exists but is {phase or "not Bound"} — it can\'t hold the model until it\'s Ready; fix it or pick other storage in Step 2', 'error')
         return False
     try:
-        size = str(pvc_size).replace('Gi', '').replace('gi', '')
-        if not size.isdigit():
-            size = '256'
+        size = _normalize_pvc_size(pvc_size)
         access_mode = _detect_pvc_access_mode(storage_class)
         tm = TemplateManager()
         pvc_yaml = tm.render_template(
@@ -2789,10 +2796,20 @@ def _ensure_shared_pvc(name, namespace, storage_class, pvc_size):
         r = _sp.run(['kubectl', 'apply', '-f', '-'],
                     input=pvc_yaml, capture_output=True, text=True, timeout=60, check=False)
         if r.returncode != 0:
-            log_to_ui(f'❌ Could not create PVC {name}: {(r.stderr or r.stdout).decode()[:200] if isinstance(r.stderr, bytes) else r.stderr[:200]}', 'error')
+            log_to_ui(f'❌ Could not create PVC {name}: {(r.stderr or r.stdout).strip()[:200]}', 'error')
             return False
-        log_to_ui(f'✅ Created PVC {name} ({size}Gi)', 'success')
-        return True
+        log_to_ui(f'✅ Applied PVC {name} ({size}Gi) — waiting for Bound…', 'info')
+        import time as _time
+        for _ in range(40):
+            r = _sp.run(['kubectl', 'get', 'pvc', name, '-n', namespace,
+                         '-o', 'jsonpath={.status.phase}'],
+                        capture_output=True, text=True, timeout=10, check=False)
+            if (r.stdout or '').strip() == 'Bound':
+                log_to_ui(f'✅ PVC {name} is Bound', 'success')
+                return True
+            _time.sleep(3)
+        log_to_ui(f'❌ PVC {name} did not become Bound within 2 minutes — download jobs would sit Pending', 'error')
+        return False
     except Exception as e:
         log_to_ui(f'❌ PVC check/create failed: {e}', 'error')
         return False
@@ -2803,10 +2820,17 @@ def _node_cache_pvcs(namespace, include_pvc=None):
     own pvc_name (node-local LVMS volumes are what the pods actually
     mount when the payload names an existing PVC)."""
     import subprocess as _sp
-    r = _sp.run(['kubectl', 'get', 'pvc', '-n', namespace, '-o', 'name'],
+    r = _sp.run(['kubectl', 'get', 'pvc', '-n', namespace,
+                 '-o', 'jsonpath={range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\n"}{end}'],
                 capture_output=True, text=True, timeout=15, check=False)
-    pvcs = [l.split('/')[-1].strip() for l in (r.stdout or '').splitlines()
-            if l.strip().startswith('persistentvolumeclaim/model-cache-')]
+    pvcs = []
+    for line in (r.stdout or '').splitlines():
+        parts = line.split('\t')
+        if len(parts) != 2:
+            continue
+        name, phase = parts
+        if name.startswith('model-cache-') and phase == 'Bound':
+            pvcs.append(name)
     if include_pvc and include_pvc not in pvcs:
         pvcs.append(include_pvc)
     return pvcs
@@ -2889,9 +2913,16 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
         if r.returncode == 0:
             jobs.append(job_name)
             from web.optimization import stream_job_logs
-            spawn(stream_job_logs, job_name, namespace, hf_token)
+            spawn(stream_job_logs, job_name, namespace, hf_token, auto_start=False)
         else:
-            log_to_ui(f'   ❌ download job failed to start on {pvc}: {r.stderr[:150]}', 'error')
+            log_to_ui(f'   ❌ download job failed to start on {pvc}: {r.stderr.strip()[:150]}', 'error')
+    if len(jobs) != len(pvcs):
+        failed = [p for p in pvcs if f'model-download-fix-{p}' not in jobs]
+        log_to_ui(f'❌ Download aborted — could not start jobs on: {failed}; cleaning up partial jobs', 'error')
+        for jn in jobs:
+            _sp.run(['kubectl', 'delete', 'job', jn, '-n', namespace, '--ignore-not-found'],
+                    capture_output=True, text=True, timeout=10, check=False)
+        return False
     for job_name in jobs:
         for _ in range(720):  # up to ~1h
             gsleep(5)
@@ -3078,8 +3109,7 @@ def handle_setup_storage(data):
             # session (model_cache_verified) — saves the flaky verify pods.
             # Model-scoped: the flag is only trusted for the exact model it was
             # set for; a different model selection never inherits it.
-            _verified = ((bool(data.get('model_cache_verified')) and data.get('model_cache_verified_for') == model)
-                         or (bool(saved.get('model_cache_verified')) and saved.get('model_cache_verified_for') == model))
+            _verified = _model_staging_verified(data, saved, model)
             if _verified:
                 _missing = []
                 log_to_ui('✅ Model staged this session — skipping cache verification', 'info')
@@ -3342,8 +3372,7 @@ def handle_setup_storage(data):
                 per_node_storage = False
 
         # Compute the model-scoped staging flag once for all paths.
-        _verified = ((bool(data.get('model_cache_verified')) and data.get('model_cache_verified_for') == model)
-                     or (bool(saved.get('model_cache_verified')) and saved.get('model_cache_verified_for') == model))
+        _verified = _model_staging_verified(data, saved, model)
         if _verified:
             log_to_ui('✅ Model staged this session — skipping re-download', 'info')
 
