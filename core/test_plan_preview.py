@@ -78,6 +78,20 @@ def _pair_kwargs(cfg):
                 allow_prefill_gt_decode=getattr(cfg, 'asymmetric_allow_prefill_gt_decode', True))
 
 
+def _pairs_filter(pairs, *, allow_asymmetric,
+                  allow_decode_gt_prefill, allow_prefill_gt_decode):
+    out = []
+    for p, d in pairs:
+        if p > d and not allow_asymmetric:
+            continue
+        if p > d and not allow_prefill_gt_decode:
+            continue
+        if d > p and not allow_decode_gt_prefill:
+            continue
+        out.append((p, d))
+    return out
+
+
 def _tp_pairs(valid_tp, *, tp_pair_top_n, allow_asymmetric,
               allow_decode_gt_prefill, allow_prefill_gt_decode):
     """Top-N per side (proxy: largest TP = best throughput) cross product.
@@ -87,17 +101,19 @@ def _tp_pairs(valid_tp, *, tp_pair_top_n, allow_asymmetric,
     """
     n = max(1, int(tp_pair_top_n or 1))
     top = list(sorted(set(valid_tp), reverse=True))[:n]
-    pairs = []
-    for p in top:
-        for d in top:
-            if p > d and not allow_asymmetric:
-                continue
-            if p > d and not allow_prefill_gt_decode:
-                continue
-            if d > p and not allow_decode_gt_prefill:
-                continue
-            pairs.append((p, d))
-    return pairs
+    return _pairs_filter([(p, d) for p in top for d in top],
+                         allow_asymmetric=allow_asymmetric,
+                         allow_decode_gt_prefill=allow_decode_gt_prefill,
+                         allow_prefill_gt_decode=allow_prefill_gt_decode)
+
+
+def _all_pairs(valid_tp, *, allow_asymmetric,
+               allow_decode_gt_prefill, allow_prefill_gt_decode):
+    """Every feasible (P, D) pair before the top-N selection."""
+    return _pairs_filter([(p, d) for p in valid_tp for d in valid_tp],
+                         allow_asymmetric=allow_asymmetric,
+                         allow_decode_gt_prefill=allow_decode_gt_prefill,
+                         allow_prefill_gt_decode=allow_prefill_gt_decode)
 
 
 def _ep_grid(valid_tp, *, total_gpus, num_experts, allow_asymmetric):
@@ -380,19 +396,31 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
     include_pd = (not bool(getattr(cfg, 'skip_pd', False))
                   and objective in ('full_coverage', 'balanced', 'ttft', 'pd_only') and has_rdma)
     if include_pd:
-        pairs = _tp_pairs(tp_options, **_pair_kwargs(cfg))
-        pair_items = [{'label': f'PTP{p}/DTP{d} · split up to {MAX_PD_SPLITS_PER_PAIR}× (est.)',
-                       'prefill_tp': p, 'decode_tp': d,
-                       'gpus': p + d} for p, d in pairs]
-        pd_deploys = len(pair_items) * MAX_PD_SPLITS_PER_PAIR
+        pk = _pair_kwargs(cfg)
+        asym_kwargs = {k: pk[k] for k in ('allow_asymmetric', 'allow_decode_gt_prefill', 'allow_prefill_gt_decode')}
+        all_pairs = _all_pairs(tp_options, **asym_kwargs)
+        tested_pairs = set(_tp_pairs(tp_options, **pk))
+        pair_items = []
+        for p, d in all_pairs:
+            selected = (p, d) in tested_pairs
+            pair_items.append({'label': f'PTP{p}/DTP{d}' + (' · selected by top-N — tested' if selected else ' · candidate (pruned after calibration)'),
+                               'prefill_tp': p, 'decode_tp': d,
+                               'gpus': p + d})
+        pd_deploys = len(tested_pairs) * MAX_PD_SPLITS_PER_PAIR
         pd_unit = BLIS_PD_TP_PAIR_S if use_blis else test_duration
         stages.append({'name': 'PD search (candidate pairs)', 'kind': 'pd',
-                       'exactness': 'estimate', 'items': pair_items, 'count': len(pair_items),
+                       'exactness': 'estimate', 'items': pair_items, 'count': len(tested_pairs),
                        'est_duration_s': pd_deploys * (pd_unit + model_load_s),
-                       'detail': (f'{len(pair_items)} TP pairs × up to {MAX_PD_SPLITS_PER_PAIR} splits each (simulated) — '
-                                  f'splits adapt after calibration' if use_blis
-                                  else f'{len(pair_items)} TP pairs × up to {MAX_PD_SPLITS_PER_PAIR} splits each × '
-                                       f'({test_duration}s + ~{model_load_s // 60} min load) — splits adapt after calibration')})
+                       'detail': (f'{len(all_pairs)} feasible pairs shown; '
+                                  f'this config tests the top-{max(1, int(getattr(cfg, "tp_pair_top_n", 4) or 4))} by TP size '
+                                  f'({len(tested_pairs)} pairs). The PD sweep then re-ranks after TP calibration and prunes '
+                                  f'each tested pair to its best splits (up to {MAX_PD_SPLITS_PER_PAIR} each) — '
+                                  f'{pd_deploys} deployments estimated' if not use_blis else
+                                  f'{len(all_pairs)} feasible pairs shown; '
+                                  f'this config tests the top-{max(1, int(getattr(cfg, "tp_pair_top_n", 4) or 4))} by TP size '
+                                  f'({len(tested_pairs)} pairs). The PD sweep re-ranks after TP calibration and prunes '
+                                  f'each tested pair to its best splits (up to {MAX_PD_SPLITS_PER_PAIR} each) — '
+                                  f'{pd_deploys} simulated deployments estimated')})
 
     # EP search — MoE only, and only with RDMA
     include_ep = (not bool(getattr(cfg, 'skip_ep', False))
