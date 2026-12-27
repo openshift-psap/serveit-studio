@@ -174,10 +174,21 @@ def _job_terminal_state(kc: KubectlRunner, job_name: str) -> str:
 
 
 def _log_tail(kc: KubectlRunner, job_name: str, lines: int = 12) -> str:
-    r = kc.run(['logs', f'job/{job_name}', f'--tail={lines}'], check=False, timeout=20)
-    text = _redact((r.stdout or r.stderr or '').strip())
+    r = kc.run(['logs', f'job/{job_name}', f'--tail={lines}'], check=False, timeout=45)
+    if r.returncode != 0:
+        err = _redact((r.stderr or '').strip())[:120] or 'unknown error'
+        return f'pod logs unavailable ({err})'
+    text = _redact((r.stdout or '').strip())
     tail = [l for l in text.splitlines() if l.strip()][-4:]
-    return ' | '.join(tail) if tail else 'no logs available'
+    return ' | '.join(tail) if tail else 'pod logs unavailable (empty)'
+
+
+def _job_condition_tail(kc: KubectlRunner, job_name: str) -> str:
+    """The job object survives its pods (TTL ~3h) — its terminal condition is
+    the one WHY signal that is always retrievable while the job exists."""
+    out = _short(kc, ['get', 'job', job_name,
+                      '-o', 'jsonpath={.status.conditions[-1:].message}'])
+    return out or 'no terminal condition recorded'
 
 
 def ensure_model_staged(*, config, log: Callable[[str], None] = logger.info,
@@ -303,7 +314,9 @@ def ensure_model_staged(*, config, log: Callable[[str], None] = logger.info,
                 log(f'   ✅ Download job {j} completed')
             elif state == 'failed':
                 tail = _log_tail(kc, j)
-                return _fail(f'download job {j} failed — {tail}', db_path, run_id, jobs)
+                condition = _job_condition_tail(kc, j)
+                return _fail(f'download job {j} failed ({condition}) — {tail}',
+                             db_path, run_id, jobs)
             else:
                 still.append(j)
         pending = still

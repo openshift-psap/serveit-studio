@@ -165,8 +165,10 @@ def test_job_failure_aborts_with_log_tail(monkeypatch):
             return FakeResult(0)
         if args[:2] == ['delete', 'job']:
             return FakeResult(0)
-        if args[:2] == ['get', 'job']:
+        if args[:2] == ['get', 'job'] and args[-1].startswith('jsonpath={.status.succeeded}'):
             return FakeResult(0, stdout=',1')   # failed=1
+        if args[:2] == ['get', 'job'] and 'conditions' in args[-1]:
+            return FakeResult(0, stdout='Job has reached the specified backoff limit')
         if args[:2] == ['logs', 'job/model-download-shared-run45']:
             return FakeResult(0, stdout='Downloading…\nPermissionError: [Errno 13] Permission denied: /model-cache/.locks\n')
         raise AssertionError(f'unexpected call: {args}')
@@ -176,6 +178,7 @@ def test_job_failure_aborts_with_log_tail(monkeypatch):
     assert out['status'] == 'failed'
     assert out['stage'] == 'model-download'
     assert 'PermissionError' in out['error']
+    assert 'backoff limit' in out['error']
 
 
 def test_stop_check_deletes_staging_jobs(monkeypatch):
