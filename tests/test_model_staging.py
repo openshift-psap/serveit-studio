@@ -244,7 +244,143 @@ def test_per_node_pvcs_created_and_dispatched(monkeypatch):
     assert len(job_applies) == 2
     pvc_applies = [c for c in holder['kc'].calls
                    if c['input_data'] and 'PersistentVolumeClaim' in c['input_data']]
-    assert any('nfs-k6qsd' in c['input_data'] for c in pvc_applies)
+    # The stated storage_class wins for created PVCs (prereq_manager semantics) —
+    # the nfs-<suffix> classes are only the no-stated-class fallback.
+    assert any('"nfs-rwx"' in c['input_data'] for c in pvc_applies)
+
+
+def _stateful_pvc_cluster():
+    """Fake cluster where PVCs appear Bound once applied."""
+    state = {}
+
+    def h(args, input_data=None):
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(1)
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}' in args:
+            return FakeResult(0, stdout='Bound') if state.get(args[2]) else FakeResult(1)
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.spec.storageClassName}' in args:
+            return FakeResult(0, stdout='nfs-rwx') if state.get(args[2]) else FakeResult(1)
+        if args[:2] == ['get', 'sc'] and 'json' in args:
+            return FakeResult(0, stdout='{"items":[{"metadata":{"name":"nfs-rwx"},"provisioner":"example.com/nfs"}]}')
+        if args[:2] == ['get', 'sc']:
+            return FakeResult(0, stdout='nfs.csi.k8s.io')
+        if args[:2] == ['apply', '-f']:
+            if input_data and 'PersistentVolumeClaim' in input_data:
+                import json as _json
+                # extract name from the rendered yaml text
+                for line in input_data.splitlines():
+                    if line.strip().startswith('name:'):
+                        state[line.split(':', 1)[1].strip().strip('"')] = True
+                        break
+            return FakeResult(0)
+        if args[:2] == ['delete', 'job']:
+            return FakeResult(0)
+        if args[:2] == ['get', 'job']:
+            return FakeResult(0, stdout='1,')
+        raise AssertionError(f'unexpected call: {args}')
+    return h, state
+
+
+def test_per_node_pvcs_derived_from_stated_storage_class(monkeypatch):
+    h, state = _stateful_pvc_cluster()
+    holder = _install(monkeypatch, h)
+    logs = []
+    cfg = _cfg(per_node_storage=True, storage_class='nfs-rwx', pvc_name='serveit-cache',
+               node_nfs_pvcs=[])
+    out = staging.ensure_model_staged(config=cfg, log=logs.append, run_id=52,
+                                      gpu_nodes=['h200-node-66lrw', 'h200-node-k6qsd'])
+    assert out['status'] == 'ok'
+    job_applies = [c for c in holder['kc'].calls
+                   if c['input_data'] and 'kind: Job' in c['input_data']]
+    bodies = [c['input_data'] for c in job_applies]
+    assert any('model-cache-66lrw' in b for b in bodies)
+    assert any('model-cache-k6qsd' in b for b in bodies)
+    assert len(bodies) == 2
+    pvc_applies = [c['input_data'] for c in holder['kc'].calls
+                   if c['input_data'] and 'PersistentVolumeClaim' in c['input_data']]
+    assert any('storageClassName: "nfs-rwx"' in b for b in pvc_applies)
+    assert state.get('model-cache-66lrw') and state.get('model-cache-k6qsd')
+
+
+def test_per_node_pvcs_derived_from_nfs_sc_discovery(monkeypatch):
+    h, state = _stateful_pvc_cluster()
+    holder = _install(monkeypatch, h)
+    # The cluster ships serveit-cache (RWO, topolvm) — pre-bound, as in reality.
+    state['serveit-cache'] = True
+    cfg = _cfg(per_node_storage=True, storage_class=None, pvc_name='serveit-cache',
+               node_nfs_pvcs=[])
+    out = staging.ensure_model_staged(config=cfg, log=lambda *_: None, run_id=53,
+                                      gpu_nodes=['h200-node-66lrw', 'h200-node-k6qsd'])
+    assert out['status'] == 'ok'
+    discovery_calls = [c for c in holder['kc'].calls if c['args'] == ['get', 'sc', '-o', 'json']]
+    assert discovery_calls, 'expected storage-class discovery'
+    job_applies = [c for c in holder['kc'].calls
+                   if c['input_data'] and 'kind: Job' in c['input_data']]
+    bodies = [c['input_data'] for c in job_applies]
+    assert any('model-cache-66lrw' in b for b in bodies)
+    assert any('model-cache-k6qsd' in b for b in bodies)
+
+
+def test_per_node_derivation_failure_falls_back_to_shared(monkeypatch):
+    def h(args, input_data=None):
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(1)
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}' in args:
+            return FakeResult(0, stdout='Bound')   # shared PVC exists
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.spec.storageClassName}' in args:
+            return FakeResult(0, stdout='lvms')
+        if args[:2] == ['get', 'sc'] and 'json' in args:
+            return FakeResult(1)                  # discovery impossible
+        if args[:2] == ['apply', '-f']:
+            return FakeResult(0)
+        if args[:2] == ['delete', 'job']:
+            return FakeResult(0)
+        if args[:2] == ['get', 'job']:
+            return FakeResult(0, stdout='1,')
+        raise AssertionError(f'unexpected call: {args}')
+
+    holder = _install(monkeypatch, h)
+    logs = []
+    cfg = _cfg(per_node_storage=True, storage_class=None, pvc_name='serveit-cache',
+               node_nfs_pvcs=[])
+    out = staging.ensure_model_staged(config=cfg, log=logs.append, run_id=54,
+                                      gpu_nodes=['h200-node-66lrw'])
+    assert out['status'] == 'ok'
+    assert any('shared PVC serveit-cache instead' in m for m in logs)
+    job_applies = [c for c in holder['kc'].calls
+                   if c['input_data'] and 'kind: Job' in c['input_data']]
+    assert len(job_applies) == 1
+    assert 'serveit-cache' in job_applies[0]['input_data']
+
+
+def test_per_node_explicit_list_wins_over_derivation(monkeypatch):
+    def h(args, input_data=None):
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(1)
+        if args[:2] == ['get', 'sc'] and 'json' in args:
+            raise AssertionError('derivation must not run when node_nfs_pvcs is given')
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}' in args:
+            return FakeResult(0, stdout='Bound')
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.spec.storageClassName}' in args:
+            return FakeResult(0, stdout='nfs-rwx')
+        if args[:2] == ['apply', '-f']:
+            return FakeResult(0)
+        if args[:2] == ['delete', 'job']:
+            return FakeResult(0)
+        if args[:2] == ['get', 'job']:
+            return FakeResult(0, stdout='1,')
+        raise AssertionError(f'unexpected call: {args}')
+
+    holder = _install(monkeypatch, h)
+    cfg = _cfg(per_node_storage=True, storage_class='nfs-rwx', pvc_name='serveit-cache',
+               node_nfs_pvcs=[{'pvc_name': 'model-cache-explicit', 'suffix': 'explicit'}])
+    out = staging.ensure_model_staged(config=cfg, log=lambda *_: None, run_id=55,
+                                      gpu_nodes=['h200-node-66lrw'])
+    assert out['status'] == 'ok'
+    job_applies = [c for c in holder['kc'].calls
+                   if c['input_data'] and 'kind: Job' in c['input_data']]
+    assert len(job_applies) == 1
+    assert 'model-cache-explicit' in job_applies[0]['input_data']
 
 
 def test_nfs_job_pins_namespace_uid_range_start(monkeypatch):

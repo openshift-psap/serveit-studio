@@ -260,9 +260,17 @@ run goes through a model-download stage first:
    - `local_disk_path` set → one privileged hostPath staging job **per GPU-ready
      node** (fan-out with `nodeSelector`; the vLLM pods mount the same path on
      their own node), no PVC.
-   - `per_node_storage: true` + `node_nfs_pvcs` → one `model-cache-<node>`
-     PVC per entry (created with storage class `nfs-<suffix>` when absent)
-     plus the shared results PVC (`pvc_name`); one download job per node PVC.
+   - `per_node_storage: true` — the per-node PVC list is **derived
+     automatically**, never hand-listed: a stated `storage_class` covers
+     every GPU node (PVC suffix from the node name, e.g. `nfs-rwx` →
+     `model-cache-66lrw`/`model-cache-k6qsd`); otherwise `nfs-<suffix>`
+     classes are matched to node names, otherwise the first RWX
+     distributed-filesystem class is used. Same algorithm as the UI's
+     per-node detection. An explicit `node_nfs_pvcs` list wins over
+     derivation. Missing PVCs are created and awaited Bound; the shared
+     results PVC (`pvc_name`) is ensured too; one download job per node PVC.
+     Derivation failure → loud warning + shared-PVC fallback (the UI's
+     behavior).
    - Otherwise → the shared `pvc_name` (default `serveit-cache`): a Bound
      PVC is used as-is; a missing PVC is created when `storage_class` is
      declared (e.g. `nfs-rwx`); a Pending PVC fails the stage with the WHY.

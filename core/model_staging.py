@@ -16,10 +16,17 @@ config):
   GPU-ready node (``nodeSelector`` on ``kubernetes.io/hostname``), no PVC.
   The vLLM pods mount the same path on their own node, so every node that
   can run an inference pod stages the weights before the run starts.
-- ``per_node_storage`` + ``node_nfs_pvcs``: one job per declared node PVC.
-  Missing per-node PVCs are created (storage class ``nfs-<suffix>``, mirroring
-  the UI storage step) and awaited Bound before jobs are applied. The shared
-  results PVC (``pvc_name``, default ``serveit-cache``) is ensured too.
+- ``per_node_storage``: the per-node PVC list is derived automatically
+  (never hand-listed): a stated ``storage_class`` covers every node
+  (suffix from the node name), otherwise ``nfs-<suffix>`` classes are
+  matched to node names, otherwise the first RWX distributed-filesystem
+  class with node-derived suffixes — the same algorithm as the UI's
+  per-node detection and prereq_manager._ensure_per_node_pvcs. An
+  explicit ``node_nfs_pvcs`` list, when present, wins over derivation.
+  Missing per-node PVCs are created and awaited Bound before jobs are
+  applied. The shared results PVC (``pvc_name``, default ``serveit-cache``)
+  is ensured too. Derivation failing → loud warning + shared-PVC fallback
+  (the UI's behavior).
 - Otherwise: shared PVC (``pvc_name``, default ``serveit-cache``). A Bound PVC
   is used as-is; a missing PVC is created when ``storage_class`` is declared
   (e.g. ``nfs-rwx``); a Pending/Failed PVC fails the stage with the WHY
@@ -100,6 +107,89 @@ def _namespace_uid_range_start(kc: KubectlRunner) -> Optional[int]:
     except Exception:
         logger.warning('could not parse uid-range annotation of namespace %s', ns)
         return None
+
+
+def _derive_per_node_pvcs(kc: KubectlRunner, gpu_nodes: Optional[List[str]],
+                          stated_storage_class: str, log: Callable[[str], None]) -> List[Dict[str, str]]:
+    """Derive the per-node model-cache PVC list server-side — the same algorithm
+    as the UI's node_nfs_classes detection and prereq_manager._ensure_per_node_pvcs.
+
+    A user states ``per_node_storage: true`` (and optionally ``storage_class``);
+    the PVCs are never hand-listed. Order of resolution:
+
+    1. GPU node names from the cluster scan (DNS-validated); if the scan gave
+       us none, ``kubectl get nodes -l nvidia.com/gpu.present=true``.
+    2. A stated ``storage_class`` is used for every node (a shared RWX class
+       like ``nfs-rwx`` — suffix derived from the node name).
+    3. Otherwise: ``nfs-<suffix>`` storage classes matched to node names by
+       substring; unmatched nodes fall back to the first ``nfs-*`` class with
+       node-derived suffixes (the ``nfs-rwx`` case — 'rwx' is the access
+       mode, not a node descriptor).
+    4. Otherwise: any RWX distributed-filesystem class (cephfs/nfs/efs/
+       azurefile/filestore provisioner) with node-derived suffixes.
+    5. Otherwise: ``[]`` — the caller falls back to the shared PVC (with a
+       loud warning), matching the UI's shared-fallback behavior.
+    """
+    import json as _json
+
+    nodes = [n for n in (gpu_nodes or []) if n and _NODE_NAME_RE.match(n)]
+    if not nodes:
+        r = kc.run(['get', 'nodes', '-l', 'nvidia.com/gpu.present=true',
+                    '-o', 'jsonpath={range .items[*]}{.metadata.name}{"\\n"}{end}'],
+                   check=False, timeout=15)
+        if r.returncode == 0:
+            nodes = [l.strip() for l in (r.stdout or '').splitlines()
+                     if l.strip() and _NODE_NAME_RE.match(l.strip())]
+    if not nodes:
+        return []
+
+    def node_suffix(node: str) -> str:
+        return node.split('.')[0].split('-')[-1]
+
+    if stated_storage_class:
+        return [{'suffix': node_suffix(n), 'pvc_name': f'model-cache-{node_suffix(n)}',
+                 'storage_class': stated_storage_class} for n in nodes]
+
+    r = kc.run(['get', 'sc', '-o', 'json'], check=False, timeout=15)
+    if r.returncode != 0:
+        log('⚠️ Could not list storage classes — cannot derive per-node caches')
+        return []
+    try:
+        items = (_json.loads(r.stdout or '{}').get('items')) or []
+    except ValueError:
+        return []
+    classes = [((it.get('metadata') or {}).get('name') or '',
+                (it.get('provisioner') or '')) for it in items]
+    nfs = {name[4:]: name for name, _ in classes
+           if name.startswith('nfs-') and name != 'nfs'}
+    resolved: List[Dict[str, str]] = []
+    unmatched = []
+    for node in nodes:
+        hit = next((sfx for sfx in nfs if sfx in node), None)
+        if hit:
+            resolved.append({'suffix': hit, 'pvc_name': f'model-cache-{hit}',
+                             'storage_class': nfs[hit]})
+        else:
+            unmatched.append(node)
+    if unmatched and nfs:
+        shared_sc = next(iter(nfs.values()))
+        for node in unmatched:
+            s = node_suffix(node)
+            resolved.append({'suffix': s, 'pvc_name': f'model-cache-{s}',
+                             'storage_class': shared_sc})
+    elif unmatched:
+        distributed = ('cephfs', 'nfs', 'efs', 'azurefile', 'filestore')
+        rwx_sc = next((name for name, prov in classes
+                       if any(p in (prov or '').lower() for p in distributed)), None)
+        if rwx_sc:
+            for node in unmatched:
+                s = node_suffix(node)
+                resolved.append({'suffix': s, 'pvc_name': f'model-cache-{s}',
+                                 'storage_class': rwx_sc})
+    if resolved:
+        log(f'📦 Derived {len(resolved)} per-node cache PVC(s) from the cluster '
+            f'({", ".join(sorted({e["storage_class"] for e in resolved}))}) — no hand-listing needed')
+    return resolved
 
 
 def _detect_access_mode(kc: KubectlRunner, storage_class: Optional[str]) -> str:
@@ -303,27 +393,46 @@ def ensure_model_staged(*, config, log: Callable[[str], None] = logger.info,
                 if node:
                     kw['target_node'] = node
                 targets.append((name, kw, f'local disk {node}' if node else 'local disk'))
-        elif per_node and node_pvcs:
-            log(f'💽 Staging {model} into {len(node_pvcs)} per-node cache PVC(s)')
-            for entry in node_pvcs:
-                name = entry.get('pvc_name')
-                suffix = entry.get('suffix')
-                if not name or not suffix:
-                    return _fail('per-node NFS entry missing suffix/pvc_name in '
-                                 'node_nfs_pvcs — cannot stage', db_path, run_id, jobs)
-                err = _ensure_pvc(kc, name=name, namespace=namespace,
-                                  storage_class=f'nfs-{suffix}', pvc_size=pvc_size,
+        elif per_node:
+            entries = [e for e in node_pvcs if isinstance(e, dict) and e.get('pvc_name')]
+            if node_pvcs and not entries:
+                return _fail('per-node NFS entry missing pvc_name in node_nfs_pvcs — cannot stage',
+                             db_path, run_id, jobs)
+            if not entries:
+                entries = _derive_per_node_pvcs(kc, gpu_nodes, storage_class, log)
+            if not entries:
+                log('⚠️ Per-node storage requested but no per-node cache could be derived '
+                    f'(no usable storage class) — staging into shared PVC {pvc_name} instead')
+                err = _ensure_pvc(kc, name=pvc_name, namespace=namespace,
+                                  storage_class=storage_class or None, pvc_size=pvc_size,
                                   test_id=test_id, model_name=model, log=log)
                 if err:
                     return _fail(err, db_path, run_id, jobs)
-                targets.append((bounded_name(f'model-download-{suffix}-{run_tag}'),
-                                {'pvc_name': name, **pin}, name))
-            # Benchmark results live on the shared PVC — make sure it exists too.
-            err = _ensure_pvc(kc, name=pvc_name, namespace=namespace,
-                              storage_class=storage_class or None, pvc_size=pvc_size,
-                              test_id=test_id, model_name=model, log=log)
-            if err:
-                return _fail(err, db_path, run_id, jobs)
+                targets.append((bounded_name(f'model-download-shared-{run_tag}'),
+                                {'pvc_name': pvc_name, **pin}, pvc_name))
+            else:
+                log(f'💽 Staging {model} into {len(entries)} per-node cache PVC(s)')
+                for entry in entries:
+                    name = entry.get('pvc_name')
+                    suffix = entry.get('suffix')
+                    if not name or not suffix:
+                        return _fail('per-node entry missing suffix/pvc_name — cannot stage',
+                                     db_path, run_id, jobs)
+                    err = _ensure_pvc(kc, name=name, namespace=namespace,
+                                      storage_class=entry.get('storage_class') or storage_class or f'nfs-{suffix}',
+                                      pvc_size=pvc_size,
+                                      test_id=test_id, model_name=model, log=log)
+                    if err:
+                        return _fail(err, db_path, run_id, jobs)
+                    targets.append((bounded_name(f'model-download-{suffix}-{run_tag}'),
+                                    {'pvc_name': name, **pin}, name))
+            if entries:
+                # Benchmark results live on the shared PVC — make sure it exists too.
+                err = _ensure_pvc(kc, name=pvc_name, namespace=namespace,
+                                  storage_class=storage_class or None, pvc_size=pvc_size,
+                                  test_id=test_id, model_name=model, log=log)
+                if err:
+                    return _fail(err, db_path, run_id, jobs)
         else:
             log(f'💽 Staging {model} into shared PVC {pvc_name} ({storage_class or "class unknown"})')
             err = _ensure_pvc(kc, name=pvc_name, namespace=namespace,
