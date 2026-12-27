@@ -32,6 +32,8 @@ class FakeKubectl:
     def __init__(self, handler):
         self.handler = handler
         self.calls = []
+        self.kubeconfig = None
+        self.namespace = 'default'
 
     def run(self, args, check=False, timeout=None, input_data=None):
         self.calls.append({'args': list(args), 'input_data': input_data})
@@ -56,6 +58,8 @@ def _install(monkeypatch, handler):
 
     def factory(kubeconfig=None, namespace='default'):
         holder['kc'] = FakeKubectl(handler)
+        holder['kc'].kubeconfig = kubeconfig
+        holder['kc'].namespace = namespace
         return holder['kc']
 
     monkeypatch.setattr(staging, 'KubectlRunner', factory)
@@ -67,8 +71,12 @@ def _install(monkeypatch, handler):
 
 def _pvc_get_phase(phase):
     def h(args, input_data=None):
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(1)
         if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}' in args:
             return FakeResult(0, stdout=phase)
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(1)
         if args[:2] == ['get', 'pvc'] and 'jsonpath={.spec.storageClassName}' in args:
             return FakeResult(0, stdout='nfs-rwx')
         if args[:2] == ['get', 'sc', 'nfs-rwx', '-o', 'jsonpath={.provisioner}']:
@@ -113,8 +121,12 @@ def test_missing_pvc_is_created_then_staged(monkeypatch):
     state = {'pvc': 'missing'}
 
     def h(args, input_data=None):
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(1)
         if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}' in args:
             return FakeResult(0, 'Bound') if state['pvc'] == 'bound' else FakeResult(1)
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(1)
         if args[:2] == ['get', 'pvc'] and 'jsonpath={.spec.storageClassName}' in args:
             return FakeResult(0, stdout='nfs-rwx')
         if args[:2] == ['apply', '-f'] and input_data and 'kind: PersistentVolumeClaim' in input_data:
@@ -159,6 +171,8 @@ def test_missing_pvc_without_storage_class_fails_with_why(monkeypatch):
 
 def test_job_failure_aborts_with_log_tail(monkeypatch):
     def h(args, input_data=None):
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(1)
         if args[:2] == ['get', 'pvc']:
             return FakeResult(0, stdout='Bound')
         if args[:2] == ['apply', '-f']:
@@ -194,11 +208,15 @@ def test_per_node_pvcs_created_and_dispatched(monkeypatch):
     state = {'k6qsd': 'missing'}
 
     def h(args, input_data=None):
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(1)
         if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}' in args:
             name = args[2]
             if name == 'model-cache-k6qsd' and state['k6qsd'] == 'missing':
                 return FakeResult(1)
             return FakeResult(0, 'Bound')
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(1)
         if args[:2] == ['get', 'pvc'] and 'jsonpath={.spec.storageClassName}' in args:
             return FakeResult(0, stdout='nfs-rwx')
         if args[:2] == ['apply', '-f'] and input_data and 'kind: PersistentVolumeClaim' in input_data:
@@ -227,6 +245,101 @@ def test_per_node_pvcs_created_and_dispatched(monkeypatch):
     pvc_applies = [c for c in holder['kc'].calls
                    if c['input_data'] and 'PersistentVolumeClaim' in c['input_data']]
     assert any('nfs-k6qsd' in c['input_data'] for c in pvc_applies)
+
+
+def test_nfs_job_pins_namespace_uid_range_start(monkeypatch):
+    base = _pvc_get_phase('Bound')
+
+    def h(args, input_data=None):
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(0, stdout='{"metadata":{"annotations":{"openshift.io/sa.scc.uid-range":"1001230000/10000"}}}')
+        return base(args, input_data)
+
+    holder = _install(monkeypatch, h)
+    out = staging.ensure_model_staged(config=_cfg(), log=lambda *_: None, run_id=48)
+    assert out['status'] == 'ok'
+    job = [c for c in holder['kc'].calls
+           if c['input_data'] and 'kind: Job' in c['input_data']][0]
+    assert 'runAsUser: 1001230000' in job['input_data']
+    assert 'runAsGroup: 1001230000' in job['input_data']
+
+
+def test_local_disk_fans_out_per_gpu_node(monkeypatch):
+    def h(args, input_data=None):
+        if args[:2] == ['delete', 'job']:
+            return FakeResult(0)
+        if args[:2] == ['apply', '-f']:
+            return FakeResult(0)
+        if args[:2] == ['get', 'job']:
+            return FakeResult(0, stdout='1,')
+        raise AssertionError(f'unexpected call: {args}')
+
+    holder = _install(monkeypatch, h)
+    cfg = _cfg(local_disk_path='/mnt/local/serveit-model-cache')
+    out = staging.ensure_model_staged(config=cfg, log=lambda *_: None, run_id=49,
+                                      gpu_nodes=['gpu-node-a', 'gpu-node-b'])
+    assert out['status'] == 'ok'
+    jobs = [c for c in holder['kc'].calls
+            if c['input_data'] and 'kind: Job' in c['input_data']]
+    assert len(jobs) == 2
+    bodies = [c['input_data'] for c in jobs]
+    assert any('gpu-node-a' in b for b in bodies)
+    assert any('gpu-node-b' in b for b in bodies)
+    for b in bodies:
+        assert 'llm-d-modelserver' in b
+        assert 'nodeSelector' in b
+        assert 'runAsUser: 0' in b      # privileged local-disk branch, not the NFS pin
+
+
+def test_local_disk_unpinned_single_job_without_nodes(monkeypatch):
+    def h(args, input_data=None):
+        if args[:2] == ['delete', 'job']:
+            return FakeResult(0)
+        if args[:2] == ['apply', '-f']:
+            return FakeResult(0)
+        if args[:2] == ['get', 'job']:
+            return FakeResult(0, stdout='1,')
+        raise AssertionError(f'unexpected call: {args}')
+
+    holder = _install(monkeypatch, h)
+    cfg = _cfg(local_disk_path='/mnt/local/serveit-model-cache')
+    out = staging.ensure_model_staged(config=cfg, log=lambda *_: None, run_id=50)
+    assert out['status'] == 'ok'
+    jobs = [c for c in holder['kc'].calls
+            if c['input_data'] and 'kind: Job' in c['input_data']]
+    assert len(jobs) == 1
+    assert 'nodeSelector' not in jobs[0]['input_data']
+
+
+def test_local_disk_drops_unsafe_node_names(monkeypatch):
+    def h(args, input_data=None):
+        if args[:2] == ['delete', 'job']:
+            return FakeResult(0)
+        if args[:2] == ['apply', '-f']:
+            return FakeResult(0)
+        if args[:2] == ['get', 'job']:
+            return FakeResult(0, stdout='1,')
+        raise AssertionError(f'unexpected call: {args}')
+
+    holder = _install(monkeypatch, h)
+    cfg = _cfg(local_disk_path='/mnt/local/serveit-model-cache')
+    out = staging.ensure_model_staged(config=cfg, log=lambda *_: None, run_id=51,
+                                      gpu_nodes=['bad;name', 'gpu-ok-1'])
+    assert out['status'] == 'ok'
+    jobs = [c for c in holder['kc'].calls
+            if c['input_data'] and 'kind: Job' in c['input_data']]
+    assert len(jobs) == 1
+    assert 'gpu-ok-1' in jobs[0]['input_data']
+
+
+def test_gpu_node_names_ready_gpu_filter():
+    import core.recipe_executor as executor
+    nodes = []
+    for name, gpus, status in [('a', 8, 'Ready'), ('b', 0, 'Ready'), ('c', 8, 'NotReady')]:
+        n = types.SimpleNamespace(name=name, gpus=gpus, status=status)
+        nodes.append(n)
+    res = types.SimpleNamespace(nodes=nodes)
+    assert executor._gpu_node_names(res) == ['a']
 
 
 def test_executor_aborts_before_optimizer_on_staging_failure(monkeypatch, tmp_path):

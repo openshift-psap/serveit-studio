@@ -12,8 +12,10 @@ Storage selection (from the recipe's ``recipe:`` block, i.e. the wizard
 config):
 
 - ``use_blis`` (simulator aisim/blis): skipped entirely — no weights involved.
-- ``local_disk_path`` set: one privileged hostPath staging job per node, no
-  PVC required (the only uid-0 path; bypasses NFS root-squash).
+- ``local_disk_path`` set: one privileged hostPath staging job per scanned
+  GPU-ready node (``nodeSelector`` on ``kubernetes.io/hostname``), no PVC.
+  The vLLM pods mount the same path on their own node, so every node that
+  can run an inference pod stages the weights before the run starts.
 - ``per_node_storage`` + ``node_nfs_pvcs``: one job per declared node PVC.
   Missing per-node PVCs are created (storage class ``nfs-<suffix>``, mirroring
   the UI storage step) and awaited Bound before jobs are applied. The shared
@@ -22,6 +24,11 @@ config):
   is used as-is; a missing PVC is created when ``storage_class`` is declared
   (e.g. ``nfs-rwx``); a Pending/Failed PVC fails the stage with the WHY
   instead of queueing a job that can never run.
+
+NFS jobs render ``securityContext.runAsUser`` pinned to the namespace's
+OpenShift uid-range start (read from the namespace annotation) so the export
+tree can be chowned once, server-side, instead of per random job uid. See
+docs/nfs-model-cache-ownership.md.
 
 On failure the run aborts at stage ``model-download`` with a short WHY — no
 inference pods are created. Success is idempotent: an already-staged model
@@ -44,6 +51,7 @@ logger = logging.getLogger(__name__)
 
 _MODEL_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$')
 _HF_TOKEN_RE = re.compile(r'hf_[A-Za-z0-9]{8,}')
+_NODE_NAME_RE = re.compile(r'^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$')
 
 # Poll cadence and ceiling — mirrors the UI watchdog (~6h). Tests monkeypatch these.
 POLL_SECONDS = 10
@@ -67,6 +75,31 @@ def _normalize_size(value, default='256') -> str:
 def _short(kc: KubectlRunner, args: List[str], timeout: int = 10) -> str:
     r = kc.run(args, check=False, timeout=timeout)
     return (r.stdout or '').strip() if r.returncode == 0 else ''
+
+
+def _namespace_uid_range_start(kc: KubectlRunner) -> Optional[int]:
+    """OpenShift uid-range start of the workload namespace.
+
+    Pinning the download job to a fixed uid lets the NFS admin chown the
+    export tree once and be done — OCP otherwise assigns a random uid per
+    pod, which the server-side squash makes unwinnable for the job.
+    None when the annotation is missing/unparsable (job renders without a
+    pod securityContext then, i.e. today's behavior)."""
+    import json as _json
+    ns = getattr(kc, 'namespace', None)
+    if not ns:
+        return None
+    r = kc.run(['get', 'namespace', ns, '-o', 'json'], check=False, timeout=15)
+    if r.returncode != 0:
+        logger.warning('could not read namespace %s for its uid range (rc=%s)', ns, r.returncode)
+        return None
+    try:
+        annotations = (_json.loads(r.stdout or '{}').get('metadata') or {}).get('annotations') or {}
+        raw = annotations.get('openshift.io/sa.scc.uid-range', '')
+        return int(str(raw).split('/', 1)[0])
+    except Exception:
+        logger.warning('could not parse uid-range annotation of namespace %s', ns)
+        return None
 
 
 def _detect_access_mode(kc: KubectlRunner, storage_class: Optional[str]) -> str:
@@ -194,7 +227,8 @@ def _job_condition_tail(kc: KubectlRunner, job_name: str) -> str:
 def ensure_model_staged(*, config, log: Callable[[str], None] = logger.info,
                         stop_check: Optional[Callable[[], bool]] = None,
                         db_path: Optional[str] = None,
-                        run_id: Optional[int] = None) -> Dict[str, Any]:
+                        run_id: Optional[int] = None,
+                        gpu_nodes: Optional[List[str]] = None) -> Dict[str, Any]:
     """Ensure the model in ``config`` is present in the run's model cache.
 
     Returns a dict with status ``skipped`` (BLIS), ``ok``, ``stopped`` or
@@ -238,15 +272,37 @@ def ensure_model_staged(*, config, log: Callable[[str], None] = logger.info,
     test_id = f'model-stage-{run_tag}'
     jobs: List[str] = []
 
+    # NFS jobs get a fixed uid so the export can be chowned once server-side.
+    # The local-disk jobs run as uid 0 (privileged SA, hostPath) — no pin.
+    pin: Dict[str, Any] = {}
+    if not local_disk_path:
+        run_as_uid = _namespace_uid_range_start(kc)
+        if run_as_uid:
+            log(f'🔒 Pinning the download job(s) to uid {run_as_uid} (namespace uid-range start) — '
+                f'the NFS export must be chowned to this uid once (docs/nfs-model-cache-ownership.md)')
+            pin = {'run_as_uid': run_as_uid}
+        else:
+            log('⚠️ Could not read the namespace uid-range annotation — the job renders '
+                'without a pod uid (OCP assigns a random one; the NFS export must then be world-writable)')
+
     _set_notes(db_path, run_id, f'Staging model {model}…')
 
     # ---- storage selection -------------------------------------------------
     targets: List[Dict[str, Any]] = []  # (job_name, render_kwargs, pvc_desc)
     try:
         if local_disk_path:
-            log(f'💽 Staging {model} via local-disk path {local_disk_path} (no PVC)')
-            name = bounded_name(f'model-download-local-{run_tag}')
-            targets.append((name, {'local_disk_path': local_disk_path}, 'local disk'))
+            nodes = [n for n in (gpu_nodes or []) if n and _NODE_NAME_RE.match(n)]
+            if nodes:
+                log(f'💽 Staging {model} via local-disk path {local_disk_path} on {len(nodes)} GPU node(s): {", ".join(nodes)}')
+            else:
+                log(f'💽 Staging {model} via local-disk path {local_disk_path} — GPU node list unavailable; '
+                    f'one unpinned job (weights will only exist where it lands)')
+            for i, node in enumerate(nodes or [None]):
+                name = bounded_name(f'model-download-local-{run_tag}-{i}' if node else f'model-download-local-{run_tag}')
+                kw: Dict[str, Any] = {'local_disk_path': local_disk_path}
+                if node:
+                    kw['target_node'] = node
+                targets.append((name, kw, f'local disk {node}' if node else 'local disk'))
         elif per_node and node_pvcs:
             log(f'💽 Staging {model} into {len(node_pvcs)} per-node cache PVC(s)')
             for entry in node_pvcs:
@@ -261,7 +317,7 @@ def ensure_model_staged(*, config, log: Callable[[str], None] = logger.info,
                 if err:
                     return _fail(err, db_path, run_id, jobs)
                 targets.append((bounded_name(f'model-download-{suffix}-{run_tag}'),
-                                {'pvc_name': name}, name))
+                                {'pvc_name': name, **pin}, name))
             # Benchmark results live on the shared PVC — make sure it exists too.
             err = _ensure_pvc(kc, name=pvc_name, namespace=namespace,
                               storage_class=storage_class or None, pvc_size=pvc_size,
@@ -276,7 +332,7 @@ def ensure_model_staged(*, config, log: Callable[[str], None] = logger.info,
             if err:
                 return _fail(err, db_path, run_id, jobs)
             targets.append((bounded_name(f'model-download-shared-{run_tag}'),
-                            {'pvc_name': pvc_name}, pvc_name))
+                            {'pvc_name': pvc_name, **pin}, pvc_name))
     except Exception as exc:
         logger.exception('model staging: storage selection failed')
         return _fail(f'storage preparation crashed: {_redact(str(exc))[:200]}',

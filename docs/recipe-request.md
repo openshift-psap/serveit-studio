@@ -257,13 +257,19 @@ run goes through a model-download stage first:
 1. The cluster scan runs (as it always did) and the recipe's feasibility
    gate passes.
 2. The PVCs named in the document are selected and — if missing — created:
-   - `local_disk_path` set → one privileged hostPath staging job, no PVC.
+   - `local_disk_path` set → one privileged hostPath staging job **per GPU-ready
+     node** (fan-out with `nodeSelector`; the vLLM pods mount the same path on
+     their own node), no PVC.
    - `per_node_storage: true` + `node_nfs_pvcs` → one `model-cache-<node>`
      PVC per entry (created with storage class `nfs-<suffix>` when absent)
      plus the shared results PVC (`pvc_name`); one download job per node PVC.
    - Otherwise → the shared `pvc_name` (default `serveit-cache`): a Bound
      PVC is used as-is; a missing PVC is created when `storage_class` is
      declared (e.g. `nfs-rwx`); a Pending PVC fails the stage with the WHY.
+   NFS download jobs render `securityContext.runAsUser/runAsGroup` pinned to
+   the namespace's OpenShift uid-range start, so the export is chowned once,
+   not once per (random) job uid. See `docs/nfs-model-cache-ownership.md`
+   for the one-time server-side chown.
 3. The same download-job machinery as the Step-3 UI flow stages the model
    (`snapshot_download`; an already-staged model no-ops). A user token on the
    recipe is staged in a job-scoped Secret; without one the cluster

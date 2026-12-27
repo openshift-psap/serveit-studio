@@ -268,6 +268,15 @@ def build_optimizer_config(request: RecipeRequest,
     )
 
 
+def _gpu_node_names(resources) -> List[str]:
+    """Names of scanned GPU-ready nodes (the fan-out targets for local-disk staging)."""
+    try:
+        return [n.name for n in (getattr(resources, 'nodes', None) or [])
+                if getattr(n, 'gpus', 0) and getattr(n, 'status', '') == 'Ready']
+    except Exception:
+        return []
+
+
 def _attach_gpu_occupancy(resources, target, kubeconfig=None):
     """Best-effort: attach in-use GPU count onto a ClusterResources for reporting."""
     try:
@@ -332,6 +341,16 @@ def prepare_recipe_request(request: RecipeRequest,
 
     wizard = request.wizard
     run_name = run_name or f'recipe-{request.request_id}'
+
+    gpu_node_names = _gpu_node_names(resources)
+    selected = [str(s) for s in (wizard.get('selected_nodes') or [])]
+    if selected:
+        intersection = [n for n in gpu_node_names if n in set(selected)]
+        if intersection:
+            gpu_node_names = intersection
+        else:
+            log('⚠️ selected_nodes match no scanned GPU-ready nodes — staging will fan out across all GPU nodes')
+
     num_users = int(wizard.get('num_users') or wizard.get('users') or 100)
 
     from core.database_manager import DatabaseManager
@@ -386,6 +405,7 @@ def prepare_recipe_request(request: RecipeRequest,
         'objective': config.objective,
         'config': config,
         'db_path': db_path,
+        'gpu_node_names': gpu_node_names,
     }
 
 
@@ -409,7 +429,8 @@ def run_prepared(prepared: Dict[str, Any],
     # skip; failures abort here with no vLLM pods ever created.
     from core.model_staging import ensure_model_staged
     stage = ensure_model_staged(config=config, log=log, stop_check=stop_check,
-                                db_path=db_path, run_id=run_id)
+                                db_path=db_path, run_id=run_id,
+                                gpu_nodes=prepared.get('gpu_node_names'))
     if stage.get('status') == 'failed':
         with db.get_connection() as conn:
             conn.execute('UPDATE optimization_runs SET status=?, completed_at=?, notes=? WHERE id=?',

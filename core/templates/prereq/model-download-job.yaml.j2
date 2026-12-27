@@ -23,6 +23,12 @@ spec:
       restartPolicy: OnFailure
 {% if local_disk_path is defined and local_disk_path %}
       serviceAccountName: llm-d-modelserver
+{% elif run_as_uid is defined and run_as_uid %}
+      # Fixed uid (namespace uid-range start) instead of the SCC's random per-pod
+      # uid — the NFS export can then be chowned to this uid once, server-side.
+      securityContext:
+        runAsUser: {{ run_as_uid | int }}
+        runAsGroup: {{ run_as_uid | int }}
 {% endif %}
 {% if target_node is defined and target_node %}
       nodeSelector:
