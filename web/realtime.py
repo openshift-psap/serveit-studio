@@ -3138,16 +3138,23 @@ def _ensure_shared_pvc(name, namespace, storage_class, pvc_size):
 
 def _node_cache_pvcs(namespace):
     """Bound per-node model-cache PVCs (model-cache-<node>)."""
-    r = KubectlRunner(namespace=namespace).run(
-        ['get', 'pvc',
-         '-o', 'jsonpath={range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\n"}{end}'],
-        check=False, timeout=15)
+    # -o json, never a jsonpath with quotes/escapes: Python's regular strings
+    # turn {"\t"} into a literal TAB inside the expression, which kubectl's
+    # jsonpath parser rejects ("unterminated quoted string") — that silently
+    # returned an empty list for every call.
+    r = KubectlRunner(namespace=namespace).run(['get', 'pvc', '-o', 'json'], check=False, timeout=15)
+    if r.returncode != 0:
+        logger.error('could not list PVCs in %s: %s', namespace, (r.stderr or '').strip()[:200])
+        return []
+    try:
+        items = (json.loads(r.stdout or '{}') or {}).get('items', [])
+    except ValueError:
+        logger.error('could not parse PVC list in %s', namespace)
+        return []
     pvcs = []
-    for line in (r.stdout or '').splitlines():
-        parts = line.split('\t')
-        if len(parts) != 2:
-            continue
-        name, phase = parts
+    for it in items:
+        name = ((it.get('metadata') or {}).get('name')) or ''
+        phase = ((it.get('status') or {}).get('phase')) or ''
         if name.startswith('model-cache-') and phase == 'Bound':
             pvcs.append(name)
     return pvcs

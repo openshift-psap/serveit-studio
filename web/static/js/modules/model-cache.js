@@ -299,9 +299,16 @@
             // §8: if we were mid-download when the socket dropped, the result
             // broadcast is gone — re-derive from the persisted verified flags
             // so the gate recovers instead of pinning at "Downloading…" for an hour.
-            if (window._modelDownloadState === 'downloading' && config.model) {
+            // Any armed watchdog and the resume record are stale too.
+            var stuck = window._modelDownloadState === 'downloading' || window._modelDownloadState === 'blocked';
+            if (stuck) {
+                clearTimeout(window._modelDownloadWatchdog);
+                _downloading = false;
+                window._downloadingModel = null;
                 window._modelDownloadState = 'idle';
-                window.onModelSelectionChanged();
+                try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
+                _setModelStepLocked(false);
+                if (config.model) window.onModelSelectionChanged();
             }
         });
 
