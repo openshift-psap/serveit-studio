@@ -88,7 +88,7 @@ spec:
               sys.stdout.reconfigure(line_buffering=True)
               sys.stderr.reconfigure(line_buffering=True)
 
-              model_id = '{{ model_name }}'
+              model_id = {{ model_name | tojson }}
               # Must match HF_HUB_CACHE/HF_HOME below and the vLLM pod
               # templates — a mismatch leaves the model where the
               # inference pods can't find it (LocalEntryNotFoundError
@@ -224,7 +224,7 @@ spec:
 
               n = {{ lora_num_adapters }}
               rank = {{ lora_rank | default(16) }}
-              model_id = '{{ model_name }}'
+              model_id = {{ model_name | tojson }}
               out_root = Path('/model-cache/lora-adapters')
 
               # Derive adapter shapes from the downloaded model's config.json

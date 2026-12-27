@@ -498,17 +498,15 @@ def handle_download_model_now(data):
     # (HF snapshot_download verifies etags/sizes), so re-running is cheap and
     # avoids the flaky per-PVC verify pods (kubectl timeouts on a busy cluster).
     # Destination honors the Step-2 storage decision.
-    saved_cfg = {}
-    try:
-        with get_db() as conn:
-            row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
-            saved_cfg = json.loads(row['config_json']) if row and row['config_json'] else {}
-    except Exception:
-        saved_cfg = {}
+    saved_cfg = _load_saved_config_from_db()
 
     existing_pvc = saved_cfg.get('existing_pvc_name') or (saved_cfg.get('pvc_name') if saved_cfg.get('use_existing_pvc') else None)
     mode = None
     if existing_pvc:
+        if not _wait_for_pvc_bound(existing_pvc, TARGET_NAMESPACE, timeout_s=10, poll_s=1):
+            log_to_ui(f'❌ Existing PVC {existing_pvc} is missing or not Bound — pick a Ready PVC in Step 2', 'error')
+            emit('model_download_result', {'success': False, 'error': f'existing PVC {existing_pvc} is not Bound'})
+            return
         pvcs = [existing_pvc]
         mode = 'existing'
         log_to_ui(f'📦 Downloading {model} into existing PVC {existing_pvc}… (already-present files are skipped)', 'info')
@@ -647,14 +645,7 @@ def handle_start_optimization(data):
             log_to_ui('🔄 Test plan regenerated from current config (cached plan cleared)', 'info')
         # If no test plan, auto-generate one if network/storage are already configured
         if not state['current_test_plan'] or not state['current_test_plan'].can_proceed:
-            saved_cfg = {}
-            try:
-                with get_db() as conn:
-                    row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
-                    if row and row['config_json']:
-                        saved_cfg = json.loads(row['config_json'])
-            except Exception:
-                pass
+            saved_cfg = _load_saved_config_from_db()
             merged = {**saved_cfg, **data}
             has_model = merged.get('model')
             has_infra = merged.get('use_blis') or merged.get('storage_class') or merged.get('existing_pvc_name')
@@ -1547,7 +1538,30 @@ def _model_staging_verified(data, saved, model):
 
 def _normalize_pvc_size(value, default='256'):
     size = str(value or default).replace('Gi', '').replace('gi', '')
+    if not size.isdigit():
+        logger.warning('Unparsable PVC size %r — defaulting to %sGi', value, default)
     return size if size.isdigit() else default
+
+def _wait_for_pvc_bound(name, namespace, timeout_s=120, poll_s=3):
+    """Poll until the PVC reports phase Bound (or timeout). Returns True if Bound."""
+    import subprocess as _sp
+    for _ in range(int(timeout_s // poll_s)):
+        r = _sp.run(['kubectl', 'get', 'pvc', name, '-n', namespace,
+                     '-o', 'jsonpath={.status.phase}'],
+                    capture_output=True, text=True, timeout=10, check=False)
+        if (r.stdout or '').strip() == 'Bound':
+            return True
+        gsleep(poll_s)
+    return False
+
+def _load_saved_config_from_db():
+    """Read the persisted wizard config (ui_session_state), {} if unreadable."""
+    try:
+        with get_db() as conn:
+            row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
+            return json.loads(row['config_json']) if row and row['config_json'] else {}
+    except Exception:
+        return {}
 
 def _detect_pvc_access_mode(storage_class):
     """Detect the access mode supported by the storage class.
@@ -2762,6 +2776,13 @@ def _ensure_node_cache_pvcs(saved_cfg, namespace):
             log_to_ui(f'❌ Could not create PVC {name}: {r.stderr.strip()[:150]}', 'error')
             return False
         log_to_ui(f'✅ Created per-node PVC {name}', 'success')
+    for entry in nfs:
+        name = entry.get('pvc_name')
+        if not name:
+            continue
+        if not _wait_for_pvc_bound(name, namespace, timeout_s=120, poll_s=3):
+            log_to_ui(f'❌ PVC {name} did not become Bound within 2 minutes', 'error')
+            return False
     return True
 
 
@@ -2799,15 +2820,9 @@ def _ensure_shared_pvc(name, namespace, storage_class, pvc_size):
             log_to_ui(f'❌ Could not create PVC {name}: {(r.stderr or r.stdout).strip()[:200]}', 'error')
             return False
         log_to_ui(f'✅ Applied PVC {name} ({size}Gi) — waiting for Bound…', 'info')
-        import time as _time
-        for _ in range(40):
-            r = _sp.run(['kubectl', 'get', 'pvc', name, '-n', namespace,
-                         '-o', 'jsonpath={.status.phase}'],
-                        capture_output=True, text=True, timeout=10, check=False)
-            if (r.stdout or '').strip() == 'Bound':
-                log_to_ui(f'✅ PVC {name} is Bound', 'success')
-                return True
-            _time.sleep(3)
+        if _wait_for_pvc_bound(name, namespace, timeout_s=120, poll_s=3):
+            log_to_ui(f'✅ PVC {name} is Bound', 'success')
+            return True
         log_to_ui(f'❌ PVC {name} did not become Bound within 2 minutes — download jobs would sit Pending', 'error')
         return False
     except Exception as e:
@@ -2933,13 +2948,105 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
             if parts and parts[0] == '1':
                 log_to_ui(f'   ✅ {job_name} completed', 'success')
                 break
-            if len(parts) > 1 and parts[1] not in ('', '0', 'None'):
-                log_to_ui(f'   ❌ {job_name} failed', 'error')
+            # backoffLimit=3 — keep polling while pods retry; only a job that
+            # exhausted its retries means real failure.
+            try:
+                failed_count = int(parts[1]) if len(parts) > 1 and parts[1] not in ('', 'None') else 0
+            except ValueError:
+                failed_count = 0
+            if failed_count >= 3:
+                log_to_ui(f'   ❌ {job_name} exhausted retries (pod failures: {failed_count})', 'error')
                 return False
         else:
             log_to_ui(f'   ❌ {job_name} timed out', 'error')
             return False
     return True
+
+
+
+def _launch_optimization_from_config(data, saved, model, hf_token):
+    """Build the optimization_data payload from the client config and launch
+    the run in a background greenlet. Shared by the verified-skip paths and
+    the fresh-staging path — a staged model must never leave the user in a
+    'storage done, nothing started' state."""
+    resume_run_id = data.get('resume_run_id')
+    optimization_data = {
+        'model': model,
+        'isl': data.get('isl') or saved.get('isl', 2000),
+        'osl': data.get('osl') or saved.get('osl', 2000),
+        'isl_stdev': data.get('isl_stdev') or saved.get('isl_stdev'),
+        'osl_stdev': data.get('osl_stdev') or saved.get('osl_stdev'),
+        'isl_min': data.get('isl_min') or saved.get('isl_min'),
+        'isl_max': data.get('isl_max') or saved.get('isl_max'),
+        'osl_min': data.get('osl_min') or saved.get('osl_min'),
+        'osl_max': data.get('osl_max') or saved.get('osl_max'),
+        'turns': data.get('turns') or saved.get('turns', 1),
+        'num_users': data.get('num_users') or saved.get('users', 100),
+        'optimization_metric': data.get('optimization_goal') or saved.get('goal', 'ttft'),
+        'max_test_duration': data.get('duration') or saved.get('duration', 300),
+        'stop_mode': data.get('stop_mode') or saved.get('stop_mode', 'duration'),
+        'max_requests': data.get('max_requests') or saved.get('max_requests'),
+        'hf_token': hf_token,
+        'max_gpus': data.get('max_gpus') or saved.get('max_gpus', 16),
+        'use_achievable_qps': data.get('use_achievable_qps', False),
+        'latency_constraint_enabled': data.get('latency_constraint_enabled', False),
+        'latency_constraint_ms': data.get('latency_constraint_ms', 500),
+        'latency_constraint_percentile': data.get('latency_constraint_percentile', 'p90'),
+        'tp_pair_top_n': data.get('tp_pair_top_n', 4),
+        'pd_search_mode': data.get('pd_search_mode', 'smart'),
+        'run_description': data.get('run_description', ''),
+        'advanced_vllm_custom_enabled': data.get('advanced_vllm_custom_enabled', True),
+        'epp_custom_enabled': data.get('epp_custom_enabled', True),
+        'epp_preset': data.get('epp_preset', 'balanced'),
+        'epp_benchmark': data.get('epp_benchmark', False),
+        'epp_max_evals': data.get('epp_max_evals', 12),
+        'epp_config': data.get('epp_config') or saved.get('epp_config'),
+        'selected_nodes': data.get('selected_nodes') or [],
+        'workload_mode': data.get('workload_mode', 'synthetic'),
+        'dataset_source': data.get('dataset_source'),
+        'dataset_column': data.get('dataset_column'),
+        'dataset_max_output': int(data.get('dataset_max_output', 256)),
+        'rate_type': data.get('rate_type', 'concurrent'),
+        'prefix_cache_hit_pct': int(data.get('prefix_cache_hit_pct', 0)),
+        'prefix_cache_mode': data.get('prefix_cache_mode', 'identical'),
+        'prefix_cache_groups': data.get('prefix_cache_groups', 5),
+        'use_corpus': bool(data.get('use_corpus', False)),
+        'advanced_vllm': data.get('advanced_vllm'),
+        'image': data.get('image') or saved.get('image'),
+        'scheduler_image': data.get('scheduler_image') or saved.get('scheduler_image'),
+        'skip_tp16': data.get('skip_tp16'),
+        'skip_aggregated': data.get('skip_aggregated'),
+        'skip_pd': data.get('skip_pd'),
+        'skip_ep': data.get('skip_ep'),
+        'skip_dpep': data.get('skip_dpep'),
+        'lora_enabled': data.get('lora_enabled'),
+        'lora_num_adapters': data.get('lora_num_adapters'),
+        'single_test_architecture': data.get('single_test_architecture'),
+        'single_test_tp': data.get('single_test_tp'),
+        'single_test_replicas': data.get('single_test_replicas'),
+        'single_test_pipeline_parallelism': data.get('single_test_pipeline_parallelism'),
+        'single_test_prefill_tp': data.get('single_test_prefill_tp'),
+        'single_test_decode_tp': data.get('single_test_decode_tp'),
+        'single_test_prefill_pods': data.get('single_test_prefill_pods'),
+        'single_test_decode_pods': data.get('single_test_decode_pods'),
+        'use_blis': bool(data.get('use_blis', False)),
+        'blis_cluster_nodes': int(data.get('blis_cluster_nodes', 0) or 0),
+        'blis_fabric': data.get('blis_fabric'),
+        'blis_manual': bool(data.get('blis_manual', False)),
+        'blis_gpu_model': data.get('blis_gpu_model'),
+        'blis_gpus_per_node': int(data.get('blis_gpus_per_node', 0) or 0),
+        'blis_host_memory_gb': int(data.get('blis_host_memory_gb', 0) or 0),
+    }
+    if resume_run_id:
+        optimization_data['resume_run_id'] = resume_run_id
+
+    # Start optimization in background (kill any existing run first)
+    _gl = state.get('_optimization_greenlet')
+    if state['optimization_running'] or (_gl and not _gl.dead):
+        _kill_existing_run()
+    with state_lock:
+        state['optimization_running'] = True
+    state['_optimization_greenlet'] = spawn(run_optimization_background, optimization_data)
 
 
 @socketio.on('setup_storage')
@@ -3131,85 +3238,7 @@ def handle_setup_storage(data):
             log_to_ui('', 'info')
             log_to_ui('🚀 Starting optimization...', 'info')
 
-            # Prepare optimization data from client config
-            resume_run_id = data.get('resume_run_id')
-            optimization_data = {
-                'model': model,
-                'isl': data.get('isl') or saved.get('isl', 2000),
-                'osl': data.get('osl') or saved.get('osl', 2000),
-                'isl_stdev': data.get('isl_stdev') or saved.get('isl_stdev'),
-                'osl_stdev': data.get('osl_stdev') or saved.get('osl_stdev'),
-                'isl_min': data.get('isl_min') or saved.get('isl_min'),
-                'isl_max': data.get('isl_max') or saved.get('isl_max'),
-                'osl_min': data.get('osl_min') or saved.get('osl_min'),
-                'osl_max': data.get('osl_max') or saved.get('osl_max'),
-                'turns': data.get('turns') or saved.get('turns', 1),
-                'num_users': data.get('num_users') or saved.get('users', 100),
-                'optimization_metric': data.get('optimization_goal') or saved.get('goal', 'ttft'),
-                'max_test_duration': data.get('duration') or saved.get('duration', 300),
-                'stop_mode': data.get('stop_mode') or saved.get('stop_mode', 'duration'),
-                'max_requests': data.get('max_requests') or saved.get('max_requests'),
-                'hf_token': hf_token,
-                'max_gpus': data.get('max_gpus') or saved.get('max_gpus', 16),
-                'use_achievable_qps': data.get('use_achievable_qps', False),
-                'latency_constraint_enabled': data.get('latency_constraint_enabled', False),
-                'latency_constraint_ms': data.get('latency_constraint_ms', 500),
-                'latency_constraint_percentile': data.get('latency_constraint_percentile', 'p90'),
-                'tp_pair_top_n': data.get('tp_pair_top_n', 4),
-                'pd_search_mode': data.get('pd_search_mode', 'smart'),
-                'run_description': data.get('run_description', ''),
-                'advanced_vllm_custom_enabled': data.get('advanced_vllm_custom_enabled', True),
-                'epp_custom_enabled': data.get('epp_custom_enabled', True),
-                'epp_preset': data.get('epp_preset', 'balanced'),
-                'epp_benchmark': data.get('epp_benchmark', False),
-                'epp_max_evals': data.get('epp_max_evals', 12),
-                'epp_config': data.get('epp_config') or saved.get('epp_config'),
-                'selected_nodes': data.get('selected_nodes') or [],
-                'workload_mode': data.get('workload_mode', 'synthetic'),
-                'dataset_source': data.get('dataset_source'),
-                'dataset_column': data.get('dataset_column'),
-                'dataset_max_output': int(data.get('dataset_max_output', 256)),
-                'rate_type': data.get('rate_type', 'concurrent'),
-                'prefix_cache_hit_pct': int(data.get('prefix_cache_hit_pct', 0)),
-                'prefix_cache_mode': data.get('prefix_cache_mode', 'identical'),
-                'prefix_cache_groups': data.get('prefix_cache_groups', 5),
-                'use_corpus': bool(data.get('use_corpus', False)),
-                'advanced_vllm': data.get('advanced_vllm'),
-                'image': data.get('image') or saved.get('image'),
-                'scheduler_image': data.get('scheduler_image') or saved.get('scheduler_image'),
-                'skip_tp16': data.get('skip_tp16'),
-                'skip_aggregated': data.get('skip_aggregated'),
-                'skip_pd': data.get('skip_pd'),
-                'skip_ep': data.get('skip_ep'),
-                'skip_dpep': data.get('skip_dpep'),
-                'lora_enabled': data.get('lora_enabled'),
-                'lora_num_adapters': data.get('lora_num_adapters'),
-                'single_test_architecture': data.get('single_test_architecture'),
-                'single_test_tp': data.get('single_test_tp'),
-                'single_test_replicas': data.get('single_test_replicas'),
-                'single_test_pipeline_parallelism': data.get('single_test_pipeline_parallelism'),
-                'single_test_prefill_tp': data.get('single_test_prefill_tp'),
-                'single_test_decode_tp': data.get('single_test_decode_tp'),
-                'single_test_prefill_pods': data.get('single_test_prefill_pods'),
-                'single_test_decode_pods': data.get('single_test_decode_pods'),
-                'use_blis': bool(data.get('use_blis', False)),
-                'blis_cluster_nodes': int(data.get('blis_cluster_nodes', 0) or 0),
-                'blis_fabric': data.get('blis_fabric'),
-                'blis_manual': bool(data.get('blis_manual', False)),
-                'blis_gpu_model': data.get('blis_gpu_model'),
-                'blis_gpus_per_node': int(data.get('blis_gpus_per_node', 0) or 0),
-                'blis_host_memory_gb': int(data.get('blis_host_memory_gb', 0) or 0),
-            }
-            if resume_run_id:
-                optimization_data['resume_run_id'] = resume_run_id
-
-            # Start optimization in background (kill any existing run first)
-            _gl = state.get('_optimization_greenlet')
-            if state['optimization_running'] or (_gl and not _gl.dead):
-                _kill_existing_run()
-            with state_lock:
-                state['optimization_running'] = True
-            state['_optimization_greenlet'] = spawn(run_optimization_background, optimization_data)
+            _launch_optimization_from_config(data, saved, model, hf_token)
             return
 
         if local_disk_path and per_node_storage:
@@ -3391,6 +3420,7 @@ def handle_setup_storage(data):
                     'per_node': True,
                     'job_name': '',
                 })
+                _launch_optimization_from_config(data, saved, model, hf_token)
                 return
             log_to_ui(f'📦 Per-node NFS storage: downloading model to {len(node_nfs_pvcs)} nodes', 'info')
 
@@ -3490,6 +3520,7 @@ def handle_setup_storage(data):
                 'existing': True,
                 'job_name': '',
             })
+            _launch_optimization_from_config(data, saved, model, hf_token)
             return
         timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
         job_name = f'serveit-model-download-{timestamp}'
