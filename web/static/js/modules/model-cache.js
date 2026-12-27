@@ -215,7 +215,7 @@
             _downloading = false;
             _setModelStepLocked(false);
             _resetForFailure(timedOutModel, {
-                error: 'Download timed out after 60 minutes — job model-download-* for ' + timedOutModel + ' may still be running on the cluster; check kubectl get jobs -n <namespace>.',
+                error: 'Download timed out after 60 minutes (or the server restarted mid-download) — job model-download-* for ' + timedOutModel + ' may still be running; check kubectl get jobs -n <namespace> and the server logs.',
             });
             logToConsole('⏰ Download watchdog fired — the job may still be running server-side (' + timedOutModel + ')', 'warning');
         };
@@ -263,7 +263,12 @@
     // ── Server result ─────────────────────────────────────────────────────
     function _resetForFailure(model, data) {
         _setState('error');
-        try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
+        // Only drop the resume record if this failure is for the tracked model.
+        var _rec = null;
+        try { _rec = JSON.parse(localStorage.getItem('serveit-model-download') || 'null'); } catch (e) {}
+        if (!_rec || !_rec.model || _rec.model === model) {
+            try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
+        }
         window._clearStagedModel();
         window._lastDownloadErrorModel = model;
         window._lastDownloadError = (data && data.error) || 'unknown error';
@@ -321,7 +326,7 @@
                 _armDownloadWatchdog('blocked', function () {
                     var blockedModel = window._downloadingModel || (config.model || '').trim();
                     _resetForFailure(blockedModel, {
-                        error: 'The download did not complete within 60 minutes — job model-download-* for ' + blockedModel + ' may still be running elsewhere; check kubectl get jobs -n <namespace>.',
+                        error: 'The download did not complete within 60 minutes (or the server restarted mid-download) — job model-download-* for ' + blockedModel + ' may still be running; check kubectl get jobs -n <namespace> and the server logs.',
                     });
                     window.onModelSelectionChanged && window.onModelSelectionChanged();
                 });
@@ -394,11 +399,10 @@
                 if (typeof refreshModelInfo === 'function') refreshModelInfo();
                 if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
                 if (typeof logToConsole === 'function') logToConsole('✅ Model download complete', 'success');
-                // Only the tab that started the download advances the wizard
-                // (state was flipped to 'ready' above; isDownloading was
-                // captured at handler entry). A tab that merely observed the
-                // broadcast stays put — Next is unlocked, it isn't teleported.
-                if (isDownloading) _autoAdvance();
+                // Every tab still on Step 3 advances — the owning tab and any
+                // tab that was blocked/pending. The wizard is still on the
+                // model step; spec says auto-advance applies there.
+                if (isDownloading || isBlocked || isPending) _autoAdvance();
                 return;
             }
             // mode/pvcs/jobs are rendered once by _resetForFailure's prefix —
