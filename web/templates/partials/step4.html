@@ -38,6 +38,23 @@
                             </div>
                         </div>
 
+                        <div style="display:flex;gap:18px;margin:0 0 12px 0;flex-wrap:wrap;align-items:center;">
+                            <span style="font-weight:700;color:#334155;">Test:</span>
+                            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="Run full-workload tests for the Aggregated architecture">
+                                <input type="checkbox" id="arch4-agg-toggle" checked onchange="toggleArch('aggregated', this.checked)">
+                                Aggregated
+                            </label>
+                            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="Run prefill/decode disaggregated configurations">
+                                <input type="checkbox" id="arch4-pd-toggle" checked onchange="toggleArch('pd', this.checked)">
+                                PD
+                            </label>
+                            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="Run expert-parallel MoE configurations">
+                                <input type="checkbox" id="arch4-ep-toggle" checked onchange="toggleArch('ep', this.checked)">
+                                EP
+                            </label>
+                            <span style="font-size:0.8em;color:#94a3b8;">Untick to skip — applies to BLIS simulations too</span>
+                        </div>
+
                         <div id="preview-plan-stages"></div>
 
                         <div id="preview-plan-empty" style="text-align:center;padding:40px 20px;color:#64748b;">
@@ -46,5 +63,5 @@
                             <div style="font-size:0.85em;margin-top:4px;">The preview appears after the cluster scan and model scan complete.</div>
                         </div>
 
-                        <button class="action-button" id="next-step4">Continue to Workload →</button>
+                        <button class="action-button" id="next-step4" disabled>Computing test plan…</button>
                     </div>

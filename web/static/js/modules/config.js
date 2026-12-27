@@ -287,10 +287,7 @@ function updateUIFromConfig() {
     }
 
     // Restore per-architecture toggles (default: all enabled)
-    [['agg', 'skip_aggregated'], ['pd', 'skip_pd'], ['ep', 'skip_ep']].forEach(function (pair) {
-        var el = document.getElementById('arch-' + pair[0] + '-toggle');
-        if (el) el.checked = config[pair[1]] !== true;
-    });
+    if (typeof syncArchToggles === 'function') { syncArchToggles(); }
 
     // Restore Skip TP16 toggle (default: skip)
     if (document.getElementById('skip-tp16')) {

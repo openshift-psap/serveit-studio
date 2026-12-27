@@ -31,17 +31,17 @@
                                     <span style="font-weight:700;color:#334155;font-size:0.95em;">Test:</span>
                                     <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="Run full-workload tests for the Aggregated architecture">
                                         <input type="checkbox" id="arch-agg-toggle" checked
-                                               onchange="config.skip_aggregated=!this.checked;saveConfig();window.refreshTestPlanPreview&&refreshTestPlanPreview();">
+                                               onchange="toggleArch('aggregated', this.checked)">
                                         Aggregated
                                     </label>
                                     <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="Run prefill/decode disaggregated configurations">
                                         <input type="checkbox" id="arch-pd-toggle" checked
-                                               onchange="config.skip_pd=!this.checked;saveConfig();window.refreshTestPlanPreview&&refreshTestPlanPreview();">
+                                               onchange="toggleArch('pd', this.checked)">
                                         PD
                                     </label>
                                     <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="Run expert-parallel MoE configurations">
                                         <input type="checkbox" id="arch-ep-toggle" checked
-                                               onchange="config.skip_ep=!this.checked;saveConfig();window.refreshTestPlanPreview&&refreshTestPlanPreview();">
+                                               onchange="toggleArch('ep', this.checked)">
                                         EP
                                     </label>
                                     <span style="font-size:0.8em;color:#94a3b8;">Untick to skip — applies to BLIS simulations too</span>

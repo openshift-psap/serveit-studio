@@ -6,6 +6,38 @@
     var _debounce = null;
     var _lastKey = null;
 
+    var ARCH_KEY = { aggregated: 'skip_aggregated', pd: 'skip_pd', ep: 'skip_ep' };
+    var ARCH_ID_PART = { aggregated: 'agg', pd: 'pd', ep: 'ep' };
+
+    window._testPlanComputing = true;
+
+    window.toggleArch = function (arch, on) {
+        config[ARCH_KEY[arch]] = !on;
+        saveConfig();
+        window.refreshTestPlanPreview();
+        window.syncArchToggles();
+    };
+
+    window.syncArchToggles = function () {
+        Object.keys(ARCH_KEY).forEach(function (arch) {
+            ['arch-' + ARCH_ID_PART[arch] + '-toggle', 'arch4-' + ARCH_ID_PART[arch] + '-toggle'].forEach(function (id) {
+                var el = document.getElementById(id);
+                if (el) el.checked = config[ARCH_KEY[arch]] !== true;
+            });
+        });
+    };
+
+    function _setNextEnabled(on) {
+        var btn = document.getElementById('next-step4');
+        window._testPlanComputing = !on;
+        if (!btn) return;
+        btn.disabled = !on;
+        btn.style.opacity = on ? '1' : '0.5';
+        btn.style.cursor = on ? 'pointer' : 'not-allowed';
+        btn.textContent = on ? 'Continue to Workload →' : 'Computing test plan…';
+    }
+    _setNextEnabled(false);
+
     function _fmtDuration(s) {
         if (s == null) return '—';
         s = Math.round(s);
@@ -23,6 +55,7 @@
         var stages = data.stages || [];
 
         bannerEl.style.display = (totals.uses_estimates ? 'block' : 'none');
+        _setNextEnabled(true);
         errorEl.style.display = 'none';
         emptyEl.style.display = 'none';
 
@@ -82,6 +115,7 @@
         emptyEl.style.display = 'none';
         stagesEl.style.display = 'none';
         bannerEl.style.display = 'none';
+        _setNextEnabled(true);
         errorEl.textContent = message || 'Test plan preview unavailable — estimates could not be computed. Start remains available.';
         errorEl.style.display = 'block';
     }
@@ -144,7 +178,9 @@
             var key = _computeKey();
             if (key === _lastKey) { return; }
             _lastKey = key;
+            _setNextEnabled(false);
             if (typeof socket === 'undefined' || !socket.connected) {
+                _setNextEnabled(true);
                 _renderError('Test plan preview requires a live server connection.');
                 return;
             }

@@ -973,6 +973,10 @@ document.getElementById('next-step3').addEventListener('click', () => {
 });
 
 document.getElementById('next-step4').addEventListener('click', () => {
+    if (window._testPlanComputing) {
+        logToConsole('⏳ Test plan still computing — wait for the preview to finish', 'error');
+        return;
+    }
     logToConsole('\n📋 Step 4 Complete: Test plan reviewed', 'success');
     goToStep(5);
 });
