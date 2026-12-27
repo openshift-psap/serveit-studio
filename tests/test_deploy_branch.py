@@ -100,7 +100,7 @@ def test_deployer_renders_explicit_egress_destinations():
     assert env['SERVEIT_EGRESS_TCP_CIDRS'] == '10.0.0.0/8,192.0.2.4/32'
 
 
-def test_sync_persists_branch_and_fetches_specific_ref(monkeypatch):
+def _sync_branch_harness(monkeypatch, deployment_env):
     calls = []
     def run(cmd, args, **kwargs):
         calls.append(args)
@@ -110,6 +110,9 @@ def test_sync_persists_branch_and_fetches_specific_ref(monkeypatch):
             return subprocess.CompletedProcess(args, 0, json.dumps({'metadata': {'ownerReferences': [{'kind': 'Deployment', 'name': 'instance'}]}}), '')
         if args[:2] == ['get', 'pods']:
             return subprocess.CompletedProcess(args, 0, json.dumps({'items': [{'metadata': {'name': 'new-pod'}, 'status': {'phase': 'Running'}}]}), '')
+        if args[:2] == ['get', 'deployment']:
+            return subprocess.CompletedProcess(args, 0, json.dumps({
+                'spec': {'template': {'spec': {'containers': [{'env': deployment_env}]}}}}), '')
         if args[:2] == ['exec', '-n'] and 'rev-parse' in args:
             return subprocess.CompletedProcess(args, 0, 'a' * 40 + '\n', '')
         return subprocess.CompletedProcess(args, 0, '', '')
@@ -121,8 +124,29 @@ def test_sync_persists_branch_and_fetches_specific_ref(monkeypatch):
             return real_run(args, **kwargs)
         return subprocess.CompletedProcess(args, 0, '', '')
     monkeypatch.setattr(deploy.subprocess, 'run', subprocess_run)
+    return calls
+
+
+def test_sync_branch_drops_stale_commit_pin_and_tracks_branch(monkeypatch):
+    calls = _sync_branch_harness(monkeypatch, [
+        {'name': 'GIT_BRANCH', 'value': 'main'},
+        {'name': 'GIT_COMMIT', 'value': 'c' * 40},
+    ])
     deploy.sync_code('kubectl', 'ns', 'old-pod', 'feature/test')
-    assert any('GIT_BRANCH=feature/test' in args for args in calls)
-    assert any('GIT_COMMIT=' + 'a' * 40 in args for args in calls)
+    set_env = next(args for args in calls if args[:2] == ['set', 'env'])
+    assert 'GIT_BRANCH=feature/test' in set_env
+    assert 'GIT_COMMIT-' in set_env
+    # Never writes a new commit pin
+    assert not any(a.startswith('GIT_COMMIT=') for a in set_env)
+    # Fetches/resets the PVC to the requested branch and verifies against the local ref
     assert any('refs/heads/feature/test' in ' '.join(args) for args in calls)
+    assert any('reset --hard' in ' '.join(args) and 'refs/remotes/origin/feature/test' in ' '.join(args) for args in calls)
     assert any('new-pod' in args and 'git rev-parse HEAD' in ' '.join(args) for args in calls)
+
+
+def test_sync_branch_without_pin_leaves_no_git_commit_arg(monkeypatch):
+    calls = _sync_branch_harness(monkeypatch, [{'name': 'GIT_BRANCH', 'value': 'main'}])
+    deploy.sync_code('kubectl', 'ns', 'old-pod', 'feature/test')
+    set_env = next(args for args in calls if args[:2] == ['set', 'env'])
+    assert 'GIT_BRANCH=feature/test' in set_env
+    assert not any(a.startswith('GIT_COMMIT') for a in set_env)

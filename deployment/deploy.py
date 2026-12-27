@@ -167,36 +167,55 @@ def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None):
 
     if branch:
         validate_branch(branch)
+        # --branch is a one-shot deploy, not a pin: it drops any GIT_COMMIT from
+        # the Deployment so every later restart tracks origin/<branch>. (A stale
+        # GIT_COMMIT would otherwise win over GIT_BRANCH in the entrypoint and
+        # silently revive an old commit on every server restart.) One env write,
+        # at most one rollout; the code itself is delivered by the same
+        # fetch+reset+restart path as a plain sync.
+        deployment = _pod_deployment(cmd, namespace, pod_name)
         # The image entrypoint is not necessarily from the selected checkout.
         # Its existing fetch uses the clone's configured refspec, often main-only.
-        # Widen that refspec before rollout so the image can fetch this branch on
+        # Widen that refspec so the image can fetch this branch on
         # every subsequent container/process restart.
-        deployment = _pod_deployment(cmd, namespace, pod_name)
         fetch_script = ('cd /mnt/storage/app && git fetch origin '
                         + shlex.quote(f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
                         + ' && git config remote.origin.fetch '
                         + shlex.quote('+refs/heads/*:refs/remotes/origin/*'))
         r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c', fetch_script])
         if r.returncode:
-            raise RuntimeError(f'Cannot fetch branch {branch} before rollout: {r.stderr.strip()}')
-        # Resolve the branch once and pin the rollout to that immutable SHA.
-        # Existing deployments already set GIT_COMMIT, which otherwise wins
-        # over GIT_BRANCH in the entrypoint and silently preserves old code.
+            raise RuntimeError(f'Cannot fetch branch {branch}: {r.stderr.strip()}')
+        # Resolve the branch for logging and as a fetch sanity check.
         r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'git', '-C',
                               '/mnt/storage/app', 'rev-parse', f'refs/remotes/origin/{branch}'])
         commit = r.stdout.strip()
         if r.returncode or not re.fullmatch(r'[0-9a-f]{40}', commit):
             raise RuntimeError(f'Cannot resolve branch {branch} to a full commit SHA')
-        print(f'   Setting {deployment} to Git branch {branch} (rollout)...', file=sys.stderr)
-        r = kubectl_run(cmd, ['set', 'env', f'deployment/{deployment}', '-n', namespace,
-                              f'GIT_BRANCH={branch}', f'GIT_COMMIT={commit}'])
+        # Drop the stale pin (if any) and record the requested branch. When the
+        # desired state already matches, `oc set env` changes nothing and no
+        # rollout happens.
+        r = kubectl_run(cmd, ['get', 'deployment', deployment, '-n', namespace, '-o', 'json'])
         if r.returncode:
-            raise RuntimeError(f'Failed to set branch: {r.stderr.strip()}')
+            raise RuntimeError(f'Cannot inspect deployment {deployment}: {r.stderr.strip()}')
+        try:
+            containers = json.loads(r.stdout)['spec']['template']['spec']['containers']
+            envs = [e for c in containers for e in (c.get('env') or [])]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError(f'Cannot parse env for deployment {deployment}: {exc}')
+        args = [f'GIT_BRANCH={branch}']
+        if any(e.get('name') == 'GIT_COMMIT' and (e.get('value') or '').strip() for e in envs):
+            args.append('GIT_COMMIT-')
+        print(f'   Setting {deployment} to Git branch {branch} ({commit[:12]}; no commit pin)...', file=sys.stderr)
+        r = kubectl_run(cmd, ['set', 'env', f'deployment/{deployment}', '-n', namespace, *args])
+        if r.returncode:
+            raise RuntimeError(f'Failed to set branch env on {deployment}: {r.stderr.strip()}')
+        # Rolls only when the desired state changed; either way the pod ends up
+        # consistent (with no GIT_COMMIT the entrypoint resets to origin/<branch>).
         r = subprocess.run([cmd, 'rollout', 'status', f'deployment/{deployment}', '-n', namespace, '--timeout=300s'],
                            capture_output=True, text=True, timeout=320)
         if r.returncode:
             raise RuntimeError(f'Rollout failed: {r.stderr.strip()}')
-        # Resolve the replacement pod after the Deployment rollout.
+        # Resolve the serving pod (it may have been replaced by a rollout).
         r = kubectl_run(cmd, ['get', 'pods', '-n', namespace, '-l', f'app={deployment}', '-o', 'json'])
         pods = json.loads(r.stdout).get('items', []) if r.returncode == 0 else []
         ready = [p['metadata']['name'] for p in pods if p.get('status', {}).get('phase') == 'Running'
@@ -204,13 +223,25 @@ def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None):
         if len(ready) != 1:
             raise RuntimeError(f'Expected one running pod for {deployment}; found {len(ready)}')
         pod_name = ready[0]
-        # The selected checkout supplies the templates and web server; the
-        # entrypoint is image-bundled, so verify the actual live SHA after rollout.
-        r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c',
-            'cd /mnt/storage/app && test "$(git rev-parse HEAD)" = ' + shlex.quote(commit)])
+        # Deliver the code via the same in-place path as a plain sync — works
+        # whether or not the set-env rolled the pod.
+        sync_script = ('cd /mnt/storage/app && '
+                       f'git fetch origin "+refs/heads/{shlex.quote(branch)}:refs/remotes/origin/{shlex.quote(branch)}" && '
+                       f'git reset --hard "refs/remotes/origin/{shlex.quote(branch)}"')
+        r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c', sync_script])
         if r.returncode:
-            raise RuntimeError(f'Pod {pod_name} did not start on branch {branch}')
-        print(f'   ✅ {pod_name} is running branch {branch}', file=sys.stderr)
+            raise RuntimeError(f'Could not sync {deployment} to branch {branch}: {(r.stderr or r.stdout).strip()[:200]}')
+        # Verify against the ref this fetch stored locally — race-free, unlike
+        # re-resolving the remote tip.
+        qbranch = shlex.quote(branch)
+        r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c',
+            'cd /mnt/storage/app && test "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/' + qbranch + ')"'])
+        if r.returncode:
+            raise RuntimeError(f'Pod {pod_name} is not serving branch {branch}')
+        # Restart the server; the entrypoint loop fetches + resets to origin/<branch>.
+        kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--',
+                          'bash', '-c', "pkill -f 'python.*server.py' || true"])
+        print(f'   ✅ {pod_name} is serving branch {branch} (restarts track the branch tip)', file=sys.stderr)
         return
 
     # Try git pull on PVC first (/mnt/storage/app/), then legacy /app/
@@ -439,7 +470,7 @@ def main():
     dg.add_argument('--sync', action='store_true', help='Sync local code to running pod')
     dg.add_argument('--sync-all', action='store_true', help='Sync code to ALL serveit pods in the namespace')
     dg.add_argument('--pod', help='Target a specific pod by name (for launcher-created instances whose labels do not match the serveit-optimizer/serveit-launcher selectors). Used with --sync and --restart-server.')
-    dg.add_argument('--branch', help='Git branch to deploy or persist on target deployments; defaults to main for new deployments and preserves the current branch for sync')
+    dg.add_argument('--branch', help='Git branch for a sync on an existing deployment or for new deployments. For existing deployments this is one-shot: no GIT_COMMIT pin is left, and restarts track the branch tip. Defaults to main for new deployments')
     dg.add_argument('--commit', help='Full Git commit SHA to pin on a new deployment')
     dg.add_argument('--trusted-ca-configmap', help='ConfigMap containing ca-bundle.crt for TLS trust')
     dg.add_argument('--allow-local-provisioning', action='store_true', help='Grant launcher cluster-scoped privileges for local workload provisioning')

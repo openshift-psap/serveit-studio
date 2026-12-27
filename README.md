@@ -291,8 +291,9 @@ python3 deployment/deploy.py --pvc-name my-existing-pvc -n serveit
 # Sync code to all running pods (after git pull)
 python3 deployment/deploy.py --sync-all -n serveit
 
-# Persist a branch on an existing launcher or instance Deployment and sync it.
-# The selected branch is also inherited by new launcher-created instances.
+# Sync an existing launcher or instance Deployment to a branch (one-shot:
+# clears any GIT_COMMIT pin, so restarts track the branch tip — nothing sticky).
+# New deployments inherit --branch as well.
 python3 deployment/deploy.py --sync -n serveit --pod <pod-name> --branch <branch-name>
 
 # Restart the server process
