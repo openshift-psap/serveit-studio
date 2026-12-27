@@ -250,7 +250,21 @@
         try { localStorage.setItem('serveit-model-download', JSON.stringify({ model: model, ts: Date.now() })); } catch (e) {}
         _armDownloadWatchdog('downloading', _makeDownloadTimeoutReset());
         _renderStatus('⬇️ Downloading <strong>' + escapeHtml(model) + '</strong> — progress appears in the console.', 'working');
-        socket.emit('download_model_now', { model: model, hf_token: config.hf_token });
+        // Send the Step-2 decision too — the DB write is async, and the
+        // selection-time staging must honor the user's latest storage choice,
+        // not whatever the DB still holds.
+        socket.emit('download_model_now', {
+            model: model,
+            hf_token: config.hf_token,
+            use_existing_pvc: !!config.use_existing_pvc,
+            existing_pvc_name: config.existing_pvc_name || null,
+            per_node_storage: !!config.per_node_storage,
+            node_nfs_pvcs: config.node_nfs_pvcs || [],
+            local_disk_path: config.local_disk_path || null,
+            pvc_name: config.pvc_name || null,
+            pvc_size: config.pvc_size || null,
+            storage_class: config.storage_class || null,
+        });
     };
 
     // ── Popup actions ─────────────────────────────────────────────────────

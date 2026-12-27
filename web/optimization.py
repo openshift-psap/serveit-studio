@@ -134,7 +134,7 @@ def _emit_stream_failure(job_name, mode, pvcs, reason, auto_start, storage_setup
     })
 
 
-def _wait_for_jobs(kubectl, jobs, timeout_s=1800, not_found_limit=24):
+def _wait_for_jobs(kubectl, jobs, timeout_s=3600, not_found_limit=24):
     """Block until every job reports succeeded (True) or one fails / the
     deadline passes / a job never gets created (False). Used before
     auto-starting the optimization so a draft/sibling job the run depends on

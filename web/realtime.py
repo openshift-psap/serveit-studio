@@ -547,8 +547,15 @@ def _download_model_now_inner(data):
     # No pre-flight verification: the download jobs skip files already present
     # (HF snapshot_download verifies etags/sizes), so re-running is cheap and
     # avoids the flaky per-PVC verify pods (kubectl timeouts on a busy cluster).
-    # Destination honors the Step-2 storage decision.
+    # Destination honors the Step-2 storage decision — the payload carries the
+    # user's latest choices because save_config is async and the DB may lag.
     saved_cfg = _load_saved_config_from_db()
+    payload_storage = {k: data.get(k) for k in
+                       ('use_existing_pvc', 'existing_pvc_name', 'per_node_storage',
+                        'node_nfs_pvcs', 'local_disk_path', 'pvc_name', 'pvc_size',
+                        'storage_class')
+                       if data.get(k) is not None}
+    saved_cfg = {**saved_cfg, **payload_storage}
     # Stage LoRA adapters and the speculative draft model too when the user
     # enabled them — selection-time staging must produce a run-ready cache.
     lora_gen = lora_template_args(saved_cfg)
