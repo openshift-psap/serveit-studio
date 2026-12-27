@@ -380,3 +380,16 @@ Everywhere else it's noise.
 **Fix (this commit):** the tab is hidden entirely for BLIS runs — `build()` returns `''`, which omits both the subtab button and the pane (live + offline reports). BLIS detection checks `run_config.use_blis` first, then falls back to scanning `all_results[].metrics_json` for `measurement_end_reason == 'blis_simulation'` or `additional_metrics.blis`. Real runs render as before.
 
 **Status:** FIXED (committed; deploy after the in-flight run finishes — re-rolling the pod would kill it).
+
+## 29. Deployment-reuse probe trusted the routing-proxy sidecar, not the engine
+
+**Where:** EPP sweep / deployment reuse health check (`_pods_running` in `core/optimizer/epp_tuning.py`, same pattern in `core/orchestrator/runner.py` Step 1a).
+
+**What I see:** Run 502's PD EPP sweep timed out readiness (stale DRA templates → vLLM crash), then every reuse probe at `/health` port 8000 answered 200 — port 8000 is served by the `routing-proxy` sidecar, which is alive regardless of vLLM's state — so dead deployments were "reused" and every variant 503'd. Deployment-ready wait's fallback curl `/health` hit the same port.
+
+**Fix (this commit):**
+- `pod_health.pods_serving()` now reads the vLLM container's own readiness status (`.status.containerStatuses[name=vllm].ready` via one `kubectl get pods -l llm-d.ai/test-id`) — the same signal the deployment-ready wait uses; an all-false/absent row means not serving. No in-pod probing, no port guessing.
+- `runner.py` Step 1a reuse path uses the same helper; the startup-wait fallback curl moved from `localhost:8000/health` to `localhost:8200/health` (vLLM's actual endpoint).
+- `test_pod_health.py` rewritten for the readiness-status probe.
+
+**Status:** FIXED (committed; deploy pending — run #503 in flight, deploy re-rolls the pod).

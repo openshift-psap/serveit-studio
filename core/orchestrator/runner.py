@@ -740,7 +740,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                                 "-sf",
                                 "--max-time",
                                 "5",
-                                "http://localhost:8000/health",
+                                "http://localhost:8200/health",
                             ],
                             capture_output=True,
                             text=True,
@@ -2005,39 +2005,12 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                         check=False,
                     )
                     pod_names = [p for p in r.stdout.strip().split() if p]
-                    all_serving = len(pod_names) > 0
-                    for pn in pod_names:
-                        # Direct liveness probe: vLLM's /health returns 200
-                        # once the server is up. The previous check grepped
-                        # "Application startup complete" in the log tail
-                        # (--tail=2000) — that line is logged ONCE at
-                        # startup, so after ~18 cycles of serving a busy
-                        # pod scrolls it out of the window and the runner
-                        # wrongly deletes a healthy deployment mid-soak
-                        # (observed: 415s model reload at cycle 19 of 50).
-                        hc = subprocess.run(
-                            [
-                                "kubectl", "exec", pn, "-n", self.namespace, "-c", "vllm", "--",
-                                "python3", "-c",
-                                "import urllib.request\n"
-                                "ok = False\n"
-                                "for p in (8000, 8200):\n"
-                                "    try:\n"
-                                "        if urllib.request.urlopen(f'http://localhost:{p}/health', timeout=10).status == 200:\n"
-                                "            ok = True\n"
-                                "            break\n"
-                                "    except Exception:\n"
-                                "        pass\n"
-                                "raise SystemExit(0 if ok else 1)",
-                            ],
-                            capture_output=True,
-                            text=True,
-                            timeout=45,
-                            check=False,
-                        )
-                        if hc.returncode != 0:
-                            all_serving = False
-                            break
+                    # Ground truth is the vLLM container's own readiness
+                    # status — an exec-based /health probe answered on the
+                    # routing-proxy sidecar (port 8000) even with a dead
+                    # engine, which reused crashed deployments into sweeps.
+                    from core.pod_health import pods_serving
+                    all_serving = pods_serving(self.deployment_manager.kubectl, self.namespace, pod_names)
 
                     if all_serving:
                         if log_callback:
