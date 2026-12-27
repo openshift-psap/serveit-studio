@@ -372,13 +372,16 @@
             var stagedModel = (data && data.model) || '';
             var mismatch = stagedModel && model && stagedModel !== model;
             if (mismatch) {
-                // A blocked/pending tab on a DIFFERENT model must never be
-                // wedged by this broadcast: the download it waited on may be
-                // done (success) or dead (failure). Release it — the pending
-                // banner re-offers the download for its own selection.
+                // This tab may be blocked/pending/downloading a DIFFERENT model.
+                // The download it tracks will either never broadcast again
+                // (own job silently finished during a restart) or belongs to a
+                // different tab. Release every tracked state and re-derive —
+                // verified flags show ready, otherwise pending with a Download
+                // button. Never silently wedge in "Downloading model…".
                 var wasBlocked = window._modelDownloadState === 'blocked';
                 var wasPending = window._modelDownloadState === 'pending';
-                if (wasBlocked || wasPending) {
+                var wasDownloading = window._modelDownloadState === 'downloading';
+                if (wasBlocked || wasPending || wasDownloading) {
                     if (typeof logToConsole === 'function') {
                         logToConsole('ℹ️ The other download finished — re-checking this tab', 'info');
                     }
