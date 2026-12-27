@@ -220,12 +220,11 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             _abandoned_jobs.pop(job_name, None)
             return False
         if uid == '?':
-            # Unknown-generation marker, set when the uid was unresolvable at
-            # mark time (likely a transient API error). Pop it only when our
-            # job is verifiably alive with OUR uid — then the mark was
-            # spurious. Otherwise stay silent (the job may be gone; [exp]
-            # bounds the window). Never un-silence a stale streamer just
-            # because its start-time my_uid is truthy.
+            # Unknown-generation marker, set when the uid was unresolvable
+            # at mark time. Pop only when OUR job verifiably lives with OUR
+            # uid — a fresh same-name streamer heals itself here. Once popped
+            # (or once the job vanishes), the pod-find and succeeded-wait
+            # generation checks keep dead generations silent regardless.
             if my_uid and _job_uid(namespace, job_name) == my_uid:
                 _abandoned_jobs.pop(job_name, None)
                 logger.debug('abandon marker for %s popped — job still lives with own uid', job_name)
@@ -298,6 +297,13 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             if not pod_name:
                 if _abandoned_now():
                     return
+                if my_uid:
+                    _cur = _job_uid(namespace, job_name)
+                    if _cur != my_uid:
+                        # Job gone (None) or replaced by a new generation —
+                        # this stale streamer must emit nothing (spec 10).
+                        logger.info('streamer for %s: job generation gone before pod was found — exiting silently', job_name)
+                        return
                 if saw_foreign_pod:
                     logger.info('streamer for %s: only foreign-generation pods seen — exiting silently', job_name)
                     return
@@ -421,6 +427,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
         for _wait in range(6):
             if _abandoned_now():
                 return
+            _uid_missing = False
             if my_uid:
                 _cur_uid = _job_uid(namespace, job_name)
                 if _cur_uid and _cur_uid != my_uid:
@@ -430,6 +437,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     logger.info('streamer for %s: job generation changed before Succeeded — exiting silently', job_name)
                     return
                 if _cur_uid is None:
+                    _uid_missing = True
                     logger.debug('succeeded-wait uid lookup failed for %s — tolerating (transient?)', job_name)
             time.sleep(2)
             proc = kubectl.run(["get", "pod", pod_name, "-o", "jsonpath={.status.phase}"], check=False, timeout=10)
@@ -437,6 +445,11 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             if pod_phase == "Succeeded":
                 break
             if not pod_phase:
+                if _uid_missing:
+                    # Pod unreadable AND our job uid unresolvable — most
+                    # likely deleted/re-created; never coerce to success.
+                    logger.info('streamer for %s: pod phase unreadable and job uid unresolvable — exiting silently', job_name)
+                    return
                 # Pod was auto-cleaned by Job TTL — treat as success if logs showed completion
                 pod_phase = "Succeeded"
                 break
