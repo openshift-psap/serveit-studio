@@ -26,9 +26,14 @@ spec:
 {% elif run_as_uid is defined and run_as_uid %}
       # Fixed uid (namespace uid-range start) instead of the SCC's random per-pod
       # uid — the NFS export can then be chowned to this uid once, server-side.
+      # supplementalGroups grants the export tree's group gid (group-writable
+      # server-side) without any server-side change; see the pin comment above.
       securityContext:
         runAsUser: {{ run_as_uid | int }}
         runAsGroup: {{ run_as_uid | int }}
+{% if run_as_supplemental_groups %}
+        supplementalGroups: [{{ run_as_supplemental_groups | map('int') | join(', ') }}]
+{% endif %}
 {% endif %}
 {% if target_node is defined and target_node %}
       nodeSelector:
@@ -54,8 +59,10 @@ spec:
 {% endif %}
       containers:
         - name: model-downloader
-          image: {{ image | default('registry.access.redhat.com/ubi9/python-311:latest') | tojson }}
-          imagePullPolicy: Always
+          # Repo-built workload image ships python3.11 + huggingface_hub and is
+          # known-good on tenant clusters; override with DOWNLOAD_JOB_IMAGE.
+          image: {{ image | default('quay.io/bbenshab/serveit-studio:workload-v9') | tojson }}
+          imagePullPolicy: IfNotPresent
 {% if local_disk_path is defined and local_disk_path %}
           securityContext:
             privileged: true
@@ -73,8 +80,10 @@ spec:
               echo "Cache Directory: /model-cache"
               echo "========================================="
 
-              # Install huggingface_hub if not present
-              pip3 install --quiet huggingface_hub
+              # Install huggingface_hub only when missing — the repo-built workload
+              # image ships it; a needless index round-trip can fail on locked-down
+              # clusters and kill an otherwise-good download with set -e.
+              python3 -c 'import huggingface_hub' 2>/dev/null || pip3 install --quiet huggingface_hub
 
               # Use Python to download the model via huggingface_hub with progress tracking
               # Disable tqdm to prevent stderr output

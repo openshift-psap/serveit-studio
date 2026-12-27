@@ -275,9 +275,12 @@ run goes through a model-download stage first:
      PVC is used as-is; a missing PVC is created when `storage_class` is
      declared (e.g. `nfs-rwx`); a Pending PVC fails the stage with the WHY.
    NFS download jobs render `securityContext.runAsUser/runAsGroup` pinned to
-   the namespace's OpenShift uid-range start, so the export is chowned once,
-   not once per (random) job uid. See `docs/nfs-model-cache-ownership.md`
-   for the one-time server-side chown.
+   the namespace's OpenShift uid-range start, plus a supplemental group for
+   the export tree's gid by default (`DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS`,
+   default `1001020000`, `''` disables) so `huggingface_hub`'s `.locks`
+   mkdir succeeds against group-writable exports — no server-side chown
+   required. See `docs/nfs-model-cache-ownership.md`. The job image defaults
+   to this repo's workload image (`DOWNLOAD_JOB_IMAGE` overrides).
 3. The same download-job machinery as the Step-3 UI flow stages the model
    (`snapshot_download`; an already-staged model no-ops). A user token on the
    recipe is staged in a job-scoped Secret; without one the cluster

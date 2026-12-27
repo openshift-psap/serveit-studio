@@ -33,9 +33,14 @@ config):
   instead of queueing a job that can never run.
 
 NFS jobs render ``securityContext.runAsUser`` pinned to the namespace's
-OpenShift uid-range start (read from the namespace annotation) so the export
-tree can be chowned once, server-side, instead of per random job uid. See
-docs/nfs-model-cache-ownership.md.
+OpenShift uid-range start (read from the namespace annotation) and, by
+default, a supplemental group for the export tree's gid (group-writable
+server-side) so huggingface_hub's ``.locks/<repo>`` mkdir succeeds without
+any server-side chown — set DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS='' to disable,
+or a comma-separated gid list to override. See
+docs/nfs-model-cache-ownership.md. The job image defaults to this repo's
+workload image (python3.11 + huggingface_hub, known-good on tenant clusters);
+override with DOWNLOAD_JOB_IMAGE.
 
 On failure the run aborts at stage ``model-download`` with a short WHY — no
 inference pods are created. Success is idempotent: an already-staged model
@@ -65,6 +70,33 @@ POLL_SECONDS = 10
 WAIT_TIMEOUT_SECONDS = 6 * 3600
 PVC_BOUND_TIMEOUT_SECONDS = 180
 PVC_BOUND_POLL_SECONDS = 3
+
+# gid that owns the Fire Athena NFS export trees (group-writable, server-side).
+# A job uid outside that group cannot create the huggingface_hub `.locks/<repo>`
+# dir — observed live (run #504 backoffLimitExceeded in ~50s, .locks drwxrwsr-x
+# root:1001020000). Overridable via DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS
+# (comma-separated gids, '' disables — clusters whose SCC rejects gids outside
+# the namespace uid range).
+_DEFAULT_SUPPLEMENTAL_GROUPS = '1001020000'
+
+
+def _supplemental_groups() -> List[int]:
+    raw = os.environ.get('DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS', _DEFAULT_SUPPLEMENTAL_GROUPS)
+    groups: List[int] = []
+    for part in str(raw).split(','):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            gid = int(part)
+        except ValueError:
+            logger.warning('Ignoring unparsable gid %r in DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS', part)
+            continue
+        if gid < 0 or gid > 2**31 - 1:
+            logger.warning('Ignoring out-of-range gid %d in DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS', gid)
+            continue
+        groups.append(gid)
+    return groups
 
 
 def _redact(text: str) -> str:
@@ -259,6 +291,9 @@ def _apply_download_job(kc: KubectlRunner, *, tm, namespace: str, test_id: str,
     secret_name, tok_err = stage_user_token_secret(namespace, job_name, hf_token)
     if tok_err:
         return {'error': tok_err}
+    image_override = os.environ.get('DOWNLOAD_JOB_IMAGE')
+    if image_override:
+        render_kwargs = {**render_kwargs, 'image': image_override}
     try:
         job_yaml = tm.render_template(
             'prereq/model-download-job.yaml.j2',
@@ -367,10 +402,15 @@ def ensure_model_staged(*, config, log: Callable[[str], None] = logger.info,
     pin: Dict[str, Any] = {}
     if not local_disk_path:
         run_as_uid = _namespace_uid_range_start(kc)
+        supp = _supplemental_groups()
         if run_as_uid:
             log(f'🔒 Pinning the download job(s) to uid {run_as_uid} (namespace uid-range start) — '
                 f'the NFS export must be chowned to this uid once (docs/nfs-model-cache-ownership.md)')
             pin = {'run_as_uid': run_as_uid}
+            if supp:
+                log(f'🔐 Adding supplemental group(s) {supp} — the export tree is group-writable server-side; '
+                    f'the pinned uid is not in that group otherwise (huggingface_hub dies on .locks mkdir)')
+                pin['run_as_supplemental_groups'] = supp
         else:
             log('⚠️ Could not read the namespace uid-range annotation — the job renders '
                 'without a pod uid (OCP assigns a random one; the NFS export must then be world-writable)')

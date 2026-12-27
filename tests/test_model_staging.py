@@ -531,3 +531,83 @@ def test_executor_aborts_before_optimizer_on_staging_failure(monkeypatch, tmp_pa
     assert out['status'] == 'failed'
     assert out['stage'] == 'model-download'
     assert optimizer_constructed == []
+
+
+def test_nfs_job_adds_default_supplemental_group(monkeypatch):
+    monkeypatch.delenv('DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS', raising=False)
+    base = _pvc_get_phase('Bound')
+
+    def h(args, input_data=None):
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(0, stdout='{"metadata":{"annotations":{"openshift.io/sa.scc.uid-range":"1001230000/10000"}}}')
+        return base(args, input_data)
+
+    holder = _install(monkeypatch, h)
+    out = staging.ensure_model_staged(config=_cfg(), log=lambda *_: None, run_id=50)
+    assert out['status'] == 'ok'
+    job = [c for c in holder['kc'].calls
+           if c['input_data'] and 'kind: Job' in c['input_data']][0]
+    assert 'supplementalGroups: [1001020000]' in job['input_data']
+
+
+def test_nfs_job_supplemental_groups_env_override_and_disable(monkeypatch):
+    base = _pvc_get_phase('Bound')
+
+    def h(args, input_data=None):
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(0, stdout='{"metadata":{"annotations":{"openshift.io/sa.scc.uid-range":"1001230000/10000"}}}')
+        return base(args, input_data)
+
+    # override: custom list
+    monkeypatch.setenv('DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS', '123, 456')
+    holder = _install(monkeypatch, h)
+    out = staging.ensure_model_staged(config=_cfg(), log=lambda *_: None, run_id=51)
+    assert out['status'] == 'ok'
+    job = [c for c in holder['kc'].calls
+           if c['input_data'] and 'kind: Job' in c['input_data']][-1]
+    assert 'supplementalGroups: [123, 456]' in job['input_data']
+
+    # disable: empty string -> no supplementalGroups rendered
+    monkeypatch.setenv('DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS', '')
+    holder = _install(monkeypatch, h)
+    out = staging.ensure_model_staged(config=_cfg(), log=lambda *_: None, run_id=52)
+    assert out['status'] == 'ok'
+    job = [c for c in holder['kc'].calls
+           if c['input_data'] and 'kind: Job' in c['input_data']][-1]
+    assert 'supplementalGroups: [' not in job['input_data']
+
+
+def test_supplemental_groups_parsing(monkeypatch):
+    monkeypatch.setenv('DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS', '1001020000, junk, -1, 99')
+    assert staging._supplemental_groups() == [1001020000, 99]
+    monkeypatch.setenv('DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS', '')
+    assert staging._supplemental_groups() == []
+    monkeypatch.delenv('DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS', raising=False)
+    assert staging._supplemental_groups() == [1001020000]
+
+
+def test_download_job_image_default_and_env_override(monkeypatch):
+    monkeypatch.delenv('DOWNLOAD_JOB_IMAGE', raising=False)
+    monkeypatch.delenv('DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS', raising=False)
+    base = _pvc_get_phase('Bound')
+
+    def h(args, input_data=None):
+        if args[:2] == ['get', 'namespace']:
+            return FakeResult(1)
+        return base(args, input_data)
+
+    holder = _install(monkeypatch, h)
+    out = staging.ensure_model_staged(config=_cfg(), log=lambda *_: None, run_id=53)
+    assert out['status'] == 'ok'
+    job = [c for c in holder['kc'].calls
+           if c['input_data'] and 'kind: Job' in c['input_data']][0]
+    assert 'quay.io/bbenshab/serveit-studio:workload-v9' in job['input_data']
+    assert 'imagePullPolicy: IfNotPresent' in job['input_data']
+
+    monkeypatch.setenv('DOWNLOAD_JOB_IMAGE', 'example.com/custom/downloader:v1')
+    holder = _install(monkeypatch, h)
+    out = staging.ensure_model_staged(config=_cfg(), log=lambda *_: None, run_id=54)
+    assert out['status'] == 'ok'
+    job = [c for c in holder['kc'].calls
+           if c['input_data'] and 'kind: Job' in c['input_data']][-1]
+    assert 'example.com/custom/downloader:v1' in job['input_data']
