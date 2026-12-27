@@ -48,7 +48,7 @@ from web.app_context import (
 
 from core import SystemScanner
 from core.k8s_utils import KubectlRunner
-from core.token_secret import stage_user_token_secret, link_user_token_secret, delete_user_token_secret, _bounded_name as _secret_bounded_name
+from core.token_secret import stage_user_token_secret, link_user_token_secret, delete_user_token_secret
 from core.config_redaction import redact_config
 
 from web.optimization import log_to_ui, run_optimization_background, stream_job_logs, reset_optimization_state, mark_jobs_abandoned
@@ -3162,9 +3162,15 @@ def _abandon_remaining_jobs(namespace, remaining):
     for jn in abandoned:
         KubectlRunner(namespace=namespace).run(
             ['delete', 'job', jn, '--ignore-not-found'], check=False, timeout=10)
-        # An abandoned job never runs again — reap its token Secret too
-        # (deterministic name; covers the best-effort link having failed).
-        delete_user_token_secret(namespace, _secret_bounded_name(f'hf-token-{jn}'))
+        # NOTE: we deliberately do NOT delete the derived hf-token-<name>
+        # Secret here — a retry reuses the same deterministic name, staged
+        # (stage → apply → link) possibly while this cleanup runs; a
+        # name-based delete could land in that window and silently drop the
+        # user's token from the new job. If the job's ownerReference link
+        # failed (warning-only), the Secret remains labelled
+        # serveit.io/temporary for manual reaping — say so, loudly.
+        logger.warning('abandoned download job %s: its hf-token Secret, if it '
+                       'was never owner-referenced, remains as serveit.io/temporary — reap manually', jn)
     return abandoned
 
 
