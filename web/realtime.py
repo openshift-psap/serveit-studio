@@ -1657,11 +1657,16 @@ def _render_download_job(tm, namespace, test_id, model_name, job_name, hf_token,
     secret_name, tok_err = stage_user_token_secret(namespace, job_name, hf_token)
     if tok_err:
         return None, None, tok_err
-    job_yaml = tm.render_template(
-        'prereq/model-download-job.yaml.j2',
-        job_name=job_name, namespace=namespace, test_id=test_id,
-        model_name=model_name, hf_token_secret=secret_name,
-        tolerate_all_taints=_DOWNLOAD_TOLERATE_ALL, **render_kwargs)
+    try:
+        job_yaml = tm.render_template(
+            'prereq/model-download-job.yaml.j2',
+            job_name=job_name, namespace=namespace, test_id=test_id,
+            model_name=model_name, hf_token_secret=secret_name,
+            tolerate_all_taints=_DOWNLOAD_TOLERATE_ALL, **render_kwargs)
+    except Exception as e:
+        # The Job can't be applied now — don't strand the staged Secret.
+        delete_user_token_secret(namespace, secret_name)
+        return None, None, f'could not render the download job: {str(e)[:150]}'
     return job_yaml, secret_name, None
 
 
@@ -2896,6 +2901,7 @@ def handle_recreate_storage(data):
 
             # Download model to each per-node PVC independently (parallel jobs)
             download_jobs = []
+            download_job_pvcs = []
             for nfs in node_nfs_pvcs:
                 job_name = _bounded_name(f'model-download-{nfs["suffix"]}-{run_id}')
                 job_yaml, secret_name, tok_err = _render_download_job(
@@ -2903,10 +2909,9 @@ def handle_recreate_storage(data):
                     pvc_name=nfs['pvc_name'], **lora_gen)
                 if tok_err:
                     log_to_ui(f"   ❌ {tok_err}", 'error')
-                    if download_jobs:
-                        _abandon_remaining_jobs(namespace, download_jobs)
-                        log_to_ui(f"   🧹 Abandoned already-started download job(s): {', '.join(download_jobs)}", 'info')
-                    _recreate_done_failure(run_id, tok_err, 'per_node', [nfs['pvc_name']], [job_name] + download_jobs)
+                    _abandon_and_note(namespace, download_jobs)
+                    _recreate_done_failure(run_id, tok_err, 'per_node',
+                                           [nfs['pvc_name']] + download_job_pvcs, [job_name] + download_jobs)
                     return
                 KubectlRunner(namespace=namespace).run(
                     ['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
@@ -2914,16 +2919,15 @@ def handle_recreate_storage(data):
                     ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
                 if _apply.returncode != 0:
                     delete_user_token_secret(namespace, secret_name)
-                    if download_jobs:
-                        _abandon_remaining_jobs(namespace, download_jobs)
-                        log_to_ui(f"   🧹 Abandoned already-started download job(s): {', '.join(download_jobs)}", 'info')
+                    _abandon_and_note(namespace, download_jobs)
                     log_to_ui(f"   ❌ Failed to start download job on {nfs['suffix']}: {_apply.stderr.strip()[:150]}", 'error')
                     _recreate_done_failure(run_id,
                                             f"Model download job failed to start: {_redact_objects(_apply.stderr.strip()[:150], job_name, secret_name, nfs['pvc_name'], *download_jobs)}",
-                                            'per_node', [nfs['pvc_name']], [job_name] + download_jobs)
+                                            'per_node', [nfs['pvc_name']] + download_job_pvcs, [job_name] + download_jobs)
                     return
                 link_user_token_secret(namespace, job_name, secret_name)
                 download_jobs.append(job_name)
+                download_job_pvcs.append(nfs['pvc_name'])
             log_to_ui(f"   🚀 {len(download_jobs)} parallel download jobs started (one per node)", 'info')
             def _wait_for_job():
                 log_to_ui(f"   ⏳ Waiting for {len(download_jobs)} download jobs to complete...", 'info')
@@ -3138,6 +3142,15 @@ def _node_cache_pvcs(namespace):
         if name.startswith('model-cache-') and phase == 'Bound':
             pvcs.append(name)
     return pvcs
+
+
+def _abandon_and_note(namespace, jobs):
+    """Abandon sibling download jobs and log the WHY — shared tail for the
+    fan-out failure branches (they all emit the same line)."""
+    abandoned = _abandon_remaining_jobs(namespace, list(jobs or []))
+    if abandoned:
+        log_to_ui(f'   🧹 Abandoned already-started download job(s): {", ".join(abandoned)}', 'info')
+    return abandoned
 
 
 def _abandon_remaining_jobs(namespace, remaining):

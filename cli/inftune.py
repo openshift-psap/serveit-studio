@@ -680,10 +680,15 @@ def ensure_model_ready(config, log_fn):
         log_fn(f'Error: {_tok_err}', 'error')
         return False
 
-    job_yaml = tmgr.render_template('prereq/model-download-job.yaml.j2',
-        job_name=job_name, namespace=namespace,
-        test_id=f'cli-download-{ts}', model_name=model,
-        pvc_name=pvc_name, hf_token_secret=_secret)
+    try:
+        job_yaml = tmgr.render_template('prereq/model-download-job.yaml.j2',
+            job_name=job_name, namespace=namespace,
+            test_id=f'cli-download-{ts}', model_name=model,
+            pvc_name=pvc_name, hf_token_secret=_secret)
+    except Exception as e:
+        delete_user_token_secret(namespace, _secret)
+        log_fn(f'Error: could not render the download job: {e}', 'error')
+        return False
 
     r = _sp.run(['kubectl', 'apply', '-f', '-'], input=job_yaml.encode(),
                 capture_output=True, timeout=30)

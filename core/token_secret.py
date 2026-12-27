@@ -12,9 +12,12 @@ delete + re-apply the same-named Job — update the Secret in place.
 
 Lifecycle: the Secret is owner-referenced to the Job after apply (best
 effort) so the TTL controller's Job cleanup cascade-deletes it. A crash
-between stage and apply, or a failed apply, leaves the Secret staged but
-unowned — callers MUST call delete_user_token_secret on those paths. The
-residual unavoidable window is a hard process death mid-staging; the
+between stage and apply, or a failed apply, must not strand the Secret:
+stage_user_token_secret synchronously deletes the Secret when its own
+apply fails (the client can't tell whether the object landed), and
+_render_download_job / the CLI delete it when the render raises. The
+remaining delete sites on apply-failure paths log on failure. The residual
+unavoidable window is a hard process death mid-staging; the
 serveit.io/temporary label identifies such Secrets for manual reaping.
 """
 import json
@@ -66,6 +69,11 @@ def stage_user_token_secret(namespace, job_name, hf_token):
     r = KubectlRunner(namespace=namespace).run(
         ['apply', '-f', '-'], input_data=secret_yaml, check=False, timeout=20)
     if r.returncode != 0:
+        # kubectl failing client-side says nothing about whether the object
+        # landed — delete unconditionally (ignore-not-found) so a partially
+        # applied Secret can't strand a token-bearing object unowned.
+        KubectlRunner(namespace=namespace).run(
+            ['delete', 'secret', secret_name, '--ignore-not-found'], check=False, timeout=10)
         # Never echo the token — and never echo kubectl's stderr either: a
         # strict decoder may quote the offending field value back, which
         # would fan the token out on the failure path. The secret name is
@@ -108,5 +116,8 @@ def delete_user_token_secret(namespace, secret_name):
     Best effort: never raises, never echoes the token."""
     if not secret_name:
         return
-    KubectlRunner(namespace=namespace).run(
+    r = KubectlRunner(namespace=namespace).run(
         ['delete', 'secret', secret_name, '--ignore-not-found'], check=False, timeout=10)
+    if r.returncode != 0:
+        logger.warning('could not delete staged token Secret %s — delete it manually: %s',
+                       secret_name, r.stderr.strip()[:150])
