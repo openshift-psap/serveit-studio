@@ -440,6 +440,36 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                        'detail': (f'{len(ep_items)} EP splits (simulated)' if use_blis
                                   else f'{len(ep_items)} EP splits × ({test_duration}s + ~{model_load_s // 60} min load)')})
 
+    # D-EP search (DP+EP) — DeepSeek-class MoE only; the pipeline skips it for
+    # other architectures (no DeepEP all-to-all), so the preview mirrors that.
+    from core.optimizer.dpep_search import DPEPSearchMixin
+    moe_archs = set(DPEPSearchMixin._DEEPEP_SUPPORTED_ARCHS)
+    model_archs = (model_config or {}).get('architectures') or []
+    deepep_ok = bool(is_moe) and any(a in moe_archs for a in model_archs)
+    if deepep_ok and include_ep:
+        gpus_per_node = getattr(resources, 'max_gpus_per_node', 8) or 8
+        is_blis = use_blis
+        dpep_items = []
+        for dp_size in sorted({gpus_per_node, 4, 8, 16, 32}):
+            if dp_size > gpus_per_node or dp_size > total_gpus:
+                continue
+            max_pods = total_gpus // (2 * dp_size)
+            for pods in range(1, max_pods + 1):
+                gpus_used = 2 * dp_size * pods
+                label = (f'{pods}×DP{dp_size} · {2 * pods} pods (P+D) · {gpus_used} GPUs'
+                         if pods > 1 else f'DP{dp_size} · 1 prefill + 1 decode pod · {gpus_used} GPUs')
+                dpep_items.append({'label': label,
+                                   'prefill_tp': 1, 'decode_tp': 1,
+                                   'gpus': gpus_used})
+        dpep_unit = BLIS_TEST_S if is_blis else test_duration
+        stages.append({'name': 'D-EP search (DP+EP)', 'kind': 'dpep',
+                       'exactness': 'estimate', 'items': dpep_items,
+                       'count': len(dpep_items),
+                       'est_duration_s': len(dpep_items) * (dpep_unit + model_load_s),
+                       'detail': (f'{len(dpep_items)} DP+EP configurations (DeepSeek-class MoE) — '
+                                  f'experts distributed across DP ranks, full attention replicated per GPU; '
+                                  f'estimates only')})
+
     # 3-way compare — no new deployments; only meaningful when the plan
     # contains all three architectures
     stage_kinds = {s['kind'] for s in stages}
