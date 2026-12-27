@@ -61,6 +61,7 @@ def get_status():
         return jsonify({
             'running': state['optimization_running'],
             'config_locked': state.get('config_locked', False),
+            'model_download_in_flight': bool(state.get('_model_download_in_flight')),
             'config': redact_config(cfg)
         })
 

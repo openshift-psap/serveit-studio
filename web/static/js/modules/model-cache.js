@@ -542,14 +542,17 @@
                             if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
                         };
                         try {
-                            fetch('/api/model-download/status')
+                            // /api/status is the poll the page always makes —
+                            // reused so the hard-refresh unlock works even for
+                            // routes a launcher proxy might not pass through.
+                            fetch('/api/status')
                                 .then(function (r) { return r.ok ? r.json() : null; })
                                 .then(function (st) {
-                                    if (st && st.in_flight) _lock(); else _unlock();
+                                    if (st && st.model_download_in_flight === true) _lock(); else _unlock();
                                 })
-                                .catch(_lock); // status unreachable — keep the lock; watchdog is the backstop
+                                .catch(_unlock); // server arbitrates downloads regardless — unlock rather than strand
                         } catch (e) {
-                            _lock();
+                            _unlock();
                         }
                     } else if (rec) {
                         localStorage.removeItem('serveit-model-download');

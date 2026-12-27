@@ -242,7 +242,7 @@
         if (el) el.addEventListener('input', function () { applyModelMaxClamps(true); });
     });
 
-    window.refreshModelInfo = function () {
+    window.refreshModelInfo = function (opts) {
         var model = config.model;   // stale cap handled by modelMax() via the model stamp
         if (!model) {
             fetchSeq++;   // invalidate any in-flight fetch for the removed model
@@ -273,6 +273,20 @@
                 if (seq !== fetchSeq) return;   // stale response
                 info = d || { known: false };
                 if (info.known === false && info.reason_class === 'not_accessible') {
+                    if (opts && opts.restore) {
+                        // Restored session carrying a dead saved model — clear it
+                        // with one line (mirrors the BLIS non-catalog auto-clear)
+                        // instead of the Settings-token nag on every page load.
+                        var dead = info.model || model;
+                        config.model = null;
+                        config.model_max_tokens = null;
+                        if (typeof window._clearStagedModel === 'function') window._clearStagedModel();
+                        else if (typeof saveConfig === 'function') saveConfig();
+                        if (typeof logToConsole === 'function') {
+                            logToConsole('⚠️ Saved model ' + dead + ' is no longer accessible on Hugging Face — cleared from your restored session. Pick a model from the gallery or enter one in Custom Model.', 'warning');
+                        }
+                        return window.refreshModelInfo();
+                    }
                     // Gated or removed repo: even the cluster fallback token
                     // cannot read config.json. The user must supply a working HF key.
                     if (typeof logToConsole === 'function') {

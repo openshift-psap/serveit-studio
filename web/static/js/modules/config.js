@@ -122,7 +122,7 @@ function updateUIFromConfig() {
         }
     }
 
-    if (typeof refreshModelInfo === 'function') refreshModelInfo();
+    if (typeof refreshModelInfo === 'function') refreshModelInfo({restore: true});
 
     if (config.hf_token && document.getElementById('hf-token')) {
         document.getElementById('hf-token').value = config.hf_token;

@@ -56,11 +56,13 @@ def test_job_template_prints_one_line_and_exits_3_for_not_accessible():
 def test_hard_refresh_resume_asks_server_before_relocking():
     js = (ROOT / 'web' / 'static' / 'js' / 'modules' / 'model-cache.js').read_text()
     rt = (ROOT / 'web' / 'realtime.py').read_text()
+    api = (ROOT / 'web' / 'routes_api.py').read_text()
     # Server exposes the in-flight truth…
     assert "/api/model-download/status" in rt
     assert "model_download_status" in rt
-    # …and the client consults it before re-locking on the persisted record.
-    assert "fetch('/api/model-download/status')" in js
-    assert "st.in_flight" in js
+    assert "model_download_in_flight" in api
+    # …and the browser-proven /api/status carries it (proxy-safe path).
+    assert "fetch('/api/status')" in js
+    assert "st.model_download_in_flight === true" in js
     # No live download -> drop the stale resume record instead of re-locking.
     assert "localStorage.removeItem('serveit-model-download')" in js
