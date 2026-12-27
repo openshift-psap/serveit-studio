@@ -489,7 +489,7 @@ def handle_download_model_now(data):
             socketio.emit('model_download_result', {
                 'model': (data or {}).get('model') if isinstance(data, dict) else '',
                 'success': False,
-                'error': f'Storage setup failed internally: {tb.splitlines()[-1][:200]} — see server logs',
+                'error': f'Model download failed internally: {tb.splitlines()[-1][:200]} — see server logs',
             })
     finally:
         with state_lock:
@@ -523,7 +523,7 @@ def _download_model_now_inner(data):
     hf_token = (data.get('hf_token') or '').strip()
     if not hf_token:
         hf_token = (state.get('current_config') or {}).get('hf_token') or os.environ.get('HF_TOKEN')
-    _used_token = hf_token  # None ⇒ the job renders secretKeyRef: llm-d-hf-token
+    # None ⇒ the job renders secretKeyRef: llm-d-hf-token (cluster secret fallback)
 
     # No pre-flight verification: the download jobs skip files already present
     # (HF snapshot_download verifies etags/sizes), so re-running is cheap and
@@ -543,7 +543,7 @@ def _download_model_now_inner(data):
     if mode == 'existing':
         if not _wait_for_pvc_bound(existing_pvc, TARGET_NAMESPACE, timeout_s=10, poll_s=1):
             log_to_ui(f'❌ Existing PVC {existing_pvc} is missing or not Bound — pick a Ready PVC in Step 2', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'error': f'existing PVC {existing_pvc} is not Bound'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'existing', 'pvcs': [existing_pvc], 'error': f'existing PVC {existing_pvc} is not Bound'})
             return
         pvcs = [existing_pvc]
         log_to_ui(f'📦 Downloading {model} into existing PVC {existing_pvc}… (already-present files are skipped)', 'info')
@@ -557,7 +557,7 @@ def _download_model_now_inner(data):
         except Exception as e:
             logger.exception('could not list per-node model-cache PVCs')
             log_to_ui(f'❌ Could not list per-node model-cache PVCs: {e}', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'error': f'could not list per-node model-cache PVCs: {e}'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'per_node', 'error': f'could not list per-node model-cache PVCs: {e}'})
             return
         configured = saved_cfg.get('node_nfs_pvcs') or []
         configured_names = [e.get('pvc_name') for e in configured if e.get('pvc_name')]
@@ -572,19 +572,21 @@ def _download_model_now_inner(data):
                 missing = [n for n in configured_names if n not in bound_names]
         if missing:
             log_to_ui(f'❌ Per-node cache PVCs not Ready: {missing} — those nodes would never get the model', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'error': f'node cache PVC(s) not Ready: {", ".join(missing)} — fix the NFS storage classes or storage setup'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'per_node', 'pvcs': sorted(missing), 'jobs': [], 'error': f'node cache PVC(s) not Ready: {", ".join(missing)} — fix the NFS storage classes or storage setup'})
             return
         if not pvcs:
             log_to_ui('❌ Could not create per-node model-cache PVCs — see console', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'error': 'could not create per-node model-cache PVCs — fix the NFS storage classes or storage setup'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'per_node', 'pvcs': pvcs, 'error': 'could not create per-node model-cache PVCs — fix the NFS storage classes or storage setup'})
             return
         log_to_ui(f'📦 Downloading {model} to {len(pvcs)} node cache PVC(s)… (already-present files are skipped)', 'info')
     if mode == 'shared':
+        if saved_cfg.get('per_node_storage') and not (saved_cfg.get('node_nfs_pvcs') or []):
+            log_to_ui('ℹ️ Per-node storage requested but no NFS classes configured — staging into the shared serveit-cache PVC instead', 'info')
         pvc_name = saved_cfg.get('pvc_name') or 'serveit-cache'
         if not _ensure_shared_pvc(pvc_name, TARGET_NAMESPACE,
                                   saved_cfg.get('storage_class') or '',
                                   saved_cfg.get('pvc_size') or '256'):
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'error': f'shared PVC {pvc_name} is not Ready — stage at storage setup or fix the PVC'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'shared', 'pvcs': [pvc_name], 'error': f'shared PVC {pvc_name} is not Ready — stage at storage setup or fix the PVC'})
             return
         pvcs = [pvc_name]
         mode = 'shared'
@@ -593,20 +595,8 @@ def _download_model_now_inner(data):
         # Selection-time staging forwards the same LoRA args as the storage
         # flow — adapters are generated into the shared/PVC cache in the same
         # job that downloads the weights (snapshot skip makes re-runs cheap).
+        # Token fallback is handled inside _download_model_to_pvcs (one bounded retry).
         ok, failed_pvcs = _download_model_to_pvcs(model, pvcs, TARGET_NAMESPACE, hf_token, **lora_gen)
-        if not ok and _used_token:
-            # Bad/expired wizard token? One bounded retry with the cluster-level
-            # llm-d-hf-token secret — the same fallback the model-info path uses.
-            # Snapshot skip makes the re-run cheap; never more than one retry.
-            try:
-                from web.routes_api import _get_hf_token_fallback
-                _fallback = _get_hf_token_fallback()
-            except Exception:
-                _fallback = None
-            if _fallback and _fallback != _used_token:
-                log_to_ui('🔁 Download failed — retrying once with the cluster llm-d-hf-token', 'info')
-                hf_token = _fallback
-                ok, failed_pvcs = _download_model_to_pvcs(model, pvcs, TARGET_NAMESPACE, hf_token, **lora_gen)
         if ok and _draft:
             log_to_ui(f'📥 Also staging speculative draft model: {_draft}', 'info')
             _draft_ok, _draft_failed = _download_model_to_pvcs(_draft, pvcs, TARGET_NAMESPACE, hf_token)
@@ -3029,6 +3019,29 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
     """Download the model into the given model-cache PVCs (jobs).
 
     Raises ValueError on an unsafe model id — callers must surface it.
+    If the download fails and a primary HF token was used, retry ONCE with the
+    cluster-level llm-d-hf-token secret (get -> decode -> retry) — the same
+    fallback the model-info path uses. Snapshot skip makes the re-run cheap.
+    """
+    try:
+        ok, failed = _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, **render_kwargs)
+    except ValueError:
+        raise
+    if not ok and hf_token:
+        try:
+            from web.routes_api import _get_hf_token_fallback
+            fb = _get_hf_token_fallback()
+        except Exception:
+            logger.warning('llm-d-hf-token fallback unavailable', exc_info=True)
+            fb = None
+        if fb and fb != hf_token:
+            log_to_ui('🔁 Download failed — retrying once with the cluster llm-d-hf-token', 'info')
+            ok, failed = _download_model_to_pvcs_once(model, pvcs, namespace, fb, **render_kwargs)
+    return ok, failed
+
+
+def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, **render_kwargs):
+    """Download the model into the given model-cache PVCs (jobs).
 
     Extra keyword arguments are forwarded to the job template render
     (e.g. lora_generate_adapters / lora_num_adapters / lora_rank).
@@ -3536,6 +3549,9 @@ def handle_setup_storage(data):
                             log_to_ui(f'   ✅ Download job started on {node}', 'info')
                     else:
                         log_to_ui(f'   ❌ Failed to start download on {node}: {proc.stderr[:100]}', 'error')
+                        if download_job_names:
+                            _abandon_remaining_jobs(namespace, download_job_names)
+                            log_to_ui(f'🧹 Abandoned already-started download job(s): {", ".join(download_job_names)}', 'info')
                         reset_optimization_state('Download job failed to start')
                         socketio.emit('storage_setup_result', {
                             'success': False,
@@ -3604,8 +3620,7 @@ def handle_setup_storage(data):
                     'pvc_size': str(pvc_size),
                     'storage_class': storage_class or ('nfs-' + node_nfs_pvcs[0]['suffix'] if node_nfs_pvcs else 'unknown'),
                     'model': model,
-                    'existing': True,
-                    'per_node': True,
+                    'existing': True,   # client: only 'existing' verified-skip paths skip the storage_download_complete wait
                     'job_name': '',
                 })
                 return
@@ -3668,6 +3683,9 @@ def handle_setup_storage(data):
                     download_job_names.append(jn)
                 else:
                     log_to_ui(f'   ❌ Failed to start download on {nfs["suffix"]}: {proc.stderr[:100]}', 'error')
+                    if download_job_names:
+                        _abandon_remaining_jobs(namespace, download_job_names)
+                        log_to_ui(f'🧹 Abandoned already-started download job(s): {", ".join(download_job_names)}', 'info')
                     reset_optimization_state('Download job failed to start')
                     socketio.emit('storage_setup_result', {
                         'success': False,

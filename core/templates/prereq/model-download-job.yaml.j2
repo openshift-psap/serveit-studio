@@ -1,12 +1,12 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ job_name | default('serveit-model-download') }}
-  namespace: {{ namespace }}
+  name: {{ job_name | default('serveit-model-download') | tojson }}
+  namespace: {{ namespace | tojson }}
   labels:
     app: llm-d
     component: serveit-benchmark
-    test-id: {{ test_id }}
+    test-id: {{ test_id | tojson }}
   annotations:
     description: {{ ("Model download job for " ~ model_name) | tojson }}
 spec:
@@ -18,7 +18,7 @@ spec:
         app: llm-d
         component: serveit-benchmark
         job: model-download
-        test-id: {{ test_id }}
+        test-id: {{ test_id | tojson }}
     spec:
       restartPolicy: OnFailure
 {% if local_disk_path is defined and local_disk_path %}
@@ -48,7 +48,7 @@ spec:
 {% endif %}
       containers:
         - name: model-downloader
-          image: {{ image | default('registry.access.redhat.com/ubi9/python-311:latest') }}
+          image: {{ image | default('registry.access.redhat.com/ubi9/python-311:latest') | tojson }}
           imagePullPolicy: Always
 {% if local_disk_path is defined and local_disk_path %}
           securityContext:
@@ -328,7 +328,7 @@ spec:
           resources:
             requests:
               cpu: {{ cpu_request | default(4) | tojson }}
-              memory: {{ memory_request | default('16Gi') }}
+              memory: {{ memory_request | default('16Gi') | tojson }}
             limits:
               cpu: {{ cpu_limit | default(8) | tojson }}
               memory: {{ memory_limit | default('32Gi') }}

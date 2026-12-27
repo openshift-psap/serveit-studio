@@ -144,7 +144,12 @@ class KubectlRunner:
         Raises:
             subprocess.CalledProcessError: If check=True and command fails
         """
-        cmd = [self.kubectl_cmd] + args
+        cmd = [self.kubectl_cmd] + list(args)
+        # Honor the runner's default namespace — every namespaced kubectl
+        # command needs an explicit -n when one wasn't passed positionally.
+        # Cluster-scoped resources (sc/pv/nodes/gatewayclass) silently ignore -n.
+        if self.namespace and '-n' not in cmd and '--namespace' not in cmd:
+            cmd += ['-n', self.namespace]
         if stop_check is not None:
             return _run_stoppable(cmd, input_data, check, timeout, self._env, stop_check)
 

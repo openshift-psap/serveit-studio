@@ -154,7 +154,7 @@
     // selection — every other caller (page load, storage change, seed import
     // re-sync) passes no options and only re-renders the inline status.
     window.onModelSelectionChanged = function (opts) {
-        if (window._modelDownloadActive()) {
+        if (typeof window._modelDownloadActive === 'function' && window._modelDownloadActive()) {
             if (typeof logToConsole === 'function') {
                 logToConsole('⏳ A model download is already in progress — wait for it to complete', 'warning');
             }
@@ -383,7 +383,10 @@
                 if (typeof refreshModelInfo === 'function') refreshModelInfo();
                 if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
                 if (typeof logToConsole === 'function') logToConsole('✅ Model download complete', 'success');
-                _autoAdvance();
+                // Only the tab that started the download advances the wizard —
+                // a tab that merely observed the broadcast stays put (it still
+                // has Next unlocked, it just isn't teleported to Step 4).
+                if (window._modelDownloadState === 'downloading') _autoAdvance();
                 return;
             }
             _resetForFailure(model, Object.assign({}, data, {
