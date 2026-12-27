@@ -1546,8 +1546,15 @@ function applyReportConfig(recId) {
 
     // Restore model and image (prefer per-test image over run-level)
     if (rc.model) {
-        config.model = rc.model;
-        if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
+        if (window._modelDownloadState === 'downloading') {
+            // Never swap the model out from under an in-flight download.
+            if (typeof logToConsole === 'function') {
+                logToConsole('⏳ A model download is in progress — not switching the model until it finishes', 'warning');
+            }
+        } else {
+            config.model = rc.model;
+            if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
+        }
     }
     config.image = ts.image || rc.image || null;
 

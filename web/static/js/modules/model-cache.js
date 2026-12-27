@@ -200,16 +200,17 @@
     };
 
     // ── Server result ─────────────────────────────────────────────────────
+    function _resetForFailure(model, data) {
+        _setState('error');
+        config.model_cache_ready = false;
+        config.model_cache_verified = false;
+        config.model_cache_verified_for = null;
+        config.model_cache_verified_dest = null;
+        saveConfig();
+        _renderStatus('❌ Model download failed' + (data && data.error ? ': ' + escapeHtml(data.error) : '') + '. Check the console, then retry — or pick another model.', 'error');
+    }
+
     if (typeof socket !== 'undefined') {
-        function _resetForFailure(model, data) {
-            _setState('error');
-            config.model_cache_ready = false;
-            config.model_cache_verified = false;
-            config.model_cache_verified_for = null;
-            config.model_cache_verified_dest = null;
-            saveConfig();
-            _renderStatus('❌ Model download failed' + (data && data.error ? ': ' + escapeHtml(data.error) : '') + '. Check the console, then retry — or pick another model.', 'error');
-        }
 
         socket.on('disconnect', function () {
             if (window._modelDownloadState === 'downloading') {
@@ -228,12 +229,15 @@
             _setModelStepLocked(false);
             var model = window._downloadingModel || (config.model || '').trim();
             if (data && data.mode === 'in_flight') {
-                // Another tab owns the download — this tab stays idle, note only.
+                // Another tab owns the download — surface the note but keep
+                // Next disabled: this tab has no staged model proof either way.
                 if (typeof logToConsole === 'function') {
-                    logToConsole('⏳ A model download is already running elsewhere — this tab will re-check when it finishes', 'warning');
+                    logToConsole('⏳ A model download is already running elsewhere — Next stays blocked here', 'warning');
                 }
-                _setState('idle');
-                _renderStatus('⏳ A download is already in progress — pick the model again when it completes.', 'info');
+                config.model_cache_ready = false;
+                _setNextEnabled(false);
+                _setModelStepLocked(false);
+                _renderStatus('⏳ A download is already in progress elsewhere — Next stays blocked until it finishes and you re-select the model.', 'info');
                 return;
             }
             if (!_downloading && window._modelDownloadState !== 'downloading') {

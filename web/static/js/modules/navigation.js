@@ -153,6 +153,12 @@ function goToStep(step, skipSave) {
     document.getElementById(`step${step}-indicator`).classList.add('active');
     currentStep = step;
     if (!skipSave) saveConfig();
+    // Re-sync the model gate whenever the user lands on Step 3 — a Step-2
+    // storage change invalidates the verified cache, and the banner must
+    // not keep claiming the model is staged.
+    if (step === 3 && typeof window.onModelSelectionChanged === 'function') {
+        window.onModelSelectionChanged();
+    }
 
     // Update breadcrumb
     const stepTitles = {1:'Goal', 2:'Infrastructure & Deployment', 3:'Model', 4:'Test Plan', 5:'Workload', 6:'Test Config', 7:'EPP & Advanced vLLM', 8:'Review & Run'};

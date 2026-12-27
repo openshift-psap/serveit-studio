@@ -3015,8 +3015,10 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
     # Poll all jobs in one loop under a single deadline — a big model on a slow
     # link can legitimately take most of an hour.
     remaining = set(jobs)
+    pending_since = {}
     for _ in range(720):  # ~60 min total
         gsleep(5)
+        now = time.time()
         for job_name in list(remaining):
             r = KubectlRunner(namespace=namespace).run(
                 ['get', 'job', job_name, '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
@@ -3025,6 +3027,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
             if parts and parts[0] == '1':
                 log_to_ui(f'   ✅ {job_name} completed', 'success')
                 remaining.discard(job_name)
+                pending_since.pop(job_name, None)
                 continue
             # backoffLimit=3 — keep polling while pods retry; only a job that
             # exhausted its retries means real failure.
@@ -3043,11 +3046,21 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
                 check=False, timeout=10)
             pods_out = (pods_r.stdout or '').strip()
             if pods_out:
-                waiting_reasons = [w for w in pods_out.split(':', 1)[1].split() if w]
+                phase = pods_out.split(':', 1)[0].split()[0] if pods_out.split(':', 1)[0].split() else ''
+                waiting_reasons = [w for w in pods_out.split(':', 1)[1].split() if w] if ':' in pods_out else []
                 if any(w in ('ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'CrashLoopBackOff', 'RunContainerError') for w in waiting_reasons):
                     reason = sorted(set(waiting_reasons))[0]
                     log_to_ui(f'   ❌ {job_name} pod wedged ({reason}) — failing fast instead of hanging for an hour', 'error')
                     return False, [job_pvc.get(job_name, job_name)]
+                # Pending pods with no progress for 5 minutes are stuck (no
+                # schedulable node / GPU capacity) — don't wait an hour for nothing.
+                if phase == 'Pending' and 'Running' not in pods_out:
+                    pending_since.setdefault(job_name, now)
+                    if now - pending_since[job_name] > 300:
+                        log_to_ui(f'   ❌ {job_name} pod stuck Pending for >5 min (no schedulable GPU node) — failing fast', 'error')
+                        return False, [job_pvc.get(job_name, job_name)]
+                else:
+                    pending_since.pop(job_name, None)
         if not remaining:
             return True, []
     log_to_ui(f'❌ Model download did not complete within 60 minutes (jobs still pending: {sorted(remaining)})', 'error')
@@ -3318,6 +3331,13 @@ def handle_setup_storage(data):
             log_to_ui('', 'info')
             log_to_ui('🚀 Starting optimization...', 'info')
 
+            try:
+                _launch_optimization_from_config(data, saved, model, hf_token)
+            except Exception as e:
+                emit('storage_setup_result', {
+                    'success': False,
+                    'error': f'Model staged, but the optimization could not start: {e}'})
+                return
             emit('storage_setup_result', {
                 'success': True,
                 'pvc_name': existing_pvc,
@@ -3327,7 +3347,6 @@ def handle_setup_storage(data):
                 'existing': True,
                 'job_name': '',
             })
-            _launch_optimization_from_config(data, saved, model, hf_token)
             return
 
         if local_disk_path and per_node_storage:
@@ -3459,7 +3478,7 @@ def handle_setup_storage(data):
                         if dl_model == model:
                             log_to_ui(f'   ✅ Download job started on {node}', 'info')
                     else:
-                        log_to_ui(f'   ⚠️  Failed to start download on {node}: {proc.stderr.decode()[:100]}', 'warning')
+                        log_to_ui(f'   ⚠️  Failed to start download on {node}: {proc.stderr[:100]}', 'warning')
 
             if download_job_names:
                 log_to_ui(f'✅ {len(download_job_names)} parallel download jobs started (one per GPU node{" + draft model" if _draft_model else ""})', 'success')
@@ -3522,6 +3541,13 @@ def handle_setup_storage(data):
                             save_state()
                         socketio.emit('status_update', {'running': False})
                         return
+                try:
+                    _launch_optimization_from_config(data, saved, model, hf_token)
+                except Exception as e:
+                    emit('storage_setup_result', {
+                        'success': False,
+                        'error': f'Model staged, but the optimization could not start: {e}'})
+                    return
                 emit('storage_setup_result', {
                     'success': True,
                     'pvc_name': (node_nfs_pvcs[0].get('pvc_name') if node_nfs_pvcs else ''),
@@ -3533,7 +3559,6 @@ def handle_setup_storage(data):
                     'per_node': True,
                     'job_name': '',
                 })
-                _launch_optimization_from_config(data, saved, model, hf_token)
                 return
             log_to_ui(f'📦 Per-node NFS storage: downloading model to {len(node_nfs_pvcs)} nodes', 'info')
 
@@ -3597,7 +3622,7 @@ def handle_setup_storage(data):
                 if proc.returncode == 0:
                     download_job_names.append(jn)
                 else:
-                    log_to_ui(f'   ⚠️  Failed to start download on {nfs["suffix"]}: {proc.stderr.decode()[:100]}', 'warning')
+                    log_to_ui(f'   ⚠️  Failed to start download on {nfs["suffix"]}: {proc.stderr[:100]}', 'warning')
 
             if download_job_names:
                 log_to_ui(f'✅ {len(download_job_names)} parallel download jobs started (one per node)', 'success')
@@ -3645,6 +3670,13 @@ def handle_setup_storage(data):
                         save_state()
                     socketio.emit('status_update', {'running': False})
                     return
+            try:
+                _launch_optimization_from_config(data, saved, model, hf_token)
+            except Exception as e:
+                emit('storage_setup_result', {
+                    'success': False,
+                    'error': f'Model staged, but the optimization could not start: {e}'})
+                return
             emit('storage_setup_result', {
                 'success': True,
                 'pvc_name': pvc_name,
@@ -3654,7 +3686,6 @@ def handle_setup_storage(data):
                 'existing': True,
                 'job_name': '',
             })
-            _launch_optimization_from_config(data, saved, model, hf_token)
             return
         timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
         job_name = f'serveit-model-download-{timestamp}'
@@ -3731,7 +3762,7 @@ def handle_setup_storage(data):
             ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
 
         if proc.returncode != 0:
-            raise Exception(f"Job creation failed: {proc.stderr.decode()}")
+            raise Exception(f"Job creation failed: {proc.stderr}")
 
         log_to_ui(f'✅ Model download job {job_name} started', 'success')
 
@@ -3755,7 +3786,7 @@ def handle_setup_storage(data):
                 all_download_jobs.append(draft_job_name)
                 log_to_ui(f'✅ Draft model download job {draft_job_name} started', 'success')
             else:
-                log_to_ui(f'⚠️  Draft model download failed: {dp.stderr.decode()[:100]}', 'warning')
+                log_to_ui(f'⚠️  Draft model download failed: {dp.stderr[:100]}', 'warning')
 
         log_to_ui('⏳ Streaming download progress...', 'info')
 
