@@ -155,6 +155,8 @@ document.getElementById('start-optimization').addEventListener('click', () => {
         storage_class: storageClass,
         pvc_size: pvcSize,
         model: config.model,
+        model_cache_verified: config.model_cache_verified === true,
+        model_cache_verified_for: config.model_cache_verified_for || null,
         hf_token: config.hf_token,
         isl: config.isl,
         osl: config.osl,

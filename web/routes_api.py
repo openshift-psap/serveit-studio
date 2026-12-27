@@ -1145,31 +1145,27 @@ def _model_info_key(model, token):
 # HF token fallback: the cluster-level secret the model-download jobs already
 # trust (llm-d-hf-token, key HF_TOKEN). Model-info rides the same credential —
 # reading a config.json is within the same trust boundary as downloading it.
-_hf_fallback_token = None
-_hf_fallback_at = 0.0
-_HF_FALLBACK_TTL = 300.0
+# Cached with the same bounded-TTL util as the model-info cache itself.
+_hf_fallback_cache = TtlCache(1, 300)
 
 def _get_hf_token_fallback():
-    global _hf_fallback_token, _hf_fallback_at
-    import time as _time
+    cached = _hf_fallback_cache.get('llm-d-hf-token')
+    if cached is not None:
+        return cached or None
     import base64 as _b64
     import subprocess as _sp
-    now = _time.time()
-    if now - _hf_fallback_at < _HF_FALLBACK_TTL and _hf_fallback_token is not None:
-        return _hf_fallback_token
-    _hf_fallback_at = now
+    token = ''
     try:
         r = _sp.run(['kubectl', 'get', 'secret', 'llm-d-hf-token', '-n', TARGET_NAMESPACE,
                      '-o', 'jsonpath={.data.HF_TOKEN}'],
                     capture_output=True, text=True, timeout=10, check=False)
         tok = (r.stdout or '').strip()
         if r.returncode == 0 and tok:
-            _hf_fallback_token = _b64.b64decode(tok).decode().strip()
-        else:
-            _hf_fallback_token = None
+            token = _b64.b64decode(tok).decode().strip()
     except Exception:
-        _hf_fallback_token = None
-    return _hf_fallback_token
+        token = ''
+    _hf_fallback_cache.put('llm-d-hf-token', token or '')
+    return token or None
 
 
 @app.route('/api/model-info')
@@ -1182,10 +1178,9 @@ def get_model_info():
     if not model or len(model) > 512:
         return jsonify({'known': False})
 
-    # Prefer the caller's token; fall back to the instance token. NOTE: the
-    # instance token authenticates whatever repos it can reach — do not serve
-    # model-info to non-admin tenants in multi-tenant deployments.
-    hf_token = request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN')
+    # Prefer the caller's token; fall back to the instance token, then the
+    # cluster-level llm-d-hf-token secret the download jobs trust.
+    hf_token = request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN') or _get_hf_token_fallback()
     cached = _model_info_cache.get(_model_info_key(model, hf_token))
     if cached is not None:
         return jsonify(cached)

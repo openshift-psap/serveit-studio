@@ -68,7 +68,7 @@
     }
 
     function _readyHtml(model) {
-        return '✅ <strong>' + escapeHtml(model) + '</strong> is on the node caches.';
+        return '✅ <strong>' + escapeHtml(model) + '</strong> is staged and ready.';
     }
 
     // On completion, advance to the next step automatically (if still on the
@@ -113,6 +113,12 @@
             return;
         }
         var model = (config.model || '').trim();
+        // Verification is model-scoped: any selection change invalidates it.
+        if (config.model_cache_verified_for !== model) {
+            config.model_cache_verified = false;
+            config.model_cache_verified_for = null;
+            config.model_cache_ready = false;
+        }
         var isBlis = !!config.use_blis;
         if (isBlis || !model) {
             _setState('idle');
@@ -162,24 +168,18 @@
         window.startModelDownload();
     };
 
+    // Cancel just closes the popup and keeps the selection — the model stays
+    // selected but Next stays blocked until a download actually completes.
     window.cancelModelDownload = function () {
         document.getElementById('model-download-modal').classList.remove('active');
-        if (typeof _setModelStepLocked === 'function') _setModelStepLocked(false);
-        config.model = null;
-        document.querySelectorAll('.model-card').forEach(function (c) { c.classList.remove('selected'); });
-        var cm = document.getElementById('custom-model');
-        if (cm) cm.value = '';
-        saveConfig();
-        _setState('idle');
-        _renderStatus('Selection cleared. Pick a model to continue.', 'info');
-        if (typeof refreshModelInfo === 'function') refreshModelInfo();
-        if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
+        _setModelStepLocked(false);
     };
 
     // ── Server result ─────────────────────────────────────────────────────
     if (typeof socket !== 'undefined') {
         socket.on('model_download_result', function (data) {
             _downloading = false;
+            _setModelStepLocked(false);
             var model = (config.model || '').trim();
             if (data && data.success) {
                 if (data.staged === false) {
@@ -187,20 +187,19 @@
                     // don't mark verified (the storage step still needs to run).
                     config.model_cache_ready = true;
                     config.model_cache_verified = false;
+                    config.model_cache_verified_for = null;
                     saveConfig();
                     _setState('ready');
-                    _setModelStepLocked(false);
                     _renderStatus(_deferredHtml(model), 'info');
                     if (typeof refreshModelInfo === 'function') refreshModelInfo();
                     if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
-                    _autoAdvance();
                     return;
                 }
                 config.model_cache_ready = true;
                 config.model_cache_verified = true;
+                config.model_cache_verified_for = model;
                 saveConfig();
                 _setState('ready');
-                _setModelStepLocked(false);
                 _renderStatus(_readyHtml(model), 'ok');
                 if (typeof refreshModelInfo === 'function') refreshModelInfo();
                 if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
@@ -209,24 +208,39 @@
                 return;
             }
             _setState('error');
-            _setModelStepLocked(false);
+            config.model_cache_ready = false;
+            config.model_cache_verified = false;
+            config.model_cache_verified_for = null;
+            saveConfig();
             _renderStatus('❌ Model download failed' + (data && data.error ? ': ' + escapeHtml(data.error) : '') + '. Check the console, then retry — or pick another model.', 'error');
+        });
+        // Any server-side error during the download window (e.g. handoff
+        // running, no model) must unlock the wizard instead of hanging it.
+        socket.on('error', function (data) {
+            if (window._modelDownloadState !== 'downloading') return;
+            _downloading = false;
+            _setModelStepLocked(false);
+            _setState('error');
+            config.model_cache_ready = false;
+            config.model_cache_verified = false;
+            config.model_cache_verified_for = null;
+            saveConfig();
+            _renderStatus('❌ ' + escapeHtml((data && (data.message || data.error)) || 'Server error — see console') + '. The download could not be started.', 'error');
         });
     }
 
     // ── Restore path: disable Next synchronously if a model is selected but
-    // not verified for this session ───────────────────────────────────────
-    if (typeof window !== 'undefined') {
-        if (config.model && !config.use_blis && config.model_cache_verified !== true) {
-            _setNextEnabled(false);
-        }
-        document.addEventListener('DOMContentLoaded', function () {
-            setTimeout(function () {
-                if (config.model && !config.use_blis) window.onModelSelectionChanged();
-                else _setReadyStateIdle();
-            }, 300);
-        });
+    // not verified for this exact model ───────────────────────────────────
+    if (config.model && !config.use_blis &&
+        (config.model_cache_verified !== true || config.model_cache_verified_for !== config.model)) {
+        _setNextEnabled(false);
     }
+    document.addEventListener('DOMContentLoaded', function () {
+        setTimeout(function () {
+            if (config.model && !config.use_blis) window.onModelSelectionChanged();
+            else _setReadyStateIdle();
+        }, 300);
+    });
 
     function _setReadyStateIdle() {
         config.model_cache_ready = true;
