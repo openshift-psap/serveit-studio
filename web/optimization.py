@@ -432,6 +432,8 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
         log_to_ui(f"⚠️ Log streaming error: {str(e)}", "warning", job_name=job_name)
         if auto_start:
             _reset_optimization_state(f"Log streaming error: {str(e)}")
+    finally:
+        _active_stream_jobs.discard(job_name)
 
 
 def run_optimization_background(data):

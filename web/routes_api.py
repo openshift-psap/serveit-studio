@@ -1166,9 +1166,9 @@ def _get_hf_token_fallback():
             if token:
                 _hf_fallback_cache.put('llm-d-hf-token', token)
                 return token
-        logging.getLogger(__name__).info('llm-d-hf-token not available (rc=%s)', r.returncode)
+        logger.info('llm-d-hf-token not available (rc=%s)', r.returncode)
     except Exception:
-        logging.getLogger(__name__).warning('llm-d-hf-token unreadable', exc_info=True)
+        logger.warning('llm-d-hf-token unreadable', exc_info=True)
     return None
 
 
@@ -1201,7 +1201,7 @@ def get_model_info():
             # cluster-level secret before giving up.
             fallback = _get_hf_token_fallback()
             if fallback and fallback != hf_token:
-                logging.getLogger(__name__).info('model-info for %s: retrying with cluster fallback token after %s', model, type(e).__name__)
+                logger.info('model-info for %s: retrying with cluster fallback token after %s', model, type(e).__name__)
                 cfg = load_model_config(model, token=fallback)
                 hf_token = fallback
             else:
@@ -1228,7 +1228,7 @@ def get_model_info():
         }
     except Exception as e:
         # Unknown config.json / gated model / network hiccup → wizard continues unclamped.
-        logging.getLogger(__name__).info('model-info failed for %s: %s', model, e)
+        logger.info('model-info failed for %s: %s', model, e)
         result = {'known': False, 'model': model, 'reason': type(e).__name__}
 
     if result.get('known'):

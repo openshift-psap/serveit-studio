@@ -2836,7 +2836,7 @@ def _ensure_node_cache_pvcs(saved_cfg, namespace):
         if not _wait_for_pvc_bound(name, namespace, timeout_s=120, poll_s=3):
             log_to_ui(f'❌ PVC {name} did not become Bound within 2 minutes', 'error')
             return False
-    return True, []
+    return True
 
 
 def _ensure_shared_pvc(name, namespace, storage_class, pvc_size):
@@ -3566,7 +3566,7 @@ def handle_setup_storage(data):
             return
 
         # Create new PVC and download model
-        pvc_name = (saved.get('pvc_name') if _model_staging_verified(data, saved, model) else None) or 'serveit-cache'
+        pvc_name = (saved.get('pvc_name') if _verified else None) or 'serveit-cache'
         if _verified:
             emit('storage_setup_result', {
                 'success': True,
