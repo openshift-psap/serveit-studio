@@ -225,6 +225,7 @@
         window._lastDownloadErrorModel = null;
         _setState('downloading');
         _setModelStepLocked(true);
+        try { localStorage.setItem('serveit-model-download', JSON.stringify({ model: model, ts: Date.now() })); } catch (e) {}
         _armDownloadWatchdog('downloading', function () {
             var timedOutModel = window._downloadingModel || (config.model || '').trim();
             _downloading = false;
@@ -255,6 +256,7 @@
     // ── Server result ─────────────────────────────────────────────────────
     function _resetForFailure(model, data) {
         _setState('error');
+        try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
         window._clearStagedModel();
         window._lastDownloadErrorModel = model;
         window._lastDownloadError = (data && data.error) || 'unknown error';
@@ -284,6 +286,7 @@
 
         socket.on('model_download_result', function (data) {
             clearTimeout(window._modelDownloadWatchdog);
+            try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
             _downloading = false;
             _setModelStepLocked(false);
             var model = window._downloadingModel || (config.model || '').trim();
@@ -296,7 +299,7 @@
                     logToConsole('⏳ A model download is already running elsewhere — Next blocked here', 'warning');
                 }
                 window._modelDownloadState = 'blocked';
-                config.model_cache_ready = false;
+                window._clearStagedModel();
                 _setNextEnabled(false);
                 _setModelStepLocked(false);
                 saveConfig();
@@ -409,11 +412,38 @@
     document.addEventListener('DOMContentLoaded', function () {
         setTimeout(function () {
             if (config.model && !config.use_blis) {
-                // A fresh page can't know whether a download is mid-flight
-                // (the state var is in-memory only); re-derive from the
-                // persisted verified flags instead.
-                window._modelDownloadState = 'idle';
-                window.onModelSelectionChanged();
+                // Hard refresh mid-download: the in-memory state is gone, but
+                // the persisted record re-locks the UI and re-arms the
+                // watchdog; the broadcast result unlocks as usual. The record
+                // expires after 60 minutes (same bound as the watchdog).
+                var restored = false;
+                try {
+                    var raw = localStorage.getItem('serveit-model-download');
+                    var rec = raw ? JSON.parse(raw) : null;
+                    if (rec && rec.model === (config.model || '').trim() && (Date.now() - rec.ts) < 60 * 60 * 1000) {
+                        window._downloadingModel = rec.model;
+                        _downloading = true;
+                        _setState('downloading');
+                        _setModelStepLocked(true);
+                        _armDownloadWatchdog('downloading', function () {
+                            var timedOutModel = window._downloadingModel || (config.model || '').trim();
+                            _downloading = false;
+                            _setModelStepLocked(false);
+                            _resetForFailure(timedOutModel, {
+                                error: 'Download timed out after 60 minutes — job model-download-* for ' + timedOutModel + ' may still be running on the cluster; check kubectl get jobs -n <namespace>.',
+                            });
+                            logToConsole('⏰ Download watchdog fired — the job may still be running server-side (' + timedOutModel + ')', 'warning');
+                        });
+                        _renderStatus('⬇️ Downloading <strong>' + escapeHtml(rec.model) + '</strong> — progress appears in the console (resumed after refresh).', 'working');
+                        restored = true;
+                    } else if (rec) {
+                        localStorage.removeItem('serveit-model-download');
+                    }
+                } catch (e) {}
+                if (!restored) {
+                    window._modelDownloadState = 'idle';
+                    window.onModelSelectionChanged();
+                }
             } else {
                 _setReadyStateIdle();
             }

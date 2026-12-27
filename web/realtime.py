@@ -476,7 +476,7 @@ def handle_download_model_now(data):
     with state_lock:
         if state.get('_model_download_in_flight'):
             # Requester-only — the other tab is mid-download and must not see this.
-            emit('model_download_result', {'model': (data or {}).get('model') if isinstance(data, dict) else '', 'success': False, 'mode': 'in_flight', 'error': 'A model download is already in progress'})
+            emit('model_download_result', {'model': (data or {}).get('model') if isinstance(data, dict) else '', 'success': False, 'mode': 'in_flight', 'pvcs': [], 'jobs': [], 'error': 'A model download is already in progress'})
             return
         state['_model_download_in_flight'] = True
 
@@ -1808,21 +1808,21 @@ def _ensure_staged_extras(model, dest_pvcs, namespace, hf_token, lora_gen, draft
 
     Used by the verified-skip paths at storage setup: the model weights are
     trusted (this session staged them) but the draft/adapters may post-date
-    the staging or be targeted at a different PVC list. Returns (ok, error).
+    the staging or be targeted at a different PVC list.
+    Returns (ok, lean-error, failed-pvcs) — the error text never embeds the
+    PVC/job names; the caller puts them in the payload (mode/pvcs/jobs).
     """
     if draft:
         log_to_ui(f'📥 Also re-ensuring speculative draft model: {draft}', 'info')
         ok_d, failed_d = _download_model_to_pvcs(draft, dest_pvcs, namespace, hf_token)
         if not ok_d:
-            _fd = failed_d or []
-            return False, f'Draft model {draft} failed to stage on: {", ".join(_fd) or "unknown"} — job name: {", ".join(_job_name(p) for p in _fd) or "unknown"} — see console'
+            return False, f'Draft model {draft} failed to stage — see console for the job logs', failed_d or list(dest_pvcs)
     if lora_gen.get('lora_generate_adapters'):
         log_to_ui(f'🧩 LoRA adapters enabled — ensuring they are staged on {dest_desc}', 'info')
         ok_l, failed_l = _download_model_to_pvcs(model, dest_pvcs, namespace, hf_token, **lora_gen)
         if not ok_l:
-            _fl = failed_l or []
-            return False, f'LoRA adapter staging failed on: {", ".join(_fl) or "unknown"} — job name: {", ".join(_job_name(p) for p in _fl) or "unknown"} — see console'
-    return True, None
+            return False, 'LoRA adapter staging failed — see console for the job logs', failed_l or list(dest_pvcs)
+    return True, None, []
 
 def _detect_pvc_access_mode(storage_class):
     """Detect the access mode supported by the storage class.
@@ -3197,6 +3197,23 @@ def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, **render_kwar
 
 
 
+def _fail_job_start(namespace, failed_job, started_jobs, mode, pvcs, msg, reason):
+    """Shared tail for 'download job failed to apply': the failed job name is
+    surfaced (the pod to go look at), any already-started siblings are
+    abandoned, the running state is retracted, and a WHY-rich result is
+    emitted. One shape everywhere."""
+    jobs = ([failed_job] if failed_job else []) + [j for j in (started_jobs or [])]
+    if started_jobs:
+        _abandon_remaining_jobs(namespace, started_jobs)
+        log_to_ui(f'🧹 Abandoned already-started download job(s): {", ".join(started_jobs)}', 'info')
+    reset_optimization_state(reason)
+    emit('storage_setup_result', {'success': False,
+                                  'mode': mode,
+                                  'pvcs': list(pvcs or []),
+                                  'jobs': jobs,
+                                  'error': msg})
+
+
 def _launch_or_fail(data, saved, model, hf_token):
     """Launch the optimization after a staged model; on failure emit the
     storage_setup_result error and return False so the caller returns."""
@@ -3393,16 +3410,24 @@ def handle_setup_storage(data):
         if not model:
             log_to_ui('❌ Cannot set up storage: no model selected. '
                       'Choose a model on Step 1 before starting.', 'error')
+            reset_optimization_state('No model selected')
             socketio.emit('storage_setup_result', {
                 'success': False,
+                'mode': _mode_or_none(state.get('current_config') or {}),
+                'pvcs': [],
+                'jobs': [],
                 'error': 'No model selected — choose a model on Step 1 before starting.',
             })
             return
 
         if not _validate_model_id(model):
             log_to_ui(f'❌ Cannot set up storage: unsafe model id {model!r} — expected org/name from the Hugging Face hub', 'error')
+            reset_optimization_state('Unsafe model id')
             socketio.emit('storage_setup_result', {
                 'success': False,
+                'mode': _mode_or_none(state.get('current_config') or {}),
+                'pvcs': [],
+                'jobs': [],
                 'error': f'unsafe model id {model!r} — expected org/name from the Hugging Face hub',
             })
             return
@@ -3471,12 +3496,14 @@ def handle_setup_storage(data):
             _verified = _model_staging_verified(data, saved, model)
             if _verified:
                 log_to_ui('✅ Model staged this session — skipping re-download', 'info')
-                _ok_extras, _err_extras = _ensure_staged_extras(
+                _ok_extras, _err_extras, _failed_extras = _ensure_staged_extras(
                     model, [existing_pvc], namespace, hf_token, lora_gen, _draft,
                     dest_desc=f'the existing PVC {existing_pvc}')
                 if not _ok_extras:
+                    _fe = _failed_extras or [existing_pvc]
                     emit('storage_setup_result', {'success': False,
-                                                  'mode': 'existing', 'pvcs': [existing_pvc], 'jobs': [],
+                                                  'mode': 'existing', 'pvcs': _fe,
+                                                  'jobs': [_job_name(p) for p in _fe],
                                                   'error': _err_extras})
                     reset_optimization_state('Model staging failed')
                     return
@@ -3640,13 +3667,9 @@ def handle_setup_storage(data):
                             log_to_ui(f'   ✅ Download job started on {node}', 'info')
                     else:
                         log_to_ui(f'   ❌ Failed to start download on {node}: {proc.stderr[:100]}', 'error')
-                        if download_job_names:
-                            _abandon_remaining_jobs(namespace, download_job_names)
-                            log_to_ui(f'🧹 Abandoned already-started download job(s): {", ".join(download_job_names)}', 'info')
-                        reset_optimization_state('Download job failed to start')
-                        socketio.emit('storage_setup_result', {
-                            'success': False,
-                            'error': f'Download job failed to start on {node} ({dl_model}): {proc.stderr[:150]}'})
+                        _fail_job_start(namespace, jn, download_job_names, 'local_disk', [],
+                                        f'Download job failed to start on {node} ({dl_model}): {proc.stderr[:150]}',
+                                        'Download job failed to start')
                         return
 
             if download_job_names:
@@ -3678,6 +3701,9 @@ def handle_setup_storage(data):
                 reset_optimization_state('Model download failed to start')
                 emit('storage_setup_result', {
                     'success': False,
+                    'mode': 'local_disk',
+                    'pvcs': [],
+                    'jobs': [],
                     'error': 'Model download could not start on any GPU node — see console for kubectl errors',
                 })
                 return
@@ -3688,7 +3714,7 @@ def handle_setup_storage(data):
             if not node_nfs_pvcs:
                 # No NFS per-node mapping — shared RWX storage (VAST, CephFS, Weka, etc.).
                 # Fall through to the single shared PVC path below.
-                log_to_ui(f'📦 Shared RWX storage ({storage_class}) — single PVC accessible from all nodes', 'info')
+                log_to_ui(f'📦 Per-node storage was requested but no NFS per-node PVCs are configured — falling back to a single shared RWX PVC visible from all nodes (storage class: {storage_class})', 'info')
                 per_node_storage = False
 
         # Compute the model-scoped staging flag once for all paths.
@@ -3701,12 +3727,14 @@ def handle_setup_storage(data):
             if _verified:
                 node_nfs_pvcs = data.get('node_nfs_pvcs') or saved.get('node_nfs_pvcs', [])
                 dest_pvcs = [e.get('pvc_name') for e in (node_nfs_pvcs or []) if e.get('pvc_name')]
-                _ok_extras, _err_extras = _ensure_staged_extras(
+                _ok_extras, _err_extras, _failed_extras = _ensure_staged_extras(
                     model, dest_pvcs, namespace, hf_token, lora_gen, _draft,
                     dest_desc='the node caches')
                 if not _ok_extras:
+                    _fe = _failed_extras or dest_pvcs
                     emit('storage_setup_result', {'success': False,
-                                                  'mode': 'per_node', 'pvcs': dest_pvcs, 'jobs': [],
+                                                  'mode': 'per_node', 'pvcs': _fe,
+                                                  'jobs': [_job_name(p) for p in _fe],
                                                   'error': _err_extras})
                     reset_optimization_state('Model staging failed')
                     return
@@ -3782,13 +3810,10 @@ def handle_setup_storage(data):
                     download_job_names.append(jn)
                 else:
                     log_to_ui(f'   ❌ Failed to start download on {nfs["suffix"]}: {proc.stderr[:100]}', 'error')
-                    if download_job_names:
-                        _abandon_remaining_jobs(namespace, download_job_names)
-                        log_to_ui(f'🧹 Abandoned already-started download job(s): {", ".join(download_job_names)}', 'info')
-                    reset_optimization_state('Download job failed to start')
-                    socketio.emit('storage_setup_result', {
-                        'success': False,
-                        'error': f'Download job failed to start on {nfs["suffix"]}: {proc.stderr[:150]}'})
+                    _fail_job_start(namespace, jn, download_job_names, 'per_node',
+                                    [nfs.get('pvc_name')],
+                                    f'Download job failed to start on {nfs["suffix"]}: {proc.stderr[:150]}',
+                                    'Download job failed to start')
                     return
 
             if download_job_names:
@@ -3815,6 +3840,9 @@ def handle_setup_storage(data):
                 reset_optimization_state('Model download failed to start')
                 emit('storage_setup_result', {
                     'success': False,
+                    'mode': 'per_node',
+                    'pvcs': [e.get('pvc_name') for e in (node_nfs_pvcs or []) if isinstance(e, dict)],
+                    'jobs': [],
                     'error': 'Model download could not start on any node — see console for kubectl errors',
                 })
                 return
@@ -3822,12 +3850,14 @@ def handle_setup_storage(data):
         # Create new PVC and download model
         pvc_name = saved.get('pvc_name') or 'serveit-cache'
         if _verified:
-            _ok_extras, _err_extras = _ensure_staged_extras(
+            _ok_extras, _err_extras, _failed_extras = _ensure_staged_extras(
                 model, [pvc_name], namespace, hf_token, lora_gen, _draft,
                 dest_desc='the shared cache')
             if not _ok_extras:
+                _fe = _failed_extras or [pvc_name]
                 emit('storage_setup_result', {'success': False,
-                                              'mode': 'shared', 'pvcs': [pvc_name], 'jobs': [],
+                                              'mode': 'shared', 'pvcs': _fe,
+                                              'jobs': [_job_name(p) for p in _fe],
                                               'error': _err_extras})
                 reset_optimization_state('Model staging failed')
                 return
@@ -3932,12 +3962,10 @@ def handle_setup_storage(data):
                 all_download_jobs.append(draft_job_name)
                 log_to_ui(f'✅ Draft model download job {draft_job_name} started', 'success')
             else:
-                _abandon_remaining_jobs(namespace, all_download_jobs)
                 log_to_ui(f'❌ Draft model download failed: {dp.stderr[:100]}', 'error')
-                reset_optimization_state('Draft model download failed to start')
-                socketio.emit('storage_setup_result', {
-                    'success': False,
-                    'error': f'Draft model download failed to start: {dp.stderr[:150]}'})
+                _fail_job_start(namespace, draft_job_name, all_download_jobs, 'shared', [pvc_name],
+                                f'Draft model download failed to start: {dp.stderr[:150]}',
+                                'Draft model download failed to start')
                 return
 
         log_to_ui('⏳ Streaming download progress...', 'info')
@@ -3969,7 +3997,12 @@ def handle_setup_storage(data):
 
         # Reset optimization state on error
         reset_optimization_state('Storage setup failed')
-        emit('storage_setup_result', {'success': False, 'error': str(e)})
+        emit('storage_setup_result', {
+            'success': False,
+            'mode': _mode_or_none(state.get('current_config') or {}),
+            'pvcs': [],
+            'jobs': [],
+            'error': str(e)})
 
 @socketio.on('reset_database')
 def handle_reset_database(data):

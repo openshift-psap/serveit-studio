@@ -201,13 +201,13 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     )
                     _reason = (_pr.stdout or "").strip()
                     log_to_ui(f"❌ Pod {pod_name} failed" + (f" ({_reason})" if _reason else ""), "error", job_name=job_name)
+                    # Selection-time staging must never clobber a running benchmark's state.
                     if auto_start:
-                        # Selection-time staging must never clobber a running benchmark's state.
                         reset_optimization_state("Pod failed to start")
-                        # Mirror the Succeeded path — the client waits for this
-                        # event to clear the "download in progress" banner and
-                        # re-enable Start. Without it the UI wedges forever.
-                        socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "reason": _reason or None})
+                    # Always surface: the storage-setup path waits for this to
+                    # re-enable Start; the selection-time path waits for it so
+                    # the staging banner clears. Never wedge either UI.
+                    socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "reason": _reason or None, "auto_start": bool(auto_start)})
                     return
                 elif phase == "Succeeded":
                     log_to_ui("✅ Job completed", "success", job_name=job_name)
@@ -446,8 +446,12 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                 else:
                     state["_optimization_greenlet"] = spawn(run_optimization_background, optimization_data)
             else:
-                log_to_ui("⚠️ Could not determine model name for deployment", "warning", job_name=job_name)
-                log_to_ui("   CURRENT_TEST_PLAN is None or has no model_name", "warning", job_name=job_name)
+                # Never wedge silently: storage_download_complete{success:true}
+                # already went out, but no run can start without the model name.
+                log_to_ui("❌ Could not determine the model name — the optimization was NOT started", "error", job_name=job_name)
+                log_to_ui("   CURRENT_TEST_PLAN is None or has no model_name", "error", job_name=job_name)
+                reset_optimization_state("Model name unresolvable — optimization not launched")
+                socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "reason": "model name unresolvable after download"})
         else:
             log_to_ui(f"⚠️ Pod did not reach Succeeded status (current: {pod_phase})", "warning", job_name=job_name)
             if auto_start:

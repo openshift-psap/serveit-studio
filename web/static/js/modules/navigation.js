@@ -1177,7 +1177,10 @@ socket.on('storage_download_complete', function(data) {
         // press Start again (storage setup re-stages from scratch).
         if (typeof logToConsole === 'function') {
             var why = data.reason ? ' (' + data.reason + ')' : '';
-            logToConsole('❌ Model download failed' + (data.job_name ? ' (job: ' + data.job_name + ')' : '') + why + ' — see the job logs above for the cause. Press Start to retry.', 'error');
+            var retryHint = data.auto_start === false
+                ? 'Re-pick the model and press the download button to retry.'
+                : 'Press Start to retry.';
+            logToConsole('❌ Model download failed' + (data.job_name ? ' (job: ' + data.job_name + ')' : '') + why + ' — see the job logs above for the cause. ' + retryHint, 'error');
         }
     }
 });
