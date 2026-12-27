@@ -161,7 +161,9 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     break
                 elif phase == "Failed":
                     log_to_ui(f"❌ Pod {pod_name} failed", "error", job_name=job_name)
-                    reset_optimization_state("Pod failed to start")
+                    if auto_start:
+                        # Selection-time staging must never clobber a running benchmark's state.
+                        reset_optimization_state("Pod failed to start")
                     return
                 elif phase == "Succeeded":
                     log_to_ui("✅ Job completed", "success", job_name=job_name)

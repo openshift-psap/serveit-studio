@@ -78,7 +78,11 @@ window.handleStorageClassChange = function(selectedOption) {
         if (descEl) descEl.textContent = desc;
     }
     saveConfig();
-    if (typeof window._invalidateStagedModel === 'function') window._invalidateStagedModel();
+    // NOTE: verified-cache invalidation on an explicit storage-class pick lives
+    // in the settings.js 'change' listener for #storage-class-select — this
+    // function is also called on page load (auto re-apply of the current
+    // storage decision), where invalidating would wipe the verified flag on
+    // every refresh.
 };
 
 function _toggleSwitch(id, checked, onChange) {

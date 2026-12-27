@@ -130,7 +130,10 @@
                             config.structured_prefix = c.structured_prefix || false;
                             if (c.model && !(typeof window._modelDownloadActive === 'function' && window._modelDownloadActive())) {
                                 config.model = c.model;
-                                if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged({popup: true});
+                                // Seed import is a workload restore, not a model
+                                // selection — re-sync status inline only; never pop
+                                // the download confirmation from Step 5.
+                                if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
                             } else if (c.model && typeof logToConsole === 'function') {
                                 logToConsole('⏳ A model download is in progress — not switching the model until it finishes', 'warning');
                             }

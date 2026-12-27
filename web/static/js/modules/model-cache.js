@@ -107,8 +107,14 @@
     function _storageLabel() {
         var c = config || {};
         if (c.use_existing_pvc && (c.existing_pvc_name || c.pvc_name)) return 'the existing PVC <strong>' + escapeHtml(c.existing_pvc_name || c.pvc_name) + '</strong> you selected';
-        if (c.per_node_storage) return 'each node\'s model-cache PVC (<strong>model-cache-&lt;node&gt;</strong>)';
         if (c.local_disk_path) return '<strong>' + escapeHtml(c.local_disk_path) + '/model-cache</strong> on each GPU node (at storage setup)';
+        if (c.per_node_storage) {
+            var perNodeCfg = (c.node_nfs_pvcs || []).some(function (e) { return e && e.pvc_name; });
+            if (perNodeCfg) return 'each node\'s model-cache PVC (<strong>model-cache-&lt;node&gt;</strong>)';
+            // Server stages into the shared RWX cache when no per-node NFS PVCs
+            // are configured — the label must promise the same destination.
+            return 'the shared <strong>' + escapeHtml(c.pvc_name || 'serveit-cache') + '</strong> PVC (no per-node NFS configured — shared fallback)';
+        }
         return 'the shared <strong>' + escapeHtml(c.pvc_name || 'serveit-cache') + '</strong> PVC';
     }
 
@@ -185,6 +191,16 @@
         if (opts && opts.popup) _openDownloadPopup(model);
     };
 
+    // One watchdog for both 'downloading' (owning tab) and 'blocked' (other
+    // tab is downloading) — fires only if the state is still the expected one.
+    function _armDownloadWatchdog(expectedState, onFire) {
+        clearTimeout(window._modelDownloadWatchdog);
+        window._modelDownloadWatchdog = setTimeout(function () {
+            if (window._modelDownloadState !== expectedState) return;
+            onFire();
+        }, 60 * 60 * 1000);
+    }
+
     window.startModelDownload = function () {
         var model = (config.model || '').trim();
         if (!model || _downloading) return;
@@ -198,16 +214,14 @@
         window._lastDownloadErrorModel = null;
         _setState('downloading');
         _setModelStepLocked(true);
-        clearTimeout(window._modelDownloadWatchdog);
-        window._modelDownloadWatchdog = setTimeout(function () {
-            if (window._modelDownloadState !== 'downloading') return;
+        _armDownloadWatchdog('downloading', function () {
             _downloading = false;
             _setModelStepLocked(false);
             _resetForFailure(window._downloadingModel || (config.model || '').trim(), {
                 error: 'Download timed out after 60 minutes — the job is still running on the cluster; check the console and kubectl.',
             });
             logToConsole('⏰ Download watchdog fired — the job may still be running server-side', 'warning');
-        }, 60 * 60 * 1000);
+        });
         _renderStatus('⬇️ Downloading <strong>' + escapeHtml(model) + '</strong> — progress appears in the console.', 'working');
         socket.emit('download_model_now', { model: model, hf_token: config.hf_token });
     };
@@ -269,14 +283,12 @@
                 _setNextEnabled(false);
                 _setModelStepLocked(false);
                 saveConfig();
-                clearTimeout(window._modelDownloadWatchdog);
-                window._modelDownloadWatchdog = setTimeout(function () {
-                    if (window._modelDownloadState !== 'blocked') return;
+                _armDownloadWatchdog('blocked', function () {
                     _resetForFailure(window._downloadingModel || (config.model || '').trim(), {
                         error: 'The download did not complete within 60 minutes — it may still be running elsewhere; check the console.',
                     });
                     window.onModelSelectionChanged && window.onModelSelectionChanged();
-                }, 60 * 60 * 1000);
+                });
                 _renderStatus('⏳ A download is already in progress elsewhere — pick the model again after it finishes.', 'info');
                 return;
             }
