@@ -239,6 +239,13 @@ spec:
                   elapsed = int(time.time() - start_time)
                   print(f'\n✅ Model download complete! (took {elapsed}s)', flush=True)
 
+              except PermissionError as e:
+                  # NFS root-squash / unowned cache tree: the job's UID cannot
+                  # write /model-cache. One actionable line — a traceback adds
+                  # nothing here. The fix is server-side (chown the export or
+                  # run the job as its owner), not a retry.
+                  print(f'\n❌ The model cache /model-cache is not writable by this job: {e}. The per-node model-cache PVCs are on an NFS export (nfs-rwx) — the tree must be writable by the UID the job runs as (root gets squashed to nobody). Ask the storage/NFS admin to chown the export tree, or stage with local_disk_path (hostPath) instead.', flush=True)
+                  sys.exit(3)
               except Exception as e:
                   _name = type(e).__name__
                   if _name in ('GatedRepoError', 'RepositoryNotFoundError', 'RevisionNotFoundError',
