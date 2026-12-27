@@ -472,19 +472,31 @@ def handle_download_model_now(data):
     HF snapshot_download skips files already present. Failures surface as
     model_download_result{success: false, error: ...}; never hangs silently.
     """
+    with state_lock:
+        if state.get('_model_download_in_flight'):
+            emit('error', {'message': 'A model download is already in progress — wait for it to complete'})
+            emit('model_download_result', {'success': False, 'error': 'A model download is already in progress'})
+            return
+        state['_model_download_in_flight'] = True
+
     from web.benchmark_jobs import active_handoff
     if active_handoff():
+        with state_lock:
+            state['_model_download_in_flight'] = False
         emit('error', {'message': 'A benchmark handoff is already running'})
         emit('model_download_result', {'success': False, 'error': 'Benchmark handoff in progress — wait for it to finish'})
         return
 
     try:
-        return _download_model_now_inner(data)
-    except Exception:
-        import traceback
-        traceback.print_exc()
-        emit('model_download_result', {'success': False, 'error': 'internal error — see server logs'})
-        return
+        try:
+            return _download_model_now_inner(data)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            emit('model_download_result', {'success': False, 'error': 'internal error — see server logs'})
+    finally:
+        with state_lock:
+            state['_model_download_in_flight'] = False
 
 
 def _download_model_now_inner(data):
@@ -2996,7 +3008,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
                     capture_output=True, text=True, timeout=10, check=False)
         return False, failed
     for job_name in jobs:
-        for _ in range(720):  # up to ~1h
+        for _ in range(180):  # ~15 min per job — beyond this it's wedged, not slow
             gsleep(5)
             r = _sp.run(['kubectl', 'get', 'job', job_name, '-n', namespace,
                          '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
@@ -3013,7 +3025,20 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
                 failed_count = 0
             if failed_count >= 3:
                 log_to_ui(f'   ❌ {job_name} exhausted retries (pod failures: {failed_count})', 'error')
-                return False, [job_name.removeprefix('model-download-')]  # PVC that failed
+                return False, [job_name.removeprefix('model-download-')]
+            # Detect unschedulable / image-pull-backoff pods early — the job
+            # never increments failed and pending pods never succeed.
+            pods_r = _sp.run(['kubectl', 'get', 'pods', '-n', namespace,
+                              '-l', f'job-name={job_name}',
+                              '-o', 'jsonpath={.items[*].status.phase}:{.items[*].status.containerStatuses[?(@.state.waiting.reason)].state.waiting.reason}'],
+                             capture_output=True, text=True, timeout=10, check=False)
+            pods_out = (pods_r.stdout or '').strip()
+            if pods_out:
+                waiting_reasons = [w for w in pods_out.split(':', 1)[1].split() if w]
+                if any(w in ('ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'CrashLoopBackOff', 'RunContainerError') for w in waiting_reasons):
+                    reason = sorted(set(waiting_reasons))[0]
+                    log_to_ui(f'   ❌ {job_name} pod wedged ({reason}) — failing fast instead of hanging for an hour', 'error')
+                    return False, [job_name.removeprefix('model-download-')]
         else:
             log_to_ui(f'   ❌ {job_name} timed out', 'error')
             return False, [job_name.removeprefix('model-download-')]
@@ -3429,24 +3454,35 @@ def handle_setup_storage(data):
                     else:
                         log_to_ui(f'   ⚠️  Failed to start download on {node}: {proc.stderr.decode()[:100]}', 'warning')
 
-            log_to_ui(f'✅ {len(download_job_names)} parallel download jobs started (one per GPU node{" + draft model" if _draft_model else ""})', 'success')
-            log_to_ui('⏳ Each node downloads the model independently to local NVMe...', 'info')
+            if download_job_names:
+                log_to_ui(f'✅ {len(download_job_names)} parallel download jobs started (one per GPU node{" + draft model" if _draft_model else ""})', 'success')
+                log_to_ui('⏳ Each node downloads the model independently to local NVMe...', 'info')
 
-            emit('storage_setup_result', {
-                'success': True,
-                'pvc_name': f'{len(gpu_nodes)}x local-disk',
-                'pvc_size': 'local',
-                'storage_class': storage_class or 'hostpath',
-                'model': model,
-                'existing': False,
-                'per_node': True,
-                'local_disk_path': local_disk_path,
-                'job_name': download_job_names[0] if download_job_names else '',
-            })
+                emit('storage_setup_result', {
+                    'success': True,
+                    'pvc_name': f'{len(gpu_nodes)}x local-disk',
+                    'pvc_size': 'local',
+                    'storage_class': storage_class or 'hostpath',
+                    'model': model,
+                    'existing': False,
+                    'per_node': True,
+                    'local_disk_path': local_disk_path,
+                    'job_name': download_job_names[0] if download_job_names else '',
+                })
 
-            for djn in download_job_names:
-                spawn(stream_job_logs, djn, namespace, hf_token)
-            return
+                for djn in download_job_names:
+                    spawn(stream_job_logs, djn, namespace, hf_token)
+                return
+            else:
+                with state_lock:
+                    state['optimization_running'] = False
+                    save_state()
+                socketio.emit('status_update', {'running': False})
+                emit('storage_setup_result', {
+                    'success': False,
+                    'error': 'Model download could not start on any GPU node — see console for kubectl errors',
+                })
+                return
 
         if per_node_storage:
             node_nfs_pvcs = data.get('node_nfs_pvcs') or saved.get('node_nfs_pvcs', [])
@@ -3543,27 +3579,36 @@ def handle_setup_storage(data):
                 else:
                     log_to_ui(f'   ⚠️  Failed to start download on {nfs["suffix"]}: {proc.stderr.decode()[:100]}', 'warning')
 
-            log_to_ui(f'✅ {len(download_job_names)} parallel download jobs started (one per node)', 'success')
-            log_to_ui('⏳ Each node downloads the model independently...', 'info')
+            if download_job_names:
+                log_to_ui(f'✅ {len(download_job_names)} parallel download jobs started (one per node)', 'success')
+                log_to_ui('⏳ Each node downloads the model independently...', 'info')
 
-            _sc_display = storage_class or ('nfs-' + node_nfs_pvcs[0]['suffix'] if node_nfs_pvcs else 'unknown')
-            emit('storage_setup_result', {
-                'success': True,
-                # real PVC name for config flows; the display summary rides
-                # pvc_display so it can never leak into a mount spec
-                'pvc_name': (node_nfs_pvcs[0].get('pvc_name') if node_nfs_pvcs else ''),
-                'pvc_display': f'{len(node_nfs_pvcs)}x per-node',
-                'pvc_size': pvc_size,
-                'storage_class': _sc_display,
-                'model': model,
-                'existing': False,
-                'per_node': True,
-                'job_name': download_job_names[0] if download_job_names else '',
-            })
+                _sc_display = storage_class or ('nfs-' + node_nfs_pvcs[0]['suffix'] if node_nfs_pvcs else 'unknown')
+                emit('storage_setup_result', {
+                    'success': True,
+                    'pvc_name': (node_nfs_pvcs[0].get('pvc_name') if node_nfs_pvcs else ''),
+                    'pvc_display': f'{len(node_nfs_pvcs)}x per-node',
+                    'pvc_size': pvc_size,
+                    'storage_class': _sc_display,
+                    'model': model,
+                    'existing': False,
+                    'per_node': True,
+                    'job_name': download_job_names[0],
+                })
 
-            for djn in download_job_names:
-                spawn(stream_job_logs, djn, namespace, hf_token)
-            return
+                for djn in download_job_names:
+                    spawn(stream_job_logs, djn, namespace, hf_token)
+                return
+            else:
+                with state_lock:
+                    state['optimization_running'] = False
+                    save_state()
+                socketio.emit('status_update', {'running': False})
+                emit('storage_setup_result', {
+                    'success': False,
+                    'error': 'Model download could not start on any node — see console for kubectl errors',
+                })
+                return
 
         # Create new PVC and download model
         pvc_name = (saved.get('pvc_name') if _verified else None) or 'serveit-cache'

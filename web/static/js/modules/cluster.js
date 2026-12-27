@@ -157,6 +157,7 @@ document.getElementById('start-optimization').addEventListener('click', () => {
         model: config.model,
         model_cache_verified: config.model_cache_verified === true,
         model_cache_verified_for: config.model_cache_verified_for || null,
+        model_cache_verified_dest: config.model_cache_verified_dest || null,
         hf_token: config.hf_token,
         isl: config.isl,
         osl: config.osl,

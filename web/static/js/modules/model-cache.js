@@ -14,6 +14,25 @@
 
     var _downloading = false;
 
+    // Mirrors server-side _staging_destination/_dest_key so client and server
+    // agree on what "staged for this destination" means (spec: no cross-model
+    // leakage, no stale "ready" after Step 2 storage changes).
+    function _stagingDestination() {
+        var cfg = config || {};
+        var existing = cfg.existing_pvc_name || (cfg.use_existing_pvc ? cfg.pvc_name : null);
+        if (existing) return ['existing', [existing]];
+        if (cfg.per_node_storage) return ['per_node', ['per-node']];
+        if (cfg.local_disk_path) return ['local_disk', ['local_disk:' + cfg.local_disk_path]];
+        return ['shared', [cfg.pvc_name || 'serveit-cache']];
+    }
+    window._modelDestKeyOk = function () {
+        if (config.model_cache_verified !== true) return false;
+        if (config.model_cache_verified_for !== config.model) return false;
+        if (!config.model_cache_verified_dest) return false;
+        var d = _stagingDestination();
+        return config.model_cache_verified_dest === d[0] + ':' + d[1].slice().sort().join(',');
+    };
+
     function _statusBox() { return document.getElementById('model-cache-status'); }
 
     function _renderStatus(html, kind) {
@@ -137,7 +156,7 @@
             _renderStatus(_deferredHtml(model), 'info');
             return;
         }
-        if (config.model_cache_verified === true && config.model_cache_ready === true) {
+        if (window._modelDestKeyOk && window._modelDestKeyOk()) {
             _setState('ready');
             _renderStatus(_readyHtml(model), 'ok');
             return;
@@ -240,8 +259,7 @@
 
     // ── Restore path: disable Next synchronously if a model is selected but
     // not verified for this exact model ───────────────────────────────────
-    if (config.model && !config.use_blis &&
-        (config.model_cache_verified !== true || config.model_cache_verified_for !== config.model)) {
+    if (config.model && !config.use_blis && !(window._modelDestKeyOk && window._modelDestKeyOk())) {
         _setNextEnabled(false);
     }
     document.addEventListener('DOMContentLoaded', function () {
