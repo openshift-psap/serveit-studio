@@ -3173,7 +3173,7 @@ def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, mode=None, st
             ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
         if r.returncode == 0:
             jobs.append(job_name)
-            spawn(stream_job_logs, job_name, namespace, hf_token, auto_start=False, mode=mode, pvcs=[pvc], storage_setup=storage_setup)
+            spawn(stream_job_logs, job_name, namespace, hf_token, auto_start=False, mode=mode, pvcs=[pvc], storage_setup=storage_setup, model=model)
         else:
             log_to_ui(f'   ❌ download job failed to start on {pvc}: {r.stderr.strip()[:150]}', 'error')
     if len(jobs) != len(pvcs):
@@ -3389,13 +3389,14 @@ def _launch_optimization_from_config(data, saved, model, hf_token):
         optimization_data['resume_run_id'] = resume_run_id
 
     # Start optimization in background (kill any existing run first).
-    # _kill_existing_run mutates state and must not run under state_lock;
-    # the slot claim + spawn is one atomic critical section so two concurrent
-    # starts can't both spawn an untracked greenlet.
-    _gl = state.get('_optimization_greenlet')
-    if state['optimization_running'] or (_gl and not _gl.dead):
-        _kill_existing_run()
+    # The whole check→kill→claim→spawn is one critical section so two
+    # concurrent starts can't both pass the check and both spawn an untracked
+    # greenlet. _kill_existing_run uses its own short locks and gsleep's, so
+    # holding state_lock through it is safe (it re-enters via RLock).
     with state_lock:
+        _gl = state.get('_optimization_greenlet')
+        if state['optimization_running'] or (_gl and not _gl.dead):
+            _kill_existing_run()
         state['optimization_running'] = True
         state['_optimization_greenlet'] = spawn(run_optimization_background, optimization_data)
 
@@ -3780,10 +3781,10 @@ def handle_setup_storage(data):
                         spawn(stream_job_logs, djn, namespace, hf_token,
                               auto_start=True,
                               wait_for=siblings or None,
-                              mode='local_disk', storage_setup=True)
+                              mode='local_disk', storage_setup=True, model=model)
                     else:
                         spawn(stream_job_logs, djn, namespace, hf_token,
-                              auto_start=False, mode='local_disk', storage_setup=True)
+                              auto_start=False, mode='local_disk', storage_setup=True, model=model)
                 return
             else:
                 reset_optimization_state('Model download failed to start')
@@ -3956,10 +3957,10 @@ def handle_setup_storage(data):
                         spawn(stream_job_logs, djn, namespace, hf_token,
                               auto_start=True,
                               wait_for=((download_job_names[1:] + _draft_job_names) or None),
-                              mode='per_node', pvcs=_dest, storage_setup=True)
+                              mode='per_node', pvcs=_dest, storage_setup=True, model=model)
                     else:
                         spawn(stream_job_logs, djn, namespace, hf_token, auto_start=False,
-                              mode='per_node', pvcs=_dest, storage_setup=True)
+                              mode='per_node', pvcs=_dest, storage_setup=True, model=model)
                 return
             else:
                 reset_optimization_state('Model download failed to start')
@@ -4112,7 +4113,7 @@ def handle_setup_storage(data):
             spawn(stream_job_logs, _djn, namespace, hf_token,
                   auto_start=(_djn != draft_job_name),
                   wait_for=([draft_job_name] if _djn == job_name and draft_job_name else None),
-                  mode='shared', pvcs=[pvc_name], storage_setup=True)
+                  mode='shared', pvcs=[pvc_name], storage_setup=True, model=model)
 
     except Exception as e:
         error_msg = f"Storage setup failed: {str(e)}"

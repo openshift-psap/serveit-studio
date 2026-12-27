@@ -90,7 +90,7 @@ def reset_optimization_state(reason: str = ""):
 _active_stream_jobs = set()  # names of jobs being streamed (supports per-node fan-out)
 
 
-def _emit_stream_failure(job_name, mode, pvcs, reason, auto_start, storage_setup=False, jobs=None):
+def _emit_stream_failure(job_name, mode, pvcs, reason, auto_start, storage_setup=False, jobs=None, model=None):
     """Single builder for every streamer-side storage_download_complete failure payload."""
     socketio.emit("storage_download_complete", {
         "success": False,
@@ -98,6 +98,7 @@ def _emit_stream_failure(job_name, mode, pvcs, reason, auto_start, storage_setup
         "mode": mode,
         "pvcs": list(pvcs or []),
         "jobs": list(jobs) if jobs else [job_name],
+        "model": model,
         "reason": reason,
         "auto_start": bool(auto_start),
         "storage_setup": bool(storage_setup),
@@ -158,7 +159,7 @@ def _wait_for_jobs(kubectl, jobs, timeout_s=1800, not_found_limit=24):
     return True
 
 
-def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_start: bool = True, wait_for: list = None, mode: str = None, pvcs: list = None, storage_setup: bool = False):
+def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_start: bool = True, wait_for: list = None, mode: str = None, pvcs: list = None, storage_setup: bool = False, model: str = None):
     """
     Stream Kubernetes job logs to UI in real-time.
 
@@ -219,7 +220,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                 log_to_ui("⚠️ Could not find download job pod", "warning", job_name=job_name)
                 # Non-node-0 per-node streamers have no other watcher — surface
                 # it or the client never unlocks.
-                _emit_stream_failure(job_name, mode, pvcs, "download job pod not found (not scheduled or already finished)", auto_start, storage_setup)
+                _emit_stream_failure(job_name, mode, pvcs, "download job pod not found (not scheduled or already finished)", auto_start, storage_setup, model=model)
                 if auto_start:
                     reset_optimization_state("Download job pod not found")
                 return
@@ -252,7 +253,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     # Always surface: the storage-setup path waits for this to
                     # re-enable Start; the selection-time path waits for it so
                     # the staging banner clears. Never wedge either UI.
-                    _emit_stream_failure(job_name, mode, pvcs, _reason or None, auto_start, storage_setup)
+                    _emit_stream_failure(job_name, mode, pvcs, _reason or None, auto_start, storage_setup, model=model)
                     return
                 elif phase == "Succeeded":
                     # Warm cache: the pod exited before we could attach to its
@@ -349,7 +350,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     log_to_ui("❌ Required model job(s) did not succeed — not launching the run", "error", job_name=job_name)
                     _emit_stream_failure(", ".join(wait_for), mode, pvcs,
                                           "required job(s) did not complete — see console for pod status",
-                                          auto_start, storage_setup, jobs=list(wait_for))
+                                          auto_start, storage_setup, jobs=list(wait_for), model=model)
                     reset_optimization_state("Required model job did not complete")
                     return
                 socketio.emit("storage_download_complete", {"success": True, "job_name": job_name})
@@ -505,11 +506,11 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                 log_to_ui("❌ Could not determine the model name — the optimization was NOT started", "error", job_name=job_name)
                 log_to_ui("   CURRENT_TEST_PLAN is None or has no model_name", "error", job_name=job_name)
                 reset_optimization_state("Model name unresolvable — optimization not launched")
-                _emit_stream_failure(job_name, mode, pvcs, "model name unresolvable after download", auto_start, storage_setup)
+                _emit_stream_failure(job_name, mode, pvcs, "model name unresolvable after download", auto_start, storage_setup, model=model)
         else:
             log_to_ui(f"⚠️ Pod did not reach Succeeded status (current: {pod_phase})", "warning", job_name=job_name)
             # Always surface — non-node-0 streamers have no other watcher.
-            _emit_stream_failure(job_name, mode, pvcs, f"pod phase {pod_phase}", auto_start, storage_setup)
+            _emit_stream_failure(job_name, mode, pvcs, f"pod phase {pod_phase}", auto_start, storage_setup, model=model)
             if auto_start:
                 log_to_ui("   Deployment will not be triggered automatically", "warning", job_name=job_name)
                 reset_optimization_state("Model download did not complete")
@@ -517,7 +518,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
     except Exception as e:
         log_to_ui(f"⚠️ Log streaming error: {str(e)}", "warning", job_name=job_name)
         # Always surface — non-node-0 streamers have no other watcher.
-        _emit_stream_failure(job_name, mode, pvcs, f"log streaming error: {str(e)[:200]}", auto_start, storage_setup)
+        _emit_stream_failure(job_name, mode, pvcs, f"log streaming error: {str(e)[:200]}", auto_start, storage_setup, model=model)
         if auto_start:
             reset_optimization_state(f"Log streaming error: {str(e)}")
     finally:
