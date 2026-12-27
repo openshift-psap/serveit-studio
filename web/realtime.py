@@ -538,7 +538,14 @@ def handle_download_model_now(data):
         lora_num_adapters=int(saved_cfg.get('lora_num_adapters') or 0),
         lora_rank=int(saved_cfg.get('lora_max_rank') or 16),
     )
-    ok = _download_model_to_pvcs(model, pvcs, TARGET_NAMESPACE, hf_token, **lora_gen)
+    try:
+        ok = _download_model_to_pvcs(model, pvcs, TARGET_NAMESPACE, hf_token, **lora_gen)
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        log_to_ui('❌ Model download crashed — see server logs for the traceback', 'error')
+        socketio.emit('model_download_result', {'success': False, 'error': 'internal error — see server logs'})
+        return
     socketio.emit('model_download_result', {'success': bool(ok), 'pvcs': pvcs, 'mode': mode})
 
 
@@ -2811,8 +2818,12 @@ def _verify_model_on_node_caches(model, namespace, include_pvc=None):
     return missing
 
 
-def _download_model_to_pvcs(model, pvcs, namespace, hf_token):
-    """Download the model into the given per-node cache PVCs (jobs)."""
+def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
+    """Download the model into the given per-node cache PVCs (jobs).
+
+    Extra keyword arguments are forwarded to the job template render
+    (e.g. lora_generate_adapters / lora_num_adapters / lora_rank).
+    """
     import subprocess as _sp
     from core import TemplateManager
     tm = TemplateManager()
@@ -2823,7 +2834,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token):
             'prereq/model-download-job.yaml.j2',
             job_name=job_name, namespace=namespace, test_id='model-fix',
             model_name=model, pvc_name=pvc, hf_token=hf_token,
-            tolerate_all_taints=True)
+            tolerate_all_taints=True, **render_kwargs)
         _sp.run(['kubectl', 'delete', 'job', job_name, '-n', namespace, '--ignore-not-found'],
                 capture_output=True, text=True, timeout=15, check=False)
         r = _sp.run(['kubectl', 'apply', '-f', '-', '-n', namespace],

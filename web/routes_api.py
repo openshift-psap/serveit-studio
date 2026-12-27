@@ -1142,6 +1142,36 @@ def _model_info_key(model, token):
     return f"{model}#{token_fingerprint(token)}"
 
 
+# HF token fallback: the cluster-level secret the model-download jobs already
+# trust (llm-d-hf-token, key HF_TOKEN). Model-info rides the same credential —
+# reading a config.json is within the same trust boundary as downloading it.
+_hf_fallback_token = None
+_hf_fallback_at = 0.0
+_HF_FALLBACK_TTL = 300.0
+
+def _get_hf_token_fallback():
+    global _hf_fallback_token, _hf_fallback_at
+    import time as _time
+    import base64 as _b64
+    import subprocess as _sp
+    now = _time.time()
+    if now - _hf_fallback_at < _HF_FALLBACK_TTL and _hf_fallback_token is not None:
+        return _hf_fallback_token
+    _hf_fallback_at = now
+    try:
+        r = _sp.run(['kubectl', 'get', 'secret', 'llm-d-hf-token', '-n', TARGET_NAMESPACE,
+                     '-o', 'jsonpath={.data.HF_TOKEN}'],
+                    capture_output=True, text=True, timeout=10, check=False)
+        tok = (r.stdout or '').strip()
+        if r.returncode == 0 and tok:
+            _hf_fallback_token = _b64.b64decode(tok).decode().strip()
+        else:
+            _hf_fallback_token = None
+    except Exception:
+        _hf_fallback_token = None
+    return _hf_fallback_token
+
+
 @app.route('/api/model-info')
 def get_model_info():
     """Return architecture and max position embeddings for a model.

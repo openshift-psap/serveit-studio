@@ -77,6 +77,7 @@ spec:
 
               python3 -u <<'PYTHON_EOF'
               from huggingface_hub import snapshot_download, HfApi
+              import json
               import os
               import sys
               import time
@@ -174,6 +175,32 @@ spec:
 
                   # Stop progress tracker
                   download_complete.set()
+
+                  # Verify the download actually produced a usable model:
+                  # a snapshot dir with a parseable config.json and at least
+                  # one weight shard. A 401/expired-token download can leave a
+                  # metadata-only tree; a truncated shard fails vLLM at load.
+                  snap_root = Path(cache_dir) / model_cache_name / 'snapshots'
+                  snaps = sorted(snap_root.glob('*')) if snap_root.exists() else []
+                  if not snaps:
+                      print('❌ Verification failed: no snapshot directory — download incomplete', flush=True)
+                      sys.exit(1)
+                  snap = snaps[-1]
+                  cfg = snap / 'config.json'
+                  if not cfg.exists():
+                      print('❌ Verification failed: config.json missing — download incomplete', flush=True)
+                      sys.exit(1)
+                  try:
+                      json.loads(cfg.read_text())
+                  except Exception as e:
+                      print(f'❌ Verification failed: config.json unparsable: {e}', flush=True)
+                      sys.exit(1)
+                  weights = (list(snap.rglob('*.safetensors')) + list(snap.rglob('*.bin')) + list(snap.rglob('*.gguf')))
+                  if not weights:
+                      print('❌ Verification failed: no weight files found — the download produced nothing usable (check HF_TOKEN/access)', flush=True)
+                      sys.exit(1)
+                  total_bytes = sum(f.stat().st_size for f in weights)
+                  print(f'✅ Verified: config.json + {len(weights)} weight file(s), {total_bytes / 1e9:.1f} GB', flush=True)
 
                   elapsed = int(time.time() - start_time)
                   print(f'\n✅ Model download complete! (took {elapsed}s)', flush=True)
