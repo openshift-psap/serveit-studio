@@ -191,12 +191,12 @@
             return;
         }
         // Pending: the model must be downloaded before Next is allowed.
-        // The popup opens on every explicit selection, but show an inline
-        // hint + button so a fresh page is never a dead-end.
+        // No inline panel (removed by request) — the popup opens on every
+        // explicit selection, including re-clicking the selected card; the
+        // locked Next button ("Download the model to continue") is the
+        // persistent state cue.
         _setState('pending');
-        _renderStatus('📦 <strong>' + escapeHtml(model) + '</strong> is not downloaded yet. ' +
-            '<button type="button" class="action-button" style="margin-left:8px;padding:6px 14px;font-size:0.85em;" ' +
-            'onclick="window.showModelDownloadModal()">⬇ Download Model</button>', 'info');
+        _renderStatus('', 'info');
         if (opts && opts.popup) _openDownloadPopup(model);
     };
 
