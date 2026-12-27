@@ -16,6 +16,10 @@ function renderModels(models) {
             card.classList.add('selected');
         }
         card.addEventListener('click', function() {
+            if (window._modelDownloadState === 'downloading') {
+                logToConsole('⏳ A model download is already in progress — wait for it to complete before switching models', 'warning');
+                return;
+            }
             document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
             this.classList.add('selected');
             config.model = this.dataset.model;
@@ -134,6 +138,12 @@ document.getElementById('model-search').addEventListener('input', () => applyMod
 
 // Custom model
 document.getElementById('custom-model').addEventListener('input', (e) => {
+    if (window._modelDownloadState === 'downloading') {
+        if (typeof logToConsole === 'function') {
+            logToConsole('⏳ A model download is already in progress — wait for it to complete before switching models', 'warning');
+        }
+        return;
+    }
     if (e.target.value) {
         document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
         config.model = e.target.value;

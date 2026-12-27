@@ -49,11 +49,13 @@
     // Block the selection UI while a download is in flight — no more
     // stacking popups on every card click.
     function _setModelStepLocked(locked) {
-        ['model-or-divider', 'model-gallery-section', 'custom-model-toggle', 'custom-model-body', 'model-search'].forEach(function (id) {
+        // Visual dimming, not pointer-events blocking — clicking a card while
+        // downloading must surface the "download in progress" warning instead
+        // of being swallowed silently.
+        ['model-or-divider', 'model-gallery-section', 'custom-model-toggle', 'custom-model-body'].forEach(function (id) {
             var el = document.getElementById(id);
             if (!el) return;
             el.style.opacity = locked ? '0.45' : '1';
-            el.style.pointerEvents = locked ? 'none' : '';
         });
         ['model-search', 'custom-model'].forEach(function (id) {
             var el = document.getElementById(id);
@@ -156,6 +158,7 @@
             return;
         }
         _downloading = true;
+        window._downloadingModel = model;
         _setState('downloading');
         _setModelStepLocked(true);
         _renderStatus('⬇️ Downloading <strong>' + escapeHtml(model) + '</strong> to all node caches… progress appears in the console.', 'working');
@@ -177,10 +180,19 @@
 
     // ── Server result ─────────────────────────────────────────────────────
     if (typeof socket !== 'undefined') {
+        function _resetForFailure(model, data) {
+            _setState('error');
+            config.model_cache_ready = false;
+            config.model_cache_verified = false;
+            config.model_cache_verified_for = null;
+            saveConfig();
+            _renderStatus('❌ Model download failed' + (data && data.error ? ': ' + escapeHtml(data.error) : '') + '. Check the console, then retry — or pick another model.', 'error');
+        }
+
         socket.on('model_download_result', function (data) {
             _downloading = false;
             _setModelStepLocked(false);
-            var model = (config.model || '').trim();
+            var model = window._downloadingModel || (config.model || '').trim();
             if (data && data.success) {
                 if (data.staged === false) {
                     // Staged at storage setup instead — unblock Next but
@@ -207,12 +219,7 @@
                 _autoAdvance();
                 return;
             }
-            _setState('error');
-            config.model_cache_ready = false;
-            config.model_cache_verified = false;
-            config.model_cache_verified_for = null;
-            saveConfig();
-            _renderStatus('❌ Model download failed' + (data && data.error ? ': ' + escapeHtml(data.error) : '') + '. Check the console, then retry — or pick another model.', 'error');
+            _resetForFailure(model, data);
         });
         // Any server-side error during the download window (e.g. handoff
         // running, no model) must unlock the wizard instead of hanging it.
@@ -220,12 +227,9 @@
             if (window._modelDownloadState !== 'downloading') return;
             _downloading = false;
             _setModelStepLocked(false);
-            _setState('error');
-            config.model_cache_ready = false;
-            config.model_cache_verified = false;
-            config.model_cache_verified_for = null;
-            saveConfig();
-            _renderStatus('❌ ' + escapeHtml((data && (data.message || data.error)) || 'Server error — see console') + '. The download could not be started.', 'error');
+            _resetForFailure(window._downloadingModel || (config.model || '').trim(), {
+                error: (data && (data.message || data.error)) || 'Server error — see console',
+            });
         });
     }
 

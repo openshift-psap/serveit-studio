@@ -90,13 +90,17 @@ def _reset_optimization_state(reason: str = ""):
 _active_stream_job = [None]  # mutable container for current active job name
 
 
-def stream_job_logs(job_name: str, namespace: str, hf_token: str = None):
+def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_start: bool = True):
     """
     Stream Kubernetes job logs to UI in real-time.
 
     Args:
         job_name: Name of the job
         namespace: Kubernetes namespace
+        auto_start: When True (default, storage-setup flow), a successful
+            download auto-launches the optimization from current_test_plan.
+            The selection-time model download passes auto_start=False — staging
+            a model must never start a benchmark.
     """
 
     # Register as the active streamer — any previous greenlet will see
@@ -262,7 +266,8 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None):
 
         if pod_phase == "Succeeded":
             log_to_ui("✅ Model download completed successfully!", "success", job_name=job_name)
-            socketio.emit("storage_download_complete", {"success": True, "job_name": job_name})
+            if auto_start:
+                socketio.emit("storage_download_complete", {"success": True, "job_name": job_name})
 
             # Trigger aggregated deployment
             # Try to get model name from job metadata
@@ -298,7 +303,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None):
                             f"🔍 Extracted model name (method 2 - test plan): {model_name}", "info", job_name=job_name
                         )
 
-            if model_name:
+            if auto_start and model_name:
                 log_to_ui("", "info", job_name=job_name)  # Blank line
                 log_to_ui("🚀 Starting optimization...", "info", job_name=job_name)
 
@@ -418,13 +423,15 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None):
                 log_to_ui("   CURRENT_TEST_PLAN is None or has no model_name", "warning", job_name=job_name)
         else:
             log_to_ui(f"⚠️ Pod did not reach Succeeded status (current: {pod_phase})", "warning", job_name=job_name)
-            socketio.emit("storage_download_complete", {"success": False, "job_name": job_name})
-            log_to_ui("   Deployment will not be triggered automatically", "warning", job_name=job_name)
-            _reset_optimization_state("Model download did not complete")
+            if auto_start:
+                socketio.emit("storage_download_complete", {"success": False, "job_name": job_name})
+                log_to_ui("   Deployment will not be triggered automatically", "warning", job_name=job_name)
+                _reset_optimization_state("Model download did not complete")
 
     except Exception as e:
         log_to_ui(f"⚠️ Log streaming error: {str(e)}", "warning", job_name=job_name)
-        _reset_optimization_state(f"Log streaming error: {str(e)}")
+        if auto_start:
+            _reset_optimization_state(f"Log streaming error: {str(e)}")
 
 
 def run_optimization_background(data):

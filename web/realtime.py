@@ -554,7 +554,11 @@ def handle_download_model_now(data):
         log_to_ui('❌ Model download crashed — see server logs for the traceback', 'error')
         emit('model_download_result', {'success': False, 'error': 'internal error — see server logs'})
         return
-    emit('model_download_result', {'success': bool(ok), 'pvcs': pvcs, 'mode': mode})
+    if not ok:
+        emit('model_download_result', {'success': False, 'pvcs': pvcs, 'mode': mode,
+                                       'error': 'Download failed on one or more cache destination(s) — see console for job logs (e.g. 401/token, disk, network)'})
+        return
+    emit('model_download_result', {'success': True, 'pvcs': pvcs, 'mode': mode})
 
 
 @socketio.on('start_optimization')
@@ -3337,8 +3341,28 @@ def handle_setup_storage(data):
                 log_to_ui(f'📦 Shared RWX storage ({storage_class}) — single PVC accessible from all nodes', 'info')
                 per_node_storage = False
 
+        # Compute the model-scoped staging flag once for all paths.
+        _verified = ((bool(data.get('model_cache_verified')) and data.get('model_cache_verified_for') == model)
+                     or (bool(saved.get('model_cache_verified')) and saved.get('model_cache_verified_for') == model))
+        if _verified:
+            log_to_ui('✅ Model staged this session — skipping re-download', 'info')
+
         if per_node_storage:
             # NFS per-node path — only when node_nfs_pvcs is populated
+            if _verified:
+                node_nfs_pvcs = data.get('node_nfs_pvcs') or saved.get('node_nfs_pvcs', [])
+                emit('storage_setup_result', {
+                    'success': True,
+                    'pvc_name': (node_nfs_pvcs[0].get('pvc_name') if node_nfs_pvcs else ''),
+                    'pvc_display': f'{len(node_nfs_pvcs)}x per-node',
+                    'pvc_size': str(pvc_size),
+                    'storage_class': storage_class or ('nfs-' + node_nfs_pvcs[0]['suffix'] if node_nfs_pvcs else 'unknown'),
+                    'model': model,
+                    'existing': True,
+                    'per_node': True,
+                    'job_name': '',
+                })
+                return
             log_to_ui(f'📦 Per-node NFS storage: downloading model to {len(node_nfs_pvcs)} nodes', 'info')
 
             # Create per-node NFS PVCs before launching download job
@@ -3427,6 +3451,17 @@ def handle_setup_storage(data):
 
         # Create new PVC and download model
         pvc_name = 'serveit-cache'
+        if _verified:
+            emit('storage_setup_result', {
+                'success': True,
+                'pvc_name': pvc_name,
+                'pvc_size': str(pvc_size),
+                'storage_class': storage_class or 'unknown',
+                'model': model,
+                'existing': True,
+                'job_name': '',
+            })
+            return
         timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
         job_name = f'serveit-model-download-{timestamp}'
         test_id = f'serveit-setup-{timestamp}'

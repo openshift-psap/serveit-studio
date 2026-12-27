@@ -11,7 +11,7 @@ metadata:
     description: "Model download job for {{ model_name }}"
 spec:
   backoffLimit: 3
-  ttlSecondsAfterFinished: 10  # Auto-cleanup after 10 seconds
+  ttlSecondsAfterFinished: 900  # keep the Job around long enough for the server poller to observe success
   template:
     metadata:
       labels:
@@ -303,7 +303,7 @@ spec:
           env:
             {% if hf_token %}
             - name: HF_TOKEN
-              value: "{{ hf_token }}"
+              value: {{ hf_token | tojson }}
             {% else %}
             - name: HF_TOKEN
               valueFrom:
