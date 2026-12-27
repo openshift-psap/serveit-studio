@@ -1016,11 +1016,7 @@ document.getElementById('next-step7').addEventListener('click', () => {
 // must not claim the model is staged.
 window._invalidateStagedModel = function _invalidateStagedModel() {
     if (config.model_cache_verified || config.model_cache_verified_dest) {
-        config.model_cache_verified = false;
-        config.model_cache_verified_for = null;
-        config.model_cache_verified_dest = null;
-        config.model_cache_ready = false;
-        saveConfig();
+        window._clearStagedModel();
         if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
     }
 };

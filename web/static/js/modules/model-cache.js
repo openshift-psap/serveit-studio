@@ -163,10 +163,7 @@
         var model = (config.model || '').trim();
         // Verification is model-scoped: any selection change invalidates it.
         if (config.model_cache_verified_for !== model || !config.model_cache_verified_dest) {
-            config.model_cache_verified = false;
-            config.model_cache_verified_for = null;
-            config.model_cache_verified_dest = null;
-            config.model_cache_ready = false;
+            window._clearStagedModel();
         }
         var isBlis = !!config.use_blis;
         if (isBlis || !model) {
@@ -176,8 +173,8 @@
         }
         // Local-disk staging happens at storage setup; don't stage here.
         if ((config || {}).local_disk_path) {
+            window._clearStagedModel();
             config.model_cache_ready = true;
-            config.model_cache_verified = false;
             saveConfig();
             _setState('ready');
             _renderStatus(_deferredHtml(model), 'info');
@@ -258,11 +255,7 @@
     // ── Server result ─────────────────────────────────────────────────────
     function _resetForFailure(model, data) {
         _setState('error');
-        config.model_cache_ready = false;
-        config.model_cache_verified = false;
-        config.model_cache_verified_for = null;
-        config.model_cache_verified_dest = null;
-        saveConfig();
+        window._clearStagedModel();
         window._lastDownloadErrorModel = model;
         window._lastDownloadError = (data && data.error) || 'unknown error';
         // WHY: which path (mode), which PVCs, and which job to inspect.
@@ -351,9 +344,8 @@
                 if (data.staged === false) {
                     // Staged at storage setup instead — unblock Next but
                     // don't mark verified (the storage step still needs to run).
+                    window._clearStagedModel();
                     config.model_cache_ready = true;
-                    config.model_cache_verified = false;
-                    config.model_cache_verified_for = null;
                     saveConfig();
                     _setState('ready');
                     _renderStatus(_deferredHtml(model), 'info');
@@ -371,10 +363,9 @@
                     // Download succeeded but the server couldn't pin down the
                     // destination identity — the cache exists, so let the user
                     // continue; storage setup re-checks and re-stages if needed.
+                    window._clearStagedModel();
                     config.model_cache_ready = true;
-                    config.model_cache_verified = false;
-                    config.model_cache_verified_for = null;
-                    config.model_cache_verified_dest = null;
+                    saveConfig();
                     if (typeof logToConsole === 'function') {
                         logToConsole('ℹ️ Download finished, but the cache destination could not be pinned down — storage setup will verify before the run starts', 'warning');
                     }

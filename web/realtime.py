@@ -557,7 +557,7 @@ def _download_model_now_inner(data):
     if mode == 'existing':
         if not _wait_for_pvc_bound(existing_pvc, TARGET_NAMESPACE, timeout_s=10, poll_s=1):
             log_to_ui(f'❌ Existing PVC {existing_pvc} is missing or not Bound — pick a Ready PVC in Step 2', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'existing', 'pvcs': [existing_pvc], 'error': f'existing PVC {existing_pvc} is not Bound'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'existing', 'pvcs': [existing_pvc], 'jobs': [], 'error': 'existing PVC is not Bound — pick a Ready PVC in Step 2'})
             return
         pvcs = [existing_pvc]
         log_to_ui(f'📦 Downloading {model} into existing PVC {existing_pvc}… (already-present files are skipped)', 'info')
@@ -586,11 +586,11 @@ def _download_model_now_inner(data):
                 missing = [n for n in configured_names if n not in bound_names]
         if missing:
             log_to_ui(f'❌ Per-node cache PVCs not Ready: {missing} — those nodes would never get the model', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'per_node', 'pvcs': sorted(missing), 'jobs': [], 'error': f'node cache PVC(s) not Ready: {", ".join(missing)} — fix the NFS storage classes or storage setup'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'per_node', 'pvcs': sorted(missing), 'jobs': [], 'error': 'per-node cache PVC(s) not Ready — fix the NFS storage classes (names above)'})
             return
         if not pvcs:
             log_to_ui('❌ Could not create per-node model-cache PVCs — see console', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'per_node', 'pvcs': pvcs, 'error': 'could not create per-node model-cache PVCs — fix the NFS storage classes or storage setup'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'per_node', 'pvcs': [], 'jobs': [], 'error': 'could not create per-node model-cache PVCs — fix the NFS storage classes or storage setup'})
             return
         log_to_ui(f'📦 Downloading {model} to {len(pvcs)} node cache PVC(s)… (already-present files are skipped)', 'info')
     if mode == 'shared':
@@ -600,7 +600,7 @@ def _download_model_now_inner(data):
         if not _ensure_shared_pvc(pvc_name, TARGET_NAMESPACE,
                                   saved_cfg.get('storage_class') or '',
                                   saved_cfg.get('pvc_size') or '256'):
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'shared', 'pvcs': [pvc_name], 'jobs': [], 'error': f'shared PVC {pvc_name} is not Ready — stage at storage setup or fix the PVC'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'shared', 'pvcs': [pvc_name], 'jobs': [], 'error': 'shared PVC is not Ready — stage at storage setup or fix the PVC'})
             return
         pvcs = [pvc_name]
         mode = 'shared'
@@ -623,7 +623,13 @@ def _download_model_now_inner(data):
     except Exception as e:
         logger.exception('model download crashed')
         log_to_ui(f'❌ Model download crashed: {e}', 'error')
+        try:
+            _pvcs = list(pvcs)
+        except Exception:
+            _pvcs = []
         socketio.emit('model_download_result', {'model': model, 'success': False,
+                                                'mode': _mode_or_none(saved_cfg), 'pvcs': _pvcs,
+                                                'jobs': [_job_name(p) for p in _pvcs],
                                                 'error': f'Download crashed: {e} — see server logs for the full traceback'})
         return
     if not ok:
@@ -1627,26 +1633,19 @@ def _validate_model_id(model):
     return bool(model) and bool(_MODEL_ID_RE.match(model))
 
 
-def _job_name(pvc):
-    """job-name label values must be ≤63 chars — keep the tail (the
-    distinguishing part) plus a short hash of the full name, so two long PVCs
-    sharing a trailing substring cannot collide on one job name."""
-    full = f'model-download-{pvc}'
-    if len(full) <= 63:
-        return full
-    digest = hashlib.sha1(pvc.encode()).hexdigest()[:8]
-    keep = 63 - len('model-download-') - len(digest) - 1
-    return f'model-download-{pvc[-keep:]}-{digest}'
-
-
 def _bounded_name(name):
-    """Cap a generated job name at the 63-char k8s label limit — on overflow
-    keep the head and hash-tag the tail (same scheme as _job_name) so long
-    node suffixes / run ids can't silently exceed the pod job-name label."""
+    """Cap a generated job name at the 63-char k8s label limit. On overflow
+    keep the head (the readable prefix) plus a SHA-1 tag of the full name —
+    two long names sharing a prefix/suffix cannot collide on one job name."""
     if len(name) <= 63:
         return name
     digest = hashlib.sha1(name.encode()).hexdigest()[:8]
     return f'{name[:63 - 9]}-{digest}'
+
+
+def _job_name(pvc):
+    """Job name for a PVC download — ≤63 chars, hash-tagged on overflow."""
+    return _bounded_name(f'model-download-{pvc}')
 
 
 def _existing_pvc_target(cfg):
@@ -3084,10 +3083,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
     cluster-level llm-d-hf-token secret (get -> decode -> retry) — the same
     fallback the model-info path uses. Snapshot skip makes the re-run cheap.
     """
-    try:
-        ok, failed = _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, **render_kwargs)
-    except ValueError:
-        raise
+    ok, failed = _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, **render_kwargs)
     if not ok and hf_token:
         try:
             from web.routes_api import _get_hf_token_fallback
@@ -3208,9 +3204,14 @@ def _launch_or_fail(data, saved, model, hf_token):
         _launch_optimization_from_config(data, saved, model, hf_token)
         return True
     except Exception as e:
+        # Every sibling failure path retracts the running state — do the same
+        # here or the client toggle stays in "running" forever.
+        reset_optimization_state('Optimization launch failed')
         emit('storage_setup_result', {
             'success': False,
             'mode': _mode_or_none({**(saved or {}), **(data or {})}),
+            'pvcs': [],
+            'jobs': [],
             'dest': (data or {}).get('model_cache_verified_dest'),
             'error': f'Model staged, but the optimization could not start: {e}'})
         return False
@@ -3460,7 +3461,7 @@ def handle_setup_storage(data):
                     'mode': 'existing',
                     'pvcs': [existing_pvc],
                     'jobs': [],
-                    'error': f'existing PVC {existing_pvc} is missing or not Bound — fix it or pick another storage option in Step 2'})
+                    'error': 'existing PVC is missing or not Bound — fix it or pick another storage option in Step 2'})
                 return
             log_to_ui(f'✅ Using existing PVC: {existing_pvc} (Bound)', 'success')
 
@@ -3474,7 +3475,9 @@ def handle_setup_storage(data):
                     model, [existing_pvc], namespace, hf_token, lora_gen, _draft,
                     dest_desc=f'the existing PVC {existing_pvc}')
                 if not _ok_extras:
-                    emit('storage_setup_result', {'success': False, 'error': _err_extras})
+                    emit('storage_setup_result', {'success': False,
+                                                  'mode': 'existing', 'pvcs': [existing_pvc], 'jobs': [],
+                                                  'error': _err_extras})
                     reset_optimization_state('Model staging failed')
                     return
             else:
@@ -3484,7 +3487,10 @@ def handle_setup_storage(data):
                     _fp = _failed_pvcs or [existing_pvc]
                     emit('storage_setup_result', {
                         'success': False,
-                        'error': f'Model {model} not staged on {existing_pvc}: {", ".join(_fp)} — job name: {", ".join(_job_name(p) for p in _fp)} — see console'})
+                        'mode': 'existing',
+                        'pvcs': _fp,
+                        'jobs': [_job_name(p) for p in _fp],
+                        'error': 'Model download failed — see console for the job logs (job names above)'})
                     reset_optimization_state('Model staging failed')
                     return
             log_to_ui('✅ Model available on node caches', 'success')
@@ -3699,7 +3705,9 @@ def handle_setup_storage(data):
                     model, dest_pvcs, namespace, hf_token, lora_gen, _draft,
                     dest_desc='the node caches')
                 if not _ok_extras:
-                    emit('storage_setup_result', {'success': False, 'error': _err_extras})
+                    emit('storage_setup_result', {'success': False,
+                                                  'mode': 'per_node', 'pvcs': dest_pvcs, 'jobs': [],
+                                                  'error': _err_extras})
                     reset_optimization_state('Model staging failed')
                     return
                 if not _launch_or_fail(data, saved, model, hf_token):
@@ -3818,7 +3826,9 @@ def handle_setup_storage(data):
                 model, [pvc_name], namespace, hf_token, lora_gen, _draft,
                 dest_desc='the shared cache')
             if not _ok_extras:
-                emit('storage_setup_result', {'success': False, 'error': _err_extras})
+                emit('storage_setup_result', {'success': False,
+                                              'mode': 'shared', 'pvcs': [pvc_name], 'jobs': [],
+                                              'error': _err_extras})
                 reset_optimization_state('Model staging failed')
                 return
             if not _launch_or_fail(data, saved, model, hf_token):

@@ -7,6 +7,16 @@ window._modelDownloadActive = function() {
     return window._modelDownloadState === 'downloading' || window._modelDownloadState === 'blocked';
 };
 
+// The verified-cache reset is needed at every staged-model invalidation site —
+// one helper, no drifting copies of the four field resets.
+window._clearStagedModel = function() {
+    config.model_cache_verified = false;
+    config.model_cache_verified_for = null;
+    config.model_cache_verified_dest = null;
+    config.model_cache_ready = false;
+    saveConfig();
+};
+
 function saveConfig() {
     // Hard-clamp numeric workload fields against the detected model max (if any)
     if (typeof applyModelMaxClamps === 'function') applyModelMaxClamps();

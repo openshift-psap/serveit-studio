@@ -90,7 +90,7 @@ def reset_optimization_state(reason: str = ""):
 _active_stream_jobs = set()  # names of jobs being streamed (supports per-node fan-out)
 
 
-def _wait_for_jobs(kubectl, jobs, namespace, timeout_s=1800):
+def _wait_for_jobs(kubectl, jobs, timeout_s=1800):
     """Block until every job reports succeeded (True) or one fails / the
     deadline passes (False). Used before auto-starting the optimization so a
     draft/aux model job the run depends on is never launched half-staged."""
@@ -296,7 +296,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
         if pod_phase == "Succeeded":
             log_to_ui("✅ Model download completed successfully!", "success", job_name=job_name)
             if auto_start:
-                if wait_for and not _wait_for_jobs(kubectl, wait_for, namespace):
+                if wait_for and not _wait_for_jobs(kubectl, wait_for):
                     log_to_ui("❌ Auxiliary model job(s) did not succeed — not launching the run", "error", job_name=job_name)
                     socketio.emit("storage_download_complete", {"success": False, "job_name": ", ".join(wait_for)})
                     reset_optimization_state("Draft/auxiliary model download failed")
@@ -451,7 +451,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
         else:
             log_to_ui(f"⚠️ Pod did not reach Succeeded status (current: {pod_phase})", "warning", job_name=job_name)
             if auto_start:
-                socketio.emit("storage_download_complete", {"success": False, "job_name": job_name})
+                socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "reason": f"pod phase {pod_phase}"})
                 log_to_ui("   Deployment will not be triggered automatically", "warning", job_name=job_name)
                 reset_optimization_state("Model download did not complete")
 
