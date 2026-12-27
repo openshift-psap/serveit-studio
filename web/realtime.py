@@ -1555,6 +1555,13 @@ spec:
         kubectl.run(['delete', 'pod', pod_name, '-n', namespace], check=False)
         return None
 
+def _pvc_uid(name, namespace):
+    """kubectl-get a PVC's uid; '?' if it doesn't exist / is unreadable."""
+    r = KubectlRunner(namespace=namespace).run(
+        ['get', 'pvc', name, '-o', 'jsonpath={.metadata.uid}'], check=False, timeout=10)
+    return (r.stdout or '').strip() or '?'
+
+
 def _staging_destination(cfg):
     """(mode, sorted-pvc-list) for the Step-2 storage decision — mirrors the
     branch logic in handle_download_model_now. Used to enforce that the
@@ -1562,15 +1569,18 @@ def _staging_destination(cfg):
     cfg = cfg or {}
     existing = cfg.get('existing_pvc_name') or (cfg.get('pvc_name') if cfg.get('use_existing_pvc') else None)
     if existing:
-        return 'existing', [existing]
+        return 'existing', [_pvc_uid(existing, TARGET_NAMESPACE)]
     if cfg.get('per_node_storage'):
-        # Bound-only listing — the destination the download job will use
-        pvcs = sorted(_node_cache_pvcs(TARGET_NAMESPACE))
+        # Bound-only listing with UIDs — the destination the download job will
+        # use. A re-created PVC keeps its name but not its uid, so the
+        # verification flag is invalidated by a wipe-and-recreate.
+        pvcs = sorted(f'{n}:{_pvc_uid(n, TARGET_NAMESPACE)}'
+                      for n in _node_cache_pvcs(TARGET_NAMESPACE))
         return 'per_node', pvcs
     if cfg.get('local_disk_path'):
         return 'local_disk', [f'local_disk:{cfg["local_disk_path"]}']
     name = cfg.get('pvc_name') or 'serveit-cache'
-    return 'shared', [name]
+    return 'shared', [_pvc_uid(name, TARGET_NAMESPACE)]
 
 
 def _dest_key(cfg):
@@ -1609,11 +1619,9 @@ def _normalize_pvc_size(value, default='256'):
 
 def _wait_for_pvc_bound(name, namespace, timeout_s=120, poll_s=3):
     """Poll until the PVC reports phase Bound (or timeout). Returns True if Bound."""
-    import subprocess as _sp
     for _ in range(int(timeout_s // poll_s)):
-        r = _sp.run(['kubectl', 'get', 'pvc', name, '-n', namespace,
-                     '-o', 'jsonpath={.status.phase}'],
-                    capture_output=True, text=True, timeout=10, check=False)
+        r = KubectlRunner(namespace=namespace).run(
+            ['get', 'pvc', name, '-o', 'jsonpath={.status.phase}'], check=False, timeout=10)
         if (r.stdout or '').strip() == 'Bound':
             return True
         gsleep(poll_s)
@@ -1626,6 +1634,7 @@ def _load_saved_config_from_db():
             row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
             return json.loads(row['config_json']) if row and row['config_json'] else {}
     except Exception:
+        logger.warning('ui_session_state unreadable — falling back to client-sent config', exc_info=True)
         return {}
 
 def _detect_pvc_access_mode(storage_class):
@@ -2809,7 +2818,6 @@ def _ensure_node_cache_pvcs(saved_cfg, namespace):
     Returns True when every per-node PVC exists afterwards (so the selection-time
     download can stream into them).
     """
-    import subprocess as _sp
     from core import TemplateManager
     nfs = saved_cfg.get('node_nfs_pvcs') or []
     if not nfs:
@@ -2823,8 +2831,8 @@ def _ensure_node_cache_pvcs(saved_cfg, namespace):
             log_to_ui('❌ Per-node NFS entry missing suffix/pvc_name — cannot create the node cache PVC', 'error')
             return False
         storage_class = f'nfs-{suffix}'
-        r = _sp.run(['kubectl', 'get', 'pvc', name, '-n', namespace, '-o', 'name'],
-                    capture_output=True, text=True, timeout=10, check=False)
+        r = KubectlRunner(namespace=namespace).run(
+            ['get', 'pvc', name, '-o', 'name'], check=False, timeout=10)
         if r.returncode == 0 and r.stdout.strip():
             continue
         pvc_yaml = tm.render_template(
@@ -2835,8 +2843,8 @@ def _ensure_node_cache_pvcs(saved_cfg, namespace):
             storage_size=size,
             pvc_access_mode=_detect_pvc_access_mode(storage_class),
         )
-        r = _sp.run(['kubectl', 'apply', '-f', '-'],
-                    input=pvc_yaml, capture_output=True, text=True, timeout=60, check=False)
+        r = KubectlRunner(namespace=namespace).run(
+            ['apply', '-f', '-'], input_data=pvc_yaml, check=False, timeout=60)
         if r.returncode != 0:
             log_to_ui(f'❌ Could not create PVC {name}: {r.stderr.strip()[:150]}', 'error')
             return False
@@ -2854,11 +2862,9 @@ def _ensure_node_cache_pvcs(saved_cfg, namespace):
 def _ensure_shared_pvc(name, namespace, storage_class, pvc_size):
     """Create the shared model-cache PVC if missing (mirrors the storage-step
     behavior). Returns True when the PVC exists afterwards."""
-    import subprocess as _sp
     from core import TemplateManager
-    r = _sp.run(['kubectl', 'get', 'pvc', name, '-n', namespace,
-                 '-o', 'jsonpath={.status.phase}'],
-                capture_output=True, text=True, timeout=15, check=False)
+    r = KubectlRunner(namespace=namespace).run(
+        ['get', 'pvc', name, '-o', 'jsonpath={.status.phase}'], check=False, timeout=15)
     phase = (r.stdout or '').strip()
     if r.returncode == 0 and phase == 'Bound':
         log_to_ui(f'✅ Using existing PVC {name} ({phase})', 'success')
@@ -2879,8 +2885,8 @@ def _ensure_shared_pvc(name, namespace, storage_class, pvc_size):
             storage_size=size,
             pvc_access_mode=access_mode,
         )
-        r = _sp.run(['kubectl', 'apply', '-f', '-'],
-                    input=pvc_yaml, capture_output=True, text=True, timeout=60, check=False)
+        r = KubectlRunner(namespace=namespace).run(
+            ['apply', '-f', '-'], input_data=pvc_yaml, check=False, timeout=60)
         if r.returncode != 0:
             log_to_ui(f'❌ Could not create PVC {name}: {(r.stderr or r.stdout).strip()[:200]}', 'error')
             return False
@@ -2899,10 +2905,10 @@ def _node_cache_pvcs(namespace, include_pvc=None):
     """Model-cache PVCs to verify: per-node caches plus the deployment's
     own pvc_name (node-local LVMS volumes are what the pods actually
     mount when the payload names an existing PVC)."""
-    import subprocess as _sp
-    r = _sp.run(['kubectl', 'get', 'pvc', '-n', namespace,
-                 '-o', 'jsonpath={range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\n"}{end}'],
-                capture_output=True, text=True, timeout=15, check=False)
+    r = KubectlRunner(namespace=namespace).run(
+        ['get', 'pvc',
+         '-o', 'jsonpath={range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\n"}{end}'],
+        check=False, timeout=15)
     pvcs = []
     for line in (r.stdout or '').splitlines():
         parts = line.split('\t')
@@ -2979,21 +2985,27 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
     completed successfully; failed_pvcs lists the destinations whose jobs
     could not be created or exhausted retries.
     """
-    import subprocess as _sp
     from core import TemplateManager
     tm = TemplateManager()
-    jobs = []
+    # job-name label values must be ≤63 chars — keep the tail (the distinguishing part)
+    def _job_name(pvc):
+        full = f'model-download-{pvc}'
+        return full if len(full) <= 63 else 'model-download-' + pvc[-48:]
+
+    jobs = []            # job names, in order
+    job_pvc = {}         # job_name -> pvc
     for pvc in pvcs:
-        job_name = f'model-download-{pvc}'
+        job_name = _job_name(pvc)
+        job_pvc[job_name] = pvc
         job_yaml = tm.render_template(
             'prereq/model-download-job.yaml.j2',
             job_name=job_name, namespace=namespace, test_id='model-select',
             model_name=model, pvc_name=pvc, hf_token=hf_token,
             tolerate_all_taints=True, **render_kwargs)
-        _sp.run(['kubectl', 'delete', 'job', job_name, '-n', namespace, '--ignore-not-found'],
-                capture_output=True, text=True, timeout=15, check=False)
-        r = _sp.run(['kubectl', 'apply', '-f', '-', '-n', namespace],
-                    input=job_yaml, capture_output=True, text=True, timeout=30, check=False)
+        KubectlRunner(namespace=namespace).run(
+            ['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
+        r = KubectlRunner(namespace=namespace).run(
+            ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
         if r.returncode == 0:
             jobs.append(job_name)
             from web.optimization import stream_job_logs
@@ -3001,18 +3013,18 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
         else:
             log_to_ui(f'   ❌ download job failed to start on {pvc}: {r.stderr.strip()[:150]}', 'error')
     if len(jobs) != len(pvcs):
-        failed = [p for p in pvcs if f'model-download-{p}' not in jobs]
+        failed = [job_pvc[jn] for jn in jobs] + [p for p in pvcs if p not in job_pvc.values()]
         log_to_ui(f'❌ Download aborted — could not start jobs on: {failed}; cleaning up partial jobs', 'error')
         for jn in jobs:
-            _sp.run(['kubectl', 'delete', 'job', jn, '-n', namespace, '--ignore-not-found'],
-                    capture_output=True, text=True, timeout=10, check=False)
+            KubectlRunner(namespace=namespace).run(
+                ['delete', 'job', jn, '--ignore-not-found'], check=False, timeout=10)
         return False, failed
     for job_name in jobs:
         for _ in range(180):  # ~15 min per job — beyond this it's wedged, not slow
             gsleep(5)
-            r = _sp.run(['kubectl', 'get', 'job', job_name, '-n', namespace,
-                         '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
-                        capture_output=True, text=True, timeout=10, check=False)
+            r = KubectlRunner(namespace=namespace).run(
+                ['get', 'job', job_name, '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
+                check=False, timeout=10)
             parts = (r.stdout or '').strip().split(',')
             if parts and parts[0] == '1':
                 log_to_ui(f'   ✅ {job_name} completed', 'success')
@@ -3025,13 +3037,13 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
                 failed_count = 0
             if failed_count >= 3:
                 log_to_ui(f'   ❌ {job_name} exhausted retries (pod failures: {failed_count})', 'error')
-                return False, [job_name.removeprefix('model-download-')]
+                return False, [job_pvc.get(job_name, job_name)]
             # Detect unschedulable / image-pull-backoff pods early — the job
             # never increments failed and pending pods never succeed.
-            pods_r = _sp.run(['kubectl', 'get', 'pods', '-n', namespace,
-                              '-l', f'job-name={job_name}',
-                              '-o', 'jsonpath={.items[*].status.phase}:{.items[*].status.containerStatuses[?(@.state.waiting.reason)].state.waiting.reason}'],
-                             capture_output=True, text=True, timeout=10, check=False)
+            pods_r = KubectlRunner(namespace=namespace).run(
+                ['get', 'pods', '-l', f'job-name={job_name}',
+                 '-o', 'jsonpath={.items[*].status.phase}:{.items[*].status.containerStatuses[?(@.state.waiting.reason)].state.waiting.reason}'],
+                check=False, timeout=10)
             pods_out = (pods_r.stdout or '').strip()
             if pods_out:
                 waiting_reasons = [w for w in pods_out.split(':', 1)[1].split() if w]
@@ -3041,7 +3053,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
                     return False, [job_name.removeprefix('model-download-')]
         else:
             log_to_ui(f'   ❌ {job_name} timed out', 'error')
-            return False, [job_name.removeprefix('model-download-')]
+            return False, [job_pvc.get(job_name, job_name)]
     return True, []
 
 

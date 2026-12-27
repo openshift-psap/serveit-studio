@@ -1155,11 +1155,11 @@ def _get_hf_token_fallback():
     if cached:
         return cached
     import base64 as _b64
-    import subprocess as _sp
+    from core.k8s_utils import KubectlRunner
     try:
-        r = _sp.run(['kubectl', 'get', 'secret', 'llm-d-hf-token', '-n', TARGET_NAMESPACE,
-                     '-o', 'jsonpath={.data.HF_TOKEN}'],
-                    capture_output=True, text=True, timeout=10, check=False)
+        r = KubectlRunner(namespace=TARGET_NAMESPACE).run(
+            ['get', 'secret', 'llm-d-hf-token', '-o', 'jsonpath={.data.HF_TOKEN}'],
+            check=False, timeout=10)
         tok = (r.stdout or '').strip()
         if r.returncode == 0 and tok:
             token = _b64.b64decode(tok).decode().strip()

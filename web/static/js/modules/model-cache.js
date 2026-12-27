@@ -14,23 +14,14 @@
 
     var _downloading = false;
 
-    // Mirrors server-side _staging_destination/_dest_key so client and server
-    // agree on what "staged for this destination" means (spec: no cross-model
-    // leakage, no stale "ready" after Step 2 storage changes).
-    function _stagingDestination() {
-        var cfg = config || {};
-        var existing = cfg.existing_pvc_name || (cfg.use_existing_pvc ? cfg.pvc_name : null);
-        if (existing) return ['existing', [existing]];
-        if (cfg.per_node_storage) return ['per_node', ['per-node']];
-        if (cfg.local_disk_path) return ['local_disk', ['local_disk:' + cfg.local_disk_path]];
-        return ['shared', [cfg.pvc_name || 'serveit-cache']];
-    }
+    // Client trusts the SERVER-issued dest (stored at download time) — the
+    // client cannot know the live Bound PVC set, so it must not recompute it.
+    // The server re-checks the destination at storage setup and re-stages on
+    // mismatch, which is the authoritative guard against cross-model leakage.
     window._modelDestKeyOk = function () {
-        if (config.model_cache_verified !== true) return false;
-        if (config.model_cache_verified_for !== config.model) return false;
-        if (!config.model_cache_verified_dest) return false;
-        var d = _stagingDestination();
-        return config.model_cache_verified_dest === d[0] + ':' + d[1].slice().sort().join(',');
+        return config.model_cache_verified === true
+            && config.model_cache_verified_for === config.model
+            && !!config.model_cache_verified_dest;
     };
 
     function _statusBox() { return document.getElementById('model-cache-status'); }
