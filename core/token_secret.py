@@ -44,18 +44,19 @@ def stage_user_token_secret(namespace, job_name, hf_token):
     if not token:
         return None, None
     secret_name = _bounded_name(f'hf-token-{job_name}')
-    # stringData keeps the value out of base64 gymnastics; json.dumps produces
-    # a YAML-safe double-quoted scalar for typical hub tokens.
+    # Every interpolated scalar goes through json.dumps (JSON == YAML flow
+    # style) so a hostile charset in namespace/job_name can't break out of
+    # its mapping and inject a new field/kind into the applied manifest.
     secret_yaml = (
         'apiVersion: v1\n'
         'kind: Secret\n'
         'metadata:\n'
-        f'  name: {secret_name}\n'
-        f'  namespace: {namespace}\n'
+        f'  name: {json.dumps(secret_name)}\n'
+        f'  namespace: {json.dumps(namespace)}\n'
         '  labels:\n'
         '    app: llm-d\n'
         f'    {_LABEL_TEMPORARY}: "true"\n'
-        f'    job-name: {job_name}\n'
+        f'    job-name: {json.dumps(job_name)}\n'
         'type: Opaque\n'
         'stringData:\n'
         f'  HF_TOKEN: {json.dumps(token)}\n'

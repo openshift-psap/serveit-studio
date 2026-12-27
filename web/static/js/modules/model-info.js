@@ -272,6 +272,13 @@
             .then(function (d) {
                 if (seq !== fetchSeq) return;   // stale response
                 info = d || { known: false };
+                if (info.known === false && info.reason_class === 'not_accessible') {
+                    // Gated or removed repo: even the cluster fallback token
+                    // cannot read config.json. The user must supply a working HF key.
+                    if (typeof logToConsole === 'function') {
+                        logToConsole('⚠️ ' + (info.model || model) + ' is not accessible on Hugging Face — it may be gated or removed. Add or update a working Hugging Face token in Settings (the token needs access to this repo), then re-select the model.', 'warning');
+                    }
+                }
                 if (info.known && config.supports_mtp !== !!info.supports_mtp) {
                     config.supports_mtp = !!info.supports_mtp;
                     if (typeof saveConfig === 'function') saveConfig();

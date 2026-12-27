@@ -1148,6 +1148,30 @@ def _model_info_key(model, token):
 # Cached with the same bounded-TTL util as the model-info cache itself.
 _hf_fallback_cache = TtlCache(1, 300)
 
+def _classify_model_info_error(e):
+    """Bucket model-info failures so the UI can say the right thing.
+
+    not_accessible: HF rejected our credentials or the repo is gone
+      (401/403/404) — the user needs a token that can read this repo.
+    transient: network/5xx/offline — say nothing; a hiccup says nothing
+      about the model.
+    Anything else: unknown.
+    """
+    name = type(e).__name__
+    # Names, not class refs: huggingface_hub is imported lazily in core.
+    if name in ('GatedRepoError', 'RepositoryNotFoundError',
+                'RevisionNotFoundError', 'EntryNotFoundError',
+                'RepoNotFoundError', 'AccessDeniedError', 'AuthorizationError'):
+        return 'not_accessible'
+    if name in ('LocalEntryNotFoundError', 'OfflineModeIsEnabled',
+                'ConnectTimeout', 'ReadTimeout', 'ConnectError',
+                'ConnectionError', 'Timeout', 'HfHubHTTPError', 'HTTPError'):
+        return 'transient'
+    if name in ('ValueError', 'ValidationTypeError'):
+        return 'invalid_config'
+    return 'unknown'
+
+
 def _get_hf_token_fallback():
     # Cluster-level llm-d-hf-token — the same credential the model-download jobs
     # use. Only successes are cached; failures are retried on the next call.
@@ -1229,7 +1253,9 @@ def get_model_info():
     except Exception as e:
         # Unknown config.json / gated model / network hiccup → wizard continues unclamped.
         logger.info('model-info failed for %s: %s', model, e)
-        result = {'known': False, 'model': model, 'reason': type(e).__name__}
+        result = {'known': False, 'model': model,
+                  'reason': type(e).__name__,
+                  'reason_class': _classify_model_info_error(e)}
 
     if result.get('known'):
         _model_info_cache.put(_model_info_key(model, hf_token), result)
