@@ -157,6 +157,12 @@ class RecipeOptimizerConfig:
     # On 8-GPU-per-node clusters TP16 always spans 2 nodes and needs full-node
     # capacity — skipped by default; uncheck in Test Config to include it.
     skip_tp16: bool = True
+    # Per-architecture opt-out for the benchmark phases (full-coverage style
+    # runs only; single_test / job modes ignore these). BLIS runs honor them
+    # identically — the skipped phase is omitted from the simulated plan too.
+    skip_aggregated: bool = False
+    skip_pd: bool = False
+    skip_ep: bool = False
 
     # LoRA serving: mount N adapters (agent-01..agent-N) on every serving pod.
     # Deployment-level capability — identical adapter set on all ranks/roles

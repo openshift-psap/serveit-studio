@@ -119,6 +119,7 @@
                 loraOn: !!config.lora_enabled,
                 loraMode: config.lora_benchmark_mode,
                 skip16: config.skip_tp16 !== false,
+                skipArch: [!!config.skip_aggregated, !!config.skip_pd, !!config.skip_ep],
                 // Jobs-morph + advanced-vLLM sizing knobs
                 sta: config.single_test_architecture, stp: config.single_test_tp,
                 sr: config.single_test_replicas, spp: config.single_test_pipeline_parallelism,

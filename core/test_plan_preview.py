@@ -169,10 +169,14 @@ def _sweep_items(cfg, prefix):
 
 def _lora_sweep_items(cfg):
     items = []
+    if not getattr(cfg, 'lora_enabled', False):
+        # LoRA sweeps are only meaningful when LoRA itself is enabled —
+        # lora_benchmark_mode defaults to "round_robin" (truthy), so gating on
+        # the mode string alone surfaced the sweep for every run.
+        return items
     if getattr(cfg, 'lora_sweep_enabled', False):
         items.extend(_sweep_items(cfg, 'lora_sweep'))
-    if getattr(cfg, 'lora_enabled', False) or getattr(cfg, 'lora_benchmark_mode', ''):
-        items.append({'label': 'LoRA benchmark run (enabled sweeps)'})
+    items.append({'label': 'LoRA benchmark run (enabled sweeps)'})
     return items
 
 
@@ -352,7 +356,8 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                               else f'{len(prefill_items)} prefill probes × ({CALIBRATION_PREFILL_S}s + ~{model_load_s // 60} min load)')})
 
     # Aggregated search — one test per valid TP (full workload)
-    include_agg = objective in ('full_coverage', 'balanced', 'throughput', 'aggregated_only')
+    skip_agg = bool(getattr(cfg, 'skip_aggregated', False))
+    include_agg = (not skip_agg) and objective in ('full_coverage', 'balanced', 'throughput', 'aggregated_only')
     if include_agg:
         agg_items = []
         for tp in tp_options:
@@ -372,7 +377,8 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                                   else f'{len(agg_items)} aggregated configurations × ({test_duration}s + ~{model_load_s // 60} min load)')})
 
     # PD candidate pairs — splits adapt after calibration
-    include_pd = objective in ('full_coverage', 'balanced', 'ttft', 'pd_only') and has_rdma
+    include_pd = (not bool(getattr(cfg, 'skip_pd', False))
+                  and objective in ('full_coverage', 'balanced', 'ttft', 'pd_only') and has_rdma)
     if include_pd:
         pairs = _tp_pairs(tp_options, **_pair_kwargs(cfg))
         pair_items = [{'label': f'PTP{p}/DTP{d} · split up to {MAX_PD_SPLITS_PER_PAIR}× (est.)',
@@ -389,7 +395,8 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                                        f'({test_duration}s + ~{model_load_s // 60} min load) — splits adapt after calibration')})
 
     # EP search — MoE only, and only with RDMA
-    include_ep = objective in ('full_coverage', 'balanced', 'throughput', 'ep_only', 'dpep_only') and has_rdma
+    include_ep = (not bool(getattr(cfg, 'skip_ep', False))
+                  and objective in ('full_coverage', 'balanced', 'throughput', 'ep_only', 'dpep_only') and has_rdma)
     if is_moe and include_ep:
         ep_configs = _ep_grid(tp_options, total_gpus=total_gpus,
                               num_experts=num_experts,

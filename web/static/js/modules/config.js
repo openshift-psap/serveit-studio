@@ -286,6 +286,12 @@ function updateUIFromConfig() {
         if (pgd) pgd.checked = config.asymmetric_allow_prefill_gt_decode !== false;
     }
 
+    // Restore per-architecture toggles (default: all enabled)
+    [['agg', 'skip_aggregated'], ['pd', 'skip_pd'], ['ep', 'skip_ep']].forEach(function (pair) {
+        var el = document.getElementById('arch-' + pair[0] + '-toggle');
+        if (el) el.checked = config[pair[1]] !== true;
+    });
+
     // Restore Skip TP16 toggle (default: skip)
     if (document.getElementById('skip-tp16')) {
         var s16On = config.skip_tp16 !== false;
@@ -945,6 +951,9 @@ function updateStartStepVisibility() {
     gate('cond-step11', !!(config.calibrated_load_enabled || config.inferencex_sweep_enabled));
     gate('cond-step12', !!config.supports_mtp);              // model must support MTP
     gate('cond-step13', !!config.cache_sweep_enabled);       // cache-hit sweep
+    gate('cond-agg', config.skip_aggregated !== true);       // per-architecture opt-out
+    gate('cond-pd', config.skip_pd !== true);                // per-architecture opt-out
+    gate('cond-pd-agg', config.skip_pd !== true && config.skip_aggregated !== true); // PD-vs-AGG needs both
 }
 window.updateStartStepVisibility = updateStartStepVisibility;
 
@@ -1576,6 +1585,9 @@ function applyReportConfig(recId) {
     config.use_achievable_qps = !!ts.use_achievable_qps;
     config.allow_asymmetric_tp = !!ts.allow_asymmetric_tp;
     config.skip_tp16 = ts.skip_tp16 != null ? !!ts.skip_tp16 : true;
+    config.skip_aggregated = !!ts.skip_aggregated;
+    config.skip_pd = !!ts.skip_pd;
+    config.skip_ep = !!ts.skip_ep;
     config.lora_enabled = !!ts.lora_enabled;
     config.lora_num_adapters = ts.lora_num_adapters || 20;
     config.cache_sweep_enabled = !!ts.cache_sweep_enabled;

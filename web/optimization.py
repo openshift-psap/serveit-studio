@@ -351,6 +351,9 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None):
                     "tp_pair_top_n": saved_config.get("tp_pair_top_n", 4),
                     "allow_asymmetric_tp": saved_config.get("allow_asymmetric_tp", False),
                     "skip_tp16": saved_config.get("skip_tp16", True),
+                    "skip_aggregated": saved_config.get("skip_aggregated", False),
+                    "skip_pd": saved_config.get("skip_pd", False),
+                    "skip_ep": saved_config.get("skip_ep", False),
                     "lora_enabled": saved_config.get("lora_enabled", False),
                     "lora_num_adapters": saved_config.get("lora_num_adapters", 20),
                     "lora_adapter_size_mb": saved_config.get("lora_adapter_size_mb"),
@@ -646,6 +649,9 @@ def run_optimization_background(data):
         tp_pair_top_n = int(_get("tp_pair_top_n", 4))
         allow_asymmetric_tp = _get("allow_asymmetric_tp", False)
         skip_tp16 = _get("skip_tp16", True)
+        skip_aggregated = _get("skip_aggregated", False)
+        skip_pd = _get("skip_pd", False)
+        skip_ep = _get("skip_ep", False)
         lora_enabled = _get("lora_enabled", False)
         lora_num_adapters = int(_get("lora_num_adapters", 20) or 20)
         lora_adapter_size_mb = _get("lora_adapter_size_mb")
@@ -1079,6 +1085,9 @@ data:
                 tp_pair_top_n=tp_pair_top_n,
                 allow_asymmetric_tp=allow_asymmetric_tp,
                 skip_tp16=skip_tp16,
+                skip_aggregated=skip_aggregated,
+                skip_pd=skip_pd,
+                skip_ep=skip_ep,
                 lora_enabled=lora_enabled,
                 lora_num_adapters=lora_num_adapters,
                 lora_adapter_size_mb=lora_adapter_size_mb,

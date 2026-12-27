@@ -122,26 +122,37 @@ class TTFTStrategy(OptimizationStrategy):
             return
 
         # Step 6: Aggregated configuration search
-        self.opt.log("STEP 6: Aggregated Configuration Search", 'decision')
-        self.opt.log("-" * 80, 'info')
-        self.opt._search_aggregated_configs()
-        self.opt.log("", 'info')
+        if getattr(self.opt.config, 'skip_aggregated', False):
+            self.opt.log("STEP 6: Aggregated Configuration Search — SKIPPED (disabled by user)", 'decision')
+            self.opt.aggregated_search_results = []
+        else:
+            self.opt.log("STEP 6: Aggregated Configuration Search", 'decision')
+            self.opt.log("-" * 80, 'info')
+            self.opt._search_aggregated_configs()
+            self.opt.log("", 'info')
         if self.opt._should_stop():
             return
 
         # Step 7: Find optimal P/D split
-        self.opt.log("STEP 7: P/D Split Optimization (Pareto Front)", 'decision')
-        self.opt.log("-" * 80, 'info')
-        self.opt._optimize_pd_splits()
-        self.opt.log("", 'info')
+        if getattr(self.opt.config, 'skip_pd', False):
+            self.opt.log("STEP 7: P/D Split Optimization — SKIPPED (disabled by user)", 'decision')
+            self.opt.pareto_results = []
+        else:
+            self.opt.log("STEP 7: P/D Split Optimization (Pareto Front)", 'decision')
+            self.opt.log("-" * 80, 'info')
+            self.opt._optimize_pd_splits()
+            self.opt.log("", 'info')
         if self.opt._should_stop():
             return
 
         # Step 8: Compare PD vs Aggregated (no new tests)
-        self.opt.log("STEP 8: PD vs Aggregated Comparison", 'decision')
-        self.opt.log("-" * 80, 'info')
-        self.opt._validate_pd_vs_aggregated()
-        self.opt.log("", 'info')
+        if getattr(self.opt.config, 'skip_pd', False) or getattr(self.opt.config, 'skip_aggregated', False):
+            self.opt.log("STEP 8: PD vs Aggregated Comparison — SKIPPED (architecture deselected)", 'decision')
+        else:
+            self.opt.log("STEP 8: PD vs Aggregated Comparison", 'decision')
+            self.opt.log("-" * 80, 'info')
+            self.opt._validate_pd_vs_aggregated()
+            self.opt.log("", 'info')
         if self.opt._should_stop():
             return
 
@@ -186,34 +197,49 @@ class ThroughputStrategy(OptimizationStrategy):
 
     def execute(self):
         # Steps 4-5: Calculate EP configurations
-        self.opt.log("STEPS 4-5: EP Configuration Space", 'decision')
-        self.opt.log("-" * 80, 'info')
-        self._calculate_ep_configs()
-        self.opt.log("", 'info')
+        if getattr(self.opt.config, 'skip_ep', False):
+            self.opt.log("STEPS 4-5: EP Configuration Space — SKIPPED (disabled by user)", 'decision')
+            self.opt.ep_configs = []
+        else:
+            self.opt.log("STEPS 4-5: EP Configuration Space", 'decision')
+            self.opt.log("-" * 80, 'info')
+            self._calculate_ep_configs()
+            self.opt.log("", 'info')
         if self.opt._should_stop():
             return
 
         # Step 6: Aggregated configuration search
-        self.opt.log("STEP 6: Aggregated Configuration Search", 'decision')
-        self.opt.log("-" * 80, 'info')
-        self.opt._search_aggregated_configs()
-        self.opt.log("", 'info')
+        if getattr(self.opt.config, 'skip_aggregated', False):
+            self.opt.log("STEP 6: Aggregated Configuration Search — SKIPPED (disabled by user)", 'decision')
+            self.opt.aggregated_search_results = []
+        else:
+            self.opt.log("STEP 6: Aggregated Configuration Search", 'decision')
+            self.opt.log("-" * 80, 'info')
+            self.opt._search_aggregated_configs()
+            self.opt.log("", 'info')
         if self.opt._should_stop():
             return
 
         # Step 7: Test EP configurations
-        self.opt.log("STEP 7: EP Configuration Testing (Throughput Optimization)", 'decision')
-        self.opt.log("-" * 80, 'info')
-        self._test_ep_configs()
-        self.opt.log("", 'info')
+        if getattr(self.opt.config, 'skip_ep', False):
+            self.opt.log("STEP 7: EP Configuration Testing — SKIPPED (disabled by user)", 'decision')
+            self.opt.ep_results = []
+        else:
+            self.opt.log("STEP 7: EP Configuration Testing (Throughput Optimization)", 'decision')
+            self.opt.log("-" * 80, 'info')
+            self._test_ep_configs()
+            self.opt.log("", 'info')
         if self.opt._should_stop():
             return
 
         # Step 8: Compare EP vs Aggregated (no new tests)
-        self.opt.log("STEP 8: EP vs Aggregated Comparison", 'decision')
-        self.opt.log("-" * 80, 'info')
-        self._validate_ep_vs_aggregated()
-        self.opt.log("", 'info')
+        if getattr(self.opt.config, 'skip_ep', False) or getattr(self.opt.config, 'skip_aggregated', False):
+            self.opt.log("STEP 8: EP vs Aggregated Comparison — SKIPPED (architecture deselected)", 'decision')
+        else:
+            self.opt.log("STEP 8: EP vs Aggregated Comparison", 'decision')
+            self.opt.log("-" * 80, 'info')
+            self._validate_ep_vs_aggregated()
+            self.opt.log("", 'info')
         if self.opt._should_stop():
             return
 
@@ -673,23 +699,31 @@ class BalancedStrategy(OptimizationStrategy):
         ep_strategy = ThroughputStrategy(self.opt)
 
         # Steps 4-5 for EP: Calculate EP configs
-        self.opt.log("STEPS 4-5: EP Configuration Space", 'decision')
-        self.opt.log("-" * 80, 'info')
-        ep_strategy._calculate_ep_configs()
-        self.opt.log("", 'info')
+        if getattr(self.opt.config, 'skip_ep', False):
+            self.opt.log("STEPS 4-5: EP Configuration Space — SKIPPED (disabled by user)", 'decision')
+            self.opt.ep_configs = []
+        else:
+            self.opt.log("STEPS 4-5: EP Configuration Space", 'decision')
+            self.opt.log("-" * 80, 'info')
+            ep_strategy._calculate_ep_configs()
+            self.opt.log("", 'info')
         if self.opt._should_stop():
             return
 
         # === Step 6: Aggregated Search (shared baseline) ===
-        self.opt.log("=" * 80, 'info')
-        self.opt.log("BALANCED OPTIMIZATION — Aggregated Search", 'success')
-        self.opt.log("=" * 80, 'info')
-        self.opt.log("", 'info')
+        if getattr(self.opt.config, 'skip_aggregated', False):
+            self.opt.log("STEP 6: Aggregated Configuration Search — SKIPPED (disabled by user)", 'decision')
+            self.opt.aggregated_search_results = []
+        else:
+            self.opt.log("=" * 80, 'info')
+            self.opt.log("BALANCED OPTIMIZATION — Aggregated Search", 'success')
+            self.opt.log("=" * 80, 'info')
+            self.opt.log("", 'info')
 
-        self.opt.log("STEP 6: Aggregated Configuration Search", 'decision')
-        self.opt.log("-" * 80, 'info')
-        self.opt._search_aggregated_configs()
-        self.opt.log("", 'info')
+            self.opt.log("STEP 6: Aggregated Configuration Search", 'decision')
+            self.opt.log("-" * 80, 'info')
+            self.opt._search_aggregated_configs()
+            self.opt.log("", 'info')
         if self.opt._should_stop():
             return
 
@@ -700,18 +734,26 @@ class BalancedStrategy(OptimizationStrategy):
         self.opt.log("", 'info')
 
         # Step 7a for PD: Test P/D splits
-        self.opt.log("STEP 7a: P/D Split Optimization (Pareto Front)", 'decision')
-        self.opt.log("-" * 80, 'info')
-        self.opt._optimize_pd_splits()
-        self.opt.log("", 'info')
+        if getattr(self.opt.config, 'skip_pd', False):
+            self.opt.log("STEP 7a: P/D Split Optimization — SKIPPED (disabled by user)", 'decision')
+            self.opt.pareto_results = []
+        else:
+            self.opt.log("STEP 7a: P/D Split Optimization (Pareto Front)", 'decision')
+            self.opt.log("-" * 80, 'info')
+            self.opt._optimize_pd_splits()
+            self.opt.log("", 'info')
         if self.opt._should_stop():
             return
 
         # Step 7b for EP: Test EP configs
-        self.opt.log("STEP 7b: EP Configuration Testing", 'decision')
-        self.opt.log("-" * 80, 'info')
-        ep_strategy._test_ep_configs()
-        self.opt.log("", 'info')
+        if getattr(self.opt.config, 'skip_ep', False):
+            self.opt.log("STEP 7b: EP Configuration Testing — SKIPPED (disabled by user)", 'decision')
+            self.opt.ep_results = []
+        else:
+            self.opt.log("STEP 7b: EP Configuration Testing", 'decision')
+            self.opt.log("-" * 80, 'info')
+            ep_strategy._test_ep_configs()
+            self.opt.log("", 'info')
         if self.opt._should_stop():
             return
 
@@ -722,9 +764,12 @@ class BalancedStrategy(OptimizationStrategy):
         self.opt.log("", 'info')
 
         self.opt.log("STEP 8: PD vs EP vs Aggregated Comparison", 'decision')
-        self.opt.log("-" * 80, 'info')
-        self._validate_three_way()
-        self.opt.log("", 'info')
+        if getattr(self.opt.config, 'skip_pd', False) or getattr(self.opt.config, 'skip_ep', False) or getattr(self.opt.config, 'skip_aggregated', False):
+            self.opt.log("STEP 8: Architecture Comparison — SKIPPED (architecture deselected)", 'decision')
+        else:
+            self.opt.log("-" * 80, 'info')
+            self._validate_three_way()
+            self.opt.log("", 'info')
         if self.opt._should_stop():
             return
 
