@@ -293,7 +293,15 @@
 
         socket.on('model_download_result', function (data) {
             clearTimeout(window._modelDownloadWatchdog);
-            try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
+            // Only clear the persisted download record when the result is for
+            // the model the record tracks — an unrelated tab's result (or its
+            // in-flight rejection) must not wipe another tab's resume state.
+            var _rec = null;
+            try { _rec = JSON.parse(localStorage.getItem('serveit-model-download') || 'null'); } catch (e) {}
+            var _resultModel = (data && data.model) || '';
+            if (!_rec || !_resultModel || _resultModel === _rec.model) {
+                try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
+            }
             _downloading = false;
             _setModelStepLocked(false);
             var model = window._downloadingModel || (config.model || '').trim();

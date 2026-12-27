@@ -8,7 +8,7 @@ import logging
 import subprocess
 from datetime import datetime
 
-from gevent import spawn
+from gevent import spawn, sleep as gsleep
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -112,7 +112,7 @@ def _wait_for_jobs(kubectl, jobs, timeout_s=1800):
             if failed >= 3:
                 log_to_ui(f"❌ Auxiliary job {job} failed (pod failures: {failed})", "error", job_name=job)
                 return False
-            time.sleep(5)
+            gsleep(5)
         else:
             log_to_ui(f"❌ Auxiliary job {job} did not complete within {timeout_s // 60} minutes", "error", job_name=job)
             return False
@@ -130,7 +130,8 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             download auto-launches the optimization from current_test_plan.
             The selection-time model download passes auto_start=False — staging
             a model must never start a benchmark.
-        wait_for: Names of auxiliary jobs (e.g. the speculative draft model)
+        wait_for: Names of jobs that must Succeed before the run auto-starts
+            (e.g. the speculative draft model, or sibling per-node downloads)
             that must also Succeed before the optimization auto-starts. Used by
             the fresh-staging flows — the draft stages alongside the main job
             but its metadata names the draft model, so it can never itself
@@ -177,6 +178,11 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
 
             if not pod_name:
                 log_to_ui("⚠️ Could not find download job pod", "warning", job_name=job_name)
+                # Non-node-0 per-node streamers have no other watcher — surface
+                # it or the client never unlocks.
+                socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "mode": mode, "pvcs": list(pvcs or []), "jobs": [job_name], "reason": "download job pod not found (not scheduled or already finished)", "auto_start": bool(auto_start)})
+                if auto_start:
+                    reset_optimization_state("Download job pod not found")
                 return
 
             seen_pods.add(pod_name)
@@ -297,17 +303,17 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             log_to_ui("✅ Model download completed successfully!", "success", job_name=job_name)
             if auto_start:
                 if wait_for and not _wait_for_jobs(kubectl, wait_for):
-                    log_to_ui("❌ Auxiliary model job(s) did not succeed — not launching the run", "error", job_name=job_name)
+                    log_to_ui("❌ Required model job(s) did not succeed — not launching the run", "error", job_name=job_name)
                     socketio.emit("storage_download_complete", {
                         "success": False,
                         "job_name": ", ".join(wait_for),
                         "mode": mode,
                         "pvcs": list(pvcs or []),
                         "jobs": wait_for,
-                        "reason": "auxiliary job(s) did not complete — see console for pod status",
+                        "reason": "required job(s) did not complete — see console for pod status",
                         "auto_start": True,
                     })
-                    reset_optimization_state("Draft/auxiliary model download failed")
+                    reset_optimization_state("Required model job did not complete")
                     return
                 socketio.emit("storage_download_complete", {"success": True, "job_name": job_name})
 
@@ -444,15 +450,16 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                 # a live optimization greenlet: overwriting the state entry
                 # makes the run look dead to liveness checks while it keeps
                 # executing (UI flips to "Start", results stop persisting).
-                _existing = state.get("_optimization_greenlet")
-                if _existing is not None and not _existing.dead:
-                    log_to_ui(
-                        "⚠️ Optimization already running — skipping auto-start after download",
-                        "warning",
-                        job_name=job_name,
-                    )
-                else:
-                    state["_optimization_greenlet"] = spawn(run_optimization_background, optimization_data)
+                with state_lock:
+                    _existing = state.get("_optimization_greenlet")
+                    if _existing is not None and not _existing.dead:
+                        log_to_ui(
+                            "⚠️ Optimization already running — skipping auto-start after download",
+                            "warning",
+                            job_name=job_name,
+                        )
+                    else:
+                        state["_optimization_greenlet"] = spawn(run_optimization_background, optimization_data)
             elif auto_start:
                 # Never wedge silently: storage_download_complete{success:true}
                 # already went out, but no run can start without the model name.
@@ -464,15 +471,17 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                 socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "mode": mode, "pvcs": list(pvcs or []), "jobs": [job_name], "reason": "model name unresolvable after download", "auto_start": True})
         else:
             log_to_ui(f"⚠️ Pod did not reach Succeeded status (current: {pod_phase})", "warning", job_name=job_name)
+            # Always surface — non-node-0 streamers have no other watcher.
+            socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "mode": mode, "pvcs": list(pvcs or []), "jobs": [job_name], "reason": f"pod phase {pod_phase}", "auto_start": bool(auto_start)})
             if auto_start:
-                socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "mode": mode, "pvcs": list(pvcs or []), "jobs": [job_name], "reason": f"pod phase {pod_phase}", "auto_start": True})
                 log_to_ui("   Deployment will not be triggered automatically", "warning", job_name=job_name)
                 reset_optimization_state("Model download did not complete")
 
     except Exception as e:
         log_to_ui(f"⚠️ Log streaming error: {str(e)}", "warning", job_name=job_name)
+        # Always surface — non-node-0 streamers have no other watcher.
+        socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "mode": mode, "pvcs": list(pvcs or []), "jobs": [job_name], "reason": f"log streaming error: {str(e)[:200]}", "auto_start": bool(auto_start)})
         if auto_start:
-            socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "mode": mode, "pvcs": list(pvcs or []), "jobs": [job_name], "reason": f"log streaming error: {e}", "auto_start": True})
             reset_optimization_state(f"Log streaming error: {str(e)}")
     finally:
         _active_stream_jobs.discard(job_name)

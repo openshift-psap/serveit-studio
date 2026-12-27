@@ -1133,6 +1133,15 @@ socket.on('pvc_list_result', function(data) {
 
 var _storageSetupInProgress = false;
 
+// One renderer for the structured failure fields — used by the
+// storage_setup_result and storage_download_complete handlers.
+function _logFailureDetails(data) {
+    if (!data) return;
+    if (data.jobs && data.jobs.length) logToConsole('   Job(s): ' + data.jobs.join(', '), 'error');
+    if (data.pvcs && data.pvcs.length) logToConsole('   PVC(s): ' + data.pvcs.join(', '), 'error');
+    if (data.mode) logToConsole('   Storage mode: ' + data.mode, 'error');
+}
+
 socket.on('storage_setup_result', function(data) {
     if (data.success) {
         if (data.per_node) {
@@ -1161,9 +1170,7 @@ socket.on('storage_setup_result', function(data) {
         saveConfig();
     } else {
         logToConsole(`❌ Storage setup failed: ${data.error}`, 'error');
-        if (data.jobs && data.jobs.length) logToConsole(`   Job(s): ${data.jobs.join(', ')}`, 'error');
-        if (data.pvcs && data.pvcs.length) logToConsole(`   PVC(s): ${data.pvcs.join(', ')}`, 'error');
-        if (data.mode) logToConsole(`   Storage mode: ${data.mode}`, 'error');
+        _logFailureDetails(data);
         _storageSetupInProgress = false;
         var startBtn = document.getElementById('start-optimization');
         if (startBtn) { startBtn.disabled = false; startBtn.title = ''; }
@@ -1171,6 +1178,10 @@ socket.on('storage_setup_result', function(data) {
 });
 
 socket.on('storage_download_complete', function(data) {
+    // Capture BEFORE resetting: auto_start=false payloads originate from both
+    // selection-time staging (recovery = re-pick) and Start-initiated setup
+    // staging (recovery = press Start again). The flag distinguishes them.
+    var wasStorageSetup = _storageSetupInProgress;
     _storageSetupInProgress = false;
     var startBtn = document.getElementById('start-optimization');
     if (startBtn) {
@@ -1186,19 +1197,17 @@ socket.on('storage_download_complete', function(data) {
             // auto_start=false means two different flows: selection-time
             // staging (recovery = re-pick) and Start-initiated storage-setup
             // staging (recovery = press Start again — the setup re-stages).
-            // _storageSetupInProgress tells which flow the client is in.
-            var retryHint = (data.auto_start === false && !_storageSetupInProgress)
+            var retryHint = (data.auto_start === false && !wasStorageSetup)
                 ? 'Re-pick the model and press the download button to retry.'
                 : 'Press Start to retry.';
             logToConsole('❌ Model download failed' + why + ' — see the job logs above for the cause. ' + retryHint, 'error');
-            if (data.jobs && data.jobs.length) logToConsole('   Job(s): ' + data.jobs.join(', '), 'error');
-            if (data.pvcs && data.pvcs.length) logToConsole('   PVC(s): ' + data.pvcs.join(', '), 'error');
-            if (data.mode) logToConsole('   Storage mode: ' + data.mode, 'error');
+            _logFailureDetails(data);
         }
-        if (data.auto_start === false) {
+        if (data.auto_start === false && !wasStorageSetup) {
             // Selection-time download: release the wizard lock and render
             // the WHY on the model step so the user can act — never sit
-            // locked on a failed download with no recourse.
+            // locked on a failed download with no recourse. Start-initiated
+            // storage setup uses its own recovery path (Storage setup re-run).
             window._modelDownloadState = 'error';
             window._lastDownloadError = (data.reason || 'download failed');
             window._lastDownloadErrorModel = (config.model || '').trim();

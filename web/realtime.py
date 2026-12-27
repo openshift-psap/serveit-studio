@@ -2853,8 +2853,13 @@ def handle_recreate_storage(data):
                     tolerate_all_taints=_DOWNLOAD_TOLERATE_ALL, **lora_gen)
                 KubectlRunner(namespace=namespace).run(
                     ['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
-                KubectlRunner(namespace=namespace).run(
+                _apply = KubectlRunner(namespace=namespace).run(
                     ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
+                if _apply.returncode != 0:
+                    log_to_ui(f"   ❌ Failed to start download job on {nfs['suffix']}: {_apply.stderr.strip()[:150]}", 'error')
+                    emit('recreate_storage_done', {'run_id': run_id,
+                                                   'error': f"Model download job failed to start on {nfs['suffix']}: {_apply.stderr.strip()[:150]}"})
+                    return
                 download_jobs.append(job_name)
             log_to_ui(f"   🚀 {len(download_jobs)} parallel download jobs started (one per node)", 'info')
             def _wait_for_job():
@@ -2920,8 +2925,13 @@ def handle_recreate_storage(data):
                     tolerate_all_taints=_DOWNLOAD_TOLERATE_ALL, **lora_gen)
             KubectlRunner(namespace=namespace).run(
                 ['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
-            KubectlRunner(namespace=namespace).run(
+            _apply = KubectlRunner(namespace=namespace).run(
                 ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
+            if _apply.returncode != 0:
+                log_to_ui(f"   ❌ Failed to start model download job: {_apply.stderr.strip()[:150]}", 'error')
+                emit('recreate_storage_done', {'run_id': run_id,
+                                               'error': f'Model download job failed to start: {_apply.stderr.strip()[:150]}'})
+                return
             log_to_ui(f"   🚀 Model download job started ({job_name})", 'info')
             def _wait_for_job():
                 log_to_ui("   ⏳ Waiting for model download to complete...", 'info')
@@ -3706,14 +3716,15 @@ def handle_setup_storage(data):
                     'job_name': download_job_names[0] if download_job_names else '',
                 })
 
+                # Exactly one streamer auto-starts the run — node 0's. The
+                # other caches still stage, but their streamers must not each
+                # launch (or kill/relaunch) the benchmark. Draft jobs never
+                # auto-start; node 0 waits for the draft before launching.
+                main_jobs = [djn for djn in download_job_names if djn not in (_draft_job_names or [])]
                 for djn in download_job_names:
-                    # Draft staging must never trigger the optimization run —
-                    # stream_job_logs would launch it with the draft's name.
-                    # The main jobs auto-start but only after every draft job
-                    # has Succeeded (the run needs the draft present).
                     spawn(stream_job_logs, djn, namespace, hf_token,
-                          auto_start=(djn not in _draft_job_names),
-                          wait_for=(_draft_job_names or None) if djn not in _draft_job_names else None)
+                          auto_start=(djn == main_jobs[0]) if main_jobs else False,
+                          wait_for=(_draft_job_names or None) if djn == main_jobs[0] else None)
                 return
             else:
                 reset_optimization_state('Model download failed to start')
@@ -3862,10 +3873,17 @@ def handle_setup_storage(data):
 
                 # Exactly one streamer auto-starts the run — node 0's. The
                 # other caches still stage, but their streamers must not each
-                # launch (or kill/relaunch) the benchmark. Selection stays
-                # silent elsewhere by construction (auto_start=False).
+                # launch (or kill/relaunch) the benchmark. Node 0 waits for
+                # every sibling node job so a multi-node serving run never
+                # launches onto cold caches; sibling failures surface as a
+                # WHY-carrying failure payload and abort the launch.
                 for _idx, djn in enumerate(download_job_names):
-                    spawn(stream_job_logs, djn, namespace, hf_token, auto_start=(_idx == 0))
+                    if _idx == 0:
+                        spawn(stream_job_logs, djn, namespace, hf_token,
+                              auto_start=True,
+                              wait_for=(download_job_names[1:] or None))
+                    else:
+                        spawn(stream_job_logs, djn, namespace, hf_token, auto_start=False)
                 return
             else:
                 reset_optimization_state('Model download failed to start')

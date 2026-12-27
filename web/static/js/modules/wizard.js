@@ -178,7 +178,7 @@ document.getElementById('custom-model').addEventListener('input', (e) => {
     }
 });
 document.getElementById('custom-model').addEventListener('change', (e) => {
-    if (window._modelDownloadActive()) {
+    if (typeof window._modelDownloadActive === 'function' && window._modelDownloadActive()) {
         _warnDownloadActiveOnce();
         return;
     }
