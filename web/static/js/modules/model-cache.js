@@ -295,6 +295,16 @@
 
     if (typeof socket !== 'undefined') {
 
+        socket.on('connect', function () {
+            // §8: if we were mid-download when the socket dropped, the result
+            // broadcast is gone — re-derive from the persisted verified flags
+            // so the gate recovers instead of pinning at "Downloading…" for an hour.
+            if (window._modelDownloadState === 'downloading' && config.model) {
+                window._modelDownloadState = 'idle';
+                window.onModelSelectionChanged();
+            }
+        });
+
         socket.on('disconnect', function () {
             // Don't flip to failed — the download job keeps running server-side
             // and socket.io auto-reconnects. Keep state 'downloading' so the
