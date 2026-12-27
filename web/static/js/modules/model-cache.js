@@ -229,12 +229,12 @@
             _setModelStepLocked(false);
             var model = window._downloadingModel || (config.model || '').trim();
             if (data && data.mode === 'in_flight') {
-                // Another tab owns the download. Leave the lock released so this
-                // tab isn't soft-wedged, but keep Next disabled and tell the user
-                // exactly what to do — Next enables on re-selection after the
-                // download completes.
+                // Requester-only event: this tab owns the rejected click — the
+                // downloading tab doesn't see it. Go to 'blocked': unlock the
+                // selection UI (cards warn on click) but keep Next disabled
+                // until THIS tab picks a model and gets a staged cache.
                 if (typeof logToConsole === 'function') {
-                    logToConsole('⏳ A model download is already running elsewhere — blocked here until it finishes', 'warning');
+                    logToConsole('⏳ A model download is already running elsewhere — Next blocked here', 'warning');
                 }
                 window._modelDownloadState = 'blocked';
                 config.model_cache_ready = false;
@@ -244,8 +244,14 @@
                 _renderStatus('⏳ A download is already in progress elsewhere — pick the model again after it finishes.', 'info');
                 return;
             }
-            if (window._modelDownloadState !== 'downloading') {
-                return;  // not our download — ignore stale results from other sessions
+            if (window._modelDownloadState !== 'downloading' && window._modelDownloadState !== 'blocked') {
+                return;  // unrelated/stale result — ignore
+            }
+            if (window._modelDownloadState === 'blocked') {
+                // The broadcast completion means the cache is staged for the
+                // model WE now show — un-block this tab.
+                if (!data || !data.success) return;
+                window._modelDownloadState = 'ready';
             }
             if (data && data.success) {
                 if (data.staged === false) {
