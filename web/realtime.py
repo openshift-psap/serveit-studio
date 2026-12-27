@@ -671,6 +671,12 @@ def handle_start_optimization(data):
     if 'users' in data:
         data['num_users'] = data['users']
 
+    # Don't clobber a selection-time staging job — the client blocks the UI,
+    # but REST/CLI can still call Start mid-download.
+    if state.get('_model_download_in_flight'):
+        emit('error', {'message': 'A model download is in progress — wait for it to complete, then try Start'})
+        return
+
     _gl = state.get('_optimization_greenlet')
     if state['optimization_running'] or (_gl and not _gl.dead):
         from web.benchmark_jobs import active_handoff
@@ -3406,6 +3412,10 @@ def handle_setup_storage(data):
     """Create PVC and start model download job."""
 
     from web.benchmark_jobs import active_handoff
+    if state.get('_model_download_in_flight'):
+        emit('error', {'message': 'A model download is in progress — wait for it to complete, then retry'})
+        _emit_staging_failure('unknown', [], [], 'model download in progress — wait for it to complete')
+        return
     if active_handoff():
         emit('error', {'message': 'A benchmark handoff is already running'})
         return

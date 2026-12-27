@@ -187,8 +187,13 @@
         }
         if (window._modelDownloadState === 'error' && window._lastDownloadErrorModel === model) {
             // Keep the WHY on screen — "not downloaded yet" would hide the actual reason.
+            // Offer a Retry button (same popup as pending) — no reload needed.
             _setNextEnabled(false);
-            _renderStatus('❌ Model download failed: ' + escapeHtml(window._lastDownloadError || 'unknown error') + '. Retry the download — or pick another model.', 'error');
+            _renderStatus('❌ Model download failed: ' + escapeHtml(window._lastDownloadError || 'unknown error') + '. ' +
+                '<button type="button" class="action-button" style="margin-left:8px;padding:6px 14px;font-size:0.85em;" ' +
+                'onclick="window.showModelDownloadModal()">⬇ Retry Download</button>' +
+                ' or pick another model.', 'error');
+            if (opts && opts.popup) _openDownloadPopup(model);
             return;
         }
         _setState('pending');
