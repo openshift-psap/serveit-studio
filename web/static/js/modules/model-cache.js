@@ -147,7 +147,7 @@
             _renderStatus(_deferredHtml(model), 'info');
             return;
         }
-        if (window._modelDestKeyOk && window._modelDestKeyOk()) {
+        if (window._modelDestKeyOk()) {
             _setState('ready');
             _renderStatus(_readyHtml(model), 'ok');
             return;
@@ -172,6 +172,16 @@
         window._downloadingModel = model;
         _setState('downloading');
         _setModelStepLocked(true);
+        clearTimeout(window._modelDownloadWatchdog);
+        window._modelDownloadWatchdog = setTimeout(function () {
+            if (window._modelDownloadState !== 'downloading') return;
+            _downloading = false;
+            _setModelStepLocked(false);
+            _resetForFailure(window._downloadingModel || (config.model || '').trim(), {
+                error: 'Download timed out after 60 minutes — the job is still running on the cluster; check the console and kubectl.',
+            });
+            logToConsole('⏰ Download watchdog fired — the job may still be running server-side', 'warning');
+        }, 60 * 60 * 1000);
         _renderStatus('⬇️ Downloading <strong>' + escapeHtml(model) + '</strong> to all node caches… progress appears in the console.', 'working');
         socket.emit('download_model_now', { model: model, hf_token: config.hf_token });
     };
@@ -200,10 +210,34 @@
             _renderStatus('❌ Model download failed' + (data && data.error ? ': ' + escapeHtml(data.error) : '') + '. Check the console, then retry — or pick another model.', 'error');
         }
 
+        socket.on('disconnect', function () {
+            if (window._modelDownloadState === 'downloading') {
+                clearTimeout(window._modelDownloadWatchdog);
+                _downloading = false;
+                _setModelStepLocked(false);
+                _resetForFailure(window._downloadingModel || (config.model || '').trim(), {
+                    error: 'Connection lost — the download may still be running server-side. Reload or re-check with kubectl get jobs.',
+                });
+            }
+        });
+
         socket.on('model_download_result', function (data) {
+            clearTimeout(window._modelDownloadWatchdog);
             _downloading = false;
             _setModelStepLocked(false);
             var model = window._downloadingModel || (config.model || '').trim();
+            if (data && data.mode === 'in_flight') {
+                // Another tab owns the download — this tab stays idle, note only.
+                if (typeof logToConsole === 'function') {
+                    logToConsole('⏳ A model download is already running elsewhere — this tab will re-check when it finishes', 'warning');
+                }
+                _setState('idle');
+                _renderStatus('⏳ A download is already in progress — pick the model again when it completes.', 'info');
+                return;
+            }
+            if (!_downloading && window._modelDownloadState !== 'downloading') {
+                return;  // not our download — ignore stale results from other sessions
+            }
             if (data && data.success) {
                 if (data.staged === false) {
                     // Staged at storage setup instead — unblock Next but
@@ -266,7 +300,7 @@
 
     // ── Restore path: disable Next synchronously if a model is selected but
     // not verified for this exact model ───────────────────────────────────
-    if (config.model && !config.use_blis && !(window._modelDestKeyOk && window._modelDestKeyOk())) {
+    if (config.model && !config.use_blis && !(window._modelDestKeyOk())) {
         _setNextEnabled(false);
     }
     document.addEventListener('DOMContentLoaded', function () {
