@@ -116,9 +116,10 @@
         }
         var model = (config.model || '').trim();
         // Verification is model-scoped: any selection change invalidates it.
-        if (config.model_cache_verified_for !== model) {
+        if (config.model_cache_verified_for !== model || !config.model_cache_verified_dest) {
             config.model_cache_verified = false;
             config.model_cache_verified_for = null;
+            config.model_cache_verified_dest = null;
             config.model_cache_ready = false;
         }
         var isBlis = !!config.use_blis;
@@ -210,6 +211,7 @@
                 config.model_cache_ready = true;
                 config.model_cache_verified = true;
                 config.model_cache_verified_for = model;
+                config.model_cache_verified_dest = data.dest || null;
                 saveConfig();
                 _setState('ready');
                 _renderStatus(_readyHtml(model), 'ok');
