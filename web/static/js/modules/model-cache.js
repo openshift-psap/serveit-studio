@@ -218,10 +218,21 @@
                     if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
                     return;
                 }
-                config.model_cache_ready = true;
-                config.model_cache_verified = true;
-                config.model_cache_verified_for = model;
-                config.model_cache_verified_dest = data.dest || null;
+                if (data.dest) {
+                    // Full verified cache — storage setup skips re-stage.
+                    config.model_cache_ready = true;
+                    config.model_cache_verified = true;
+                    config.model_cache_verified_for = model;
+                    config.model_cache_verified_dest = data.dest;
+                } else {
+                    // Download succeeded but the server couldn't pin down the
+                    // destination identity — the cache exists, so let the user
+                    // continue; storage setup re-checks and re-stages if needed.
+                    config.model_cache_ready = true;
+                    config.model_cache_verified = false;
+                    config.model_cache_verified_for = null;
+                    config.model_cache_verified_dest = null;
+                }
                 saveConfig();
                 _setState('ready');
                 _renderStatus(_readyHtml(model), 'ok');
@@ -240,10 +251,15 @@
         // running, no model) must unlock the wizard instead of hanging it.
         socket.on('error', function (data) {
             if (window._modelDownloadState !== 'downloading') return;
+            // Only flip to failure when the error actually mentions the download.
+            // Unrelated server errors (scans, other sessions) must not abort a
+            // healthy download — model_download_result is the authority.
+            var msg = (data && (data.message || data.error || '')) + '';
+            if (msg.toLowerCase().indexOf('download') === -1) return;
             _downloading = false;
             _setModelStepLocked(false);
             _resetForFailure(window._downloadingModel || (config.model || '').trim(), {
-                error: (data && (data.message || data.error)) || 'Server error — see console',
+                error: msg || 'Server error — see console',
             });
         });
     }

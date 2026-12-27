@@ -484,8 +484,12 @@ def handle_download_model_now(data):
             return _download_model_now_inner(data)
         except Exception:
             import traceback
+            tb = traceback.format_exc()
             traceback.print_exc()
-            emit('model_download_result', {'success': False, 'error': 'internal error — see server logs'})
+            emit('model_download_result', {
+                'success': False,
+                'error': f'Storage setup failed internally: {tb.splitlines()[-1][:200]} — see server logs for the full traceback',
+            })
     finally:
         with state_lock:
             state['_model_download_in_flight'] = False
@@ -3283,6 +3287,9 @@ def handle_setup_storage(data):
             _verified = _model_staging_verified(data, saved, model)
             if _verified:
                 log_to_ui('✅ Model staged this session — skipping re-download', 'info')
+                if lora_gen.get('lora_generate_adapters'):
+                    log_to_ui('🧩 LoRA adapters enabled — ensuring they are staged on the existing PVC', 'info')
+                    _download_model_to_pvcs(model, [existing_pvc], namespace, hf_token, **lora_gen)
             else:
                 log_to_ui(f'📦 Ensuring model files on {existing_pvc} (already-present files are skipped)...', 'info')
                 _ok, _failed_pvcs = _download_model_to_pvcs(model, [existing_pvc], namespace, hf_token, **lora_gen)
@@ -3490,6 +3497,10 @@ def handle_setup_storage(data):
             # NFS per-node path — only when node_nfs_pvcs is populated
             if _verified:
                 node_nfs_pvcs = data.get('node_nfs_pvcs') or saved.get('node_nfs_pvcs', [])
+                if lora_gen.get('lora_generate_adapters'):
+                    dest_pvcs = [e.get('pvc_name') for e in (node_nfs_pvcs or []) if e.get('pvc_name')]
+                    log_to_ui('🧩 LoRA adapters enabled — ensuring they are staged on the node caches', 'info')
+                    _download_model_to_pvcs(model, dest_pvcs, namespace, hf_token, **lora_gen)
                 emit('storage_setup_result', {
                     'success': True,
                     'pvc_name': (node_nfs_pvcs[0].get('pvc_name') if node_nfs_pvcs else ''),
@@ -3601,6 +3612,9 @@ def handle_setup_storage(data):
         # Create new PVC and download model
         pvc_name = (saved.get('pvc_name') if _verified else None) or 'serveit-cache'
         if _verified:
+            if lora_gen.get('lora_generate_adapters'):
+                log_to_ui('🧩 LoRA adapters enabled — ensuring they are staged on the shared cache', 'info')
+                _download_model_to_pvcs(model, [pvc_name], namespace, hf_token, **lora_gen)
             emit('storage_setup_result', {
                 'success': True,
                 'pvc_name': pvc_name,
