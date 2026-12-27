@@ -673,7 +673,7 @@ def ensure_model_ready(config, log_fn):
 
     # The user's HF token is staged in a job-scoped Secret — it never appears
     # in the Job object (kubectl get job -o yaml is cluster-wide).
-    from core.token_secret import stage_user_token_secret, pin_user_token_secret
+    from core.token_secret import stage_user_token_secret, link_user_token_secret, delete_user_token_secret
     _tok = config.hf_token or os.environ.get('HF_TOKEN', '')
     _secret, _tok_err = stage_user_token_secret(namespace, job_name, _tok)
     if _tok_err:
@@ -688,9 +688,10 @@ def ensure_model_ready(config, log_fn):
     r = _sp.run(['kubectl', 'apply', '-f', '-'], input=job_yaml.encode(),
                 capture_output=True, timeout=30)
     if r.returncode != 0:
+        delete_user_token_secret(namespace, _secret)
         log_fn(f'Failed to create download job: {r.stderr.decode()}', 'error')
         return False
-    pin_user_token_secret(namespace, job_name, _secret)
+    link_user_token_secret(namespace, job_name, _secret)
 
     log_fn('Waiting for model download (this may take several minutes)...', 'info')
     import time as _time

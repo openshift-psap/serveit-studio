@@ -48,7 +48,7 @@ from web.app_context import (
 
 from core import SystemScanner
 from core.k8s_utils import KubectlRunner
-from core.token_secret import stage_user_token_secret, pin_user_token_secret
+from core.token_secret import stage_user_token_secret, link_user_token_secret, delete_user_token_secret
 from core.config_redaction import redact_config
 
 from web.optimization import log_to_ui, run_optimization_background, stream_job_logs, reset_optimization_state
@@ -2759,20 +2759,20 @@ def handle_recreate_storage(data):
     hf_token = data.get('hf_token')
 
     if not run_id:
-        emit('recreate_storage_done', {'run_id': run_id, 'error': 'No run_id provided', 'mode': None, 'pvcs': [], 'jobs': []})
+        _recreate_done_failure(run_id, 'No run_id provided', None, [], [])
         return
 
     try:
         with get_db() as conn:
             row = conn.execute('SELECT config_json, model FROM optimization_runs WHERE id = ?', (run_id,)).fetchone()
         if not row or not row[0]:
-            emit('recreate_storage_done', {'run_id': run_id, 'error': 'Run not found or no config', 'mode': None, 'pvcs': [], 'jobs': []})
+            _recreate_done_failure(run_id, 'Run not found or no config', None, [], [])
             return
 
         cfg = _json.loads(row[0])
         model_name = cfg.get('model_name') or row[1]
         if not _validate_model_id(model_name):
-            emit('recreate_storage_done', {'run_id': run_id, 'error': f'unsafe model id {model_name!r} stored on this run — fix the model in Step 1 and retry', 'mode': None, 'pvcs': [], 'jobs': []})
+            _recreate_done_failure(run_id, f'unsafe model id {model_name!r} stored on this run — fix the model in Step 1 and retry', None, [], [])
             return
         from web.app_context import workload_namespace
         namespace = workload_namespace(cfg.get('namespace'))
@@ -2822,10 +2822,9 @@ def handle_recreate_storage(data):
         if not hf_token or hf_token == '***':
             hf_token = os.environ.get('HF_TOKEN') or hf_token
         if not hf_token or hf_token == '***':
-            emit('recreate_storage_done', {'run_id': run_id, 'error': 'HuggingFace token not available. Set it in the config page first.',
-                                               'mode': ('per_node' if node_nfs_pvcs else 'shared'),
-                                               'pvcs': ([e.get('pvc_name') for e in node_nfs_pvcs] or [pvc_name]),
-                                               'jobs': []})
+            _recreate_done_failure(run_id, 'HuggingFace token not available. Set it in the config page first.',
+                                       ('per_node' if node_nfs_pvcs else 'shared'),
+                                       ([e.get('pvc_name') for e in node_nfs_pvcs] or [pvc_name]) or [], [])
             return
 
         log_to_ui(f"💾 Recreating storage for run #{run_id} ({model_name})", 'info')
@@ -2879,8 +2878,7 @@ def handle_recreate_storage(data):
                 existing_sc = r_sc.stdout.strip() if r_sc.returncode == 0 else 'unknown'
                 log_to_ui(f"   ❌ PVC {pvc_name} exists but is Pending (storage class: {existing_sc})", 'error')
                 log_to_ui(f"   Delete it manually first: kubectl delete pvc {pvc_name} -n {namespace}", 'error')
-                emit('recreate_storage_done', {'run_id': run_id, 'error': f'PVC stuck in Pending state (storage class: {existing_sc}). Delete it manually and retry.',
-                                               'mode': 'per_node', 'pvcs': [pvc_name], 'jobs': []})
+                _recreate_done_failure(run_id, f'PVC stuck in Pending state (storage class: {existing_sc}). Delete it manually and retry.', 'per_node', [pvc_name], [])
                 return
             if not pvc_phase or r.returncode != 0:
                 pvc_yaml = tm.render_template('prereq/model-cache-pvc.yaml.j2',
@@ -2905,21 +2903,26 @@ def handle_recreate_storage(data):
                     pvc_name=nfs['pvc_name'], **lora_gen)
                 if tok_err:
                     log_to_ui(f"   ❌ {tok_err}", 'error')
-                    emit('recreate_storage_done', {'run_id': run_id, 'error': tok_err,
-                                                   'mode': 'per_node',
-                                                   'pvcs': [nfs['pvc_name']], 'jobs': [job_name]})
+                    if download_jobs:
+                        _abandon_remaining_jobs(namespace, download_jobs)
+                        log_to_ui(f"   🧹 Abandoned already-started download job(s): {', '.join(download_jobs)}", 'info')
+                    _recreate_done_failure(run_id, tok_err, 'per_node', [nfs['pvc_name']], [job_name] + download_jobs)
                     return
                 KubectlRunner(namespace=namespace).run(
                     ['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
                 _apply = KubectlRunner(namespace=namespace).run(
                     ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
                 if _apply.returncode != 0:
+                    delete_user_token_secret(namespace, secret_name)
+                    if download_jobs:
+                        _abandon_remaining_jobs(namespace, download_jobs)
+                        log_to_ui(f"   🧹 Abandoned already-started download job(s): {', '.join(download_jobs)}", 'info')
                     log_to_ui(f"   ❌ Failed to start download job on {nfs['suffix']}: {_apply.stderr.strip()[:150]}", 'error')
-                    emit('recreate_storage_done', {'run_id': run_id,
-                                                   'error': f"Model download job failed to start: {_apply.stderr.strip()[:150]}",
-                                                   'mode': 'per_node', 'pvcs': [nfs['pvc_name']], 'jobs': [job_name]})
+                    _recreate_done_failure(run_id,
+                                            f"Model download job failed to start: {_redact_objects(_apply.stderr.strip()[:150], job_name, secret_name, nfs['pvc_name'], *download_jobs)}",
+                                            'per_node', [nfs['pvc_name']], [job_name] + download_jobs)
                     return
-                pin_user_token_secret(namespace, job_name, secret_name)
+                link_user_token_secret(namespace, job_name, secret_name)
                 download_jobs.append(job_name)
             log_to_ui(f"   🚀 {len(download_jobs)} parallel download jobs started (one per node)", 'info')
             def _wait_for_job():
@@ -2939,10 +2942,8 @@ def handle_recreate_storage(data):
                             done.add(jn)
                         elif failed and failed != '' and int(failed) > 0:
                             log_to_ui(f"   ❌ Download job {jn} failed", 'error')
-                            socketio.emit('recreate_storage_done', {'run_id': run_id, 'error': 'A download job failed — see Job(s)/PVC(s) below',
-                                                                     'mode': 'per_node',
-                                                                     'pvcs': [e.get('pvc_name') for e in node_nfs_pvcs],
-                                                                     'jobs': [jn]})
+                            _recreate_done_failure(run_id, 'A download job failed — see Job(s)/PVC(s) below', 'per_node',
+                                                       [e.get('pvc_name') for e in node_nfs_pvcs], [jn])
                             return
                     remaining -= done
                     if not remaining:
@@ -2950,11 +2951,8 @@ def handle_recreate_storage(data):
                         socketio.emit('recreate_storage_done', {'run_id': run_id})
                         return
                 log_to_ui("   ⚠️  Model download timed out (~5h)", 'warning')
-                socketio.emit('recreate_storage_done', {'run_id': run_id,
-                                                         'error': 'Timed out waiting for the download jobs to complete',
-                                                         'mode': 'per_node',
-                                                         'pvcs': [e.get('pvc_name') for e in node_nfs_pvcs],
-                                                         'jobs': list(download_jobs)})
+                _recreate_done_failure(run_id, 'Timed out waiting for the download jobs to complete', 'per_node',
+                                       [e.get('pvc_name') for e in node_nfs_pvcs], list(download_jobs))
             spawn(_wait_for_job)
             return
         else:
@@ -2968,8 +2966,7 @@ def handle_recreate_storage(data):
                 existing_sc = r_sc.stdout.strip() if r_sc.returncode == 0 else 'unknown'
                 log_to_ui(f"   ❌ PVC {pvc_name} exists but is Pending (storage class: {existing_sc})", 'error')
                 log_to_ui(f"   Delete it manually first: kubectl delete pvc {pvc_name} -n {namespace}", 'error')
-                emit('recreate_storage_done', {'run_id': run_id, 'error': f'PVC stuck in Pending state (storage class: {existing_sc}). Delete it manually and retry.',
-                                               'mode': 'shared', 'pvcs': [pvc_name], 'jobs': []})
+                _recreate_done_failure(run_id, f'PVC stuck in Pending state (storage class: {existing_sc}). Delete it manually and retry.', 'shared', [pvc_name], [])
                 return
             if not pvc_phase or r.returncode != 0:
                 pvc_yaml = tm.render_template('prereq/model-cache-pvc.yaml.j2',
@@ -2992,20 +2989,20 @@ def handle_recreate_storage(data):
                 pvc_name=pvc_name, **lora_gen)
             if tok_err:
                 log_to_ui(f'❌ {tok_err}', 'error')
-                emit('recreate_storage_done', {'run_id': run_id, 'error': tok_err,
-                                               'mode': 'shared', 'pvcs': [pvc_name], 'jobs': [job_name]})
+                _recreate_done_failure(run_id, tok_err, 'shared', [pvc_name], [job_name])
                 return
             KubectlRunner(namespace=namespace).run(
                 ['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
             _apply = KubectlRunner(namespace=namespace).run(
                 ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
             if _apply.returncode != 0:
+                delete_user_token_secret(namespace, secret_name)
                 log_to_ui(f"   ❌ Failed to start model download job: {_apply.stderr.strip()[:150]}", 'error')
-                emit('recreate_storage_done', {'run_id': run_id,
-                                               'error': f'Model download job failed to start: {_apply.stderr.strip()[:150]}',
-                                               'mode': 'shared', 'pvcs': [pvc_name], 'jobs': [job_name]})
+                _recreate_done_failure(run_id,
+                                        f'Model download job failed to start: {_redact_objects(_apply.stderr.strip()[:150], job_name, secret_name, pvc_name)}',
+                                        'shared', [pvc_name], [job_name])
                 return
-            pin_user_token_secret(namespace, job_name, secret_name)
+            link_user_token_secret(namespace, job_name, secret_name)
             log_to_ui(f"   🚀 Model download job started ({job_name})", 'info')
             def _wait_for_job():
                 log_to_ui("   ⏳ Waiting for model download to complete...", 'info')
@@ -3023,24 +3020,18 @@ def handle_recreate_storage(data):
                         return
                     if failed and failed != '' and int(failed) > 0:
                         log_to_ui("   ❌ Model download failed", 'error')
-                        socketio.emit('recreate_storage_done', {'run_id': run_id,
-                                                                 'error': 'Download job failed — see console for its pod status',
-                                                                 'mode': 'shared',
-                                                                 'pvcs': [pvc_name],
-                                                                 'jobs': [job_name]})
+                        _recreate_done_failure(run_id, 'Download job failed — see console for its pod status', 'shared',
+                                                [pvc_name], [job_name])
                         return
                 log_to_ui("   ⚠️  Model download timed out (~5h)", 'warning')
-                socketio.emit('recreate_storage_done', {'run_id': run_id,
-                                                         'error': 'Timed out waiting for the download job to complete',
-                                                         'mode': 'shared',
-                                                         'pvcs': [pvc_name],
-                                                         'jobs': [job_name]})
+                _recreate_done_failure(run_id, 'Timed out waiting for the download job to complete', 'shared',
+                                        [pvc_name], [job_name])
             spawn(_wait_for_job)
             return
 
     except Exception as e:
         log_to_ui(f"❌ Failed to recreate storage: {e}", 'error')
-        emit('recreate_storage_done', {'run_id': run_id, 'error': str(e), 'mode': None, 'pvcs': [], 'jobs': []})
+        _recreate_done_failure(run_id, str(e), None, [], [])
 
 
 def _ensure_node_cache_pvcs(saved_cfg, namespace):
@@ -3207,16 +3198,21 @@ def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, mode=None, st
             pvc_name=pvc, **render_kwargs)
         if tok_err:
             log_to_ui(f'❌ {tok_err}', 'error')
-            return False, [pvc]
+            failed = [job_pvc[j] for j in jobs] + [pvc]
+            if jobs:
+                _abandon_remaining_jobs(namespace, jobs)
+                log_to_ui(f'   🧹 Abandoned already-started download jobs: {", ".join(jobs)}', 'info')
+            return False, failed
         KubectlRunner(namespace=namespace).run(
             ['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
         r = KubectlRunner(namespace=namespace).run(
             ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
         if r.returncode == 0:
-            pin_user_token_secret(namespace, job_name, secret_name)
+            link_user_token_secret(namespace, job_name, secret_name)
             jobs.append(job_name)
             spawn(stream_job_logs, job_name, namespace, hf_token, auto_start=False, mode=mode, pvcs=[pvc], storage_setup=storage_setup, model=model)
         else:
+            delete_user_token_secret(namespace, secret_name)
             log_to_ui(f'   ❌ download job failed to start on {pvc}: {r.stderr.strip()[:150]}', 'error')
     if len(jobs) != len(pvcs):
         failed = [p for p in pvcs if _job_name(p) not in jobs]
@@ -3340,12 +3336,44 @@ def _emit_staging_failure(mode, pvcs, jobs, error, job_name=None, auto_start=Fal
     emit('storage_setup_result', payload)
 
 
+def _redact_objects(text, *names):
+    """Strip known Kubernetes object names from a stderr-derived string.
+    The failure payload carries pvcs[]/jobs[] — the error text must not
+    duplicate them (the payload and the banner/error print once each)."""
+    out = str(text)
+    for n in names:
+        if n:
+            out = out.replace(str(n), '<redacted>')
+    return out
+
+
+def _recreate_done_failure(run_id, error, mode, pvcs, jobs):
+    """Spec-8 failure shape for the recreate_storage_done channel — the same
+    keys the storage_setup_result failures carry (success/job_name/reason/
+    auto_start/storage_setup alongside mode/pvcs/jobs and error), so the
+    client can render mode/jobs/PVCs exactly once and decide WHY by flow."""
+    _jobs = list(jobs or [])
+    emit('recreate_storage_done', {
+        'run_id': run_id,
+        'success': False,
+        'error': error,
+        'mode': mode,
+        'pvcs': list(pvcs or []),
+        'jobs': _jobs,
+        'job_name': _jobs[0] if _jobs else None,
+        'reason': error,
+        'auto_start': False,
+        'storage_setup': True,
+    })
+
+
 def _fail_job_start(namespace, failed_job, started_jobs, mode, pvcs, msg, reason):
     """Shared tail for 'download job failed to apply': the failed job name is
     surfaced (the pod to go look at), any already-started siblings are
     abandoned, the running state is retracted, and a WHY-rich result is
     emitted. One shape everywhere."""
     jobs = ([failed_job] if failed_job else []) + [j for j in (started_jobs or [])]
+    msg = _redact_objects(msg, failed_job, *(pvcs or []), *(started_jobs or []))
     if started_jobs:
         _abandon_remaining_jobs(namespace, started_jobs)
         log_to_ui(f'🧹 Abandoned already-started download job(s): {", ".join(started_jobs)}', 'info')
@@ -3803,13 +3831,14 @@ def handle_setup_storage(data):
                     proc = KubectlRunner(namespace=namespace).run(
                         ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
                     if proc.returncode == 0:
-                        pin_user_token_secret(namespace, jn, secret_name)
+                        link_user_token_secret(namespace, jn, secret_name)
                         download_job_names.append(jn)
                         if dl_model != model:
                             _draft_job_names.append(jn)
                         if dl_model == model:
                             log_to_ui(f'   ✅ Download job started on {node}', 'info')
                     else:
+                        delete_user_token_secret(namespace, secret_name)
                         log_to_ui(f'   ❌ Failed to start download on {node}: {proc.stderr[:100]}', 'error')
                         _fail_job_start(namespace, jn, download_job_names, 'local_disk', [],
                                         f'Job failed to start ({dl_model}): {proc.stderr[:150]}',
@@ -3959,9 +3988,10 @@ def handle_setup_storage(data):
                 proc = KubectlRunner(namespace=namespace).run(
                     ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
                 if proc.returncode == 0:
-                    pin_user_token_secret(namespace, jn, secret_name)
+                    link_user_token_secret(namespace, jn, secret_name)
                     download_job_names.append(jn)
                 else:
+                    delete_user_token_secret(namespace, secret_name)
                     log_to_ui(f'   ❌ Failed to start download on {nfs["suffix"]}: {proc.stderr[:100]}', 'error')
                     _fail_job_start(namespace, jn, download_job_names, 'per_node',
                                     [nfs.get('pvc_name')],
@@ -4125,9 +4155,10 @@ def handle_setup_storage(data):
         proc = KubectlRunner(namespace=namespace).run(
             ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
         if proc.returncode == 0:
-            pin_user_token_secret(namespace, job_name, secret_name)
+            link_user_token_secret(namespace, job_name, secret_name)
 
         if proc.returncode != 0:
+            delete_user_token_secret(namespace, secret_name)
             log_to_ui(f'   ❌ Failed to start model download job: {proc.stderr[:100]}', 'error')
             _fail_job_start(namespace, job_name, [], 'shared', [pvc_name],
                             f'Model download job failed to start: {proc.stderr[:150]}',
@@ -4152,10 +4183,11 @@ def handle_setup_storage(data):
             dp = KubectlRunner(namespace=namespace).run(
                 ['apply', '-f', '-'], input_data=draft_yaml, check=False, timeout=30)
             if dp.returncode == 0:
-                pin_user_token_secret(namespace, draft_job_name, draft_secret_name)
+                link_user_token_secret(namespace, draft_job_name, draft_secret_name)
                 all_download_jobs.append(draft_job_name)
                 log_to_ui(f'✅ Draft model download job {draft_job_name} started', 'success')
             else:
+                delete_user_token_secret(namespace, draft_secret_name)
                 log_to_ui(f'❌ Draft model download failed: {dp.stderr[:100]}', 'error')
                 _fail_job_start(namespace, draft_job_name, all_download_jobs, 'shared', [pvc_name],
                                 f'Draft model download failed to start: {dp.stderr[:150]}',

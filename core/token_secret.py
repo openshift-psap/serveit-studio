@@ -9,6 +9,13 @@ this Secret via the ownerReference.
 
 Applied with `kubectl apply` (not `create`) so pipeline retries — which
 delete + re-apply the same-named Job — update the Secret in place.
+
+Lifecycle: the Secret is owner-referenced to the Job after apply (best
+effort) so the TTL controller's Job cleanup cascade-deletes it. A crash
+between stage and apply, or a failed apply, leaves the Secret staged but
+unowned — callers MUST call delete_user_token_secret on those paths. The
+residual unavoidable window is a hard process death mid-staging; the
+serveit.io/temporary label identifies such Secrets for manual reaping.
 """
 import json
 import logging
@@ -59,16 +66,22 @@ def stage_user_token_secret(namespace, job_name, hf_token):
     r = KubectlRunner(namespace=namespace).run(
         ['apply', '-f', '-'], input_data=secret_yaml, check=False, timeout=20)
     if r.returncode != 0:
-        # Never echo the token — only the secret name and the API's reason.
-        return None, f'could not stage the Hugging Face token Secret {secret_name}: {r.stderr.strip()[:150]}'
+        # Never echo the token — and never echo kubectl's stderr either: a
+        # strict decoder may quote the offending field value back, which
+        # would fan the token out on the failure path. The secret name is
+        # enough to act on (check RBAC / quota for Secret creation).
+        return None, f'could not stage the Hugging Face token Secret {secret_name} — check that this namespace allows Secret creation'
     return secret_name, None
 
 
-def pin_user_token_secret(namespace, job_name, secret_name):
+def link_user_token_secret(namespace, job_name, secret_name):
     """Best-effort ownerReference Job → Secret (GC with the TTL-cleaned Job).
 
-    Call after the Job exists. Failures only cost the automatic cleanup —
-    the Secret stays labelled serveit.io/temporary for manual/janitor reaping.
+    Call after the Job exists. The get-uid→patch sequence can lose to a
+    TTL-bound Job that vanished in between — failures only cost the
+    automatic cleanup; the Secret stays labelled serveit.io/temporary for
+    manual reaping. (The Job, and the pod running it, keep working either
+    way — this only controls when the Secret disappears.)
     """
     if not secret_name:
         return
@@ -87,3 +100,13 @@ def pin_user_token_secret(namespace, job_name, secret_name):
         ['patch', 'secret', secret_name, '-p', patch], check=False, timeout=10)
     if r.returncode != 0:
         logger.warning('token secret %s not owner-referenced: %s', secret_name, r.stderr.strip()[:150])
+
+
+def delete_user_token_secret(namespace, secret_name):
+    """Delete a staged Secret — for the failure-before-pin paths (Job failed
+    to apply, or a sibling fan-out was abandoned before it could link).
+    Best effort: never raises, never echoes the token."""
+    if not secret_name:
+        return
+    KubectlRunner(namespace=namespace).run(
+        ['delete', 'secret', secret_name, '--ignore-not-found'], check=False, timeout=10)
