@@ -371,8 +371,8 @@
             }
             if (data && data.success) {
                 if (data.staged === false) {
-                    // Staged at storage setup instead — unblock Next but
-                    // don't mark verified (the storage step still needs to run).
+                    // Deferred staging (local-disk at storage setup) — nothing
+                    // to wait for here, so advance like any other completion.
                     window._clearStagedModel();
                     config.model_cache_ready = true;
                     saveConfig();
@@ -380,6 +380,7 @@
                     _renderStatus(_deferredHtml(model), 'info');
                     if (typeof refreshModelInfo === 'function') refreshModelInfo();
                     if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
+                    _autoAdvance();
                     return;
                 }
                 if (data.dest) {
