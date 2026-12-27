@@ -245,3 +245,12 @@ class KubectlRunner:
 
         result = self.run(args, check=False)
         return result.returncode == 0
+def bounded_name(name, limit=63):
+    """Cap a generated job name at the 63-char k8s label limit. On overflow
+    keep the head (the readable prefix) plus a SHA-1 tag of the full name —
+    two long names sharing a prefix/suffix cannot collide on one job name."""
+    import hashlib
+    if len(name) <= limit:
+        return name
+    digest = hashlib.sha1(name.encode()).hexdigest()[:8]
+    return f'{name[:limit - 9]}-{digest}'

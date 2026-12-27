@@ -628,7 +628,6 @@ def resume_run(args, db, kubeconfig_path=None):
 
 def ensure_model_ready(config, log_fn):
     """Ensure model cache PVC exists and model is downloaded."""
-    import subprocess as _sp
     from core.template_manager import TemplateManager
 
     pvc_name = config.pvc_name or 'serveit-cache'
@@ -642,23 +641,23 @@ def ensure_model_ready(config, log_fn):
         log_fn(f'Unsafe model id: {model!r} — expected org/name from the Hugging Face hub', 'error')
         return False
 
-    r = _sp.run(['kubectl', 'get', 'pvc', pvc_name, '-n', namespace],
-                capture_output=True, timeout=10)
+    from core.k8s_utils import KubectlRunner
+    _run = KubectlRunner(namespace=namespace)
+    r = _run.run(['get', 'pvc', pvc_name], check=False, timeout=10)
     if r.returncode != 0:
         log_fn(f'Creating model cache PVC: {pvc_name}', 'info')
         tmgr = TemplateManager()
 
-        sc_r = _sp.run(['kubectl', 'get', 'sc', '-o', 'jsonpath={.items[0].metadata.name}'],
-                       capture_output=True, timeout=10)
-        storage_class = sc_r.stdout.decode().strip() if sc_r.returncode == 0 else 'shared-vast'
+        sc_r = _run.run(['get', 'sc', '-o', 'jsonpath={.items[0].metadata.name}'],
+                         check=False, timeout=10)
+        storage_class = sc_r.stdout.strip() if sc_r.returncode == 0 else 'shared-vast'
 
         pvc_yaml = tmgr.render_template('prereq/model-cache-pvc.yaml.j2',
             pvc_name=pvc_name, namespace=namespace,
             test_id='cli-setup', model_name=model,
             storage_class=storage_class, storage_size=512)
 
-        r = _sp.run(['kubectl', 'apply', '-f', '-'], input=pvc_yaml.encode(),
-                    capture_output=True, timeout=30)
+        r = _run.run(['apply', '-f', '-'], input_data=pvc_yaml, check=False, timeout=30)
         if r.returncode != 0:
             log_fn(f'Failed to create PVC: {r.stderr.decode()}', 'error')
             return False
@@ -690,8 +689,7 @@ def ensure_model_ready(config, log_fn):
         log_fn(f'Error: could not render the download job: {e}', 'error')
         return False
 
-    r = _sp.run(['kubectl', 'apply', '-f', '-'], input=job_yaml.encode(),
-                capture_output=True, timeout=30)
+    r = _run.run(['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
     if r.returncode != 0:
         delete_user_token_secret(namespace, _secret)
         log_fn(f'Failed to create download job: {r.stderr.decode()}', 'error')
@@ -701,10 +699,9 @@ def ensure_model_ready(config, log_fn):
     log_fn('Waiting for model download (this may take several minutes)...', 'info')
     import time as _time
     for i in range(360):  # 30 min max
-        r = _sp.run(['kubectl', 'get', 'job', job_name, '-n', namespace,
-                     '-o', 'jsonpath={.status.conditions[0].type}'],
-                    capture_output=True, timeout=10)
-        status = r.stdout.decode().strip() if r.returncode == 0 else ''
+        r = _run.run(['get', 'job', job_name, '-o', 'jsonpath={.status.conditions[0].type}'],
+                     check=False, timeout=10)
+        status = r.stdout.strip() if r.returncode == 0 else ''
         if status == 'Complete':
             log_fn('Model download complete', 'success')
             return True
@@ -712,10 +709,10 @@ def ensure_model_ready(config, log_fn):
             log_fn('Model download failed', 'error')
             return False
         if r.returncode != 0 and i > 5:
-            pod_r = _sp.run(['kubectl', 'get', 'pods', '-l', f'job-name={job_name}', '-n', namespace,
-                            '-o', 'jsonpath={.items[0].status.phase}'],
-                           capture_output=True, timeout=10)
-            pod_phase = pod_r.stdout.decode().strip() if pod_r.returncode == 0 else ''
+            pod_r = _run.run(['get', 'pods', '-l', f'job-name={job_name}',
+                              '-o', 'jsonpath={.items[0].status.phase}'],
+                             check=False, timeout=10)
+            pod_phase = pod_r.stdout.strip() if pod_r.returncode == 0 else ''
             if not pod_phase:
                 log_fn('Model download complete (Job auto-cleaned)', 'success')
                 return True

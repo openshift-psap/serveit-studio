@@ -22,7 +22,6 @@ serveit.io/temporary label identifies such Secrets for manual reaping.
 """
 import json
 import logging
-import hashlib
 
 from core.k8s_utils import KubectlRunner
 
@@ -31,12 +30,7 @@ logger = logging.getLogger(__name__)
 _LABEL_TEMPORARY = 'serveit.io/temporary'
 
 
-def _bounded_name(name, limit=63):
-    if len(name) <= limit:
-        return name
-    digest = hashlib.sha1(name.encode()).hexdigest()[:8]
-    return f'{name[:limit - 9]}-{digest}'
-
+from core.k8s_utils import bounded_name as _bounded_name  # noqa: F401 — kept as a local alias
 
 def stage_user_token_secret(namespace, job_name, hf_token):
     """Create/re-apply an Opaque Secret carrying hf_token for job_name.
@@ -75,20 +69,28 @@ def stage_user_token_secret(namespace, job_name, hf_token):
         # generic WHY. The token is never echoed either way. The cleanup
         # delete is itself exception-proof so the (None, WHY) contract holds.
         try:
-            KubectlRunner(namespace=namespace).run(
+            _d = KubectlRunner(namespace=namespace).run(
                 ['delete', 'secret', secret_name, '--ignore-not-found'], check=False, timeout=10)
-        except Exception:
-            logger.warning('could not delete staged token Secret %s after apply exception', secret_name)
+            if _d.returncode != 0:
+                logger.warning('could not delete staged token Secret %s after apply exception — delete it manually: %s',
+                               secret_name, (_d.stderr or '').strip()[:150])
+        except Exception as _de:
+            logger.warning('could not delete staged token Secret %s after apply exception — delete it manually: %s',
+                           secret_name, _de)
         return None, f'could not stage the Hugging Face token Secret {secret_name} — check that this namespace allows Secret creation'
     if r.returncode != 0:
         # kubectl failing client-side says nothing about whether the object
         # landed — delete unconditionally (ignore-not-found) so a partially
         # applied Secret can't strand a token-bearing object unowned.
         try:
-            KubectlRunner(namespace=namespace).run(
+            _d = KubectlRunner(namespace=namespace).run(
                 ['delete', 'secret', secret_name, '--ignore-not-found'], check=False, timeout=10)
-        except Exception:
-            logger.warning('could not delete staged token Secret %s after failed apply', secret_name)
+            if _d.returncode != 0:
+                logger.warning('could not delete staged token Secret %s after failed apply — delete it manually: %s',
+                               secret_name, (_d.stderr or '').strip()[:150])
+        except Exception as _de:
+            logger.warning('could not delete staged token Secret %s after failed apply — delete it manually: %s',
+                           secret_name, _de)
         # Never echo the token — and never echo kubectl's stderr either: a
         # strict decoder may quote the offending field value back, which
         # would fan the token out on the failure path. The secret name is

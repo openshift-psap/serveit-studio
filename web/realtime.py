@@ -1,7 +1,6 @@
 """SocketIO event handlers — real-time browser communication."""
 
 import dataclasses
-import hashlib
 import os
 import re
 import sys
@@ -1670,15 +1669,7 @@ def _render_download_job(tm, namespace, test_id, model_name, job_name, hf_token,
     return job_yaml, secret_name, None
 
 
-def _bounded_name(name):
-    """Cap a generated job name at the 63-char k8s label limit. On overflow
-    keep the head (the readable prefix) plus a SHA-1 tag of the full name —
-    two long names sharing a prefix/suffix cannot collide on one job name."""
-    if len(name) <= 63:
-        return name
-    digest = hashlib.sha1(name.encode()).hexdigest()[:8]
-    return f'{name[:63 - 9]}-{digest}'
-
+from core.k8s_utils import bounded_name as _bounded_name  # noqa: F401 — re-exported for local callers
 
 def _job_name(pvc):
     """Job name for a PVC download — ≤63 chars, hash-tagged on overflow."""
@@ -2930,21 +2921,26 @@ def handle_recreate_storage(data):
                 download_job_pvcs.append(nfs['pvc_name'])
             log_to_ui(f"   🚀 {len(download_jobs)} parallel download jobs started (one per node)", 'info')
             def _wait_for_job():
-                log_to_ui(f"   ⏳ Waiting for {len(download_jobs)} download jobs to complete...", 'info')
-                remaining = set(download_jobs)
-                for _ in range(3600):
-                    gsleep(5)
+                try:
+                    log_to_ui(f"   ⏳ Waiting for {len(download_jobs)} download jobs to complete...", 'info')
+                    remaining = set(download_jobs)
+                    for _ in range(3600):
+                        gsleep(5)
                     done = set()
                     for jn in remaining:
                         r = KubectlRunner(namespace=namespace).run(
                             ['get', 'job', jn, '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
                             check=False, timeout=10)
-                        parts = r.stdout.strip().split(',')
+                        parts = r.stdout.strip().split(',') if r.stdout else []
                         succeeded = parts[0] if parts else ''
                         failed = parts[1] if len(parts) > 1 else ''
+                        try:
+                            failed_n = int(failed) if failed not in ('', 'None') else 0
+                        except ValueError:
+                            failed_n = 0
                         if succeeded == '1':
                             done.add(jn)
-                        elif failed and failed != '' and int(failed) > 0:
+                        elif failed_n > 0:
                             log_to_ui(f"   ❌ Download job {jn} failed", 'error')
                             _recreate_done_failure(run_id, 'A download job failed — see Job(s)/PVC(s) below', 'per_node',
                                                        [e.get('pvc_name') for e in node_nfs_pvcs], [jn])
@@ -2954,9 +2950,13 @@ def handle_recreate_storage(data):
                         log_to_ui(f"   ✅ All {len(download_jobs)} model downloads completed", 'success')
                         socketio.emit('recreate_storage_done', {'run_id': run_id})
                         return
-                log_to_ui("   ⚠️  Model download timed out (~5h)", 'warning')
-                _recreate_done_failure(run_id, 'Timed out waiting for the download jobs to complete', 'per_node',
-                                       [e.get('pvc_name') for e in node_nfs_pvcs], list(download_jobs))
+                    log_to_ui("   ⚠️  Model download timed out (~5h)", 'warning')
+                    _recreate_done_failure(run_id, 'Timed out waiting for the download jobs to complete', 'per_node',
+                                           [e.get('pvc_name') for e in node_nfs_pvcs], list(download_jobs))
+                except Exception as e:
+                    log_to_ui(f"❌ Storage watchdog crashed: {e}", 'error')
+                    _recreate_done_failure(run_id, f'storage watchdog crashed: {e}', 'per_node',
+                                           [e.get('pvc_name') for e in node_nfs_pvcs], list(download_jobs))
             spawn(_wait_for_job)
             return
         else:
@@ -3009,27 +3009,36 @@ def handle_recreate_storage(data):
             link_user_token_secret(namespace, job_name, secret_name)
             log_to_ui(f"   🚀 Model download job started ({job_name})", 'info')
             def _wait_for_job():
-                log_to_ui("   ⏳ Waiting for model download to complete...", 'info')
-                for _ in range(3600):
-                    gsleep(5)
+                try:
+                    log_to_ui("   ⏳ Waiting for model download to complete...", 'info')
+                    for _ in range(3600):
+                        gsleep(5)
                     r = KubectlRunner(namespace=namespace).run(
                         ['get', 'job', job_name, '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
                         check=False, timeout=10)
-                    parts = r.stdout.strip().split(',')
+                    parts = r.stdout.strip().split(',') if r.stdout else []
                     succeeded = parts[0] if parts else ''
                     failed = parts[1] if len(parts) > 1 else ''
+                    try:
+                        failed_n = int(failed) if failed not in ('', 'None') else 0
+                    except ValueError:
+                        failed_n = 0
                     if succeeded == '1':
                         log_to_ui("   ✅ Model download completed", 'success')
                         socketio.emit('recreate_storage_done', {'run_id': run_id})
                         return
-                    if failed and failed != '' and int(failed) > 0:
+                    if failed_n > 0:
                         log_to_ui("   ❌ Model download failed", 'error')
                         _recreate_done_failure(run_id, 'Download job failed — see console for its pod status', 'shared',
                                                 [pvc_name], [job_name])
                         return
-                log_to_ui("   ⚠️  Model download timed out (~5h)", 'warning')
-                _recreate_done_failure(run_id, 'Timed out waiting for the download job to complete', 'shared',
-                                        [pvc_name], [job_name])
+                    log_to_ui("   ⚠️  Model download timed out (~5h)", 'warning')
+                    _recreate_done_failure(run_id, 'Timed out waiting for the download job to complete', 'shared',
+                                            [pvc_name], [job_name])
+                except Exception as e:
+                    log_to_ui(f"❌ Storage watchdog crashed: {e}", 'error')
+                    _recreate_done_failure(run_id, f'storage watchdog crashed: {e}', 'shared',
+                                            [pvc_name], [job_name])
             spawn(_wait_for_job)
             return
 
@@ -4005,15 +4014,18 @@ def handle_setup_storage(data):
 
             # Launch parallel download jobs — one per PVC, each downloads independently
             download_job_names = []
+            download_job_pvcs = []
             for nfs in node_nfs_pvcs:
                 jn = _bounded_name(f'serveit-download-{nfs["suffix"]}-{timestamp}')
+                this_pvc = nfs.get('pvc_name')
+                all_pvcs = (download_job_pvcs + [this_pvc]) if this_pvc else list(download_job_pvcs)
                 job_yaml, secret_name, tok_err = _render_download_job(
                     template_mgr, namespace, test_id, model, jn, hf_token,
-                    pvc_name=nfs['pvc_name'], **lora_gen)
+                    pvc_name=this_pvc, **lora_gen)
                 if tok_err:
                     log_to_ui(f'   ❌ {tok_err}', 'error')
                     _fail_job_start(namespace, jn, download_job_names, 'per_node',
-                                    [nfs.get('pvc_name')], tok_err,
+                                    all_pvcs, tok_err,
                                     'Could not stage the HF token for the download job')
                     return
                 proc = KubectlRunner(namespace=namespace).run(
@@ -4021,11 +4033,12 @@ def handle_setup_storage(data):
                 if proc.returncode == 0:
                     link_user_token_secret(namespace, jn, secret_name)
                     download_job_names.append(jn)
+                    download_job_pvcs.append(this_pvc)
                 else:
                     delete_user_token_secret(namespace, secret_name)
                     log_to_ui(f'   ❌ Failed to start download on {nfs["suffix"]}: {proc.stderr[:100]}', 'error')
                     _fail_job_start(namespace, jn, download_job_names, 'per_node',
-                                    [nfs.get('pvc_name')],
+                                    all_pvcs,
                                     f'Download job failed to start: {proc.stderr[:150]}',
                                     'Download job failed to start')
                     return
