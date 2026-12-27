@@ -16,7 +16,7 @@ function renderModels(models) {
             card.classList.add('selected');
         }
         card.addEventListener('click', function() {
-            if (window._modelDownloadActive()) {
+            if (typeof window._modelDownloadActive === 'function' && window._modelDownloadActive()) {
                 logToConsole('⏳ A model download is already in progress — wait for it to complete before switching models', 'warning');
                 return;
             }
@@ -136,24 +136,42 @@ loadModelGallery();
 // Model search
 document.getElementById('model-search').addEventListener('input', () => applyModelFilters());
 
-// Custom model
+// Custom model — the download popup is reserved for the moment selection
+// settles (blur/Enter); raw typing only updates the selection and the inline
+// status, otherwise the dialog would re-open on every keystroke once the text
+// looks like Org/Name.
+function _orgNameOf(v) {
+    const val = (v || '').trim();
+    if (val && val.includes('/') && val.split('/').every(part => part.length > 1)) return val;
+    return null;
+}
+function _applyCustomModel(val) {
+    document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
+    config.model = val;
+    config.model_max_tokens = null;
+    saveConfig();
+    if (typeof refreshModelInfo === 'function') refreshModelInfo();
+    if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
+}
 document.getElementById('custom-model').addEventListener('input', (e) => {
-    if (window._modelDownloadActive()) {
+    if (typeof window._modelDownloadActive === 'function' && window._modelDownloadActive()) {
         if (typeof logToConsole === 'function') {
             logToConsole('⏳ A model download is already in progress — wait for it to complete before switching models', 'warning');
         }
         return;
     }
-    // Only treat the input as a model once it looks like one (Org/Name), so
-    // a half-typed "q" doesn't pop the consent dialog.
-    const val = e.target.value.trim();
-    if (val && val.includes('/') && val.split('/').every(part => part.length > 1)) {
-        document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
-        config.model = val;
-        config.model_max_tokens = null;
-        saveConfig();
-        if (typeof refreshModelInfo === 'function') refreshModelInfo();
-        if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
+    const val = _orgNameOf(e.target.value);
+    if (val) {
+        _applyCustomModel(val);
+        if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
+    }
+});
+document.getElementById('custom-model').addEventListener('change', (e) => {
+    if (window._modelDownloadActive()) return;
+    const val = _orgNameOf(e.target.value);
+    if (val && config.model === val) {
+        // Selection settled — this is the explicit "selection" moment for
+        // custom models.
         if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged({popup: true});
     }
 });

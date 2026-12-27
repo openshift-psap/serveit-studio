@@ -111,12 +111,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
         return job_name not in _active_stream_jobs
 
     try:
-        # Determine kubectl command
-        kubectl_cmd = "oc"
-        try:
-            subprocess.run(["oc", "version"], capture_output=True, timeout=5, check=True)
-        except (FileNotFoundError, subprocess.CalledProcessError):
-            kubectl_cmd = "kubectl"
+        kubectl = KubectlRunner(namespace=namespace)
 
         import select as _select
 
@@ -133,23 +128,12 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             time.sleep(2)
             pod_name = None
             for _ in range(60):
-                r = subprocess.run(
-                    [
-                        kubectl_cmd,
-                        "get",
-                        "pods",
-                        "-n",
-                        namespace,
-                        "-l",
-                        f"job-name={job_name}",
-                        "-o",
-                        "jsonpath={.items[*].metadata.name}",
-                    ],
-                    capture_output=True,
-                    timeout=10,
+                r = kubectl.run(
+                    ["get", "pods", "-l", f"job-name={job_name}", "-o", "jsonpath={.items[*].metadata.name}"],
+                    check=False, timeout=10,
                 )
                 if r.returncode == 0:
-                    names = r.stdout.decode().strip().split()
+                    names = r.stdout.strip().split()
                     # Pick a pod we haven't fully streamed yet
                     fresh = [n for n in names if n not in seen_pods]
                     if fresh:
@@ -167,12 +151,11 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             last_phase = None
             logged_waiting = False
             for _ in range(300):
-                r = subprocess.run(
-                    [kubectl_cmd, "get", "pod", pod_name, "-n", namespace, "-o", "jsonpath={.status.phase}"],
-                    capture_output=True,
-                    timeout=10,
+                r = kubectl.run(
+                    ["get", "pod", pod_name, "-o", "jsonpath={.status.phase}"],
+                    check=False, timeout=10,
                 )
-                phase = r.stdout.decode().strip() if r.returncode == 0 else ""
+                phase = r.stdout.strip() if r.returncode == 0 else ""
                 if phase == "Running":
                     log_to_ui("✅ Pod is ready", "success", job_name=job_name)
                     break
@@ -196,7 +179,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             log_to_ui(f"📡 Streaming logs from {pod_name}...", "info", job_name=job_name)
 
             # --- Stream with stall watchdog ---
-            log_cmd = [kubectl_cmd, "logs", "-n", namespace, "-f", pod_name]
+            log_cmd = [kubectl.kubectl_cmd, "logs", "-n", namespace, "-f", pod_name]
             log_proc = subprocess.Popen(log_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
             last_line_at = time.time()
@@ -232,9 +215,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                             "warning",
                             job_name=job_name,
                         )
-                        subprocess.run(
-                            [kubectl_cmd, "delete", "pod", pod_name, "-n", namespace], capture_output=True, timeout=30
-                        )
+                        kubectl.run(["delete", "pod", pod_name], check=False, timeout=30)
                         log_to_ui("🔄 Pod deleted — waiting for new pod...", "info", job_name=job_name)
                         stalled = True
                         break
@@ -252,9 +233,8 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
         pod_phase = "Unknown"
         for _wait in range(6):
             time.sleep(2)
-            status_cmd = [kubectl_cmd, "get", "pod", pod_name, "-n", namespace, "-o", "jsonpath={.status.phase}"]
-            proc = subprocess.run(status_cmd, capture_output=True, timeout=10)
-            pod_phase = proc.stdout.decode().strip() if proc.returncode == 0 else ""
+            proc = kubectl.run(["get", "pod", pod_name, "-o", "jsonpath={.status.phase}"], check=False, timeout=10)
+            pod_phase = proc.stdout.strip() if proc.returncode == 0 else ""
             if pod_phase == "Succeeded":
                 break
             if not pod_phase:
@@ -274,18 +254,11 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             model_name = None
 
             # Method 1: Get from job annotations
-            model_cmd = [
-                kubectl_cmd,
-                "get",
-                "job",
-                job_name,
-                "-n",
-                namespace,
-                "-o",
-                "jsonpath={.metadata.annotations.description}",
-            ]
-            proc = subprocess.run(model_cmd, capture_output=True, timeout=10)
-            model_desc = proc.stdout.decode().strip()
+            proc = kubectl.run(
+                ["get", "job", job_name, "-o", "jsonpath={.metadata.annotations.description}"],
+                check=False, timeout=10,
+            )
+            model_desc = proc.stdout.strip()
 
             log_to_ui(f'🔍 Job description: "{model_desc}"', "info", job_name=job_name)
 

@@ -174,6 +174,12 @@
             _renderStatus(_readyHtml(model), 'ok');
             return;
         }
+        if (window._modelDownloadState === 'error' && window._lastDownloadErrorModel === model) {
+            // Keep the WHY on screen — "not downloaded yet" would hide the actual reason.
+            _setNextEnabled(false);
+            _renderStatus('❌ Model download failed: ' + escapeHtml(window._lastDownloadError || 'unknown error') + '. Retry the download — or pick another model.', 'error');
+            return;
+        }
         _setState('pending');
         _renderStatus(_pendingHtml(model), 'info');
         if (opts && opts.popup) _openDownloadPopup(model);
@@ -188,6 +194,8 @@
         }
         _downloading = true;
         window._downloadingModel = model;
+        window._lastDownloadError = null;
+        window._lastDownloadErrorModel = null;
         _setState('downloading');
         _setModelStepLocked(true);
         clearTimeout(window._modelDownloadWatchdog);
@@ -225,7 +233,9 @@
         config.model_cache_verified_for = null;
         config.model_cache_verified_dest = null;
         saveConfig();
-        _renderStatus('❌ Model download failed' + (data && data.error ? ': ' + escapeHtml(data.error) : '') + '. Check the console, then retry — or pick another model.', 'error');
+        window._lastDownloadErrorModel = model;
+        window._lastDownloadError = (data && data.error) || 'unknown error';
+        _renderStatus('❌ Model download failed: ' + escapeHtml(window._lastDownloadError) + '. Check the console, then retry — or pick another model.', 'error');
     }
 
     if (typeof socket !== 'undefined') {
@@ -291,6 +301,9 @@
                 _resetForFailure(model, data);
                 return;
             }
+            if (data && data.warning && typeof logToConsole === 'function') {
+                logToConsole('⚠️ ' + data.warning, 'warning');
+            }
             if (data && data.success) {
                 if (data.staged === false) {
                     // Staged at storage setup instead — unblock Next but
@@ -319,6 +332,9 @@
                     config.model_cache_verified = false;
                     config.model_cache_verified_for = null;
                     config.model_cache_verified_dest = null;
+                    if (typeof logToConsole === 'function') {
+                        logToConsole('ℹ️ Download finished, but the cache destination could not be pinned down — storage setup will verify before the run starts', 'warning');
+                    }
                 }
                 saveConfig();
                 _setState('ready');
@@ -337,16 +353,16 @@
         // Any server-side error during the download window (e.g. handoff
         // running, no model) must unlock the wizard instead of hanging it.
         socket.on('error', function (data) {
+            // This tab owns the download (blocked tabs are governed by the
+            // broadcast and the watchdog). Any server error during the window is
+            // almost certainly the download — model_download_result remains the
+            // authority, but never sit silently at "Downloading…".
             if (window._modelDownloadState !== 'downloading') return;
-            // Only flip to failure when the error actually mentions the download.
-            // Unrelated server errors (scans, other sessions) must not abort a
-            // healthy download — model_download_result is the authority.
             var msg = (data && (data.message || data.error || '')) + '';
-            if (msg.toLowerCase().indexOf('download') === -1) return;
             _downloading = false;
             _setModelStepLocked(false);
             _resetForFailure(window._downloadingModel || (config.model || '').trim(), {
-                error: msg || 'Server error — see console',
+                error: msg || 'Server error during the download — see console',
             });
         });
     }

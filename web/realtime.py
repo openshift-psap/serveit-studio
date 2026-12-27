@@ -484,11 +484,11 @@ def handle_download_model_now(data):
         except Exception:
             import traceback
             tb = traceback.format_exc()
-            traceback.print_exc()
+            logger.exception('model download crashed')
             socketio.emit('model_download_result', {
                 'model': (data or {}).get('model') if isinstance(data, dict) else '',
                 'success': False,
-                'error': f'Storage setup failed internally: {tb.splitlines()[-1][:200]} — see server logs for the full traceback',
+                'error': f'Storage setup failed internally: {tb.splitlines()[-1][:200]} — see server logs',
             })
     finally:
         with state_lock:
@@ -525,8 +525,9 @@ def _download_model_now_inner(data):
     saved_cfg = _load_saved_config_from_db()
     # Stage LoRA adapters and the speculative draft model too when the user
     # enabled them — selection-time staging must produce a run-ready cache.
-    lora_gen = _lora_gen(saved_cfg)
+    lora_gen = lora_template_args(saved_cfg)
     _draft = _pick_draft_model(saved_cfg, model)
+    _draft_warning = None
 
     existing_pvc = saved_cfg.get('existing_pvc_name') or (saved_cfg.get('pvc_name') if saved_cfg.get('use_existing_pvc') else None)
     mode = None
@@ -538,6 +539,10 @@ def _download_model_now_inner(data):
         pvcs = [existing_pvc]
         mode = 'existing'
         log_to_ui(f'📦 Downloading {model} into existing PVC {existing_pvc}… (already-present files are skipped)', 'info')
+    elif saved_cfg.get('local_disk_path'):
+        log_to_ui(f'📦 Local NVMe selected — the model will be downloaded to {saved_cfg["local_disk_path"]}/model-cache on each GPU node at storage setup', 'info')
+        socketio.emit('model_download_result', {'model': model, 'success': True, 'staged': False, 'mode': 'local_disk'})
+        return
     elif saved_cfg.get('per_node_storage'):
         try:
             pvcs = _node_cache_pvcs(TARGET_NAMESPACE)
@@ -570,10 +575,6 @@ def _download_model_now_inner(data):
                 socketio.emit('model_download_result', {'model': model, 'success': False, 'error': 'could not create per-node model-cache PVCs — fix the NFS storage classes or storage setup'})
                 return
             log_to_ui(f'📦 Downloading {model} to {len(pvcs)} node cache PVC(s)… (already-present files are skipped)', 'info')
-    elif saved_cfg.get('local_disk_path'):
-        log_to_ui(f'📦 Local NVMe selected — the model will be downloaded to {saved_cfg["local_disk_path"]}/model-cache on each GPU node at storage setup', 'info')
-        socketio.emit('model_download_result', {'model': model, 'success': True, 'staged': False, 'mode': 'local_disk'})
-        return
     # mode is None when the per_node toggle was set but nothing was configured
     # (or no storage decision was made) — fall back to the default shared PVC.
     if mode is None:
@@ -595,9 +596,11 @@ def _download_model_now_inner(data):
             log_to_ui(f'📥 Also staging speculative draft model: {_draft}', 'info')
             _draft_ok, _draft_failed = _download_model_to_pvcs(_draft, pvcs, TARGET_NAMESPACE, hf_token)
             if not _draft_ok:
-                socketio.emit('model_download_result', {'model': model, 'success': False, 'pvcs': _draft_failed, 'mode': mode,
-                                               'error': f'Draft model {_draft} failed to stage on: {", ".join(_draft_failed)} — the main model is staged, but the draft is not; see console'})
-                return
+                # Non-fatal at selection time: the main model staged fine.
+                # Surfaced as a warning; the verified fast-path re-ensures the
+                # draft (and hard-fails there) before any run is launched.
+                _draft_warning = f'Draft model {_draft} failed to stage on: {", ".join(_draft_failed)} — the main model is staged, but speculative decoding needs the draft; storage setup re-stages it (and aborts the run if it still fails)'
+                log_to_ui(f'⚠️ {_draft_warning}', 'warning')
     except Exception as e:
         logger.exception('model download crashed')
         log_to_ui(f'❌ Model download crashed: {e}', 'error')
@@ -605,16 +608,18 @@ def _download_model_now_inner(data):
                                                 'error': f'Download crashed: {e} — see server logs for the full traceback'})
         return
     if not ok:
-        socketio.emit('model_download_result', {'model': model, 'success': False, 'pvcs': failed_pvcs or pvcs, 'mode': mode,
-                                       'jobs': [f'model-download-{p}' for p in (failed_pvcs or pvcs)],
-                                       'error': f'Download failed on: {", ".join(failed_pvcs) if failed_pvcs else "unknown"} — job name: {", ".join("model-download-" + p for p in (failed_pvcs or pvcs))} — see console for job logs (e.g. 401/token, disk, network)'})
+        failed_list = failed_pvcs or pvcs
+        socketio.emit('model_download_result', {'model': model, 'success': False, 'pvcs': failed_list, 'mode': mode,
+                                       'jobs': [_job_name(p) for p in failed_list],
+                                       'error': f'Download failed on: {", ".join(failed_list) if failed_list else "unknown"} — job name: {", ".join(_job_name(p) for p in failed_list)} — see console for job logs (e.g. 401/token, disk, network)'})
         return
     try:
         dest = _dest_key({**saved_cfg, **data})
     except Exception:
         logger.warning('dest-key resolution failed after a successful download — client will re-stage at storage setup', exc_info=True)
         dest = None
-    socketio.emit('model_download_result', {'model': model, 'success': True, 'pvcs': pvcs, 'mode': mode, 'dest': dest})
+    socketio.emit('model_download_result', {'model': model, 'success': True, 'pvcs': pvcs, 'mode': mode, 'dest': dest,
+                                            **({'warning': _draft_warning} if _draft_warning else {})})
 
 
 @socketio.on('start_optimization')
@@ -1379,9 +1384,7 @@ def handle_scan_cluster(data):
     except Exception as e:
         error_msg = f"Cluster scan failed: {str(e)}"
         log_to_ui(f'❌ {error_msg}', 'error')
-        print(f"ERROR: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.exception(error_msg)
         emit('error', {'message': error_msg})
 
 def read_config_from_pvc(pvc_name: str, model_name: str, namespace: Optional[str] = None,
@@ -1584,10 +1587,16 @@ spec:
         return None
 
 def _pvc_uid(name, namespace):
-    """kubectl-get a PVC's uid; '?' if it doesn't exist / is unreadable."""
+    """kubectl-get a PVC's uid; None if it doesn't exist / is unreadable.
+
+    None is returned (not a sentinel string) so an unresolved destination can
+    never masquerade as a stable verified one — callers treat None as
+    'unverifiable' and refuse to reuse a staged flag.
+    """
     r = KubectlRunner(namespace=namespace).run(
         ['get', 'pvc', name, '-o', 'jsonpath={.metadata.uid}'], check=False, timeout=10)
-    return (r.stdout or '').strip() or '?'
+    uid = (r.stdout or '').strip()
+    return uid or None
 
 
 def _job_name(pvc):
@@ -1625,6 +1634,8 @@ def _staging_destination(cfg):
 
 def _dest_key(cfg):
     mode, pvcs = _staging_destination(cfg)
+    if any(p is None or p.endswith(':None') for p in pvcs) and mode != 'local_disk':
+        raise ValueError('destination PVC uid unresolvable — treat as unverifiable')
     return f"{mode}:{','.join(pvcs)}"
 
 
@@ -1677,7 +1688,7 @@ def _load_saved_config_from_db():
         logger.warning('ui_session_state unreadable — falling back to client-sent config', exc_info=True)
         return {}
 
-def _lora_gen(cfg, saved_cfg=None):
+def lora_template_args(cfg, saved_cfg=None):
     """LoRA adapter-generation args for the model-download job template.
 
     cfg wins; missing keys fall back to saved_cfg. The adapters-enabled flag is
@@ -2339,9 +2350,7 @@ def handle_generate_test_plan(data):
     except Exception as e:
         error_msg = f"Failed to generate test plan: {str(e)}"
         log_to_ui(f'❌ {error_msg}', 'error')
-        print(f"ERROR: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.exception(error_msg)
         emit('test_plan_result', {
             'can_proceed': False,
             'error_message': error_msg
@@ -2486,8 +2495,7 @@ def handle_preview_test_plan(data):
         _PREVIEW_RESULT_CACHE.put(cache_key, preview)
         emit('preview_test_plan_result', preview)
     except Exception:
-        import traceback
-        traceback.print_exc()
+        logger.exception('preview_test_plan failed')
         emit('preview_test_plan_result',
              {'stages': None, 'error': 'Preview unavailable (the server could not compute the plan). Start is unaffected.'})
 
@@ -2496,7 +2504,6 @@ def handle_preview_test_plan(data):
 def handle_list_pvcs(data):
     """List all PVCs in the namespace."""
     try:
-        from core.k8s_utils import KubectlRunner
 
         namespace = TARGET_NAMESPACE
         kubectl = KubectlRunner(namespace=namespace)
@@ -2632,7 +2639,6 @@ def handle_recreate_storage(data):
         cfg = _json.loads(row[0])
         model_name = cfg.get('model_name') or row[1]
         from web.app_context import workload_namespace
-        from core.k8s_utils import KubectlRunner
         namespace = workload_namespace(cfg.get('namespace'))
         storage_class = cfg.get('storage_class') or ''
         pvc_size = _normalize_pvc_size(cfg.get('pvc_size') or '256')
@@ -2641,7 +2647,7 @@ def handle_recreate_storage(data):
         node_nfs_pvcs = cfg.get('node_nfs_pvcs') or []
 
         # LoRA adapter staging params for the download jobs (same PVCs as the model)
-        lora_gen = _lora_gen(cfg)
+        lora_gen = lora_template_args(cfg)
         # Use storage class from frontend if user selected one
         if data.get('storage_class'):
             storage_class = data['storage_class']
@@ -2965,6 +2971,14 @@ def _node_cache_pvcs(namespace, include_pvc=None):
     return pvcs
 
 
+def _abandon_remaining_jobs(namespace, remaining):
+    """Best-effort cleanup of jobs that are still running when one fails fast —
+    they'd otherwise linger until TTL."""
+    for jn in list(remaining):
+        KubectlRunner(namespace=namespace).run(
+            ['delete', 'job', jn, '--ignore-not-found'], check=False, timeout=10)
+
+
 def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
     """Download the model into the given model-cache PVCs (jobs).
 
@@ -3029,6 +3043,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
                 failed_count = 0
             if failed_count >= 3:
                 log_to_ui(f'   ❌ {job_name} exhausted retries (pod failures: {failed_count})', 'error')
+                _abandon_remaining_jobs(namespace, remaining - {job_name})
                 return False, [job_pvc.get(job_name, job_name)]
             # Detect unschedulable / image-pull-backoff pods early — the job
             # never increments failed and pending pods never succeed.
@@ -3043,6 +3058,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
                 if any(w in ('ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'CrashLoopBackOff', 'RunContainerError') for w in waiting_reasons):
                     reason = sorted(set(waiting_reasons))[0]
                     log_to_ui(f'   ❌ {job_name} pod wedged ({reason}) — failing fast instead of hanging for an hour', 'error')
+                    _abandon_remaining_jobs(namespace, remaining - {job_name})
                     return False, [job_pvc.get(job_name, job_name)]
                 # Pending pods with no progress for 5 minutes are stuck (no
                 # schedulable node / GPU capacity) — don't wait an hour for nothing.
@@ -3050,6 +3066,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
                     pending_since.setdefault(job_name, now)
                     if now - pending_since[job_name] > 300:
                         log_to_ui(f'   ❌ {job_name} pod stuck Pending for >5 min (no schedulable GPU node) — failing fast', 'error')
+                        _abandon_remaining_jobs(namespace, remaining - {job_name})
                         return False, [job_pvc.get(job_name, job_name)]
                 else:
                     pending_since.pop(job_name, None)
@@ -3059,6 +3076,18 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
     return False, [job_pvc.get(jn, jn) for jn in remaining]
 
 
+
+def _launch_or_fail(data, saved, model, hf_token):
+    """Launch the optimization after a staged model; on failure emit the
+    storage_setup_result error and return False so the caller returns."""
+    try:
+        _launch_optimization_from_config(data, saved, model, hf_token)
+        return True
+    except Exception as e:
+        emit('storage_setup_result', {
+            'success': False,
+            'error': f'Model staged, but the optimization could not start: {e}'})
+        return False
 
 def _launch_optimization_from_config(data, saved, model, hf_token):
     """Build the optimization_data payload from the client config and launch
@@ -3250,7 +3279,7 @@ def handle_setup_storage(data):
         # LoRA adapter staging — generated by the download jobs onto the same
         # PVC(s) the user's storage selection produced (per-node NFS or single
         # shared PVC), so every serving pod reads them from its own storage
-        lora_gen = _lora_gen(data, saved)
+        lora_gen = lora_template_args(data, saved)
         _draft = _pick_draft_model(saved, model)
 
         if local_disk_path and not per_node_storage:
@@ -3316,12 +3345,7 @@ def handle_setup_storage(data):
             log_to_ui('', 'info')
             log_to_ui('🚀 Starting optimization...', 'info')
 
-            try:
-                _launch_optimization_from_config(data, saved, model, hf_token)
-            except Exception as e:
-                emit('storage_setup_result', {
-                    'success': False,
-                    'error': f'Model staged, but the optimization could not start: {e}'})
+            if not _launch_or_fail(data, saved, model, hf_token):
                 return
             emit('storage_setup_result', {
                 'success': True,
@@ -3339,8 +3363,7 @@ def handle_setup_storage(data):
             log_to_ui(f'📦 Local disk storage: {local_disk_path}/model-cache on each GPU node', 'info')
 
             from core import TemplateManager
-            from core.k8s_utils import KubectlRunner
-
+    
             # Ensure llm-d-modelserver SA and SCC exist (needed for privileged hostPath access)
             try:
                 kubectl_setup = KubectlRunner(namespace=namespace)
@@ -3516,12 +3539,7 @@ def handle_setup_storage(data):
                     emit('storage_setup_result', {'success': False, 'error': _err_extras})
                     reset_optimization_state('Model staging failed')
                     return
-                try:
-                    _launch_optimization_from_config(data, saved, model, hf_token)
-                except Exception as e:
-                    emit('storage_setup_result', {
-                        'success': False,
-                        'error': f'Model staged, but the optimization could not start: {e}'})
+                if not _launch_or_fail(data, saved, model, hf_token):
                     return
                 emit('storage_setup_result', {
                     'success': True,
@@ -3543,8 +3561,7 @@ def handle_setup_storage(data):
 
             prereq_kubectl = None
             try:
-                from core.k8s_utils import KubectlRunner
-                prereq_kubectl = KubectlRunner(namespace=namespace)
+                        prereq_kubectl = KubectlRunner(namespace=namespace)
             except Exception:
                 pass
             if prereq_kubectl:
@@ -3638,12 +3655,7 @@ def handle_setup_storage(data):
                 emit('storage_setup_result', {'success': False, 'error': _err_extras})
                 reset_optimization_state('Model staging failed')
                 return
-            try:
-                _launch_optimization_from_config(data, saved, model, hf_token)
-            except Exception as e:
-                emit('storage_setup_result', {
-                    'success': False,
-                    'error': f'Model staged, but the optimization could not start: {e}'})
+            if not _launch_or_fail(data, saved, model, hf_token):
                 return
             emit('storage_setup_result', {
                 'success': True,
@@ -3772,9 +3784,7 @@ def handle_setup_storage(data):
     except Exception as e:
         error_msg = f"Storage setup failed: {str(e)}"
         log_to_ui(f'❌ {error_msg}', 'error')
-        print(f"ERROR: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.exception(error_msg)
 
         # Reset optimization state on error
         reset_optimization_state('Storage setup failed')
@@ -3817,9 +3827,7 @@ def handle_reset_database(data):
     except Exception as e:
         error_msg = f"Reset failed: {str(e)}"
         log_to_ui(f'❌ {error_msg}', 'error')
-        print(f"ERROR: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.exception(error_msg)
         emit('reset_complete', {'success': False, 'error': str(e)})
 
 @app.route('/api/optuna_trials/<int:run_id>')
@@ -3928,9 +3936,7 @@ def handle_compress_database():
         })
 
     except Exception as e:
-        print(f"ERROR compressing database: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.exception('compressing database failed')
         emit('compression_error', {'error': str(e)})
 
 @app.route('/api/download_database')
@@ -3969,9 +3975,7 @@ def download_database():
             download_name=f'{instance_name}.db'
         )
     except Exception as e:
-        print(f"ERROR downloading database: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.exception('downloading database failed')
         return jsonify({'error': str(e)}), 500
 
 @socketio.on('compress_raw_data')
@@ -4031,9 +4035,7 @@ def handle_compress_raw_data():
         })
 
     except Exception as e:
-        print(f"ERROR compressing raw data: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.exception('compressing raw data failed')
         emit('raw_compression_error', {'error': str(e)})
 
 
@@ -4064,9 +4066,7 @@ def download_raw_data():
             download_name=f'{instance_name}-raw-data.tar.gz'
         )
     except Exception as e:
-        print(f"ERROR downloading raw data: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.exception('downloading raw data failed')
         return jsonify({'error': str(e)}), 500
 
 
@@ -4262,9 +4262,7 @@ def upload_database():
             os.unlink(tmp_path)
 
     except Exception as e:
-        print(f"ERROR uploading database: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.exception('uploading database failed')
         return jsonify({'success': False, 'error': str(e)}), 500
 
 

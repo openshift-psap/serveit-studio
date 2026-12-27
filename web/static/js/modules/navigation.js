@@ -78,6 +78,7 @@ window.handleStorageClassChange = function(selectedOption) {
         if (descEl) descEl.textContent = desc;
     }
     saveConfig();
+    if (typeof window._invalidateStagedModel === 'function') window._invalidateStagedModel();
 };
 
 function _toggleSwitch(id, checked, onChange) {
@@ -720,7 +721,8 @@ window.renderClusterResources = function(data) {
                 if (selectedClass) {
                     config.dra_gpu_resource_key = selectedClass.extendedResourceName;
                     saveConfig();
-                    if (typeof window._invalidateStagedModel === 'function') window._invalidateStagedModel();
+                    // GPU resource key is a compute decision, not a storage one —
+                    // the verified cache is untouched.
                 }
             }
         }
