@@ -3456,10 +3456,15 @@ def handle_setup_storage(data):
         if local_disk_path and not per_node_storage:
             per_node_storage = True
 
-        # Fallback to saved config if frontend didn't send existing_pvc
+        # Fallback to saved config if frontend didn't send existing_pvc.
+        # The client tick governs: an explicit untick must not be resurrected
+        # from the DB (a stale use_existing_pvc=true there used to re-select
+        # the old PVC). Only when the client omits the tick does the DB decide.
         if not existing_pvc and not per_node_storage:
             try:
-                if _existing_pvc_target(saved):
+                _client_tick = data.get('use_existing_pvc')
+                _tick_ok = _client_tick if _client_tick is not None else saved.get('use_existing_pvc', False)
+                if _tick_ok and _existing_pvc_target(saved):
                     existing_pvc = _existing_pvc_target(saved)
                     log_to_ui(f'📦 Using saved PVC config: {existing_pvc}', 'info')
             except Exception:
@@ -3518,14 +3523,19 @@ def handle_setup_storage(data):
             else:
                 log_to_ui(f'📦 Ensuring model files on {existing_pvc} (already-present files are skipped)...', 'info')
                 _ok, _failed_pvcs = _download_model_to_pvcs(model, [existing_pvc], namespace, hf_token, **lora_gen)
+                if _ok and (_draft or lora_gen.get('lora_generate_adapters')):
+                    _ok_extras, _err_extras, _failed_extras = _ensure_staged_extras(
+                        model, [existing_pvc], namespace, hf_token, lora_gen, _draft,
+                        dest_desc=f'the existing PVC {existing_pvc}')
+                    if not _ok_extras:
+                        _fe = _failed_extras or [existing_pvc]
+                        _emit_staging_failure('existing', _fe, [_job_name(p) for p in _fe], _err_extras)
+                        reset_optimization_state('Model staging failed')
+                        return
                 if not _ok:
                     _fp = _failed_pvcs or [existing_pvc]
-                    emit('storage_setup_result', {
-                        'success': False,
-                        'mode': 'existing',
-                        'pvcs': _fp,
-                        'jobs': [_job_name(p) for p in _fp],
-                        'error': 'Model download failed — see console for the job logs (job names above)'})
+                    _emit_staging_failure('existing', _fp, [_job_name(p) for p in _fp],
+                                          'Model download failed — see console for the job logs (job names above)')
                     reset_optimization_state('Model staging failed')
                     return
             log_to_ui('✅ Model available on node caches', 'success')
@@ -3830,10 +3840,8 @@ def handle_setup_storage(data):
                     _dok, _dfailed = _download_model_to_pvcs(_draft_model, _draft_pvcs, namespace, hf_token)
                     if not _dok:
                         _fp = _dfailed or _draft_pvcs
-                        emit('storage_setup_result', {'success': False,
-                                                      'mode': 'per_node', 'pvcs': _fp,
-                                                      'jobs': [_job_name(p) for p in _fp],
-                                                      'error': f'Draft model {_draft_model} failed to stage — see console for the job logs'})
+                        _emit_staging_failure('per_node', _fp, [_job_name(p) for p in _fp],
+                                              f'Draft model {_draft_model} failed to stage — see console for the job logs')
                         reset_optimization_state('Draft model staging failed')
                         return
 
@@ -3852,8 +3860,12 @@ def handle_setup_storage(data):
                     'job_name': download_job_names[0],
                 })
 
-                for djn in download_job_names:
-                    spawn(stream_job_logs, djn, namespace, hf_token)
+                # Exactly one streamer auto-starts the run — node 0's. The
+                # other caches still stage, but their streamers must not each
+                # launch (or kill/relaunch) the benchmark. Selection stays
+                # silent elsewhere by construction (auto_start=False).
+                for _idx, djn in enumerate(download_job_names):
+                    spawn(stream_job_logs, djn, namespace, hf_token, auto_start=(_idx == 0))
                 return
             else:
                 reset_optimization_state('Model download failed to start')
@@ -3954,7 +3966,11 @@ def handle_setup_storage(data):
             ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
 
         if proc.returncode != 0:
-            raise Exception(f"Job creation failed: {proc.stderr}")
+            log_to_ui(f'   ❌ Failed to start model download job: {proc.stderr[:100]}', 'error')
+            _fail_job_start(namespace, job_name, [], 'shared', [pvc_name],
+                            f'Model download job failed to start: {proc.stderr[:150]}',
+                            'Model download job failed to start')
+            return
 
         log_to_ui(f'✅ Model download job {job_name} started', 'success')
 

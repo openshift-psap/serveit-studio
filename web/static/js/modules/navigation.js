@@ -1183,10 +1183,27 @@ socket.on('storage_download_complete', function(data) {
         // press Start again (storage setup re-stages from scratch).
         if (typeof logToConsole === 'function') {
             var why = data.reason ? ' (' + data.reason + ')' : '';
-            var retryHint = data.auto_start === false
+            // auto_start=false means two different flows: selection-time
+            // staging (recovery = re-pick) and Start-initiated storage-setup
+            // staging (recovery = press Start again — the setup re-stages).
+            // _storageSetupInProgress tells which flow the client is in.
+            var retryHint = (data.auto_start === false && !_storageSetupInProgress)
                 ? 'Re-pick the model and press the download button to retry.'
                 : 'Press Start to retry.';
-            logToConsole('❌ Model download failed' + (data.job_name ? ' (job: ' + data.job_name + ')' : '') + why + ' — see the job logs above for the cause. ' + retryHint, 'error');
+            logToConsole('❌ Model download failed' + why + ' — see the job logs above for the cause. ' + retryHint, 'error');
+            if (data.jobs && data.jobs.length) logToConsole('   Job(s): ' + data.jobs.join(', '), 'error');
+            if (data.pvcs && data.pvcs.length) logToConsole('   PVC(s): ' + data.pvcs.join(', '), 'error');
+            if (data.mode) logToConsole('   Storage mode: ' + data.mode, 'error');
+        }
+        if (data.auto_start === false) {
+            // Selection-time download: release the wizard lock and render
+            // the WHY on the model step so the user can act — never sit
+            // locked on a failed download with no recourse.
+            window._modelDownloadState = 'error';
+            window._lastDownloadError = (data.reason || 'download failed');
+            window._lastDownloadErrorModel = (config.model || '').trim();
+            if (typeof window._clearStagedModel === 'function') window._clearStagedModel();
+            if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
         }
     }
 });

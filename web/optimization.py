@@ -207,7 +207,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     # Always surface: the storage-setup path waits for this to
                     # re-enable Start; the selection-time path waits for it so
                     # the staging banner clears. Never wedge either UI.
-                    socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "reason": _reason or None, "auto_start": bool(auto_start)})
+                    socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "mode": mode, "pvcs": list(pvcs or []), "jobs": [job_name], "reason": _reason or None, "auto_start": bool(auto_start)})
                     return
                 elif phase == "Succeeded":
                     log_to_ui("✅ Job completed", "success", job_name=job_name)
@@ -304,7 +304,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                         "mode": mode,
                         "pvcs": list(pvcs or []),
                         "jobs": wait_for,
-                        "reason": f"auxiliary job(s) {', '.join(wait_for)} did not complete — see console for pod status",
+                        "reason": "auxiliary job(s) did not complete — see console for pod status",
                         "auto_start": True,
                     })
                     reset_optimization_state("Draft/auxiliary model download failed")
@@ -472,6 +472,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
     except Exception as e:
         log_to_ui(f"⚠️ Log streaming error: {str(e)}", "warning", job_name=job_name)
         if auto_start:
+            socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "mode": mode, "pvcs": list(pvcs or []), "jobs": [job_name], "reason": f"log streaming error: {e}", "auto_start": True})
             reset_optimization_state(f"Log streaming error: {str(e)}")
     finally:
         _active_stream_jobs.discard(job_name)

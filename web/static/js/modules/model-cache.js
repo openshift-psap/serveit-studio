@@ -206,6 +206,21 @@
         }, 60 * 60 * 1000);
     }
 
+    // Shared timeout handler for the selection-time download flow — used by
+    // both startModelDownload and the hard-refresh restore. Wording is
+    // deliberate (60 minutes, may still be running server-side).
+    function _makeDownloadTimeoutReset() {
+        return function () {
+            var timedOutModel = window._downloadingModel || (config.model || '').trim();
+            _downloading = false;
+            _setModelStepLocked(false);
+            _resetForFailure(timedOutModel, {
+                error: 'Download timed out after 60 minutes — job model-download-* for ' + timedOutModel + ' may still be running on the cluster; check kubectl get jobs -n <namespace>.',
+            });
+            logToConsole('⏰ Download watchdog fired — the job may still be running server-side (' + timedOutModel + ')', 'warning');
+        };
+    }
+
     window.startModelDownload = function () {
         var model = (config.model || '').trim();
         if (!model) return;
@@ -226,15 +241,7 @@
         _setState('downloading');
         _setModelStepLocked(true);
         try { localStorage.setItem('serveit-model-download', JSON.stringify({ model: model, ts: Date.now() })); } catch (e) {}
-        _armDownloadWatchdog('downloading', function () {
-            var timedOutModel = window._downloadingModel || (config.model || '').trim();
-            _downloading = false;
-            _setModelStepLocked(false);
-            _resetForFailure(timedOutModel, {
-                error: 'Download timed out after 60 minutes — job model-download-* for ' + timedOutModel + ' may still be running on the cluster; check kubectl get jobs -n <namespace>.',
-            });
-            logToConsole('⏰ Download watchdog fired — the job may still be running server-side (' + timedOutModel + ')', 'warning');
-        });
+        _armDownloadWatchdog('downloading', _makeDownloadTimeoutReset());
         _renderStatus('⬇️ Downloading <strong>' + escapeHtml(model) + '</strong> — progress appears in the console.', 'working');
         socket.emit('download_model_now', { model: model, hf_token: config.hf_token });
     };
@@ -420,20 +427,22 @@
                 try {
                     var raw = localStorage.getItem('serveit-model-download');
                     var rec = raw ? JSON.parse(raw) : null;
-                    if (rec && rec.model === (config.model || '').trim() && (Date.now() - rec.ts) < 60 * 60 * 1000) {
+                    // If the server already confirmed the staged cache before the
+                    // refresh, restore to ready — no need to wait an hour even
+                    // though this tab never saw the result.
+                    var verifiedFor = config.model_cache_verified_for;
+                    if (config.model_cache_verified === true && verifiedFor === (config.model || '').trim()
+                        && (!rec || !rec.model || rec.model === verifiedFor)) {
+                        localStorage.removeItem('serveit-model-download');
+                        _setState('ready');
+                        _renderStatus(_readyHtml(verifiedFor), 'ok');
+                        restored = true;
+                    } else if (rec && rec.model === (config.model || '').trim() && (Date.now() - rec.ts) < 60 * 60 * 1000) {
                         window._downloadingModel = rec.model;
                         _downloading = true;
                         _setState('downloading');
                         _setModelStepLocked(true);
-                        _armDownloadWatchdog('downloading', function () {
-                            var timedOutModel = window._downloadingModel || (config.model || '').trim();
-                            _downloading = false;
-                            _setModelStepLocked(false);
-                            _resetForFailure(timedOutModel, {
-                                error: 'Download timed out after 60 minutes — job model-download-* for ' + timedOutModel + ' may still be running on the cluster; check kubectl get jobs -n <namespace>.',
-                            });
-                            logToConsole('⏰ Download watchdog fired — the job may still be running server-side (' + timedOutModel + ')', 'warning');
-                        });
+                        _armDownloadWatchdog('downloading', _makeDownloadTimeoutReset());
                         _renderStatus('⬇️ Downloading <strong>' + escapeHtml(rec.model) + '</strong> — progress appears in the console (resumed after refresh).', 'working');
                         restored = true;
                     } else if (rec) {
