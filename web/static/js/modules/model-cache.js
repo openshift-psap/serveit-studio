@@ -229,12 +229,13 @@
         _setState('downloading');
         _setModelStepLocked(true);
         _armDownloadWatchdog('downloading', function () {
+            var timedOutModel = window._downloadingModel || (config.model || '').trim();
             _downloading = false;
             _setModelStepLocked(false);
-            _resetForFailure(window._downloadingModel || (config.model || '').trim(), {
-                error: 'Download timed out after 60 minutes — the job is still running on the cluster; check the console and kubectl.',
+            _resetForFailure(timedOutModel, {
+                error: 'Download timed out after 60 minutes — job model-download-* for ' + timedOutModel + ' may still be running on the cluster; check kubectl get jobs -n <namespace>.',
             });
-            logToConsole('⏰ Download watchdog fired — the job may still be running server-side', 'warning');
+            logToConsole('⏰ Download watchdog fired — the job may still be running server-side (' + timedOutModel + ')', 'warning');
         });
         _renderStatus('⬇️ Downloading <strong>' + escapeHtml(model) + '</strong> — progress appears in the console.', 'working');
         socket.emit('download_model_now', { model: model, hf_token: config.hf_token });
@@ -307,8 +308,9 @@
                 _setModelStepLocked(false);
                 saveConfig();
                 _armDownloadWatchdog('blocked', function () {
-                    _resetForFailure(window._downloadingModel || (config.model || '').trim(), {
-                        error: 'The download did not complete within 60 minutes — it may still be running elsewhere; check the console.',
+                    var blockedModel = window._downloadingModel || (config.model || '').trim();
+                    _resetForFailure(blockedModel, {
+                        error: 'The download did not complete within 60 minutes — job model-download-* for ' + blockedModel + ' may still be running elsewhere; check kubectl get jobs -n <namespace>.',
                     });
                     window.onModelSelectionChanged && window.onModelSelectionChanged();
                 });
@@ -416,9 +418,9 @@
     document.addEventListener('DOMContentLoaded', function () {
         setTimeout(function () {
             if (config.model && !config.use_blis) {
-                // A fresh page can't know whether a download is mid-flight;
-                // treat persisted 'downloading' as stale so the gate re-derives
-                // (unverified model → confirm popup offers the staging path again).
+                // A fresh page can't know whether a download is mid-flight
+                // (the state var is in-memory only); re-derive from the
+                // persisted verified flags instead.
                 window._modelDownloadState = 'idle';
                 window.onModelSelectionChanged();
             } else {

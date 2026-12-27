@@ -3091,7 +3091,7 @@ def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, **render_kwar
             'prereq/model-download-job.yaml.j2',
             job_name=job_name, namespace=namespace, test_id='model-select',
             model_name=model, pvc_name=pvc, hf_token=hf_token,
-            tolerate_all_taints=True, **render_kwargs)
+            tolerate_all_taints=_DOWNLOAD_TOLERATE_ALL, **render_kwargs)
         KubectlRunner(namespace=namespace).run(
             ['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
         r = KubectlRunner(namespace=namespace).run(
