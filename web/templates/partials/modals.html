@@ -10,11 +10,14 @@
             </div>
             <div class="modal-body">
                 <div class="modal-warning" style="background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%); border-left-color: #0ea5e9;">
-                    <div class="modal-warning-title" style="color: #075985;">Model not found in the node caches</div>
+                    <div class="modal-warning-title" style="color: #075985;">Model needs to be on the node caches</div>
                     <p style="color: #0c4a6e; font-size: 14px; margin: 8px 0 0 0;">
-                        <strong id="model-download-model">—</strong> is not present on the model-cache PVCs yet.
-                        It will be downloaded now, once per node cache. For large models this can take a long time,
-                        and the benchmark cannot start until the download completes.
+                        The model-cache PVCs are shared by all GPU nodes, so the weights only need to be downloaded once.
+                        <strong id="model-download-model">—</strong> will be downloaded now — files already present on the
+                        nodes are skipped automatically, so this is fast if the model is already cached.
+                    </p>
+                    <p style="color: #0c4a6e; font-size: 14px; margin: 8px 0 0 0;">
+                        The benchmark cannot start until the download completes. Progress is reported in the console.
                     </p>
                     <p style="color: #0c4a6e; font-size: 14px; margin: 8px 0 0 0;">
                         If the model is gated, make sure your HuggingFace token above has access to it.

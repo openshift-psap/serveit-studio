@@ -491,20 +491,34 @@ def handle_download_model_now(data):
     if not hf_token:
         hf_token = (state.get('current_config') or {}).get('hf_token') or os.environ.get('HF_TOKEN')
 
-    log_to_ui(f'📦 Checking node caches for {model}...', 'info')
+    # No pre-flight verification: the download jobs skip files already present
+    # (HF snapshot_download verifies etags/sizes), so re-running is cheap and
+    # avoids the flaky per-PVC verify pods (kubectl timeouts on a busy cluster).
+    log_to_ui(f'📦 Downloading {model} to all node caches… (already-present files are skipped)', 'info')
     try:
-        missing = _verify_model_on_node_caches(model, TARGET_NAMESPACE)
+        pvcs = _node_cache_pvcs(TARGET_NAMESPACE)
     except Exception as e:
-        log_to_ui(f'❌ Cache check failed: {e}', 'error')
+        log_to_ui(f'❌ Could not list model-cache PVCs: {e}', 'error')
         socketio.emit('model_download_result', {'success': False, 'error': str(e)})
         return
-    if not missing:
-        log_to_ui('✅ Model already present on all node caches', 'success')
-        socketio.emit('model_download_result', {'success': True, 'already_cached': True})
+    if not pvcs:
+        log_to_ui('❌ No model-cache-* PVCs found in the target namespace', 'error')
+        socketio.emit('model_download_result', {'success': False, 'error': 'no model-cache PVCs'})
         return
-    log_to_ui(f'📦 Model missing on: {", ".join(missing)} — downloading...', 'info')
-    ok = _download_model_to_pvcs(model, missing, TARGET_NAMESPACE, hf_token)
-    socketio.emit('model_download_result', {'success': bool(ok), 'missing': missing})
+    saved_cfg = {}
+    try:
+        with get_db() as conn:
+            row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
+            saved_cfg = json.loads(row['config_json']) if row and row['config_json'] else {}
+    except Exception:
+        saved_cfg = {}
+    lora_gen = dict(
+        lora_generate_adapters=bool(saved_cfg.get('lora_enabled')) and int(saved_cfg.get('lora_num_adapters') or 0) > 0,
+        lora_num_adapters=int(saved_cfg.get('lora_num_adapters') or 0),
+        lora_rank=int(saved_cfg.get('lora_max_rank') or 16),
+    )
+    ok = _download_model_to_pvcs(model, pvcs, TARGET_NAMESPACE, hf_token, **lora_gen)
+    socketio.emit('model_download_result', {'success': bool(ok), 'pvcs': pvcs})
 
 
 @socketio.on('start_optimization')
@@ -2930,7 +2944,14 @@ def handle_setup_storage(data):
             # assume presence — runs failed at pod startup with
             # LocalEntryNotFoundError when only config.json was staged
             # (BLIS-era models never touched the node caches).
-            _missing = _verify_model_on_node_caches(model, namespace, include_pvc=existing_pvc)
+            # Skipped when the wizard already downloaded the model this
+            # session (model_cache_verified) — saves the flaky verify pods.
+            _verified = bool(data.get('model_cache_verified') or saved.get('model_cache_verified'))
+            if _verified:
+                _missing = []
+                log_to_ui('✅ Model staged this session — skipping cache verification', 'info')
+            else:
+                _missing = _verify_model_on_node_caches(model, namespace, include_pvc=existing_pvc)
             if _missing:
                 log_to_ui(f'📦 Model not found on node caches ({", ".join(_missing)}) — downloading...', 'info')
                 _ok = _download_model_to_pvcs(model, _missing, namespace, hf_token)

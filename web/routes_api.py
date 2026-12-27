@@ -1142,30 +1142,6 @@ def _model_info_key(model, token):
     return f"{model}#{token_fingerprint(token)}"
 
 
-@app.route('/api/model-cache-status', methods=['POST'])
-def model_cache_status():
-    """Check whether a model's weights already exist on the per-node cache PVCs.
-
-    Mirrors the Infrastructure step's PVC naming convention (model-cache-<suffix>).
-    Heavy work (one verify pod per PVC) runs server-side; the client shows a
-    spinner while it resolves.
-    """
-    data = request.get_json(silent=True) or {}
-    model = (data.get('model') or '').strip()
-    if not model or len(model) > 512:
-        return jsonify({'ok': False, 'error': 'model required'}), 400
-    if data.get('use_blis'):
-        # Simulation never touches the caches
-        return jsonify({'ok': True, 'cached': True, 'missing': [], 'skipped': 'blis'})
-    try:
-        from web import realtime as _rt
-        missing = _rt._verify_model_on_node_caches(model, TARGET_NAMESPACE)
-    except Exception as e:
-        logging.getLogger(__name__).warning('model-cache-status failed for %s: %s', model, e)
-        return jsonify({'ok': False, 'error': str(e)}), 500
-    return jsonify({'ok': True, 'cached': len(missing) == 0, 'missing': missing})
-
-
 @app.route('/api/model-info')
 def get_model_info():
     """Return architecture and max position embeddings for a model.

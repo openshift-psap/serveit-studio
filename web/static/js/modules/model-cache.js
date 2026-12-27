@@ -1,15 +1,17 @@
-// model-cache.js — model availability check + download popup for Step 3.
+// model-cache.js — model download gate for Step 3.
 //
 // Flow (real runs only; BLIS bypasses entirely):
-//   model selected -> /api/model-cache-status (checks per-node model-cache PVCs)
-//     -> cached: mark ready, update status box
-//     -> missing: show popup; user confirms -> socket 'download_model_now'
-//       -> on 'model_download_result' success: mark ready, refresh info/preview
-// While not ready, "Continue to Test Plan" is blocked.
+//   model selected -> popup: "Download <model> now?"
+//     -> confirm -> socket 'download_model_now' (jobs skip files already
+//        present; progress reported in the console)
+//     -> on 'model_download_result' success: mark ready (persists as
+//        model_cache_verified), unblock Next, refresh info/preview
+//   "Continue to Test Plan" stays blocked until the download completes.
+//   The run-time storage step skips its own verify/download when
+//   model_cache_verified is set (the download already happened).
 (function () {
     'use strict';
 
-    var _checking = false;
     var _downloading = false;
 
     function _statusBox() { return document.getElementById('model-cache-status'); }
@@ -40,93 +42,75 @@
         btn.disabled = !on;
         btn.style.opacity = on ? '1' : '0.5';
         btn.style.cursor = on ? 'pointer' : 'not-allowed';
-        btn.textContent = on ? 'Continue to Test Plan →' : (window._modelDownloadState === 'downloading' ? 'Downloading model…' : 'Checking model cache…');
+        btn.textContent = on ? 'Continue to Test Plan →'
+            : (window._modelDownloadState === 'downloading' ? 'Downloading model…' : 'Download the model to continue');
     }
 
-    function _setReady(ready) {
-        config.model_cache_ready = !!ready;
-        _setNextEnabled(!!ready);
+    function _setState(state) {
+        window._modelDownloadState = state;
+        config.model_cache_ready = (state === 'ready');
+        _setNextEnabled(state === 'ready' || state === 'idle');
     }
 
-    function _setState(state) { window._modelDownloadState = state; _setNextEnabled(state === 'ready'); }
+    function _readyHtml(model) {
+        return '✅ <strong>' + escapeHtml(model) + '</strong> is on the node caches.';
+    }
 
-    // ── Cache check on selection ──────────────────────────────────────────
-    window.checkModelCache = function (model) {
-        model = (model || '').trim();
+    function _pendingHtml(model) {
+        return '📦 <strong>' + escapeHtml(model) + '</strong> is not downloaded to the node caches yet. ' +
+            '<button type="button" class="action-button" style="margin-left:8px;padding:6px 14px;font-size:0.85em;" ' +
+            'onclick="startModelDownload()">⬇ Download now</button>';
+    }
+
+    // ── Selection entry point ─────────────────────────────────────────────
+    window.onModelSelectionChanged = function () {
+        var model = (config.model || '').trim();
         var isBlis = !!config.use_blis;
         if (isBlis || !model) {
+            _setState('idle');
             _renderStatus('', 'ok');
-            _setState('ready');
-            _setReady(true);
             return;
         }
-        if (_checking) return;
-        _checking = true;
-        _setState('checking');
-        _renderStatus('🔍 Checking whether <strong>' + escapeHtml(model) + '</strong> is already on the node caches…', 'working');
-
-        fetch('/api/model-cache-status', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ model: model, use_blis: isBlis })
-        })
-            .then(function (r) { return r.json(); })
-            .then(function (resp) {
-                _checking = false;
-                if (!resp || !resp.ok) {
-                    _setState('error');
-                    _renderStatus('⚠️ Could not check the node caches (' + escapeHtml((resp && resp.error) || 'unknown error') + '). You can still continue — the run will re-verify before deploying.', 'error');
-                    _setReady(true); // fail-open: the server verifies again at run time
-                    return;
-                }
-                if (resp.cached) {
-                    _setState('ready');
-                    _renderStatus('✅ <strong>' + escapeHtml(model) + '</strong> is cached on the node caches — nothing to download.', 'ok');
-                    _setReady(true);
-                    if (typeof refreshModelInfo === 'function') refreshModelInfo();
-                    if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
-                    return;
-                }
-                // Missing — prompt the user
-                _setState('missing');
-                _renderStatus('📦 <strong>' + escapeHtml(model) + '</strong> is <strong>not</strong> on the node caches (missing: ' + escapeHtml((resp.missing || []).join(', ')) + '). Confirm the download to continue.', 'info');
-                document.getElementById('model-download-model').textContent = model;
-                document.getElementById('model-download-modal').classList.add('active');
-            })
-            .catch(function (err) {
-                _checking = false;
-                console.error('model-cache-status failed:', err);
-                _setState('error');
-                _renderStatus('⚠️ Could not reach the cache check — you can still continue; the run will verify at deploy time.', 'error');
-                _setReady(true);
-            });
+        if (config.model_cache_verified === true && config.model_cache_ready === true) {
+            _setState('ready');
+            _renderStatus(_readyHtml(model), 'ok');
+            return;
+        }
+        _setState('pending');
+        _renderStatus(_pendingHtml(model), 'info');
+        // Open the confirmation popup right away
+        document.getElementById('model-download-model').textContent = model;
+        document.getElementById('model-download-modal').classList.add('active');
     };
 
-    // ── Download popup actions ────────────────────────────────────────────
-    window.confirmModelDownload = function () {
+    window.startModelDownload = function () {
         var model = (config.model || '').trim();
-        if (!model) { document.getElementById('model-download-modal').classList.remove('active'); return; }
+        if (!model || _downloading) return;
         if (typeof socket === 'undefined' || !socket.connected) {
             _renderStatus('⚠️ Not connected to the server — refresh and try again.', 'error');
             return;
         }
-        document.getElementById('model-download-modal').classList.remove('active');
         _downloading = true;
         _setState('downloading');
-        _renderStatus('⬇️ Downloading <strong>' + escapeHtml(model) + '</strong> to the node caches… progress appears in the console. This can take a while — do not leave this page.', 'working');
+        _renderStatus('⬇️ Downloading <strong>' + escapeHtml(model) + '</strong> to all node caches… progress appears in the console.', 'working');
         socket.emit('download_model_now', { model: model, hf_token: config.hf_token });
+    };
+
+    // ── Popup actions ─────────────────────────────────────────────────────
+    window.confirmModelDownload = function () {
+        document.getElementById('model-download-modal').classList.remove('active');
+        window.startModelDownload();
     };
 
     window.cancelModelDownload = function () {
         document.getElementById('model-download-modal').classList.remove('active');
-        // Deselect the model so the wizard can't run without weights
         config.model = null;
         document.querySelectorAll('.model-card').forEach(function (c) { c.classList.remove('selected'); });
         var cm = document.getElementById('custom-model');
         if (cm) cm.value = '';
         saveConfig();
-        _setState('missing');
-        _renderStatus('Selection cleared. Pick a different model, or re-select this one to start the download.', 'info');
+        _setState('idle');
+        _renderStatus('Selection cleared. Pick a model to continue.', 'info');
         if (typeof refreshModelInfo === 'function') refreshModelInfo();
         if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
     };
@@ -137,9 +121,11 @@
             _downloading = false;
             var model = (config.model || '').trim();
             if (data && data.success) {
+                config.model_cache_ready = true;
+                config.model_cache_verified = true;
+                saveConfig();
                 _setState('ready');
-                _renderStatus('✅ <strong>' + escapeHtml(model) + '</strong> downloaded to the node caches.', 'ok');
-                _setReady(true);
+                _renderStatus(_readyHtml(model), 'ok');
                 if (typeof refreshModelInfo === 'function') refreshModelInfo();
                 if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
                 if (typeof logToConsole === 'function') logToConsole('✅ Model download complete', 'success');
@@ -147,28 +133,26 @@
             }
             _setState('error');
             _renderStatus('❌ Model download failed' + (data && data.error ? ': ' + escapeHtml(data.error) : '') + '. Check the console, then retry — or pick another model.', 'error');
-            _setReady(false);
         });
     }
 
-    // ── Wire up on model changes ──────────────────────────────────────────
-    // Gallery clicks and custom-path edits call this directly (see wizard.js).
-    window.onModelSelectionChanged = function () {
-        window.checkModelCache((config.model || '').trim());
-    };
-
-    // Restore path: if the wizard already has a model on load, verify it.
-    // Disable Next synchronously so a page reload can't slip an unverified
-    // model through before the check fires.
+    // ── Restore path: disable Next synchronously if a model is selected but
+    // not verified for this session ───────────────────────────────────────
     if (typeof window !== 'undefined') {
-        if (config.model && !config.use_blis && config.model_cache_ready !== true) {
+        if (config.model && !config.use_blis && config.model_cache_verified !== true) {
             _setNextEnabled(false);
         }
         document.addEventListener('DOMContentLoaded', function () {
             setTimeout(function () {
-                if (config.model && !config.use_blis) window.checkModelCache(config.model);
-                else _setReady(true);
-            }, 400);
+                if (config.model && !config.use_blis) window.onModelSelectionChanged();
+                else _setReadyStateIdle();
+            }, 300);
         });
+    }
+
+    function _setReadyStateIdle() {
+        config.model_cache_ready = true;
+        _setNextEnabled(true);
+        _renderStatus('', 'ok');
     }
 })();
