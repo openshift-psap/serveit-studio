@@ -10,16 +10,18 @@
             </div>
             <div class="modal-body">
                 <div class="modal-warning" style="background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%); border-left-color: #0ea5e9;">
-                    <div class="modal-warning-title" style="color: #075985;">Model needs to be downloaded</div>
+                    <div class="modal-warning-title" style="color: #075985;">Download the model to generate the Test Plan</div>
                     <p style="color: #0c4a6e; font-size: 14px; margin: 8px 0 0 0;">
-                        The benchmark needs the model weights locally. It will be downloaded to:
+                        The model will be downloaded and analyzed in order to generate the Test Plan
+                        (architecture, context size, MoE shape). <strong id="model-download-model">—</strong>
+                        will be staged at:
                     </p>
                     <p style="color: #0c4a6e; font-size: 15px; margin: 4px 0 0 16px;">
                         <strong id="model-download-dest">—</strong>
                     </p>
                     <p style="color: #0c4a6e; font-size: 14px; margin: 8px 0 0 0;">
-                        <strong id="model-download-model">—</strong> — files already present are skipped automatically.
-                        The benchmark cannot start until the download completes. Progress is reported in the console.
+                        Files already present are skipped automatically. Progress is reported in the console.
+                        The benchmark cannot start until the download completes.
                     </p>
                     <p style="color: #0c4a6e; font-size: 14px; margin: 8px 0 0 0;">
                         If the model is gated, make sure your HuggingFace token above has access to it.
