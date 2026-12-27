@@ -298,7 +298,12 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             if auto_start:
                 if wait_for and not _wait_for_jobs(kubectl, wait_for):
                     log_to_ui("❌ Auxiliary model job(s) did not succeed — not launching the run", "error", job_name=job_name)
-                    socketio.emit("storage_download_complete", {"success": False, "job_name": ", ".join(wait_for)})
+                    socketio.emit("storage_download_complete", {
+                        "success": False,
+                        "job_name": ", ".join(wait_for),
+                        "jobs": wait_for,
+                        "reason": f"auxiliary job(s) {', '.join(wait_for)} did not complete — see console for pod status",
+                    })
                     reset_optimization_state("Draft/auxiliary model download failed")
                     return
                 socketio.emit("storage_download_complete", {"success": True, "job_name": job_name})

@@ -1161,6 +1161,12 @@ socket.on('storage_setup_result', function(data) {
         saveConfig();
     } else {
         logToConsole(`❌ Storage setup failed: ${data.error}`, 'error');
+        if (data.jobs && data.jobs.length) logToConsole(`   Job(s): ${data.jobs.join(', ')}`, 'error');
+        if (data.pvcs && data.pvcs.length) logToConsole(`   PVC(s): ${data.pvcs.join(', ')}`, 'error');
+        if (data.mode) logToConsole(`   Storage mode: ${data.mode}`, 'error');
+        _storageSetupInProgress = false;
+        var startBtn = document.getElementById('start-optimization');
+        if (startBtn) { startBtn.disabled = false; startBtn.title = ''; }
     }
 });
 

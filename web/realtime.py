@@ -476,7 +476,7 @@ def handle_download_model_now(data):
     with state_lock:
         if state.get('_model_download_in_flight'):
             # Requester-only — the other tab is mid-download and must not see this.
-            emit('model_download_result', {'model': (data or {}).get('model') if isinstance(data, dict) else '', 'success': False, 'mode': 'in_flight', 'pvcs': [], 'jobs': [], 'error': 'A model download is already in progress'})
+            _emit_download_failure((data or {}).get('model') if isinstance(data, dict) else '', 'A model download is already in progress', mode='in_flight')
             return
         state['_model_download_in_flight'] = True
 
@@ -487,14 +487,9 @@ def handle_download_model_now(data):
             import traceback
             tb = traceback.format_exc()
             logger.exception('model download crashed')
-            socketio.emit('model_download_result', {
-                'model': (data or {}).get('model') if isinstance(data, dict) else '',
-                'success': False,
-                'mode': _mode_or_none(state.get('current_config') or {}),
-                'pvcs': [],
-                'jobs': [],
-                'error': f'Model download failed internally: {tb.splitlines()[-1][:200]} — see server logs',
-            })
+            _emit_download_failure((data or {}).get('model') if isinstance(data, dict) else '',
+                                   f'Model download failed internally: {tb.splitlines()[-1][:200]} — see server logs',
+                                   mode=_mode_or_none(state.get('current_config') or {}))
     finally:
         with state_lock:
             state['_model_download_in_flight'] = False
@@ -508,31 +503,23 @@ def _download_model_now_inner(data):
         model = (cfg.get('model') or '').strip()
     if not model:
         emit('error', {'message': 'No model selected'})
-        socketio.emit('model_download_result', {'model': model, 'success': False,
-                                                 'mode': _mode_or_none(state.get('current_config') or {}),
-                                                 'pvcs': [], 'jobs': [],
-                                                 'error': 'No model selected'})
+        _emit_download_failure(model, 'No model selected',
+                                mode=_mode_or_none(state.get('current_config') or {}))
         return
     if len(model) > 512:
         emit('error', {'message': 'Model name too long'})
-        socketio.emit('model_download_result', {'model': model[:64], 'success': False,
-                                                 'mode': None, 'pvcs': [], 'jobs': [],
-                                                 'error': f'Model name too long ({len(model)} chars > 512)'})
+        _emit_download_failure(model[:64], f'Model name too long ({len(model)} chars > 512)')
         return
     if not _validate_model_id(model):
         err = f'Invalid model id {model!r} — expected org/name (e.g. meta-llama/Llama-3.1-8B-Instruct)'
         emit('error', {'message': err})
-        socketio.emit('model_download_result', {'model': model, 'success': False,
-                                                 'mode': None, 'pvcs': [], 'jobs': [],
-                                                 'error': err})
+        _emit_download_failure(model, err)
         return
     from web.benchmark_jobs import active_handoff
     if active_handoff():
         emit('error', {'message': 'A benchmark handoff is already running'})
-        socketio.emit('model_download_result', {'model': model, 'success': False,
-                                                 'mode': _mode_or_none(state.get('current_config') or {}),
-                                                 'pvcs': [], 'jobs': [],
-                                                 'error': 'Benchmark handoff in progress — wait for it to finish'})
+        _emit_download_failure(model, 'Benchmark handoff in progress — wait for it to finish',
+                                mode=_mode_or_none(state.get('current_config') or {}))
         return
     hf_token = (data.get('hf_token') or '').strip()
     if not hf_token:
@@ -557,7 +544,8 @@ def _download_model_now_inner(data):
     if mode == 'existing':
         if not _wait_for_pvc_bound(existing_pvc, TARGET_NAMESPACE, timeout_s=10, poll_s=1):
             log_to_ui(f'❌ Existing PVC {existing_pvc} is missing or not Bound — pick a Ready PVC in Step 2', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'existing', 'pvcs': [existing_pvc], 'jobs': [], 'error': 'existing PVC is not Bound — pick a Ready PVC in Step 2'})
+            _emit_download_failure(model, 'existing PVC is not Bound — pick a Ready PVC in Step 2',
+                                    mode='existing', pvcs=[existing_pvc])
             return
         pvcs = [existing_pvc]
         log_to_ui(f'📦 Downloading {model} into existing PVC {existing_pvc}… (already-present files are skipped)', 'info')
@@ -571,7 +559,7 @@ def _download_model_now_inner(data):
         except Exception as e:
             logger.exception('could not list per-node model-cache PVCs')
             log_to_ui(f'❌ Could not list per-node model-cache PVCs: {e}', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'per_node', 'pvcs': [], 'jobs': [], 'error': f'could not list per-node model-cache PVCs: {e}'})
+            _emit_download_failure(model, f'could not list per-node model-cache PVCs: {e}', mode='per_node')
             return
         configured = saved_cfg.get('node_nfs_pvcs') or []
         configured_names = [e.get('pvc_name') for e in configured if e.get('pvc_name')]
@@ -586,11 +574,13 @@ def _download_model_now_inner(data):
                 missing = [n for n in configured_names if n not in bound_names]
         if missing:
             log_to_ui(f'❌ Per-node cache PVCs not Ready: {missing} — those nodes would never get the model', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'per_node', 'pvcs': sorted(missing), 'jobs': [], 'error': 'per-node cache PVC(s) not Ready — fix the NFS storage classes (names above)'})
+            _emit_download_failure(model, 'per-node cache PVC(s) not Ready — fix the NFS storage classes (names above)',
+                                    mode='per_node', pvcs=sorted(missing))
             return
         if not pvcs:
             log_to_ui('❌ Could not create per-node model-cache PVCs — see console', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'per_node', 'pvcs': [], 'jobs': [], 'error': 'could not create per-node model-cache PVCs — fix the NFS storage classes or storage setup'})
+            _emit_download_failure(model, 'could not create per-node model-cache PVCs — fix the NFS storage classes or storage setup',
+                                    mode='per_node')
             return
         log_to_ui(f'📦 Downloading {model} to {len(pvcs)} node cache PVC(s)… (already-present files are skipped)', 'info')
     if mode == 'shared':
@@ -600,7 +590,8 @@ def _download_model_now_inner(data):
         if not _ensure_shared_pvc(pvc_name, TARGET_NAMESPACE,
                                   saved_cfg.get('storage_class') or '',
                                   saved_cfg.get('pvc_size') or '256'):
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'shared', 'pvcs': [pvc_name], 'jobs': [], 'error': 'shared PVC is not Ready — stage at storage setup or fix the PVC'})
+            _emit_download_failure(model, 'shared PVC is not Ready — stage at storage setup or fix the PVC',
+                                    mode='shared', pvcs=[pvc_name])
             return
         pvcs = [pvc_name]
         mode = 'shared'
@@ -627,16 +618,15 @@ def _download_model_now_inner(data):
             _pvcs = list(pvcs)
         except Exception:
             _pvcs = []
-        socketio.emit('model_download_result', {'model': model, 'success': False,
-                                                'mode': _mode_or_none(saved_cfg), 'pvcs': _pvcs,
-                                                'jobs': [_job_name(p) for p in _pvcs],
-                                                'error': f'Download crashed: {e} — see server logs for the full traceback'})
+        _emit_download_failure(model, f'Download crashed: {e} — see server logs for the full traceback',
+                                mode=_mode_or_none(saved_cfg), pvcs=_pvcs,
+                                jobs=[_job_name(p) for p in _pvcs])
         return
     if not ok:
         failed_list = failed_pvcs or pvcs
-        socketio.emit('model_download_result', {'model': model, 'success': False, 'pvcs': failed_list, 'mode': mode,
-                                       'jobs': [_job_name(p) for p in failed_list],
-                                       'error': 'Model download failed — see console for the job logs (job names above)'})
+        _emit_download_failure(model, 'Model download failed — see console for the job logs (job names above)',
+                                mode=mode, pvcs=failed_list,
+                                jobs=[_job_name(p) for p in failed_list])
         return
     try:
         dest = _dest_key({**saved_cfg, **data})
@@ -1656,7 +1646,10 @@ def _existing_pvc_target(cfg):
     cfg = cfg or {}
     if not cfg.get('use_existing_pvc'):
         return None
-    return cfg.get('existing_pvc_name') or cfg.get('pvc_name')
+    # 'existing_pvc' is what the client actually bound and sent with the
+    # storage-setup request — prefer it over the DB name when both are present
+    # (a stale DB tick direction can't hijack the destination).
+    return cfg.get('existing_pvc') or cfg.get('existing_pvc_name') or cfg.get('pvc_name')
 
 
 def _mode_or_none(cfg):
@@ -3197,6 +3190,24 @@ def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, **render_kwar
 
 
 
+def _emit_download_failure(model, error, mode=None, pvcs=None, jobs=None):
+    """One failure shape for model_download_result — mode/pvcs/jobs always present."""
+    socketio.emit('model_download_result', {'model': model, 'success': False,
+                                            'mode': mode,
+                                            'pvcs': list(pvcs or []),
+                                            'jobs': list(jobs or []),
+                                            'error': error})
+
+
+def _emit_staging_failure(mode, pvcs, jobs, error):
+    """One failure shape for the verified-skip extras failures."""
+    emit('storage_setup_result', {'success': False,
+                                  'mode': mode,
+                                  'pvcs': list(pvcs or []),
+                                  'jobs': list(jobs or []),
+                                  'error': error})
+
+
 def _fail_job_start(namespace, failed_job, started_jobs, mode, pvcs, msg, reason):
     """Shared tail for 'download job failed to apply': the failed job name is
     surfaced (the pod to go look at), any already-started siblings are
@@ -3501,10 +3512,7 @@ def handle_setup_storage(data):
                     dest_desc=f'the existing PVC {existing_pvc}')
                 if not _ok_extras:
                     _fe = _failed_extras or [existing_pvc]
-                    emit('storage_setup_result', {'success': False,
-                                                  'mode': 'existing', 'pvcs': _fe,
-                                                  'jobs': [_job_name(p) for p in _fe],
-                                                  'error': _err_extras})
+                    _emit_staging_failure('existing', _fe, [_job_name(p) for p in _fe], _err_extras)
                     reset_optimization_state('Model staging failed')
                     return
             else:
@@ -3732,10 +3740,7 @@ def handle_setup_storage(data):
                     dest_desc='the node caches')
                 if not _ok_extras:
                     _fe = _failed_extras or dest_pvcs
-                    emit('storage_setup_result', {'success': False,
-                                                  'mode': 'per_node', 'pvcs': _fe,
-                                                  'jobs': [_job_name(p) for p in _fe],
-                                                  'error': _err_extras})
+                    _emit_staging_failure('per_node', _fe, [_job_name(p) for p in _fe], _err_extras)
                     reset_optimization_state('Model staging failed')
                     return
                 if not _launch_or_fail(data, saved, model, hf_token):
@@ -3816,9 +3821,23 @@ def handle_setup_storage(data):
                                     'Download job failed to start')
                     return
 
+            if _draft_model := _pick_draft_model(saved, model):
+                # Stage the draft alongside every node's cache; reuse the same
+                # per-PVC fan-out so every pod can read it.
+                log_to_ui(f'📥 Also staging speculative draft model on every node: {_draft_model}', 'info')
+                _draft_pvcs = [e.get('pvc_name') for e in node_nfs_pvcs if e.get('pvc_name')]
+                if _draft_pvcs:
+                    _dok, _dfailed = _download_model_to_pvcs(_draft_model, _draft_pvcs, namespace, hf_token)
+                    if not _dok:
+                        _fp = _dfailed or _draft_pvcs
+                        emit('storage_setup_result', {'success': False,
+                                                      'mode': 'per_node', 'pvcs': _fp,
+                                                      'jobs': [_job_name(p) for p in _fp],
+                                                      'error': f'Draft model {_draft_model} failed to stage — see console for the job logs'})
+                        reset_optimization_state('Draft model staging failed')
+                        return
+
             if download_job_names:
-                log_to_ui(f'✅ {len(download_job_names)} parallel download jobs started (one per node)', 'success')
-                log_to_ui('⏳ Each node downloads the model independently...', 'info')
 
                 _sc_display = storage_class or ('nfs-' + node_nfs_pvcs[0]['suffix'] if node_nfs_pvcs else 'unknown')
                 emit('storage_setup_result', {
@@ -3855,10 +3874,7 @@ def handle_setup_storage(data):
                 dest_desc='the shared cache')
             if not _ok_extras:
                 _fe = _failed_extras or [pvc_name]
-                emit('storage_setup_result', {'success': False,
-                                              'mode': 'shared', 'pvcs': _fe,
-                                              'jobs': [_job_name(p) for p in _fe],
-                                              'error': _err_extras})
+                _emit_staging_failure('shared', _fe, [_job_name(p) for p in _fe], _err_extras)
                 reset_optimization_state('Model staging failed')
                 return
             if not _launch_or_fail(data, saved, model, hf_token):
@@ -3944,7 +3960,7 @@ def handle_setup_storage(data):
 
         # Download draft model if DSpark (or other methods with separate draft)
         if _draft_model:
-            draft_job_name = job_name.replace('serveit-download', 'serveit-download-draft', 1) if 'serveit-download' in job_name else f'{job_name}-draft'
+            draft_job_name = _bounded_name(f'{job_name}-draft')
             log_to_ui(f'📥 Also downloading draft model: {_draft_model}', 'info')
             draft_yaml = template_mgr.render_template(
                 'prereq/model-download-job.yaml.j2',
@@ -4000,8 +4016,8 @@ def handle_setup_storage(data):
         emit('storage_setup_result', {
             'success': False,
             'mode': _mode_or_none(state.get('current_config') or {}),
-            'pvcs': [],
-            'jobs': [],
+            'pvcs': [pvc_name] if 'pvc_name' in locals() else [],
+            'jobs': list(all_download_jobs) if 'all_download_jobs' in locals() else [],
             'error': str(e)})
 
 @socketio.on('reset_database')
