@@ -3838,6 +3838,7 @@ def handle_setup_storage(data):
                 all_download_jobs.append(draft_job_name)
                 log_to_ui(f'✅ Draft model download job {draft_job_name} started', 'success')
             else:
+                _abandon_remaining_jobs(namespace, all_download_jobs)
                 log_to_ui(f'❌ Draft model download failed: {dp.stderr[:100]}', 'error')
                 reset_optimization_state('Draft model download failed to start')
                 socketio.emit('storage_setup_result', {
