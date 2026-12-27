@@ -861,10 +861,14 @@ window.renderClusterResources = function(data) {
             perNodeGroup.style.opacity = '1';
             perNodeGroup.style.pointerEvents = 'auto';
             perNodeGroup.title = data.node_nfs_classes.length + ' per-node NFS classes available';
-            config.node_nfs_pvcs = data.node_nfs_classes.map(function(c) {
+            var _newNfs = data.node_nfs_classes.map(function(c) {
                 return {suffix: c.suffix, pvc_name: 'model-cache-' + c.suffix};
             });
-            if (typeof window._invalidateStagedModel === 'function') window._invalidateStagedModel();
+            // Invalidate only when the scan actually changed the list — a
+            // cached re-render (page restore) must not wipe the verified flag.
+            var _changed = JSON.stringify(config.node_nfs_pvcs || []) !== JSON.stringify(_newNfs);
+            config.node_nfs_pvcs = _newNfs;
+            if (_changed && typeof window._invalidateStagedModel === 'function') window._invalidateStagedModel();
         }
         if (config.per_node_storage) {
             var toggle = document.getElementById('per-node-storage-toggle');

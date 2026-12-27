@@ -140,10 +140,11 @@ document.getElementById('model-search').addEventListener('input', () => applyMod
 // settles (blur/Enter); raw typing only updates the selection and the inline
 // status, otherwise the dialog would re-open on every keystroke once the text
 // looks like Org/Name.
+// Same charset as the server-side validator (org/name, ≤96 chars per side).
+const _MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}\/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
 function _orgNameOf(v) {
     const val = (v || '').trim();
-    if (val && val.includes('/') && val.split('/').every(part => part.length > 1)) return val;
-    return null;
+    return _MODEL_ID_RE.test(val) ? val : null;
 }
 function _applyCustomModel(val) {
     document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));

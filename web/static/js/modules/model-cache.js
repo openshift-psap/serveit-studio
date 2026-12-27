@@ -383,10 +383,11 @@
                 if (typeof refreshModelInfo === 'function') refreshModelInfo();
                 if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
                 if (typeof logToConsole === 'function') logToConsole('✅ Model download complete', 'success');
-                // Only the tab that started the download advances the wizard —
-                // a tab that merely observed the broadcast stays put (it still
-                // has Next unlocked, it just isn't teleported to Step 4).
-                if (window._modelDownloadState === 'downloading') _autoAdvance();
+                // Only the tab that started the download advances the wizard
+                // (state was flipped to 'ready' above; isDownloading was
+                // captured at handler entry). A tab that merely observed the
+                // broadcast stays put — Next is unlocked, it isn't teleported.
+                if (isDownloading) _autoAdvance();
                 return;
             }
             _resetForFailure(model, Object.assign({}, data, {

@@ -182,7 +182,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
 
             # --- Stream with stall watchdog ---
             log_cmd = [kubectl.kubectl_cmd, "logs", "-n", namespace, "-f", pod_name]
-            log_proc = subprocess.Popen(log_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            log_proc = subprocess.Popen(log_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=kubectl._env)
 
             last_line_at = time.time()
             stalled = False

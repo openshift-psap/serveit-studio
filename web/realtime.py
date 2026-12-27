@@ -536,8 +536,8 @@ def _download_model_now_inner(data):
     _draft = _pick_draft_model(saved_cfg, model)
     _draft_warning = None
 
-    existing_pvc = saved_cfg.get('existing_pvc_name') or (saved_cfg.get('pvc_name') if saved_cfg.get('use_existing_pvc') else None)
-    if not saved_cfg.get('existing_pvc_name') and saved_cfg.get('use_existing_pvc') and existing_pvc:
+    existing_pvc = _existing_pvc_target(saved_cfg)
+    if saved_cfg.get('use_existing_pvc') and not saved_cfg.get('existing_pvc_name') and existing_pvc:
         log_to_ui(f'📦 "Use existing PVC" is ticked with no existing PVC chosen — using {existing_pvc} (the PVC field) as the destination', 'info')
     mode = _storage_mode(saved_cfg)
     if mode == 'existing':
@@ -557,7 +557,7 @@ def _download_model_now_inner(data):
         except Exception as e:
             logger.exception('could not list per-node model-cache PVCs')
             log_to_ui(f'❌ Could not list per-node model-cache PVCs: {e}', 'error')
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'per_node', 'error': f'could not list per-node model-cache PVCs: {e}'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'per_node', 'pvcs': [], 'jobs': [], 'error': f'could not list per-node model-cache PVCs: {e}'})
             return
         configured = saved_cfg.get('node_nfs_pvcs') or []
         configured_names = [e.get('pvc_name') for e in configured if e.get('pvc_name')]
@@ -586,7 +586,7 @@ def _download_model_now_inner(data):
         if not _ensure_shared_pvc(pvc_name, TARGET_NAMESPACE,
                                   saved_cfg.get('storage_class') or '',
                                   saved_cfg.get('pvc_size') or '256'):
-            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'shared', 'pvcs': [pvc_name], 'error': f'shared PVC {pvc_name} is not Ready — stage at storage setup or fix the PVC'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'mode': 'shared', 'pvcs': [pvc_name], 'jobs': [], 'error': f'shared PVC {pvc_name} is not Ready — stage at storage setup or fix the PVC'})
             return
         pvcs = [pvc_name]
         mode = 'shared'
@@ -616,7 +616,7 @@ def _download_model_now_inner(data):
         failed_list = failed_pvcs or pvcs
         socketio.emit('model_download_result', {'model': model, 'success': False, 'pvcs': failed_list, 'mode': mode,
                                        'jobs': [_job_name(p) for p in failed_list],
-                                       'error': f'Download failed on: {", ".join(failed_list) if failed_list else "unknown"} — job name: {", ".join(_job_name(p) for p in failed_list)} — see console for the job logs'})
+                                       'error': f'Download failed — job name: {", ".join(_job_name(p) for p in failed_list) if failed_list else "unknown"} — see console for the job logs'})
         return
     try:
         dest = _dest_key({**saved_cfg, **data})
@@ -1619,6 +1619,17 @@ def _job_name(pvc):
     return full if len(full) <= 63 else 'model-download-' + pvc[-48:]
 
 
+def _existing_pvc_target(cfg):
+    """Destination when 'Use Existing PVC' is ticked: the named PVC, or the PVC
+    field as fallback (disclosed to the user). Unticked ⇒ None — the Step-2
+    decision is new storage, and any stale existing_pvc_name in the DB must not
+    hijack the destination."""
+    cfg = cfg or {}
+    if not cfg.get('use_existing_pvc'):
+        return None
+    return cfg.get('existing_pvc_name') or cfg.get('pvc_name')
+
+
 def _storage_mode(cfg):
     """Storage-destination decision for a (merged) config — single source of
     truth shared by the selection-time download and the verified-dest check.
@@ -1628,7 +1639,7 @@ def _storage_mode(cfg):
     fallback both flows use), and 'local_disk' defers staging to storage setup.
     """
     cfg = cfg or {}
-    if cfg.get('existing_pvc_name') or (cfg.get('use_existing_pvc') and cfg.get('pvc_name')):
+    if _existing_pvc_target(cfg):
         return 'existing'
     if cfg.get('local_disk_path'):
         return 'local_disk'
@@ -1647,7 +1658,7 @@ def _staging_destination(cfg):
     cfg = cfg or {}
     mode = _storage_mode(cfg)
     if mode == 'existing':
-        existing = cfg.get('existing_pvc_name') or cfg.get('pvc_name')
+        existing = _existing_pvc_target(cfg)
         return 'existing', [_pvc_uid(existing, TARGET_NAMESPACE)]
     if mode == 'local_disk':
         return 'local_disk', [f'local_disk:{cfg["local_disk_path"]}']
@@ -1744,7 +1755,13 @@ def _pick_draft_model(saved_cfg, model):
     adv = (saved_cfg or {}).get('advanced_vllm') or {}
     spec = adv.get('speculative_model')
     draft = spec.get('value') if isinstance(spec, dict) else spec
-    return draft if draft and draft != model else None
+    if draft and draft != model:
+        if not _validate_model_id(draft):
+            logger.warning('unsafe speculative draft model id %r — skipping draft download', draft)
+            log_to_ui(f'⚠️ Draft model id {draft!r} is unsafe — skipping draft download', 'warning')
+            return None
+        return draft
+    return None
 
 
 def _ensure_staged_extras(model, dest_pvcs, namespace, hf_token, lora_gen, draft, dest_desc):
@@ -2675,6 +2692,9 @@ def handle_recreate_storage(data):
 
         cfg = _json.loads(row[0])
         model_name = cfg.get('model_name') or row[1]
+        if not _validate_model_id(model_name):
+            emit('recreate_storage_done', {'run_id': run_id, 'error': f'unsafe model id {model_name!r} stored on this run — fix the model in Step 1 and retry'})
+            return
         from web.app_context import workload_namespace
         namespace = workload_namespace(cfg.get('namespace'))
         storage_class = cfg.get('storage_class') or ''
@@ -3335,6 +3355,14 @@ def handle_setup_storage(data):
             })
             return
 
+        if not _validate_model_id(model):
+            log_to_ui(f'❌ Cannot set up storage: unsafe model id {model!r} — expected org/name from the Hugging Face hub', 'error')
+            socketio.emit('storage_setup_result', {
+                'success': False,
+                'error': f'unsafe model id {model!r} — expected org/name from the Hugging Face hub',
+            })
+            return
+
         # Per-node storage check BEFORE existing_pvc (per-node has its own download flow)
         per_node_storage = data.get('per_node_storage') or saved.get('per_node_storage', False)
         local_disk_path = data.get('local_disk_path') or saved.get('local_disk_path')
@@ -3351,8 +3379,8 @@ def handle_setup_storage(data):
         # Fallback to saved config if frontend didn't send existing_pvc
         if not existing_pvc and not per_node_storage:
             try:
-                if saved.get('use_existing_pvc') and saved.get('existing_pvc_name'):
-                    existing_pvc = saved['existing_pvc_name']
+                if _existing_pvc_target(saved):
+                    existing_pvc = _existing_pvc_target(saved)
                     log_to_ui(f'📦 Using saved PVC config: {existing_pvc}', 'info')
             except Exception:
                 pass
