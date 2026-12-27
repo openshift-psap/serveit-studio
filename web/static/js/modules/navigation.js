@@ -855,6 +855,7 @@ window.renderClusterResources = function(data) {
                 config.per_node_storage = false;
                 config.node_nfs_pvcs = [];
                 saveConfig();
+                if (typeof window._invalidateStagedModel === 'function') window._invalidateStagedModel();
             }
         } else {
             perNodeGroup.style.opacity = '1';
@@ -863,6 +864,7 @@ window.renderClusterResources = function(data) {
             config.node_nfs_pvcs = data.node_nfs_classes.map(function(c) {
                 return {suffix: c.suffix, pvc_name: 'model-cache-' + c.suffix};
             });
+            if (typeof window._invalidateStagedModel === 'function') window._invalidateStagedModel();
         }
         if (config.per_node_storage) {
             var toggle = document.getElementById('per-node-storage-toggle');
