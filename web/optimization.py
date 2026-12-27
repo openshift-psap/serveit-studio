@@ -87,7 +87,7 @@ def _reset_optimization_state(reason: str = ""):
     socketio.emit("status_update", {"running": False, "message": reason})
 
 
-_active_stream_job = [None]  # mutable container for current active job name
+_active_stream_jobs = set()  # names of jobs being streamed (supports per-node fan-out)
 
 
 def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_start: bool = True):
@@ -103,12 +103,12 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             a model must never start a benchmark.
     """
 
-    # Register as the active streamer — any previous greenlet will see
-    # _active_stream_job[0] != its job_name and exit silently.
-    _active_stream_job[0] = job_name
+    # Register this job as actively streamed — non-superseded streamers keep
+    # streaming so per-node jobs all reach the console.
+    _active_stream_jobs.add(job_name)
 
     def _is_superseded():
-        return _active_stream_job[0] != job_name
+        return job_name not in _active_stream_jobs
 
     try:
         # Determine kubectl command

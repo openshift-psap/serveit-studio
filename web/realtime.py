@@ -3017,7 +3017,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
         else:
             log_to_ui(f'   ❌ {job_name} timed out', 'error')
             return False, [job_name.removeprefix('model-download-')]
-    return True
+    return True, []
 
 
 
@@ -3285,7 +3285,7 @@ def handle_setup_storage(data):
                 if not _ok:
                     emit('storage_setup_result', {
                         'success': False,
-                        'error': f'Model {model} download to node caches failed'})
+                        'error': f'Model {model} download to node caches failed on: {", ".join(_failed_pvcs) if _failed_pvcs else "unknown"} — see console'})
                     with state_lock:
                         state['optimization_running'] = False
                         save_state()
@@ -3566,7 +3566,7 @@ def handle_setup_storage(data):
             return
 
         # Create new PVC and download model
-        pvc_name = 'serveit-cache'
+        pvc_name = (saved.get('pvc_name') if _model_staging_verified(data, saved, model) else None) or 'serveit-cache'
         if _verified:
             emit('storage_setup_result', {
                 'success': True,
