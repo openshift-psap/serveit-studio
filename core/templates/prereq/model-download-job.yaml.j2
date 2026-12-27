@@ -126,6 +126,12 @@ spec:
                           print(f'💾 Total size: Unknown (HuggingFace did not provide size metadata)\n', flush=True)
                           print(f'ℹ️  Progress below is based on file count, not bytes. Large weight shards may take much longer than small config files — 100% file count does not mean the download is fully written to disk.\n', flush=True)
                   except Exception as e:
+                      _name = type(e).__name__
+                      if _name in ('GatedRepoError', 'RepositoryNotFoundError', 'RevisionNotFoundError',
+                                   'EntryNotFoundError', 'RepoNotFoundError', 'AccessDeniedError',
+                                   'AuthorizationError'):
+                          print(f'❌ {model_id} is not accessible on Hugging Face ({_name}) — the repo was removed, renamed, or this token lacks access. Pick a different model, or add a working Hugging Face token in Settings, then re-select it.', flush=True)
+                          sys.exit(3)
                       print(f'⚠️ Could not fetch metadata: {e}', flush=True)
 
                   start_time = time.time()
@@ -234,6 +240,12 @@ spec:
                   print(f'\n✅ Model download complete! (took {elapsed}s)', flush=True)
 
               except Exception as e:
+                  _name = type(e).__name__
+                  if _name in ('GatedRepoError', 'RepositoryNotFoundError', 'RevisionNotFoundError',
+                               'EntryNotFoundError', 'RepoNotFoundError', 'AccessDeniedError',
+                               'AuthorizationError'):
+                      print(f'\n❌ {model_id} is not accessible on Hugging Face ({_name}) — the repo was removed, renamed, or this token lacks access. Pick a different model, or add a working Hugging Face token in Settings, then re-select it.', flush=True)
+                      sys.exit(3)
                   print(f'\n❌ Error downloading model: {e}', flush=True)
                   import traceback
                   traceback.print_exc()

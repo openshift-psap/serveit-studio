@@ -465,6 +465,55 @@ def _kill_existing_run():
     state['_optimization_greenlet'] = None
 
 
+# Buckets a HF client exception belongs to the "repo is gone or this token
+# may not see it" class — mirrors web/routes_api._classify_model_info_error's
+# not_accessible set (keep in sync if huggingface_hub renames these).
+_HF_NOT_ACCESSIBLE = {'GatedRepoError', 'RepositoryNotFoundError',
+                      'RevisionNotFoundError', 'EntryNotFoundError',
+                      'RepoNotFoundError', 'AccessDeniedError',
+                      'AuthorizationError'}
+
+
+def _probe_hf_access(model, token):
+    """Probe the repo the same way the download job will.
+
+    'ok'             — some usable credential read it
+    'not_accessible' — every credential the job could use got a definitive
+                       repo/access answer (404/401/403 class)
+    'unknown'        — transient/infrastructure failure; never block on this
+    """
+    try:
+        from huggingface_hub import HfApi
+    except Exception:
+        return 'unknown'
+    try_tokens = [token] if token else []
+    try:
+        from web.routes_api import _get_hf_token_fallback
+        try:
+            fallback = _get_hf_token_fallback()
+        except Exception:
+            fallback = None
+        if fallback and fallback not in try_tokens:
+            try_tokens.append(fallback)
+    except Exception:
+        pass
+    if not try_tokens:
+        # No credential anywhere — the job's own error path reports it.
+        return 'unknown'
+    definite = 0
+    for t in try_tokens:
+        try:
+            HfApi(token=t).model_info(model)
+            return 'ok'
+        except Exception as e:
+            if type(e).__name__ in _HF_NOT_ACCESSIBLE:
+                definite += 1
+            else:
+                # A network/hub hiccup on any path — don't block the click.
+                return 'unknown'
+    return 'not_accessible' if definite == len(try_tokens) else 'unknown'
+
+
 def _emit_download_rejection(model):
     """Sender-scoped in-flight rejection — the clicking tab goes 'blocked';
     the owning downloading tab keeps its lock, watchdog and auto-advance
@@ -544,7 +593,18 @@ def _download_model_now_inner(data):
         hf_token = (state.get('current_config') or {}).get('hf_token') or os.environ.get('HF_TOKEN')
     # None ⇒ the job renders secretKeyRef: llm-d-hf-token (cluster secret fallback)
 
-    # No pre-flight verification: the download jobs skip files already present
+    # Fail fast on repos HF says definitively don't exist / aren't readable —
+    # one cheap model_info probe per credential the job could use, before any
+    # pod is created. Transient answers never block; the jobs handle those.
+    if _probe_hf_access(model, hf_token) == 'not_accessible':
+        msg = (f'{model} is not accessible on Hugging Face — the repo was removed, renamed, '
+               f'or your token lacks access. Pick a different model, or add/update a working '
+               f'Hugging Face token in Settings, then re-select the model.')
+        log_to_ui(f'❌ {msg}', 'error')
+        _emit_download_failure(model, msg, mode=_mode_or_none(state.get('current_config') or {}))
+        return
+
+    # No byte-level pre-flight: the download jobs skip files already present
     # (HF snapshot_download verifies etags/sizes), so re-running is cheap and
     # avoids the flaky per-PVC verify pods (kubectl timeouts on a busy cluster).
     # Destination honors the Step-2 storage decision — the payload carries the
