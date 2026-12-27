@@ -6,7 +6,7 @@
     var _debounce = null;
     var _lastKey = null;
 
-    var ARCH_KEY = { aggregated: 'skip_aggregated', pd: 'skip_pd', ep: 'skip_ep' };
+    var ARCH_KEY = { aggregated: 'skip_aggregated', pd: 'skip_pd', ep: 'skip_ep', dpep: 'skip_dpep' };
 
 
     window._testPlanComputing = true;
@@ -154,7 +154,7 @@
                 loraOn: !!config.lora_enabled,
                 loraMode: config.lora_benchmark_mode,
                 skip16: config.skip_tp16 !== false,
-                skipArch: [!!config.skip_aggregated, !!config.skip_pd, !!config.skip_ep],
+                skipArch: [!!config.skip_aggregated, !!config.skip_pd, !!config.skip_ep, !!config.skip_dpep],
                 // Jobs-morph + advanced-vLLM sizing knobs
                 sta: config.single_test_architecture, stp: config.single_test_tp,
                 sr: config.single_test_replicas, spp: config.single_test_pipeline_parallelism,

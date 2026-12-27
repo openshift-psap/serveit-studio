@@ -446,7 +446,7 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
     moe_archs = set(DPEPSearchMixin._DEEPEP_SUPPORTED_ARCHS)
     model_archs = (model_config or {}).get('architectures') or []
     deepep_ok = bool(is_moe) and any(a in moe_archs for a in model_archs)
-    if deepep_ok and include_ep:
+    if deepep_ok and not bool(getattr(cfg, 'skip_dpep', False)):
         gpus_per_node = getattr(resources, 'max_gpus_per_node', 8) or 8
         is_blis = use_blis
         dpep_items = []
@@ -473,7 +473,7 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
     # 3-way compare — no new deployments; only meaningful when the plan
     # contains all three architectures
     stage_kinds = {s['kind'] for s in stages}
-    if has_rdma and {'aggregated', 'pd', 'ep'} <= stage_kinds:
+    if has_rdma and {'aggregated', 'pd'} <= stage_kinds and ({'ep', 'dpep'} & stage_kinds):
         stages.append({'name': '3-way compare (Aggregated vs PD vs EP)', 'kind': 'compare',
                        'exactness': 'exact', 'items': [], 'count': 0,
                        'est_duration_s': 0,

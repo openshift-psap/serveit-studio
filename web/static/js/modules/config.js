@@ -1585,6 +1585,7 @@ function applyReportConfig(recId) {
     config.skip_aggregated = !!ts.skip_aggregated;
     config.skip_pd = !!ts.skip_pd;
     config.skip_ep = !!ts.skip_ep;
+    config.skip_dpep = !!ts.skip_dpep;
     config.lora_enabled = !!ts.lora_enabled;
     config.lora_num_adapters = ts.lora_num_adapters || 20;
     config.cache_sweep_enabled = !!ts.cache_sweep_enabled;

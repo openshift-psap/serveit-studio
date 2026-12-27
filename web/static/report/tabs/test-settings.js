@@ -200,6 +200,7 @@ var settingsSections = [
         ['Aggregated Tests', rc.skip_aggregated ? 'Disabled' : 'Enabled'],
         ['PD Tests', rc.skip_pd ? 'Disabled' : 'Enabled'],
         ['EP Tests', rc.skip_ep ? 'Disabled' : 'Enabled'],
+        ['D-EP Tests', rc.skip_dpep ? 'Disabled' : 'Enabled'],
         ['LoRA Serving', rc.lora_enabled ? 'Enabled' : 'Disabled'],
         ['LoRA Adapters', rc.lora_enabled ? (rc.lora_num_adapters || 20) + ' (agent-01…agent-' + String(rc.lora_num_adapters || 20).padStart(2, '0') + ')' : '—'],
         ['LoRA Benchmark Mode', rc.lora_enabled ? ({'round_robin': 'All adapters (round-robin per request)', 'session_pinned': 'Session-pinned (one adapter per conversation)', 'base_only': 'Base model only (no adapter traffic)'}[rc.lora_benchmark_mode] || 'All adapters (round-robin per request)') : '—'],

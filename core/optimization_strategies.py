@@ -232,9 +232,9 @@ class ThroughputStrategy(OptimizationStrategy):
         if self.opt._should_stop():
             return
 
-        # Step 7c: D-EP (DP+EP) — DeepSeek-class MoE only; same toggle as EP.
-        if getattr(self.opt.config, 'skip_ep', False):
-            self.opt.log("STEP 7c: D-EP (DP+EP) Testing — SKIPPED (EP disabled)", 'decision')
+        # Step 7c: D-EP (DP+EP) — DeepSeek-class MoE only; own toggle (skip_dpep).
+        if getattr(self.opt.config, 'skip_dpep', False):
+            self.opt.log("STEP 7c: D-EP (DP+EP) Testing — SKIPPED (disabled by user)", 'decision')
         else:
             self.opt.log("STEP 7c: D-EP (DP+EP) Configuration Testing", 'decision')
             self.opt.log("-" * 80, 'info')
@@ -770,9 +770,9 @@ class BalancedStrategy(OptimizationStrategy):
             return
 
         # Step 7c: D-EP (DP+EP) — DeepSeek-class MoE only; skipped for
-        # architectures without DeepEP all-to-all. Same toggle as EP.
-        if getattr(self.opt.config, 'skip_ep', False):
-            self.opt.log("STEP 7c: D-EP (DP+EP) Testing — SKIPPED (EP disabled)", 'decision')
+        # architectures without DeepEP all-to-all. Own toggle (skip_dpep).
+        if getattr(self.opt.config, 'skip_dpep', False):
+            self.opt.log("STEP 7c: D-EP (DP+EP) Testing — SKIPPED (disabled by user)", 'decision')
         else:
             self.opt.log("STEP 7c: D-EP (DP+EP) Configuration Testing", 'decision')
             self.opt.log("-" * 80, 'info')

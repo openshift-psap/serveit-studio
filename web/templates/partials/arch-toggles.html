@@ -22,12 +22,21 @@
             </span>
             <span class="arch-pick-knob" aria-hidden="true"></span>
         </button>
+        <button type="button" class="arch-pick active" data-arch="dpep" role="switch" aria-checked="true"
+                onclick="toggleArch('dpep', this.getAttribute('aria-checked')!=='true')"
+                title="Run data+expert-parallel configurations (DeepSeek-class MoE only)">
+            <span class="arch-pick-body">
+                <span class="arch-pick-name">D-EP</span>
+                <span class="arch-pick-desc">DP workers + distributed experts · DeepSeek-class MoE only</span>
+            </span>
+            <span class="arch-pick-knob" aria-hidden="true"></span>
+        </button>
         <button type="button" class="arch-pick active" data-arch="ep" role="switch" aria-checked="true"
                 onclick="toggleArch('ep', this.getAttribute('aria-checked')!=='true')"
                 title="Run expert-parallel MoE configurations">
             <span class="arch-pick-body">
                 <span class="arch-pick-name">EP</span>
-                <span class="arch-pick-desc">Expert parallelism for MoE models</span>
+                <span class="arch-pick-desc">Expert parallelism · TP-sharded across GPUs</span>
             </span>
             <span class="arch-pick-knob" aria-hidden="true"></span>
         </button>
