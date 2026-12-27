@@ -1807,12 +1807,12 @@ def _ensure_staged_extras(model, dest_pvcs, namespace, hf_token, lora_gen, draft
     """
     if draft:
         log_to_ui(f'📥 Also re-ensuring speculative draft model: {draft}', 'info')
-        ok_d, failed_d = _download_model_to_pvcs(draft, dest_pvcs, namespace, hf_token)
+        ok_d, failed_d = _download_model_to_pvcs(draft, dest_pvcs, namespace, hf_token, storage_setup=True)
         if not ok_d:
             return False, f'Draft model {draft} failed to stage — see console for the job logs', failed_d or list(dest_pvcs)
     if lora_gen.get('lora_generate_adapters'):
         log_to_ui(f'🧩 LoRA adapters enabled — ensuring they are staged on {dest_desc}', 'info')
-        ok_l, failed_l = _download_model_to_pvcs(model, dest_pvcs, namespace, hf_token, **lora_gen)
+        ok_l, failed_l = _download_model_to_pvcs(model, dest_pvcs, namespace, hf_token, storage_setup=True, **lora_gen)
         if not ok_l:
             return False, 'LoRA adapter staging failed — see console for the job logs', failed_l or list(dest_pvcs)
     return True, None, []
@@ -2713,20 +2713,20 @@ def handle_recreate_storage(data):
     hf_token = data.get('hf_token')
 
     if not run_id:
-        emit('recreate_storage_done', {'run_id': run_id, 'error': 'No run_id provided'})
+        emit('recreate_storage_done', {'run_id': run_id, 'error': 'No run_id provided', 'mode': None, 'pvcs': [], 'jobs': []})
         return
 
     try:
         with get_db() as conn:
             row = conn.execute('SELECT config_json, model FROM optimization_runs WHERE id = ?', (run_id,)).fetchone()
         if not row or not row[0]:
-            emit('recreate_storage_done', {'run_id': run_id, 'error': 'Run not found or no config'})
+            emit('recreate_storage_done', {'run_id': run_id, 'error': 'Run not found or no config', 'mode': None, 'pvcs': [], 'jobs': []})
             return
 
         cfg = _json.loads(row[0])
         model_name = cfg.get('model_name') or row[1]
         if not _validate_model_id(model_name):
-            emit('recreate_storage_done', {'run_id': run_id, 'error': f'unsafe model id {model_name!r} stored on this run — fix the model in Step 1 and retry'})
+            emit('recreate_storage_done', {'run_id': run_id, 'error': f'unsafe model id {model_name!r} stored on this run — fix the model in Step 1 and retry', 'mode': None, 'pvcs': [], 'jobs': []})
             return
         from web.app_context import workload_namespace
         namespace = workload_namespace(cfg.get('namespace'))
@@ -2773,7 +2773,10 @@ def handle_recreate_storage(data):
         if not hf_token or hf_token == '***':
             hf_token = os.environ.get('HF_TOKEN') or hf_token
         if not hf_token or hf_token == '***':
-            emit('recreate_storage_done', {'run_id': run_id, 'error': 'HuggingFace token not available. Set it in the config page first.'})
+            emit('recreate_storage_done', {'run_id': run_id, 'error': 'HuggingFace token not available. Set it in the config page first.',
+                                               'mode': ('per_node' if node_nfs_pvcs else 'shared'),
+                                               'pvcs': ([e.get('pvc_name') for e in node_nfs_pvcs] or [pvc_name]),
+                                               'jobs': []})
             return
 
         log_to_ui(f"💾 Recreating storage for run #{run_id} ({model_name})", 'info')
@@ -2827,7 +2830,8 @@ def handle_recreate_storage(data):
                 existing_sc = r_sc.stdout.strip() if r_sc.returncode == 0 else 'unknown'
                 log_to_ui(f"   ❌ PVC {pvc_name} exists but is Pending (storage class: {existing_sc})", 'error')
                 log_to_ui(f"   Delete it manually first: kubectl delete pvc {pvc_name} -n {namespace}", 'error')
-                emit('recreate_storage_done', {'run_id': run_id, 'error': f'PVC {pvc_name} is stuck in Pending state (storage class: {existing_sc}). Delete it manually and retry.'})
+                emit('recreate_storage_done', {'run_id': run_id, 'error': f'PVC {pvc_name} is stuck in Pending state (storage class: {existing_sc}). Delete it manually and retry.',
+                                               'mode': 'per_node', 'pvcs': [pvc_name], 'jobs': []})
                 return
             if not pvc_phase or r.returncode != 0:
                 pvc_yaml = tm.render_template('prereq/model-cache-pvc.yaml.j2',
@@ -2858,7 +2862,8 @@ def handle_recreate_storage(data):
                 if _apply.returncode != 0:
                     log_to_ui(f"   ❌ Failed to start download job on {nfs['suffix']}: {_apply.stderr.strip()[:150]}", 'error')
                     emit('recreate_storage_done', {'run_id': run_id,
-                                                   'error': f"Model download job failed to start on {nfs['suffix']}: {_apply.stderr.strip()[:150]}"})
+                                                   'error': f"Model download job failed to start on {nfs['suffix']}: {_apply.stderr.strip()[:150]}",
+                                                   'mode': 'per_node', 'pvcs': [nfs['pvc_name']], 'jobs': [job_name]})
                     return
                 download_jobs.append(job_name)
             log_to_ui(f"   🚀 {len(download_jobs)} parallel download jobs started (one per node)", 'info')
@@ -2879,7 +2884,10 @@ def handle_recreate_storage(data):
                             done.add(jn)
                         elif failed and failed != '' and int(failed) > 0:
                             log_to_ui(f"   ❌ Download job {jn} failed", 'error')
-                            socketio.emit('recreate_storage_done', {'run_id': run_id, 'error': f'Download job {jn} failed'})
+                            socketio.emit('recreate_storage_done', {'run_id': run_id, 'error': f'Download job {jn} failed',
+                                                                     'mode': 'per_node',
+                                                                     'pvcs': [e.get('pvc_name') for e in node_nfs_pvcs],
+                                                                     'jobs': [jn]})
                             return
                     remaining -= done
                     if not remaining:
@@ -2887,7 +2895,11 @@ def handle_recreate_storage(data):
                         socketio.emit('recreate_storage_done', {'run_id': run_id})
                         return
                 log_to_ui("   ⚠️  Model download timed out (~5h)", 'warning')
-                socketio.emit('recreate_storage_done', {'run_id': run_id, 'error': 'Timed out'})
+                socketio.emit('recreate_storage_done', {'run_id': run_id,
+                                                         'error': 'Timed out waiting for the download jobs to complete',
+                                                         'mode': 'per_node',
+                                                         'pvcs': [e.get('pvc_name') for e in node_nfs_pvcs],
+                                                         'jobs': list(download_jobs)})
             spawn(_wait_for_job)
             return
         else:
@@ -2901,7 +2913,8 @@ def handle_recreate_storage(data):
                 existing_sc = r_sc.stdout.strip() if r_sc.returncode == 0 else 'unknown'
                 log_to_ui(f"   ❌ PVC {pvc_name} exists but is Pending (storage class: {existing_sc})", 'error')
                 log_to_ui(f"   Delete it manually first: kubectl delete pvc {pvc_name} -n {namespace}", 'error')
-                emit('recreate_storage_done', {'run_id': run_id, 'error': f'PVC {pvc_name} is stuck in Pending state (storage class: {existing_sc}). Delete it manually and retry.'})
+                emit('recreate_storage_done', {'run_id': run_id, 'error': f'PVC {pvc_name} is stuck in Pending state (storage class: {existing_sc}). Delete it manually and retry.',
+                                               'mode': 'shared', 'pvcs': [pvc_name], 'jobs': []})
                 return
             if not pvc_phase or r.returncode != 0:
                 pvc_yaml = tm.render_template('prereq/model-cache-pvc.yaml.j2',
@@ -2930,7 +2943,8 @@ def handle_recreate_storage(data):
             if _apply.returncode != 0:
                 log_to_ui(f"   ❌ Failed to start model download job: {_apply.stderr.strip()[:150]}", 'error')
                 emit('recreate_storage_done', {'run_id': run_id,
-                                               'error': f'Model download job failed to start: {_apply.stderr.strip()[:150]}'})
+                                               'error': f'Model download job failed to start: {_apply.stderr.strip()[:150]}',
+                                               'mode': 'shared', 'pvcs': [pvc_name], 'jobs': [job_name]})
                 return
             log_to_ui(f"   🚀 Model download job started ({job_name})", 'info')
             def _wait_for_job():
@@ -2949,16 +2963,24 @@ def handle_recreate_storage(data):
                         return
                     if failed and failed != '' and int(failed) > 0:
                         log_to_ui("   ❌ Model download failed", 'error')
-                        socketio.emit('recreate_storage_done', {'run_id': run_id, 'error': 'Download job failed'})
+                        socketio.emit('recreate_storage_done', {'run_id': run_id,
+                                                                 'error': 'Download job failed — see console for its pod status',
+                                                                 'mode': 'shared',
+                                                                 'pvcs': [pvc_name],
+                                                                 'jobs': [job_name]})
                         return
                 log_to_ui("   ⚠️  Model download timed out (~5h)", 'warning')
-                socketio.emit('recreate_storage_done', {'run_id': run_id, 'error': 'Timed out'})
+                socketio.emit('recreate_storage_done', {'run_id': run_id,
+                                                         'error': 'Timed out waiting for the download job to complete',
+                                                         'mode': 'shared',
+                                                         'pvcs': [pvc_name],
+                                                         'jobs': [job_name]})
             spawn(_wait_for_job)
             return
 
     except Exception as e:
         log_to_ui(f"❌ Failed to recreate storage: {e}", 'error')
-        emit('recreate_storage_done', {'run_id': run_id, 'error': str(e)})
+        emit('recreate_storage_done', {'run_id': run_id, 'error': str(e), 'mode': None, 'pvcs': [], 'jobs': []})
 
 
 def _ensure_node_cache_pvcs(saved_cfg, namespace):
@@ -3078,7 +3100,7 @@ def _abandon_remaining_jobs(namespace, remaining):
     return abandoned
 
 
-def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
+def _download_model_to_pvcs(model, pvcs, namespace, hf_token, mode=None, storage_setup=False, **render_kwargs):
     """Download the model into the given model-cache PVCs (jobs).
 
     Raises ValueError on an unsafe model id — callers must surface it.
@@ -3086,7 +3108,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
     cluster-level llm-d-hf-token secret (get -> decode -> retry) — the same
     fallback the model-info path uses. Snapshot skip makes the re-run cheap.
     """
-    ok, failed = _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, **render_kwargs)
+    ok, failed = _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, mode=mode, storage_setup=storage_setup, **render_kwargs)
     if not ok and hf_token:
         try:
             from web.routes_api import _get_hf_token_fallback
@@ -3096,11 +3118,11 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
             fb = None
         if fb and fb != hf_token:
             log_to_ui('🔁 Download failed — retrying once with the cluster llm-d-hf-token', 'info')
-            ok, failed = _download_model_to_pvcs_once(model, pvcs, namespace, fb, **render_kwargs)
+            ok, failed = _download_model_to_pvcs_once(model, pvcs, namespace, fb, mode=mode, storage_setup=storage_setup, **render_kwargs)
     return ok, failed
 
 
-def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, **render_kwargs):
+def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, mode=None, storage_setup=False, **render_kwargs):
     """Download the model into the given model-cache PVCs (jobs).
 
     Extra keyword arguments are forwarded to the job template render
@@ -3131,7 +3153,7 @@ def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, **render_kwar
             ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
         if r.returncode == 0:
             jobs.append(job_name)
-            spawn(stream_job_logs, job_name, namespace, hf_token, auto_start=False)
+            spawn(stream_job_logs, job_name, namespace, hf_token, auto_start=False, mode=mode, pvcs=[pvc], storage_setup=storage_setup)
         else:
             log_to_ui(f'   ❌ download job failed to start on {pvc}: {r.stderr.strip()[:150]}', 'error')
     if len(jobs) != len(pvcs):
@@ -3201,8 +3223,13 @@ def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, **render_kwar
 
 
 def _emit_download_failure(model, error, mode=None, pvcs=None, jobs=None):
-    """One failure shape for model_download_result — mode/pvcs/jobs always present."""
-    socketio.emit('model_download_result', {'model': model, 'success': False,
+    """One failure shape for model_download_result — mode/pvcs/jobs always present.
+
+    Sender-scoped (requester-only): the tab that triggered the failure gets
+    the news; other tabs keep their own download state untouched. Falls back
+    to broadcast only from non-request contexts (background greenlets).
+    """
+    emit('model_download_result', {'model': model, 'success': False,
                                             'mode': mode,
                                             'pvcs': list(pvcs or []),
                                             'jobs': list(jobs or []),
@@ -3330,13 +3357,16 @@ def _launch_optimization_from_config(data, saved, model, hf_token):
     if resume_run_id:
         optimization_data['resume_run_id'] = resume_run_id
 
-    # Start optimization in background (kill any existing run first)
+    # Start optimization in background (kill any existing run first).
+    # _kill_existing_run mutates state and must not run under state_lock;
+    # the slot claim + spawn is one atomic critical section so two concurrent
+    # starts can't both spawn an untracked greenlet.
     _gl = state.get('_optimization_greenlet')
     if state['optimization_running'] or (_gl and not _gl.dead):
         _kill_existing_run()
     with state_lock:
         state['optimization_running'] = True
-    state['_optimization_greenlet'] = spawn(run_optimization_background, optimization_data)
+        state['_optimization_greenlet'] = spawn(run_optimization_background, optimization_data)
 
 
 @socketio.on('setup_storage')
@@ -3532,7 +3562,7 @@ def handle_setup_storage(data):
                     return
             else:
                 log_to_ui(f'📦 Ensuring model files on {existing_pvc} (already-present files are skipped)...', 'info')
-                _ok, _failed_pvcs = _download_model_to_pvcs(model, [existing_pvc], namespace, hf_token, **lora_gen)
+                _ok, _failed_pvcs = _download_model_to_pvcs(model, [existing_pvc], namespace, hf_token, mode='existing', storage_setup=True, **lora_gen)
                 if _ok and (_draft or lora_gen.get('lora_generate_adapters')):
                     _ok_extras, _err_extras, _failed_extras = _ensure_staged_extras(
                         model, [existing_pvc], namespace, hf_token, lora_gen, _draft,
@@ -3657,9 +3687,12 @@ def handle_setup_storage(data):
                     storage_size=50,
                     pvc_access_mode=_detect_pvc_access_mode(storage_class),
                 )
-                KubectlRunner(namespace=namespace).run(
+                _rc = KubectlRunner(namespace=namespace).run(
                     ['apply', '-f', '-'], input_data=_pvc_yaml, check=False, timeout=30)
-                log_to_ui('   ✅ Created serveit-cache PVC (benchmark results)', 'info')
+                if _rc.returncode != 0:
+                    log_to_ui(f'   ❌ Benchmark results PVC serveit-cache apply failed: {_rc.stderr.strip()[:150]}', 'error')
+                else:
+                    log_to_ui('   ✅ Created serveit-cache PVC (benchmark results)', 'info')
 
             timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
             test_id = f'serveit-setup-{timestamp}'
@@ -3716,15 +3749,24 @@ def handle_setup_storage(data):
                     'job_name': download_job_names[0] if download_job_names else '',
                 })
 
-                # Exactly one streamer auto-starts the run — node 0's. The
-                # other caches still stage, but their streamers must not each
-                # launch (or kill/relaunch) the benchmark. Draft jobs never
-                # auto-start; node 0 waits for the draft before launching.
+                # Exactly one streamer auto-starts the run — node 0's main job.
+                # The other caches still stage, but their streamers must not
+                # each launch (or kill/relaunch) the benchmark. Node 0 waits
+                # for every sibling node job AND any draft job, so a multi-node
+                # serving run never launches onto cold caches; sibling failures
+                # surface as a WHY-carrying failure payload and abort the launch.
                 main_jobs = [djn for djn in download_job_names if djn not in (_draft_job_names or [])]
+                main0 = main_jobs[0] if main_jobs else None
                 for djn in download_job_names:
-                    spawn(stream_job_logs, djn, namespace, hf_token,
-                          auto_start=(djn == main_jobs[0]) if main_jobs else False,
-                          wait_for=(_draft_job_names or None) if djn == main_jobs[0] else None)
+                    if djn == main0:
+                        siblings = [j for j in download_job_names if j != djn] + list(_draft_job_names or [])
+                        spawn(stream_job_logs, djn, namespace, hf_token,
+                              auto_start=True,
+                              wait_for=siblings or None,
+                              mode='local_disk', storage_setup=True)
+                    else:
+                        spawn(stream_job_logs, djn, namespace, hf_token,
+                              auto_start=False, mode='local_disk', storage_setup=True)
                 return
             else:
                 reset_optimization_state('Model download failed to start')
@@ -3811,9 +3853,12 @@ def handle_setup_storage(data):
                         storage_class=_sc, storage_size=50,
                         pvc_access_mode=_detect_pvc_access_mode(storage_class),
                     )
-                    KubectlRunner(namespace=namespace).run(
+                    _rc = KubectlRunner(namespace=namespace).run(
                         ['apply', '-f', '-'], input_data=_pvc_yaml, check=False, timeout=30)
-                    log_to_ui('   ✅ Created serveit-cache PVC (benchmark results)', 'info')
+                    if _rc.returncode != 0:
+                        log_to_ui(f'   ❌ Benchmark results PVC serveit-cache apply failed: {_rc.stderr.strip()[:150]}', 'error')
+                    else:
+                        log_to_ui('   ✅ Created serveit-cache PVC (benchmark results)', 'info')
 
             timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
             test_id = f'serveit-setup-{timestamp}'
@@ -3842,19 +3887,34 @@ def handle_setup_storage(data):
                                     'Download job failed to start')
                     return
 
-            if _draft_model := _pick_draft_model(saved, model):
-                # Stage the draft alongside every node's cache; reuse the same
-                # per-PVC fan-out so every pod can read it.
+            # Draft fan-out is staged asynchronously (mirrors the shared path):
+            # blocking here would leave the already-created main jobs unstreamed
+            # while they finish (TTL'd, then 'pod not found' when streamers
+            # attach) and would stall storage_setup_result for the whole draft
+            # download. Node 0's streamer waits on the draft jobs via wait_for
+            # before auto-starting — the run never launches onto a missing draft.
+            _draft_model = _pick_draft_model(saved, model)
+            _draft_pvcs = [e.get('pvc_name') for e in node_nfs_pvcs if e.get('pvc_name')] if _draft_model else []
+            _draft_job_names = [_job_name(_p) for _p in _draft_pvcs]
+            if _draft_pvcs:
                 log_to_ui(f'📥 Also staging speculative draft model on every node: {_draft_model}', 'info')
-                _draft_pvcs = [e.get('pvc_name') for e in node_nfs_pvcs if e.get('pvc_name')]
-                if _draft_pvcs:
-                    _dok, _dfailed = _download_model_to_pvcs(_draft_model, _draft_pvcs, namespace, hf_token)
+
+                def _stage_draft_async():
+                    try:
+                        _dok, _dfailed = _download_model_to_pvcs(_draft_model, _draft_pvcs, namespace, hf_token,
+                                                                 mode='per_node', storage_setup=True)
+                    except Exception as _e:
+                        _emit_staging_failure('per_node', _draft_pvcs, [_job_name(p) for p in _draft_pvcs],
+                                              f'Draft model {_draft_model} staging raised: {_e}')
+                        reset_optimization_state('Draft model staging failed')
+                        return
                     if not _dok:
                         _fp = _dfailed or _draft_pvcs
                         _emit_staging_failure('per_node', _fp, [_job_name(p) for p in _fp],
                                               f'Draft model {_draft_model} failed to stage — see console for the job logs')
                         reset_optimization_state('Draft model staging failed')
-                        return
+
+                spawn(_stage_draft_async)
 
             if download_job_names:
 
@@ -3874,16 +3934,20 @@ def handle_setup_storage(data):
                 # Exactly one streamer auto-starts the run — node 0's. The
                 # other caches still stage, but their streamers must not each
                 # launch (or kill/relaunch) the benchmark. Node 0 waits for
-                # every sibling node job so a multi-node serving run never
-                # launches onto cold caches; sibling failures surface as a
-                # WHY-carrying failure payload and abort the launch.
+                # every sibling node job and for the draft jobs so a
+                # multi-node serving run never launches onto cold caches or a
+                # missing draft; sibling failures surface as a WHY-carrying
+                # failure payload and abort the launch.
                 for _idx, djn in enumerate(download_job_names):
+                    _dest = [node_nfs_pvcs[_idx].get('pvc_name')] if _idx < len(node_nfs_pvcs) else []
                     if _idx == 0:
                         spawn(stream_job_logs, djn, namespace, hf_token,
                               auto_start=True,
-                              wait_for=(download_job_names[1:] or None))
+                              wait_for=((download_job_names[1:] + _draft_job_names) or None),
+                              mode='per_node', pvcs=_dest, storage_setup=True)
                     else:
-                        spawn(stream_job_logs, djn, namespace, hf_token, auto_start=False)
+                        spawn(stream_job_logs, djn, namespace, hf_token, auto_start=False,
+                              mode='per_node', pvcs=_dest, storage_setup=True)
                 return
             else:
                 reset_optimization_state('Model download failed to start')
@@ -4038,7 +4102,8 @@ def handle_setup_storage(data):
         for _djn in all_download_jobs:
             spawn(stream_job_logs, _djn, namespace, hf_token,
                   auto_start=(_djn != draft_job_name),
-                  wait_for=([draft_job_name] if _djn == job_name and draft_job_name else None))
+                  wait_for=([draft_job_name] if _djn == job_name and draft_job_name else None),
+                  mode='shared', pvcs=[pvc_name], storage_setup=True)
 
     except Exception as e:
         error_msg = f"Storage setup failed: {str(e)}"

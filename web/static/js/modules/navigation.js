@@ -1181,7 +1181,7 @@ socket.on('storage_download_complete', function(data) {
     // Capture BEFORE resetting: auto_start=false payloads originate from both
     // selection-time staging (recovery = re-pick) and Start-initiated setup
     // staging (recovery = press Start again). The flag distinguishes them.
-    var wasStorageSetup = _storageSetupInProgress;
+    var wasStorageSetup = _storageSetupInProgress || !!(data && data.storage_setup);
     _storageSetupInProgress = false;
     var startBtn = document.getElementById('start-optimization');
     if (startBtn) {

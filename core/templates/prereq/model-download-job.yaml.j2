@@ -11,7 +11,7 @@ metadata:
     description: {{ ("Model download job for " ~ model_name) | tojson }}
 spec:
   backoffLimit: 3
-  ttlSecondsAfterFinished: 900  # keep the Job around long enough for the server poller to observe success
+  ttlSecondsAfterFinished: 10800  # must outlive the 30-min auto-start wait-for plus the max main/draft download gap (3h) — the auto-start path observes the job's terminal status before launching
   template:
     metadata:
       labels:

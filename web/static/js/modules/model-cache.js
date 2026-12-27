@@ -298,23 +298,29 @@
 
         socket.on('model_download_result', function (data) {
             clearTimeout(window._modelDownloadWatchdog);
+            // An in-flight rejection (this tab holds the click but another
+            // tab owns the download) never clears the shared resume record —
+            // the owning tab's hard-refresh re-lock depends on it.
+            var _isInFlight = !!(data && data.mode === 'in_flight');
             // Only clear the persisted download record when the result is for
             // the model the record tracks — an unrelated tab's result (or its
             // in-flight rejection) must not wipe another tab's resume state.
             var _rec = null;
             try { _rec = JSON.parse(localStorage.getItem('serveit-model-download') || 'null'); } catch (e) {}
             var _resultModel = (data && data.model) || '';
-            if (!_rec || !_resultModel || _resultModel === _rec.model) {
+            if (!_isInFlight && (!_rec || !_resultModel || _resultModel === _rec.model)) {
                 try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
             }
             _downloading = false;
             _setModelStepLocked(false);
             var model = window._downloadingModel || (config.model || '').trim();
             if (data && data.mode === 'in_flight') {
-                // Requester-only event: this tab owns the rejected click — the
-                // downloading tab doesn't see it. Go to 'blocked': unlock the
-                // selection UI (cards warn on click) but keep Next disabled
-                // until THIS tab picks a model and gets a staged cache.
+                // Requester-only event (server emits sender-scoped): this tab
+                // owns the rejected click — the downloading tab doesn't see it.
+                // The shared resume record stays intact (handled above). Go to
+                // 'blocked': unlock the selection UI (cards warn on click) but
+                // keep Next disabled until THIS tab picks a model and gets a
+                // staged cache.
                 if (typeof logToConsole === 'function') {
                     logToConsole('⏳ A model download is already running elsewhere — Next blocked here', 'warning');
                 }

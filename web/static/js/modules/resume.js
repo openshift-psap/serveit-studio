@@ -346,6 +346,13 @@ function loadResumeRuns() {
                 if (btn) { btn.disabled = false; btn.textContent = '💾 Regenerate Storage'; }
                 if (data.error) {
                     logToConsole('   ❌ ' + data.error, 'error');
+                    if (typeof _logFailureDetails === 'function') {
+                        _logFailureDetails(data);
+                    } else {
+                        if (data.jobs && data.jobs.length) logToConsole('   Job(s): ' + data.jobs.join(', '), 'error');
+                        if (data.pvcs && data.pvcs.length) logToConsole('   PVC(s): ' + data.pvcs.join(', '), 'error');
+                        if (data.mode) logToConsole('   Storage mode: ' + data.mode, 'error');
+                    }
                 } else {
                     logToConsole('   ✅ Storage ready — you can now resume this run', 'success');
                 }
