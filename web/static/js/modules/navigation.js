@@ -1202,25 +1202,12 @@ socket.on('storage_download_complete', function(data) {
                 : 'Press Start to retry.';
             logToConsole('❌ Model download failed' + why + ' — see the job logs above for the cause. ' + retryHint, 'error');
         }
-        if (data.auto_start === false && !wasStorageSetup) {
-            // Selection-time download: model-cache owns the recovery — unlock
-            // the wizard inputs, drop the stale resume record, and render the
-            // WHY (it calls _logFailureDetails) — never sit locked on a dead
-            // job with a refresh-resurrected record. Fallback keeps the old
-            // console-only WHY if model-cache failed to load.
-            if (typeof window._resetModelDownloadForFailure === 'function') {
-                window._resetModelDownloadForFailure(data);
-            } else {
-                _logFailureDetails(data);
-                window._modelDownloadState = 'error';
-                window._lastDownloadError = (data.reason || 'download failed');
-                window._lastDownloadErrorModel = (config.model || '').trim();
-                if (typeof window._clearStagedModel === 'function') window._clearStagedModel();
-                if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
-            }
-        } else {
-            // Storage-setup (or other auto_start=true) flows: console-only WHY;
-            // recovery = press Start again.
+        // Selection-time failures (auto_start=false, not storage-setup) are
+        // also delivered to model-cache as model_download_result{success:false},
+        // which owns the wizard recovery (unlock, stale-record drop, WHY-once
+        // via _resetForFailure). Only storage-setup / auto_start=true flows
+        // render Job(s)/PVC(s)/Storage mode here — otherwise they'd print twice.
+        if (!(data.auto_start === false && !wasStorageSetup)) {
             _logFailureDetails(data);
         }
     }

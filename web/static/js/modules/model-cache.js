@@ -262,6 +262,11 @@
 
     // ── Server result ─────────────────────────────────────────────────────
     function _resetForFailure(model, data) {
+        if (data && data.mode === 'in_flight') {
+            // Not a terminal failure — an in-flight rejection never resets the
+            // download state, unlocks the wizard, or clears the resume record.
+            return;
+        }
         _setState('error');
         // Only drop the resume record if this failure is for the tracked model.
         var _rec = null;
@@ -277,26 +282,6 @@
         if (typeof _logFailureDetails === 'function') _logFailureDetails(data);
         _renderStatus('❌ Model download failed: ' + escapeHtml(window._lastDownloadError) + '. Check the console, then retry — or pick another model.', 'error');
     }
-
-    // Exposed for navigation.js's storage_download_complete failure branch:
-    // a selection-time staging failure releases the wizard exactly like a
-    // model_download_result failure — unlock the inputs, drop the now-stale
-    // resume record, and re-render the WHY — instead of leaving the tab
-    // locked with a dead record a hard refresh would resurrect.
-    window._resetModelDownloadForFailure = function (data) {
-        _downloading = false;
-        clearTimeout(window._modelDownloadWatchdog);
-        _setModelStepLocked(false);
-        var model = window._downloadingModel || (config.model || '').trim();
-        _resetForFailure(model, {
-            error: (data && (data.reason || data.error)) || 'download failed',
-            mode: data && data.mode,
-            pvcs: data && data.pvcs,
-            jobs: data && data.jobs,
-            model: model
-        });
-        if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
-    };
 
     if (typeof socket !== 'undefined') {
 
@@ -379,7 +364,7 @@
                 // un-block this tab; the dest-key was verified server-side.
                 window._modelDownloadState = 'ready';
             }
-            if (data && !data.success && isBlocked) {
+            if (data && !data.success && (isBlocked || isPending)) {
                 // The owning tab failed — tell this tab too, unlock otherwise
                 // it sits on "download in progress" forever.
                 _resetForFailure(model, data);

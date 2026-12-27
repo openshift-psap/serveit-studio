@@ -465,6 +465,21 @@ def _kill_existing_run():
     state['_optimization_greenlet'] = None
 
 
+def _emit_download_rejection(model):
+    """Sender-scoped in-flight rejection — the clicking tab goes 'blocked';
+    the owning downloading tab keeps its lock, watchdog and auto-advance
+    untouched (a rejection must never reach it)."""
+    emit('model_download_result', {'model': model, 'success': False,
+                                   'mode': 'in_flight',
+                                   'pvcs': [],
+                                   'jobs': [],
+                                   'job_name': None,
+                                   'reason': 'A model download is already in progress',
+                                   'auto_start': False,
+                                   'storage_setup': False,
+                                   'error': 'A model download is already in progress'})
+
+
 @socketio.on('download_model_now')
 def handle_download_model_now(data):
     """Stage the selected model into the Step-2 storage (PVC or hostPath).
@@ -476,7 +491,7 @@ def handle_download_model_now(data):
     with state_lock:
         if state.get('_model_download_in_flight'):
             # Requester-only — the other tab is mid-download and must not see this.
-            _emit_download_failure((data or {}).get('model') if isinstance(data, dict) else '', 'A model download is already in progress', mode='in_flight')
+            _emit_download_rejection((data or {}).get('model') if isinstance(data, dict) else '')
             return
         state['_model_download_in_flight'] = True
 
@@ -508,12 +523,14 @@ def _download_model_now_inner(data):
         return
     if len(model) > 512:
         emit('error', {'message': 'Model name too long'})
-        _emit_download_failure(model[:64], f'Model name too long ({len(model)} chars > 512)')
+        _emit_download_failure(model[:64], f'Model name too long ({len(model)} chars > 512)',
+                                mode=_mode_or_none(state.get('current_config') or {}))
         return
     if not _validate_model_id(model):
         err = f'Invalid model id {model!r} — expected org/name (e.g. meta-llama/Llama-3.1-8B-Instruct)'
         emit('error', {'message': err})
-        _emit_download_failure(model, err)
+        _emit_download_failure(model, err,
+                                mode=_mode_or_none(state.get('current_config') or {}))
         return
     from web.benchmark_jobs import active_handoff
     if active_handoff():
@@ -601,10 +618,10 @@ def _download_model_now_inner(data):
         # flow — adapters are generated into the shared/PVC cache in the same
         # job that downloads the weights (snapshot skip makes re-runs cheap).
         # Token fallback is handled inside _download_model_to_pvcs (one bounded retry).
-        ok, failed_pvcs = _download_model_to_pvcs(model, pvcs, TARGET_NAMESPACE, hf_token, **lora_gen)
+        ok, failed_pvcs = _download_model_to_pvcs(model, pvcs, TARGET_NAMESPACE, hf_token, mode=mode, storage_setup=False, **lora_gen)
         if ok and _draft:
             log_to_ui(f'📥 Also staging speculative draft model: {_draft}', 'info')
-            _draft_ok, _draft_failed = _download_model_to_pvcs(_draft, pvcs, TARGET_NAMESPACE, hf_token)
+            _draft_ok, _draft_failed = _download_model_to_pvcs(_draft, pvcs, TARGET_NAMESPACE, hf_token, mode=mode, storage_setup=False)
             if not _draft_ok:
                 # Non-fatal at selection time: the main model staged fine.
                 # Surfaced as a warning; the verified fast-path re-ensures the
@@ -2751,7 +2768,10 @@ def handle_recreate_storage(data):
             emit('recreate_storage_done', {
                 'run_id': run_id,
                 'need_storage_class': True,
-                'available_classes': available
+                'available_classes': available,
+                'mode': None,
+                'pvcs': [],
+                'jobs': [],
             })
             return
 
@@ -3194,14 +3214,16 @@ def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, mode=None, st
             # never increments failed and pending pods never succeed.
             pods_r = KubectlRunner(namespace=namespace).run(
                 ['get', 'pods', '-l', f'job-name={job_name}',
-                 '-o', 'jsonpath={.items[*].status.phase}:{.items[*].status.containerStatuses[?(@.state.waiting.reason)].state.waiting.reason}'],
+                 '-o', 'jsonpath={.items[*].status.phase}:{.items[*].status.containerStatuses[?(@.state.waiting.reason)].state.waiting.reason}{.items[*].status.containerStatuses[?(@.state.terminated.reason)].state.terminated.reason}{.items[*].status.reason}'],
                 check=False, timeout=10)
             pods_out = (pods_r.stdout or '').strip()
             if pods_out:
                 phase = pods_out.split(':', 1)[0].split()[0] if pods_out.split(':', 1)[0].split() else ''
-                waiting_reasons = [w for w in pods_out.split(':', 1)[1].split() if w] if ':' in pods_out else []
-                if any(w in ('ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'CrashLoopBackOff', 'RunContainerError') for w in waiting_reasons):
-                    reason = sorted(set(waiting_reasons))[0]
+                # Waiting reason + terminated reason + pod-level reason — OOMKilled/Evicted land here.
+                all_reasons = [w for w in pods_out.replace(':', ' ').split() if w and w != phase]
+                bad_reasons = [w for w in all_reasons if w in ('ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'CrashLoopBackOff', 'RunContainerError', 'OOMKilled', 'Evicted', 'DeadlineExceeded')]
+                if bad_reasons:
+                    reason = sorted(set(bad_reasons))[0]
                     log_to_ui(f'   ❌ {job_name} pod wedged ({reason}) — failing fast instead of hanging for an hour', 'error')
                     abandoned = _abandon_remaining_jobs(namespace, remaining - {job_name})
                     return False, [job_pvc.get(j, j) for j in [job_name] + abandoned]
@@ -3225,11 +3247,13 @@ def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, mode=None, st
 def _emit_download_failure(model, error, mode=None, pvcs=None, jobs=None):
     """One failure shape for model_download_result — mode/pvcs/jobs always present.
 
-    Sender-scoped (requester-only): the tab that triggered the failure gets
-    the news; other tabs keep their own download state untouched. Falls back
-    to broadcast only from non-request contexts (background greenlets).
+    Broadcast: blocked/pending tabs waiting on this exact model must learn the
+    WHY (spec 8/10) — the client already distinguishes foreign-model results
+    and ignores them, so only the tabs tracking this model react. The error
+    text carries the reason so a blocked tab never sits silently for an hour.
+    In-flight REJECTIONS are not failures — see _emit_download_rejection.
     """
-    emit('model_download_result', {'model': model, 'success': False,
+    socketio.emit('model_download_result', {'model': model, 'success': False,
                                             'mode': mode,
                                             'pvcs': list(pvcs or []),
                                             'jobs': list(jobs or []),

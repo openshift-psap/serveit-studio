@@ -101,6 +101,7 @@ def _emit_stream_failure(job_name, mode, pvcs, reason, auto_start, storage_setup
         "reason": reason,
         "auto_start": bool(auto_start),
         "storage_setup": bool(storage_setup),
+        "error": reason,
     })
 
 
@@ -113,8 +114,9 @@ def _wait_for_jobs(kubectl, jobs, timeout_s=1800, not_found_limit=24):
     NotFound polls are not the same as "still running": a draft whose apply
     failed (or whose jobs were cleaned up) will never exist, and the staging
     greenlet has already surfaced that WHY. After not_found_limit consecutive
-    misses (~2 minutes at 5s intervals — generous headroom for the create
-    race) stop waiting instead of burning the full timeout."""
+    misses (~2 minutes typical; up to ~6 minutes with 10s kubectl timeouts)
+    stop waiting instead of burning the full timeout. Only literal NotFound
+    counts toward the streak — transient API/RBAC errors keep polling."""
     deadline = time.time() + timeout_s
     for job in jobs:
         not_found = 0
@@ -125,11 +127,15 @@ def _wait_for_jobs(kubectl, jobs, timeout_s=1800, not_found_limit=24):
             )
             out = (r.stdout or "").strip()
             if r.returncode != 0 or not out:
-                # NotFound (or transient API error) — keep polling, but bail
-                # out of the whole wait after a bounded streak of misses.
+                # Literal NotFound (kubectl stderr) counts toward the streak —
+                # any other error is a transient API/RBAC problem and must not
+                # fail-fast a job that's merely unreachable right now.
+                if r.returncode != 0 and "not found" not in (r.stderr or "").lower():
+                    gsleep(5)
+                    continue
                 not_found += 1
                 if not_found >= not_found_limit:
-                    log_to_ui(f"❌ Required job {job} was never created (its apply failed — see the staging errors above) — not launching the run", "error", job_name=job)
+                    log_to_ui(f"❌ Required job {job} does not exist (its apply failed — see the staging errors above) — not launching the run", "error", job_name=job)
                     return False
                 gsleep(5)
                 continue
@@ -234,11 +240,11 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     break
                 elif phase == "Failed":
                     _pr = kubectl.run(
-                        ["get", "pods", "-l", f"job-name={job_name}",
-                         "-o", "jsonpath={.items[*].status.containerStatuses[?(@.state.waiting.reason)].state.waiting.reason}"],
+                        ["get", "pod", pod_name,
+                         "-o", "jsonpath={.status.containerStatuses[?(@.state.waiting.reason)].state.waiting.reason}{.status.containerStatuses[?(@.state.terminated.reason)].state.terminated.reason}{.status.reason}"],
                         check=False, timeout=10,
                     )
-                    _reason = (_pr.stdout or "").strip()
+                    _reason = (_pr.stdout or "").strip().replace(" ", "") or None
                     log_to_ui(f"❌ Pod {pod_name} failed" + (f" ({_reason})" if _reason else ""), "error", job_name=job_name)
                     # Selection-time staging must never clobber a running benchmark's state.
                     if auto_start:
@@ -249,8 +255,12 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     _emit_stream_failure(job_name, mode, pvcs, _reason or None, auto_start, storage_setup)
                     return
                 elif phase == "Succeeded":
+                    # Warm cache: the pod exited before we could attach to its
+                    # logs. Fall through to the completion path so the Start
+                    # button re-enables and (for run-ready jobs) the run auto-starts.
                     log_to_ui("✅ Job completed", "success", job_name=job_name)
-                    return
+                    pod_phase = "Succeeded"
+                    break
                 else:
                     if phase != last_phase:
                         if phase == "Pending" and not logged_waiting:
