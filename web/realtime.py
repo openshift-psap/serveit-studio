@@ -1796,7 +1796,7 @@ def _pick_draft_model(saved_cfg, model):
     return None
 
 
-def _ensure_staged_extras(model, dest_pvcs, namespace, hf_token, lora_gen, draft, dest_desc):
+def _ensure_staged_extras(model, dest_pvcs, namespace, hf_token, lora_gen, draft, dest_desc, mode=None):
     """Re-ensure the speculative draft model and LoRA adapters are staged.
 
     Used by the verified-skip paths at storage setup: the model weights are
@@ -1807,12 +1807,12 @@ def _ensure_staged_extras(model, dest_pvcs, namespace, hf_token, lora_gen, draft
     """
     if draft:
         log_to_ui(f'📥 Also re-ensuring speculative draft model: {draft}', 'info')
-        ok_d, failed_d = _download_model_to_pvcs(draft, dest_pvcs, namespace, hf_token, storage_setup=True)
+        ok_d, failed_d = _download_model_to_pvcs(draft, dest_pvcs, namespace, hf_token, mode=mode, storage_setup=True)
         if not ok_d:
             return False, f'Draft model {draft} failed to stage — see console for the job logs', failed_d or list(dest_pvcs)
     if lora_gen.get('lora_generate_adapters'):
         log_to_ui(f'🧩 LoRA adapters enabled — ensuring they are staged on {dest_desc}', 'info')
-        ok_l, failed_l = _download_model_to_pvcs(model, dest_pvcs, namespace, hf_token, storage_setup=True, **lora_gen)
+        ok_l, failed_l = _download_model_to_pvcs(model, dest_pvcs, namespace, hf_token, mode=mode, storage_setup=True, **lora_gen)
         if not ok_l:
             return False, 'LoRA adapter staging failed — see console for the job logs', failed_l or list(dest_pvcs)
     return True, None, []
@@ -3233,16 +3233,31 @@ def _emit_download_failure(model, error, mode=None, pvcs=None, jobs=None):
                                             'mode': mode,
                                             'pvcs': list(pvcs or []),
                                             'jobs': list(jobs or []),
+                                            'job_name': None,
+                                            'reason': error,
+                                            'auto_start': False,
+                                            'storage_setup': False,
                                             'error': error})
 
 
-def _emit_staging_failure(mode, pvcs, jobs, error):
-    """One failure shape for the verified-skip extras failures."""
-    emit('storage_setup_result', {'success': False,
-                                  'mode': mode,
-                                  'pvcs': list(pvcs or []),
-                                  'jobs': list(jobs or []),
-                                  'error': error})
+def _emit_staging_failure(mode, pvcs, jobs, error, job_name=None, auto_start=False, storage_setup=True, **extra):
+    """One failure shape for storage_setup_result failures — the same keys
+    the streamer failures carry (Spec: EVERY failure emit says WHY: which
+    mode, which PVCs, which job to inspect). `error` is kept for the
+    existing clients; `reason` is the same text for the spec contract."""
+    _jobs = list(jobs or [])
+    payload = {'success': False,
+               'mode': mode,
+               'pvcs': list(pvcs or []),
+               'jobs': _jobs,
+               'job_name': job_name if job_name is not None else (_jobs[0] if _jobs else None),
+               'reason': error,
+               'auto_start': bool(auto_start),
+               'storage_setup': bool(storage_setup),
+               'error': error}
+    if extra:
+        payload.update(extra)
+    emit('storage_setup_result', payload)
 
 
 def _fail_job_start(namespace, failed_job, started_jobs, mode, pvcs, msg, reason):
@@ -3255,11 +3270,7 @@ def _fail_job_start(namespace, failed_job, started_jobs, mode, pvcs, msg, reason
         _abandon_remaining_jobs(namespace, started_jobs)
         log_to_ui(f'🧹 Abandoned already-started download job(s): {", ".join(started_jobs)}', 'info')
     reset_optimization_state(reason)
-    emit('storage_setup_result', {'success': False,
-                                  'mode': mode,
-                                  'pvcs': list(pvcs or []),
-                                  'jobs': jobs,
-                                  'error': msg})
+    _emit_staging_failure(mode, pvcs, jobs, msg, job_name=failed_job)
 
 
 def _launch_or_fail(data, saved, model, hf_token):
@@ -3272,13 +3283,9 @@ def _launch_or_fail(data, saved, model, hf_token):
         # Every sibling failure path retracts the running state — do the same
         # here or the client toggle stays in "running" forever.
         reset_optimization_state('Optimization launch failed')
-        emit('storage_setup_result', {
-            'success': False,
-            'mode': _mode_or_none({**(saved or {}), **(data or {})}),
-            'pvcs': [],
-            'jobs': [],
-            'dest': (data or {}).get('model_cache_verified_dest'),
-            'error': f'Model staged, but the optimization could not start: {e}'})
+        _emit_staging_failure(_mode_or_none({**(saved or {}), **(data or {})}), [], [],
+                              f'Model staged, but the optimization could not start: {e}',
+                              dest=(data or {}).get('model_cache_verified_dest'))
         return False
 
 def _launch_optimization_from_config(data, saved, model, hf_token):
@@ -3462,25 +3469,15 @@ def handle_setup_storage(data):
             log_to_ui('❌ Cannot set up storage: no model selected. '
                       'Choose a model on Step 1 before starting.', 'error')
             reset_optimization_state('No model selected')
-            socketio.emit('storage_setup_result', {
-                'success': False,
-                'mode': _mode_or_none(state.get('current_config') or {}),
-                'pvcs': [],
-                'jobs': [],
-                'error': 'No model selected — choose a model on Step 1 before starting.',
-            })
+            _emit_staging_failure(_mode_or_none(state.get('current_config') or {}), [], [],
+                                  'No model selected — choose a model on Step 1 before starting.')
             return
 
         if not _validate_model_id(model):
             log_to_ui(f'❌ Cannot set up storage: unsafe model id {model!r} — expected org/name from the Hugging Face hub', 'error')
             reset_optimization_state('Unsafe model id')
-            socketio.emit('storage_setup_result', {
-                'success': False,
-                'mode': _mode_or_none(state.get('current_config') or {}),
-                'pvcs': [],
-                'jobs': [],
-                'error': f'unsafe model id {model!r} — expected org/name from the Hugging Face hub',
-            })
+            _emit_staging_failure(_mode_or_none(state.get('current_config') or {}), [], [],
+                                  f'unsafe model id {model!r} — expected org/name from the Hugging Face hub')
             return
 
         # Per-node storage check BEFORE existing_pvc (per-node has its own download flow)
@@ -3537,12 +3534,8 @@ def handle_setup_storage(data):
             if not _wait_for_pvc_bound(existing_pvc, namespace, timeout_s=10, poll_s=1):
                 log_to_ui(f'❌ Existing PVC {existing_pvc} is missing or not Bound — fix it or pick another storage option in Step 2', 'error')
                 reset_optimization_state('Existing PVC not Bound')
-                emit('storage_setup_result', {
-                    'success': False,
-                    'mode': 'existing',
-                    'pvcs': [existing_pvc],
-                    'jobs': [],
-                    'error': 'existing PVC is missing or not Bound — fix it or pick another storage option in Step 2'})
+                _emit_staging_failure('existing', [existing_pvc], [],
+                                      'existing PVC is missing or not Bound — fix it or pick another storage option in Step 2')
                 return
             log_to_ui(f'✅ Using existing PVC: {existing_pvc} (Bound)', 'success')
 
@@ -3554,7 +3547,7 @@ def handle_setup_storage(data):
                 log_to_ui('✅ Model staged this session — skipping re-download', 'info')
                 _ok_extras, _err_extras, _failed_extras = _ensure_staged_extras(
                     model, [existing_pvc], namespace, hf_token, lora_gen, _draft,
-                    dest_desc=f'the existing PVC {existing_pvc}')
+                    dest_desc=f'the existing PVC {existing_pvc}', mode='existing')
                 if not _ok_extras:
                     _fe = _failed_extras or [existing_pvc]
                     _emit_staging_failure('existing', _fe, [_job_name(p) for p in _fe], _err_extras)
@@ -3566,7 +3559,7 @@ def handle_setup_storage(data):
                 if _ok and (_draft or lora_gen.get('lora_generate_adapters')):
                     _ok_extras, _err_extras, _failed_extras = _ensure_staged_extras(
                         model, [existing_pvc], namespace, hf_token, lora_gen, _draft,
-                        dest_desc=f'the existing PVC {existing_pvc}')
+                        dest_desc=f'the existing PVC {existing_pvc}', mode='existing')
                     if not _ok_extras:
                         _fe = _failed_extras or [existing_pvc]
                         _emit_staging_failure('existing', _fe, [_job_name(p) for p in _fe], _err_extras)
@@ -3770,13 +3763,8 @@ def handle_setup_storage(data):
                 return
             else:
                 reset_optimization_state('Model download failed to start')
-                emit('storage_setup_result', {
-                    'success': False,
-                    'mode': 'local_disk',
-                    'pvcs': [],
-                    'jobs': [],
-                    'error': 'Model download could not start on any GPU node — see console for kubectl errors',
-                })
+                _emit_staging_failure('local_disk', [], [],
+                                      'Model download could not start on any GPU node — see console for kubectl errors')
                 return
 
         if per_node_storage:
@@ -3800,7 +3788,7 @@ def handle_setup_storage(data):
                 dest_pvcs = [e.get('pvc_name') for e in (node_nfs_pvcs or []) if e.get('pvc_name')]
                 _ok_extras, _err_extras, _failed_extras = _ensure_staged_extras(
                     model, dest_pvcs, namespace, hf_token, lora_gen, _draft,
-                    dest_desc='the node caches')
+                    dest_desc='the node caches', mode='per_node')
                 if not _ok_extras:
                     _fe = _failed_extras or dest_pvcs
                     _emit_staging_failure('per_node', _fe, [_job_name(p) for p in _fe], _err_extras)
@@ -3951,13 +3939,10 @@ def handle_setup_storage(data):
                 return
             else:
                 reset_optimization_state('Model download failed to start')
-                emit('storage_setup_result', {
-                    'success': False,
-                    'mode': 'per_node',
-                    'pvcs': [e.get('pvc_name') for e in (node_nfs_pvcs or []) if isinstance(e, dict)],
-                    'jobs': [],
-                    'error': 'Model download could not start on any node — see console for kubectl errors',
-                })
+                _emit_staging_failure('per_node',
+                                      [e.get('pvc_name') for e in (node_nfs_pvcs or []) if isinstance(e, dict)],
+                                      [],
+                                      'Model download could not start on any node — see console for kubectl errors')
                 return
 
         # Create new PVC and download model
@@ -3965,7 +3950,7 @@ def handle_setup_storage(data):
         if _verified:
             _ok_extras, _err_extras, _failed_extras = _ensure_staged_extras(
                 model, [pvc_name], namespace, hf_token, lora_gen, _draft,
-                dest_desc='the shared cache')
+                dest_desc='the shared cache', mode='shared')
             if not _ok_extras:
                 _fe = _failed_extras or [pvc_name]
                 _emit_staging_failure('shared', _fe, [_job_name(p) for p in _fe], _err_extras)
@@ -4112,12 +4097,10 @@ def handle_setup_storage(data):
 
         # Reset optimization state on error
         reset_optimization_state('Storage setup failed')
-        emit('storage_setup_result', {
-            'success': False,
-            'mode': _mode_or_none(state.get('current_config') or {}),
-            'pvcs': [pvc_name] if 'pvc_name' in locals() else [],
-            'jobs': list(all_download_jobs) if 'all_download_jobs' in locals() else [],
-            'error': str(e)})
+        _emit_staging_failure(_mode_or_none(state.get('current_config') or {}),
+                              [pvc_name] if 'pvc_name' in locals() else [],
+                              list(all_download_jobs) if 'all_download_jobs' in locals() else [],
+                              str(e))
 
 @socketio.on('reset_database')
 def handle_reset_database(data):

@@ -271,16 +271,32 @@
         }
         window._clearStagedModel();
         window._lastDownloadErrorModel = model;
-        window._lastDownloadError = (data && data.error) || 'unknown error';
-        // WHY: which path (mode), which PVCs, and which job to inspect.
-        var where = '';
-        if (data && data.mode && data.mode !== 'in_flight') {
-            where = ' — ' + escapeHtml(data.mode);
-            if (data.pvcs && data.pvcs.length) where += ': ' + escapeHtml(data.pvcs.join(', '));
-            if (data.jobs && data.jobs.length) where += '; job: ' + escapeHtml(data.jobs.join(', '));
-        }
-        _renderStatus('❌ Model download failed' + where + ': ' + escapeHtml(window._lastDownloadError) + '. Check the console, then retry — or pick another model.', 'error');
+        window._lastDownloadError = (data && (data.error || data.reason)) || 'unknown error';
+        // WHY: Job(s)/PVC(s)/Storage mode render once, in the console, via
+        // _logFailureDetails — never duplicated into the status banner.
+        if (typeof _logFailureDetails === 'function') _logFailureDetails(data);
+        _renderStatus('❌ Model download failed: ' + escapeHtml(window._lastDownloadError) + '. Check the console, then retry — or pick another model.', 'error');
     }
+
+    // Exposed for navigation.js's storage_download_complete failure branch:
+    // a selection-time staging failure releases the wizard exactly like a
+    // model_download_result failure — unlock the inputs, drop the now-stale
+    // resume record, and re-render the WHY — instead of leaving the tab
+    // locked with a dead record a hard refresh would resurrect.
+    window._resetModelDownloadForFailure = function (data) {
+        _downloading = false;
+        clearTimeout(window._modelDownloadWatchdog);
+        _setModelStepLocked(false);
+        var model = window._downloadingModel || (config.model || '').trim();
+        _resetForFailure(model, {
+            error: (data && (data.reason || data.error)) || 'download failed',
+            mode: data && data.mode,
+            pvcs: data && data.pvcs,
+            jobs: data && data.jobs,
+            model: model
+        });
+        if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
+    };
 
     if (typeof socket !== 'undefined') {
 
@@ -308,7 +324,10 @@
             var _rec = null;
             try { _rec = JSON.parse(localStorage.getItem('serveit-model-download') || 'null'); } catch (e) {}
             var _resultModel = (data && data.model) || '';
-            if (!_isInFlight && (!_rec || !_resultModel || _resultModel === _rec.model)) {
+            // Empty-model failures (e.g. another tab's 'No model selected')
+            // never clear a record they can't identify — only a result that
+            // names the tracked model may drop it.
+            if (!_isInFlight && (!_rec || (_resultModel && _resultModel === _rec.model))) {
                 try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
             }
             _downloading = false;

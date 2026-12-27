@@ -104,18 +104,37 @@ def _emit_stream_failure(job_name, mode, pvcs, reason, auto_start, storage_setup
     })
 
 
-def _wait_for_jobs(kubectl, jobs, timeout_s=1800):
+def _wait_for_jobs(kubectl, jobs, timeout_s=1800, not_found_limit=24):
     """Block until every job reports succeeded (True) or one fails / the
-    deadline passes (False). Used before auto-starting the optimization so a
-    draft/sibling job the run depends on is never launched half-staged."""
+    deadline passes / a job never gets created (False). Used before
+    auto-starting the optimization so a draft/sibling job the run depends on
+    is never launched half-staged.
+
+    NotFound polls are not the same as "still running": a draft whose apply
+    failed (or whose jobs were cleaned up) will never exist, and the staging
+    greenlet has already surfaced that WHY. After not_found_limit consecutive
+    misses (~2 minutes at 5s intervals — generous headroom for the create
+    race) stop waiting instead of burning the full timeout."""
     deadline = time.time() + timeout_s
     for job in jobs:
+        not_found = 0
         while time.time() < deadline:
             r = kubectl.run(
                 ["get", "job", job, "-o", "jsonpath={.status.succeeded},{.status.failed}"],
                 check=False, timeout=10,
             )
-            parts = (r.stdout or "").strip().split(",")
+            out = (r.stdout or "").strip()
+            if r.returncode != 0 or not out:
+                # NotFound (or transient API error) — keep polling, but bail
+                # out of the whole wait after a bounded streak of misses.
+                not_found += 1
+                if not_found >= not_found_limit:
+                    log_to_ui(f"❌ Required job {job} was never created (its apply failed — see the staging errors above) — not launching the run", "error", job_name=job)
+                    return False
+                gsleep(5)
+                continue
+            not_found = 0
+            parts = out.split(",")
             if parts and parts[0] == "1":
                 log_to_ui(f"✅ Required job {job} completed", "success", job_name=job)
                 break
