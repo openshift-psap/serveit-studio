@@ -416,8 +416,15 @@
     }
     document.addEventListener('DOMContentLoaded', function () {
         setTimeout(function () {
-            if (config.model && !config.use_blis) window.onModelSelectionChanged();
-            else _setReadyStateIdle();
+            if (config.model && !config.use_blis) {
+                // A fresh page can't know whether a download is mid-flight;
+                // treat persisted 'downloading' as stale so the gate re-derives
+                // (unverified model → confirm popup offers the staging path again).
+                window._modelDownloadState = 'idle';
+                window.onModelSelectionChanged();
+            } else {
+                _setReadyStateIdle();
+            }
         }, 300);
     });
 
