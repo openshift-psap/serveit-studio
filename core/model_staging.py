@@ -1,0 +1,339 @@
+"""Model staging for recipe-driven runs.
+
+Why this exists: real-GPU pods run HF_HUB_OFFLINE=1 against the model cache,
+and nothing in the job path ever fetched weights — submitting a job for an
+unstaged model produced a LocalEntryNotFoundError crash-loop on GPUs that
+were already allocated. This module is the ``model-download`` stage of a
+recipe run: it ensures the requested model is present in the run's model
+cache *before* any GPU workload is created, reusing the same download-job
+machinery as the Step-3 UI flow.
+
+Storage selection (from the recipe's ``recipe:`` block, i.e. the wizard
+config):
+
+- ``use_blis`` (simulator aisim/blis): skipped entirely — no weights involved.
+- ``local_disk_path`` set: one privileged hostPath staging job per node, no
+  PVC required (the only uid-0 path; bypasses NFS root-squash).
+- ``per_node_storage`` + ``node_nfs_pvcs``: one job per declared node PVC.
+  Missing per-node PVCs are created (storage class ``nfs-<suffix>``, mirroring
+  the UI storage step) and awaited Bound before jobs are applied. The shared
+  results PVC (``pvc_name``, default ``serveit-cache``) is ensured too.
+- Otherwise: shared PVC (``pvc_name``, default ``serveit-cache``). A Bound PVC
+  is used as-is; a missing PVC is created when ``storage_class`` is declared
+  (e.g. ``nfs-rwx``); a Pending/Failed PVC fails the stage with the WHY
+  instead of queueing a job that can never run.
+
+On failure the run aborts at stage ``model-download`` with a short WHY — no
+inference pods are created. Success is idempotent: an already-staged model
+makes snapshot_download a fast no-op.
+"""
+
+import logging
+import os
+import re
+import time
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional
+
+from core.k8s_utils import KubectlRunner, bounded_name
+from core.token_secret import (
+    stage_user_token_secret, link_user_token_secret, delete_user_token_secret,
+)
+
+logger = logging.getLogger(__name__)
+
+_MODEL_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$')
+_HF_TOKEN_RE = re.compile(r'hf_[A-Za-z0-9]{8,}')
+
+# Poll cadence and ceiling — mirrors the UI watchdog (~6h). Tests monkeypatch these.
+POLL_SECONDS = 10
+WAIT_TIMEOUT_SECONDS = 6 * 3600
+PVC_BOUND_TIMEOUT_SECONDS = 180
+PVC_BOUND_POLL_SECONDS = 3
+
+
+def _redact(text: str) -> str:
+    return _HF_TOKEN_RE.sub('hf_[redacted]', text or '')
+
+
+def _normalize_size(value, default='256') -> str:
+    size = str(value or default).replace('Gi', '').replace('gi', '').strip()
+    if not size.isdigit():
+        logger.warning('Unparsable PVC size %r — defaulting to %sGi', value, default)
+        return default
+    return size
+
+
+def _short(kc: KubectlRunner, args: List[str], timeout: int = 10) -> str:
+    r = kc.run(args, check=False, timeout=timeout)
+    return (r.stdout or '').strip() if r.returncode == 0 else ''
+
+
+def _detect_access_mode(kc: KubectlRunner, storage_class: Optional[str]) -> str:
+    """RWO for local/block provisioners, RWX otherwise (NFS/shared filesystems)."""
+    if not storage_class:
+        return 'ReadWriteMany'
+    rwo = ('topolvm.io', 'rancher.io/local-path', 'kubernetes.io/no-provisioner',
+           'ebs.csi', 'disk.csi', 'vpc.block')
+    provisioner = _short(kc, ['get', 'sc', storage_class,
+                              '-o', 'jsonpath={.provisioner}'])
+    for p in rwo:
+        if p in provisioner:
+            return 'ReadWriteOnce'
+    return 'ReadWriteMany'
+
+
+def _wait_pvc_bound(kc: KubectlRunner, name: str, timeout_s: int, poll_s: int) -> bool:
+    for _ in range(max(1, int(timeout_s // poll_s))):
+        if _short(kc, ['get', 'pvc', name, '-o', 'jsonpath={.status.phase}']) == 'Bound':
+            return True
+        time.sleep(poll_s)
+    return False
+
+
+def _ensure_pvc(kc: KubectlRunner, *, name: str, namespace: str, storage_class: Optional[str],
+                pvc_size: Optional[str], test_id: str, model_name: str,
+                log: Callable[[str], None]) -> Optional[str]:
+    """Guarantee the PVC exists and is Bound. Returns a WHY string on failure."""
+    r = kc.run(['get', 'pvc', name, '-o', 'jsonpath={.status.phase}'], check=False, timeout=15)
+    phase = (r.stdout or '').strip() if r.returncode == 0 else ''
+    if phase == 'Bound':
+        scc = _short(kc, ['get', 'pvc', name, '-o', 'jsonpath={.spec.storageClassName}'])
+        log(f'   ✓ PVC {name} already exists (Bound, class: {scc or "unknown"})')
+        return None
+    if phase:
+        sc = _short(kc, ['get', 'pvc', name, '-o', 'jsonpath={.spec.storageClassName}'])
+        return (f'PVC {name} exists but is {phase} (storage class: {sc or "unknown"}) — '
+                f'it cannot hold the model until it is Bound; fix it or declare a different '
+                f'pvc_name/storage_class in the recipe')
+    if not storage_class:
+        return (f'PVC {name} does not exist and the recipe declares no storage_class — '
+                f'a PVC cannot be created without one (e.g. nfs-rwx)')
+    from core.template_manager import TemplateManager
+    size = _normalize_size(pvc_size)
+    pvc_yaml = TemplateManager().render_template(
+        'prereq/model-cache-pvc.yaml.j2',
+        pvc_name=name, namespace=namespace, test_id=test_id,
+        model_name=model_name, storage_class=storage_class,
+        storage_size=size, pvc_access_mode=_detect_access_mode(kc, storage_class))
+    r = kc.run(['apply', '-f', '-'], input_data=pvc_yaml, check=False, timeout=60)
+    if r.returncode != 0:
+        return f'could not create PVC {name}: {_redact((r.stderr or "").strip())[:200]}'
+    log(f'   ✅ Applied PVC {name} ({size}Gi, class: {storage_class}) — waiting for Bound…')
+    if not _wait_pvc_bound(kc, name, PVC_BOUND_TIMEOUT_SECONDS, PVC_BOUND_POLL_SECONDS):
+        return (f'PVC {name} did not become Bound within {PVC_BOUND_TIMEOUT_SECONDS}s — '
+                f'download jobs would sit Pending; check the storage class / provisioner')
+    log(f'   ✅ PVC {name} is Bound')
+    return None
+
+
+def _apply_download_job(kc: KubectlRunner, *, tm, namespace: str, test_id: str,
+                        model_name: str, job_name: str, hf_token: Optional[str],
+                        render_kwargs: Dict[str, Any],
+                        log: Callable[[str], None]) -> Dict[str, Any]:
+    """Render + apply one download job. Returns {'job': name, 'secret': name|None} or
+    {'error': WHY}."""
+    secret_name, tok_err = stage_user_token_secret(namespace, job_name, hf_token)
+    if tok_err:
+        return {'error': tok_err}
+    try:
+        job_yaml = tm.render_template(
+            'prereq/model-download-job.yaml.j2',
+            job_name=job_name, namespace=namespace, test_id=test_id,
+            model_name=model_name, hf_token_secret=secret_name,
+            tolerate_all_taints=os.environ.get('DOWNLOAD_TOLERATE_ALL_TAINTS', '').lower() in ('1', 'true', 'yes'),
+            **render_kwargs)
+    except Exception as exc:
+        delete_user_token_secret(namespace, secret_name)
+        return {'error': f'could not render the download job: {_redact(str(exc))[:150]}'}
+    kc.run(['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
+    r = kc.run(['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
+    if r.returncode != 0:
+        delete_user_token_secret(namespace, secret_name)
+        return {'error': f'download job failed to apply: {_redact((r.stderr or "").strip())[:200]}'}
+    link_user_token_secret(namespace, job_name, secret_name)
+    log(f'   🚀 Model download job started: {job_name}')
+    return {'job': job_name, 'secret': secret_name}
+
+
+def _job_terminal_state(kc: KubectlRunner, job_name: str) -> str:
+    out = _short(kc, ['get', 'job', job_name,
+                      '-o', 'jsonpath={.status.succeeded},{.status.failed}'])
+    parts = out.split(',') if out else []
+    succeeded = parts[0] if parts else ''
+    failed = parts[1] if len(parts) > 1 else ''
+    try:
+        failed_n = int(failed) if failed not in ('', 'None') else 0
+    except ValueError:
+        failed_n = 0
+    if succeeded == '1':
+        return 'succeeded'
+    if failed_n > 0:
+        return 'failed'
+    return 'running'
+
+
+def _log_tail(kc: KubectlRunner, job_name: str, lines: int = 12) -> str:
+    r = kc.run(['logs', f'job/{job_name}', f'--tail={lines}'], check=False, timeout=20)
+    text = _redact((r.stdout or r.stderr or '').strip())
+    tail = [l for l in text.splitlines() if l.strip()][-4:]
+    return ' | '.join(tail) if tail else 'no logs available'
+
+
+def ensure_model_staged(*, config, log: Callable[[str], None] = logger.info,
+                        stop_check: Optional[Callable[[], bool]] = None,
+                        db_path: Optional[str] = None,
+                        run_id: Optional[int] = None) -> Dict[str, Any]:
+    """Ensure the model in ``config`` is present in the run's model cache.
+
+    Returns a dict with status ``skipped`` (BLIS), ``ok``, ``stopped`` or
+    ``failed``. On ``failed`` no inference workload should be created; the
+    caller is responsible for marking the run failed at stage
+    ``model-download``.
+    """
+    model = getattr(config, 'model_name', None) or ''
+    if getattr(config, 'use_blis', False):
+        log('🧮 Simulator run (aisim/blis) — skipping model staging')
+        return {'status': 'skipped', 'stage': 'model-download', 'reason': 'simulator'}
+    if not _MODEL_ID_RE.match(model):
+        return {'status': 'failed', 'stage': 'model-download',
+                'error': f'unsafe or missing model id {model!r} — refusing to stage'}
+
+    namespace = getattr(config, 'namespace', None) or 'default'
+    kubeconfig = getattr(config, 'kubeconfig', None)
+    kc = KubectlRunner(kubeconfig=kubeconfig, namespace=namespace)
+
+    from core.template_manager import TemplateManager
+    tm = TemplateManager()
+
+    storage_class = getattr(config, 'storage_class', None) or ''
+    pvc_size = getattr(config, 'pvc_size', None)
+    pvc_name = getattr(config, 'pvc_name', None) or 'serveit-cache'
+    local_disk_path = getattr(config, 'local_disk_path', None) or None
+    per_node = bool(getattr(config, 'per_node_storage', False))
+    node_pvcs = getattr(config, 'node_nfs_pvcs', None) or []
+    hf_token = getattr(config, 'hf_token', None) or None
+    if not hf_token:
+        log('   No user HF token on the recipe — using the cluster llm-d-hf-token fallback')
+
+    lora_n = int(getattr(config, 'lora_num_adapters', 0) or 0)
+    lora_args = {
+        'lora_generate_adapters': bool(getattr(config, 'lora_enabled', False)) and lora_n > 0,
+        'lora_num_adapters': lora_n,
+        'lora_rank': int(getattr(config, 'lora_max_rank', 16) or 16),
+    }
+
+    run_tag = f'run{run_id}' if run_id else datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+    test_id = f'model-stage-{run_tag}'
+    jobs: List[str] = []
+
+    _set_notes(db_path, run_id, f'Staging model {model}…')
+
+    # ---- storage selection -------------------------------------------------
+    targets: List[Dict[str, Any]] = []  # (job_name, render_kwargs, pvc_desc)
+    try:
+        if local_disk_path:
+            log(f'💽 Staging {model} via local-disk path {local_disk_path} (no PVC)')
+            name = bounded_name(f'model-download-local-{run_tag}')
+            targets.append((name, {'local_disk_path': local_disk_path}, 'local disk'))
+        elif per_node and node_pvcs:
+            log(f'💽 Staging {model} into {len(node_pvcs)} per-node cache PVC(s)')
+            for entry in node_pvcs:
+                name = entry.get('pvc_name')
+                suffix = entry.get('suffix')
+                if not name or not suffix:
+                    return _fail('per-node NFS entry missing suffix/pvc_name in '
+                                 'node_nfs_pvcs — cannot stage', db_path, run_id, jobs)
+                err = _ensure_pvc(kc, name=name, namespace=namespace,
+                                  storage_class=f'nfs-{suffix}', pvc_size=pvc_size,
+                                  test_id=test_id, model_name=model, log=log)
+                if err:
+                    return _fail(err, db_path, run_id, jobs)
+                targets.append((bounded_name(f'model-download-{suffix}-{run_tag}'),
+                                {'pvc_name': name}, name))
+            # Benchmark results live on the shared PVC — make sure it exists too.
+            err = _ensure_pvc(kc, name=pvc_name, namespace=namespace,
+                              storage_class=storage_class or None, pvc_size=pvc_size,
+                              test_id=test_id, model_name=model, log=log)
+            if err:
+                return _fail(err, db_path, run_id, jobs)
+        else:
+            log(f'💽 Staging {model} into shared PVC {pvc_name} ({storage_class or "class unknown"})')
+            err = _ensure_pvc(kc, name=pvc_name, namespace=namespace,
+                              storage_class=storage_class or None, pvc_size=pvc_size,
+                              test_id=test_id, model_name=model, log=log)
+            if err:
+                return _fail(err, db_path, run_id, jobs)
+            targets.append((bounded_name(f'model-download-shared-{run_tag}'),
+                            {'pvc_name': pvc_name}, pvc_name))
+    except Exception as exc:
+        logger.exception('model staging: storage selection failed')
+        return _fail(f'storage preparation crashed: {_redact(str(exc))[:200]}',
+                     db_path, run_id, jobs)
+
+    # ---- apply download jobs ------------------------------------------------
+    for job_name, render_kwargs, _pvc_desc in targets:
+        out = _apply_download_job(kc, tm=tm, namespace=namespace, test_id=test_id,
+                                  model_name=model, job_name=job_name,
+                                  hf_token=hf_token,
+                                  render_kwargs={**render_kwargs, **lora_args},
+                                  log=log)
+        if out.get('error'):
+            # Earlier-applied jobs keep running harmlessly; TTL reaps them.
+            return _fail(out['error'], db_path, run_id, jobs)
+        jobs.append(out['job'])
+
+    # ---- wait for completion -------------------------------------------------
+    log(f'⏳ Waiting for {len(jobs)} download job(s) to finish (up to '
+        f'{WAIT_TIMEOUT_SECONDS // 3600}h; the model may already be staged — '
+        f'snapshot_download no-ops in that case)…')
+    deadline = time.time() + WAIT_TIMEOUT_SECONDS
+    pending = list(jobs)
+    while pending and time.time() < deadline:
+        if stop_check and stop_check():
+            log('⏹️ Stop requested — deleting the staging job(s)')
+            for j in jobs:
+                kc.run(['delete', 'job', j, '--ignore-not-found'], check=False, timeout=15)
+            _set_notes(db_path, run_id, 'stopped during model staging')
+            return {'status': 'stopped', 'stage': 'model-download', 'jobs': jobs}
+        still = []
+        for j in pending:
+            state = _job_terminal_state(kc, j)
+            if state == 'succeeded':
+                log(f'   ✅ Download job {j} completed')
+            elif state == 'failed':
+                tail = _log_tail(kc, j)
+                return _fail(f'download job {j} failed — {tail}', db_path, run_id, jobs)
+            else:
+                still.append(j)
+        pending = still
+        if pending:
+            time.sleep(POLL_SECONDS)
+
+    if pending:
+        return _fail(f'timed out waiting for download job(s): {", ".join(pending)}',
+                     db_path, run_id, jobs)
+    log(f'✅ Model {model} is staged')
+    _set_notes(db_path, run_id, f'model {model} staged')
+    return {'status': 'ok', 'stage': 'model-download', 'jobs': jobs}
+
+
+def _fail(error: str, db_path: Optional[str], run_id: Optional[int],
+          jobs: List[str]) -> Dict[str, Any]:
+    logger.error('model staging failed: %s', error)
+    _set_notes(db_path, run_id, f'model-download failed: {error}')
+    return {'status': 'failed', 'stage': 'model-download',
+            'error': error, 'jobs': list(jobs)}
+
+
+def _set_notes(db_path: Optional[str], run_id: Optional[int], note: str) -> None:
+    if not db_path or not run_id:
+        return
+    try:
+        from core.database_manager import DatabaseManager
+        db = DatabaseManager(db_path=db_path)
+        with db.get_connection() as conn:
+            conn.execute('UPDATE optimization_runs SET notes = ? WHERE id = ?',
+                         (note[:1000], run_id))
+    except Exception:
+        logger.warning('could not update run notes for run %s', run_id, exc_info=True)

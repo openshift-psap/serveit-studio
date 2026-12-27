@@ -240,9 +240,40 @@ Common knobs: `max_model_len`, `block_size`, `gpu_memory_utilization`,
   background; the instance returns **202** likewise.
 - `cleanup: true` tears the deployment down after the run. GAIE prereqs and
   the model-cache PVC are shared and intentionally left in place.
+- Before any GPU workload is created, a **model-download stage** ensures the
+  recipe's model is present in the run's model cache (see below). If it
+  fails, the run aborts at stage `model-download` and no vLLM pods are ever
+  created.
 - Results are written to the SQLite DB configured by the CLI `--db` (default
   `/mnt/storage/serveit.db`) or, for the launcher API, `$RECIPE_DB_PATH`
   (default `/mnt/storage/recipe-runs.db`).
+
+## Model staging (real runs)
+
+Real-GPU pods run `HF_HUB_OFFLINE=1` against the model cache — nothing pulls
+weights at pod start. Since this applies to recipe runs too, every non-BLIS
+run goes through a model-download stage first:
+
+1. The cluster scan runs (as it always did) and the recipe's feasibility
+   gate passes.
+2. The PVCs named in the document are selected and — if missing — created:
+   - `local_disk_path` set → one privileged hostPath staging job, no PVC.
+   - `per_node_storage: true` + `node_nfs_pvcs` → one `model-cache-<node>`
+     PVC per entry (created with storage class `nfs-<suffix>` when absent)
+     plus the shared results PVC (`pvc_name`); one download job per node PVC.
+   - Otherwise → the shared `pvc_name` (default `serveit-cache`): a Bound
+     PVC is used as-is; a missing PVC is created when `storage_class` is
+     declared (e.g. `nfs-rwx`); a Pending PVC fails the stage with the WHY.
+3. The same download-job machinery as the Step-3 UI flow stages the model
+   (`snapshot_download`; an already-staged model no-ops). A user token on the
+   recipe is staged in a job-scoped Secret; without one the cluster
+   `llm-d-hf-token` fallback is used. BLIS/aisim runs skip staging entirely.
+4. If staging fails, the run aborts at stage `model-download` with the WHY
+   (e.g. an NFS export that rejects the job's writes) — no GPU pods are
+   created and the failure is visible on the run row and in the run log.
+
+The stage can take a while for an unstaged large model; poll the run as
+usual — `notes` shows "Staging model …" until it completes.
 
 ## Responses
 

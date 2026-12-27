@@ -402,6 +402,28 @@ def run_prepared(prepared: Dict[str, Any],
     config = prepared['config']
     db_path = prepared['db_path']
 
+    db = DatabaseManager(db_path=db_path)
+
+    # Model-download stage: real runs need their weights in the model cache
+    # before any GPU workload is created (vLLM is HF_HUB_OFFLINE=1). BLIS runs
+    # skip; failures abort here with no vLLM pods ever created.
+    from core.model_staging import ensure_model_staged
+    stage = ensure_model_staged(config=config, log=log, stop_check=stop_check,
+                                db_path=db_path, run_id=run_id)
+    if stage.get('status') == 'failed':
+        with db.get_connection() as conn:
+            conn.execute('UPDATE optimization_runs SET status=?, completed_at=?, notes=? WHERE id=?',
+                         ('failed', _now(), f'model-download failed: {stage.get("error")}'[:1000], run_id))
+        return {'status': 'failed', 'request_id': request_id,
+                'run_id': run_id, 'stage': 'model-download',
+                'error': stage.get('error'), 'jobs': stage.get('jobs')}
+    if stage.get('status') == 'stopped':
+        with db.get_connection() as conn:
+            conn.execute('UPDATE optimization_runs SET status=?, completed_at=?, notes=? WHERE id=?',
+                         ('failed', _now(), 'stopped during model staging', run_id))
+        return {'status': 'stopped', 'request_id': request_id,
+                'run_id': run_id, 'stage': 'model-download'}
+
     optimizer = RecipeOptimizer(
         config=config,
         log_callback=lambda message, *_: log(str(message)),
@@ -409,7 +431,6 @@ def run_prepared(prepared: Dict[str, Any],
         db_path=db_path,
         stop_check=stop_check,
     )
-    db = DatabaseManager(db_path=db_path)
     try:
         results = optimizer.optimize(resume=False)
     except Exception as exc:

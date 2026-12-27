@@ -1,0 +1,281 @@
+"""Recipe runs must stage their model BEFORE any GPU workload exists.
+
+The vLLM pods run HF_HUB_OFFLINE=1 against the model cache; without this
+stage an unstaged model meant a LocalEntryNotFoundError crash-loop on GPUs
+that were already allocated. These tests pin the contract of
+core/model_staging.ensure_model_staged and its wiring in run_prepared:
+
+- BLIS/aisim runs skip staging entirely (no weights involved)
+- the recipe's PVC(s) are selected and auto-created when missing
+- staging failure aborts the run at stage ``model-download`` with the WHY —
+  the optimizer is never constructed
+- success flows into the optimizer unchanged
+"""
+
+import sys
+import types
+import pytest
+
+import core.model_staging as staging
+
+
+class FakeResult:
+    def __init__(self, rc=0, stdout='', stderr=''):
+        self.returncode = rc
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+class FakeKubectl:
+    """Records calls; args are dispatched to a test-provided handler."""
+
+    def __init__(self, handler):
+        self.handler = handler
+        self.calls = []
+
+    def run(self, args, check=False, timeout=None, input_data=None):
+        self.calls.append({'args': list(args), 'input_data': input_data})
+        return self.handler(args, input_data)
+
+
+def _cfg(**kw):
+    base = dict(model_name='meta-llama/Llama-3.1-70B-Instruct',
+                use_blis=False, namespace='serveit-admin-66lrw-psap-fire-athena',
+                kubeconfig='/etc/kubeconfig/kubeconfig',
+                storage_class='nfs-rwx', pvc_size='1024',
+                pvc_name='model-cache-66lrw', local_disk_path=None,
+                per_node_storage=False, node_nfs_pvcs=[],
+                hf_token=None,
+                lora_enabled=False, lora_num_adapters=0, lora_max_rank=16)
+    base.update(kw)
+    return types.SimpleNamespace(**base)
+
+
+def _install(monkeypatch, handler):
+    holder = {}
+
+    def factory(kubeconfig=None, namespace='default'):
+        holder['kc'] = FakeKubectl(handler)
+        return holder['kc']
+
+    monkeypatch.setattr(staging, 'KubectlRunner', factory)
+    monkeypatch.setattr(staging.time, 'sleep', lambda *_: None)
+    monkeypatch.setattr(staging, 'POLL_SECONDS', 0)
+    monkeypatch.setattr(staging, 'PVC_BOUND_POLL_SECONDS', 1)
+    return holder
+
+
+def _pvc_get_phase(phase):
+    def h(args, input_data=None):
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}' in args:
+            return FakeResult(0, stdout=phase)
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.spec.storageClassName}' in args:
+            return FakeResult(0, stdout='nfs-rwx')
+        if args[:2] == ['get', 'sc', 'nfs-rwx', '-o', 'jsonpath={.provisioner}']:
+            return FakeResult(0, stdout='nfs.csi.k8s.io')
+        if args[:2] == ['apply', '-f']:
+            return FakeResult(0)
+        if args[:2] == ['delete', 'job']:
+            return FakeResult(0)
+        if args[:2] == ['get', 'job']:
+            return FakeResult(0, stdout='1,')
+        raise AssertionError(f'unexpected call: {args}')
+    return h
+
+
+def test_blis_skips_staging(monkeypatch):
+    holder = _install(monkeypatch, lambda *_: pytest.fail('kubectl must not be called'))
+    out = staging.ensure_model_staged(config=_cfg(use_blis=True), log=lambda *_: None)
+    assert out['status'] == 'skipped'
+    assert 'kc' not in holder
+
+
+def test_unsafe_model_id_rejected_before_cluster_work(monkeypatch):
+    _install(monkeypatch, lambda *_: pytest.fail('kubectl must not be called'))
+    out = staging.ensure_model_staged(config=_cfg(model_name='evil; rm -rf /'), log=lambda *_: None)
+    assert out['status'] == 'failed'
+    assert out['stage'] == 'model-download'
+
+
+def test_bound_shared_pvc_stages_and_succeeds(monkeypatch):
+    holder = _install(monkeypatch, _pvc_get_phase('Bound'))
+    out = staging.ensure_model_staged(config=_cfg(), log=lambda *_: None, run_id=42)
+    assert out['status'] == 'ok'
+    jobs = [c for c in holder['kc'].calls if c['args'][:2] == ['apply', '-f']
+            and c['input_data'] and 'kind: Job' in c['input_data']]
+    assert len(jobs) == 1
+    body = jobs[0]['input_data']
+    assert 'meta-llama/Llama-3.1-70B-Instruct' in body
+    assert 'model-cache-66lrw' in body
+
+
+def test_missing_pvc_is_created_then_staged(monkeypatch):
+    state = {'pvc': 'missing'}
+
+    def h(args, input_data=None):
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}' in args:
+            return FakeResult(0, 'Bound') if state['pvc'] == 'bound' else FakeResult(1)
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.spec.storageClassName}' in args:
+            return FakeResult(0, stdout='nfs-rwx')
+        if args[:2] == ['apply', '-f'] and input_data and 'kind: PersistentVolumeClaim' in input_data:
+            state['pvc'] = 'bound'
+            return FakeResult(0)
+        if args[:2] == ['apply', '-f']:
+            return FakeResult(0)
+        if args[:2] == ['get', 'sc']:
+            return FakeResult(0, stdout='nfs.csi.k8s.io')
+        if args[:2] == ['delete', 'job']:
+            return FakeResult(0)
+        if args[:2] == ['get', 'job']:
+            return FakeResult(0, stdout='1,')
+        raise AssertionError(f'unexpected call: {args}')
+
+    holder = _install(monkeypatch, h)
+    out = staging.ensure_model_staged(config=_cfg(), log=lambda *_: None, run_id=43)
+    assert out['status'] == 'ok'
+    pvc_applies = [c for c in holder['kc'].calls
+                   if c['input_data'] and 'kind: PersistentVolumeClaim' in c['input_data']]
+    assert len(pvc_applies) == 1
+    assert 'nfs-rwx' in pvc_applies[0]['input_data']
+    assert 'model-cache-66lrw' in pvc_applies[0]['input_data']
+
+
+def test_pending_pvc_fails_closed(monkeypatch):
+    holder = _install(monkeypatch, _pvc_get_phase('Pending'))
+    out = staging.ensure_model_staged(config=_cfg(), log=lambda *_: None, run_id=44)
+    assert out['status'] == 'failed'
+    assert out['stage'] == 'model-download'
+    assert 'Pending' in out['error']
+    assert not [c for c in holder['kc'].calls
+                if c['input_data'] and 'kind: Job' in c['input_data']]
+
+
+def test_missing_pvc_without_storage_class_fails_with_why(monkeypatch):
+    _install(monkeypatch, lambda args, input_data=None: FakeResult(1))
+    out = staging.ensure_model_staged(config=_cfg(storage_class=''), log=lambda *_: None)
+    assert out['status'] == 'failed'
+    assert 'storage_class' in out['error']
+
+
+def test_job_failure_aborts_with_log_tail(monkeypatch):
+    def h(args, input_data=None):
+        if args[:2] == ['get', 'pvc']:
+            return FakeResult(0, stdout='Bound')
+        if args[:2] == ['apply', '-f']:
+            return FakeResult(0)
+        if args[:2] == ['delete', 'job']:
+            return FakeResult(0)
+        if args[:2] == ['get', 'job']:
+            return FakeResult(0, stdout=',1')   # failed=1
+        if args[:2] == ['logs', 'job/model-download-shared-run45']:
+            return FakeResult(0, stdout='Downloading…\nPermissionError: [Errno 13] Permission denied: /model-cache/.locks\n')
+        raise AssertionError(f'unexpected call: {args}')
+
+    holder = _install(monkeypatch, h)
+    out = staging.ensure_model_staged(config=_cfg(), log=lambda *_: None, run_id=45)
+    assert out['status'] == 'failed'
+    assert out['stage'] == 'model-download'
+    assert 'PermissionError' in out['error']
+
+
+def test_stop_check_deletes_staging_jobs(monkeypatch):
+    holder = _install(monkeypatch, _pvc_get_phase('Bound'))
+    out = staging.ensure_model_staged(config=_cfg(), log=lambda *_: None,
+                                      run_id=46, stop_check=lambda: True)
+    assert out['status'] == 'stopped'
+    deletes = [c for c in holder['kc'].calls if c['args'][:2] == ['delete', 'job']]
+    assert deletes
+
+
+def test_per_node_pvcs_created_and_dispatched(monkeypatch):
+    state = {'k6qsd': 'missing'}
+
+    def h(args, input_data=None):
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}' in args:
+            name = args[2]
+            if name == 'model-cache-k6qsd' and state['k6qsd'] == 'missing':
+                return FakeResult(1)
+            return FakeResult(0, 'Bound')
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.spec.storageClassName}' in args:
+            return FakeResult(0, stdout='nfs-rwx')
+        if args[:2] == ['apply', '-f'] and input_data and 'kind: PersistentVolumeClaim' in input_data:
+            if 'model-cache-k6qsd' in input_data:
+                state['k6qsd'] = 'bound'
+            return FakeResult(0)
+        if args[:2] == ['apply', '-f']:
+            return FakeResult(0)
+        if args[:2] == ['get', 'sc']:
+            return FakeResult(0, stdout='nfs.csi.k8s.io')
+        if args[:2] == ['delete', 'job']:
+            return FakeResult(0)
+        if args[:2] == ['get', 'job']:
+            return FakeResult(0, stdout='1,')
+        raise AssertionError(f'unexpected call: {args}')
+
+    holder = _install(monkeypatch, h)
+    cfg = _cfg(per_node_storage=True, pvc_name='serveit-cache', storage_class='nfs-rwx',
+               node_nfs_pvcs=[{'pvc_name': 'model-cache-66lrw', 'suffix': '66lrw'},
+                              {'pvc_name': 'model-cache-k6qsd', 'suffix': 'k6qsd'}])
+    out = staging.ensure_model_staged(config=cfg, log=lambda *_: None, run_id=47)
+    assert out['status'] == 'ok'
+    job_applies = [c for c in holder['kc'].calls
+                   if c['input_data'] and 'kind: Job' in c['input_data']]
+    assert len(job_applies) == 2
+    pvc_applies = [c for c in holder['kc'].calls
+                   if c['input_data'] and 'PersistentVolumeClaim' in c['input_data']]
+    assert any('nfs-k6qsd' in c['input_data'] for c in pvc_applies)
+
+
+def test_executor_aborts_before_optimizer_on_staging_failure(monkeypatch, tmp_path):
+    import core.recipe_executor as executor
+    import core.model_staging as ms
+
+    monkeypatch.setattr(ms, 'ensure_model_staged',
+                        lambda **kw: {'status': 'failed', 'stage': 'model-download',
+                                      'error': 'pvc is Pending', 'jobs': []})
+
+    class FakeCursor:
+        def __init__(self):
+            self.queries = []
+
+        def execute(self, sql, params=()):
+            self.queries.append((sql, params))
+
+        def fetchone(self):
+            return None
+
+    class FakeDB:
+        def __init__(self, db_path=None):
+            self.cur = FakeCursor()
+
+        def get_connection(self):
+            outer = self
+
+            class _Conn:
+                def __enter__(self):
+                    return outer.cur
+
+                def __exit__(self, *a):
+                    return False
+
+            return _Conn()
+
+    import core.database_manager as dbm
+    monkeypatch.setattr(dbm, 'DatabaseManager', FakeDB)
+
+    optimizer_constructed = []
+
+    class ExplodingOptimizer:
+        def __init__(self, **kw):
+            optimizer_constructed.append(True)
+            raise AssertionError('optimizer must not be constructed when staging fails')
+
+    import core.recipe_optimizer as ro
+    monkeypatch.setattr(ro, 'RecipeOptimizer', ExplodingOptimizer)
+
+    prepared = {'status': 'prepared', 'request_id': 'req-test', 'run_id': 99,
+                'config': _cfg(), 'db_path': str(tmp_path / 'db.sqlite')}
+    out = executor.run_prepared(prepared, log=lambda *_: None)
+    assert out['status'] == 'failed'
+    assert out['stage'] == 'model-download'
+    assert optimizer_constructed == []
