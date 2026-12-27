@@ -523,6 +523,7 @@ def _download_model_now_inner(data):
     hf_token = (data.get('hf_token') or '').strip()
     if not hf_token:
         hf_token = (state.get('current_config') or {}).get('hf_token') or os.environ.get('HF_TOKEN')
+    _used_token = hf_token  # None ⇒ the job renders secretKeyRef: llm-d-hf-token
 
     # No pre-flight verification: the download jobs skip files already present
     # (HF snapshot_download verifies etags/sizes), so re-running is cheap and
@@ -536,6 +537,8 @@ def _download_model_now_inner(data):
     _draft_warning = None
 
     existing_pvc = saved_cfg.get('existing_pvc_name') or (saved_cfg.get('pvc_name') if saved_cfg.get('use_existing_pvc') else None)
+    if not saved_cfg.get('existing_pvc_name') and saved_cfg.get('use_existing_pvc') and existing_pvc:
+        log_to_ui(f'📦 "Use existing PVC" is ticked with no existing PVC chosen — using {existing_pvc} (the PVC field) as the destination', 'info')
     mode = _storage_mode(saved_cfg)
     if mode == 'existing':
         if not _wait_for_pvc_bound(existing_pvc, TARGET_NAMESPACE, timeout_s=10, poll_s=1):
@@ -558,12 +561,13 @@ def _download_model_now_inner(data):
             return
         configured = saved_cfg.get('node_nfs_pvcs') or []
         configured_names = [e.get('pvc_name') for e in configured if e.get('pvc_name')]
+        pvcs = [n for n in pvcs if n in set(configured_names)]
         bound_names = set(pvcs)
         missing = [n for n in configured_names if n not in bound_names]
         if missing:
             node_pvcs_ready = _ensure_node_cache_pvcs(saved_cfg, TARGET_NAMESPACE)
             if node_pvcs_ready:
-                pvcs = _node_cache_pvcs(TARGET_NAMESPACE)
+                pvcs = [n for n in _node_cache_pvcs(TARGET_NAMESPACE) if n in set(configured_names)]
                 bound_names = set(pvcs)
                 missing = [n for n in configured_names if n not in bound_names]
         if missing:
@@ -590,6 +594,19 @@ def _download_model_now_inner(data):
         # flow — adapters are generated into the shared/PVC cache in the same
         # job that downloads the weights (snapshot skip makes re-runs cheap).
         ok, failed_pvcs = _download_model_to_pvcs(model, pvcs, TARGET_NAMESPACE, hf_token, **lora_gen)
+        if not ok and _used_token:
+            # Bad/expired wizard token? One bounded retry with the cluster-level
+            # llm-d-hf-token secret — the same fallback the model-info path uses.
+            # Snapshot skip makes the re-run cheap; never more than one retry.
+            try:
+                from web.routes_api import _get_hf_token_fallback
+                _fallback = _get_hf_token_fallback()
+            except Exception:
+                _fallback = None
+            if _fallback and _fallback != _used_token:
+                log_to_ui('🔁 Download failed — retrying once with the cluster llm-d-hf-token', 'info')
+                hf_token = _fallback
+                ok, failed_pvcs = _download_model_to_pvcs(model, pvcs, TARGET_NAMESPACE, hf_token, **lora_gen)
         if ok and _draft:
             log_to_ui(f'📥 Also staging speculative draft model: {_draft}', 'info')
             _draft_ok, _draft_failed = _download_model_to_pvcs(_draft, pvcs, TARGET_NAMESPACE, hf_token)
@@ -1645,11 +1662,16 @@ def _staging_destination(cfg):
     if mode == 'local_disk':
         return 'local_disk', [f'local_disk:{cfg["local_disk_path"]}']
     if mode == 'per_node':
-        # Bound-only listing with UIDs — the destination the download job will
-        # use. A re-created PVC keeps its name but not its uid, so the
-        # verification flag is invalidated by a wipe-and-recreate.
+        # Destination = the CONFIGURED NFS caches, UID-keyed by exact name —
+        # deterministic regardless of other Bound model-cache-* PVCs elsewhere.
+        # A re-created PVC keeps its name but not its uid → flag invalidated.
+        configured_names = {e.get('pvc_name') for e in (cfg.get('node_nfs_pvcs') or []) if isinstance(e, dict)}
+        configured_names.discard(None)
         pvcs = sorted(f'{n}:{_pvc_uid(n, TARGET_NAMESPACE)}'
-                      for n in _node_cache_pvcs(TARGET_NAMESPACE))
+                      for n in _node_cache_pvcs(TARGET_NAMESPACE) if n in configured_names)
+        if len(pvcs) != len(configured_names):
+            missing = sorted(configured_names - {p.split(':', 1)[0] for p in pvcs})
+            raise ValueError(f'per-node cache PVC(s) not Bound: {", ".join(missing)}')
         return 'per_node', pvcs
     name = cfg.get('pvc_name') or 'serveit-cache'
     return 'shared', [_pvc_uid(name, TARGET_NAMESPACE)]
@@ -1746,12 +1768,14 @@ def _ensure_staged_extras(model, dest_pvcs, namespace, hf_token, lora_gen, draft
         log_to_ui(f'📥 Also re-ensuring speculative draft model: {draft}', 'info')
         ok_d, failed_d = _download_model_to_pvcs(draft, dest_pvcs, namespace, hf_token)
         if not ok_d:
-            return False, f'Draft model {draft} failed to stage on: {", ".join(failed_d) if failed_d else "unknown"} — see console'
+            _fd = failed_d or []
+            return False, f'Draft model {draft} failed to stage on: {", ".join(_fd) or "unknown"} — job name: {", ".join(_job_name(p) for p in _fd) or "unknown"} — see console'
     if lora_gen.get('lora_generate_adapters'):
         log_to_ui(f'🧩 LoRA adapters enabled — ensuring they are staged on {dest_desc}', 'info')
         ok_l, failed_l = _download_model_to_pvcs(model, dest_pvcs, namespace, hf_token, **lora_gen)
         if not ok_l:
-            return False, f'LoRA adapter staging failed on: {", ".join(failed_l) if failed_l else "unknown"} — see console'
+            _fl = failed_l or []
+            return False, f'LoRA adapter staging failed on: {", ".join(_fl) or "unknown"} — job name: {", ".join(_job_name(p) for p in _fl) or "unknown"} — see console'
     return True, None
 
 def _detect_pvc_access_mode(storage_class):
@@ -2992,10 +3016,13 @@ def _node_cache_pvcs(namespace):
 
 def _abandon_remaining_jobs(namespace, remaining):
     """Best-effort cleanup of jobs that are still running when one fails fast —
-    they'd otherwise linger until TTL."""
-    for jn in list(remaining):
+    they'd otherwise linger until TTL. Returns the job names it deleted so the
+    caller can surface them in the failure WHY."""
+    abandoned = list(remaining)
+    for jn in abandoned:
         KubectlRunner(namespace=namespace).run(
             ['delete', 'job', jn, '--ignore-not-found'], check=False, timeout=10)
+    return abandoned
 
 
 def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
@@ -3031,7 +3058,6 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
             ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
         if r.returncode == 0:
             jobs.append(job_name)
-            from web.optimization import stream_job_logs
             spawn(stream_job_logs, job_name, namespace, hf_token, auto_start=False)
         else:
             log_to_ui(f'   ❌ download job failed to start on {pvc}: {r.stderr.strip()[:150]}', 'error')
@@ -3067,8 +3093,8 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
                 failed_count = 0
             if failed_count >= 3:
                 log_to_ui(f'   ❌ {job_name} exhausted retries (pod failures: {failed_count})', 'error')
-                _abandon_remaining_jobs(namespace, remaining - {job_name})
-                return False, [job_pvc.get(job_name, job_name)]
+                abandoned = _abandon_remaining_jobs(namespace, remaining - {job_name})
+                return False, [job_pvc.get(j, j) for j in [job_name] + abandoned]
             # Detect unschedulable / image-pull-backoff pods early — the job
             # never increments failed and pending pods never succeed.
             pods_r = KubectlRunner(namespace=namespace).run(
@@ -3082,16 +3108,16 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
                 if any(w in ('ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'CrashLoopBackOff', 'RunContainerError') for w in waiting_reasons):
                     reason = sorted(set(waiting_reasons))[0]
                     log_to_ui(f'   ❌ {job_name} pod wedged ({reason}) — failing fast instead of hanging for an hour', 'error')
-                    _abandon_remaining_jobs(namespace, remaining - {job_name})
-                    return False, [job_pvc.get(job_name, job_name)]
+                    abandoned = _abandon_remaining_jobs(namespace, remaining - {job_name})
+                    return False, [job_pvc.get(j, j) for j in [job_name] + abandoned]
                 # Pending pods with no progress for 5 minutes are stuck (no
                 # schedulable node / GPU capacity) — don't wait an hour for nothing.
                 if phase == 'Pending' and 'Running' not in pods_out:
                     pending_since.setdefault(job_name, now)
                     if now - pending_since[job_name] > 300:
                         log_to_ui(f'   ❌ {job_name} pod stuck Pending for >5 min (no schedulable GPU node) — failing fast', 'error')
-                        _abandon_remaining_jobs(namespace, remaining - {job_name})
-                        return False, [job_pvc.get(job_name, job_name)]
+                        abandoned = _abandon_remaining_jobs(namespace, remaining - {job_name})
+                        return False, [job_pvc.get(j, j) for j in [job_name] + abandoned]
                 else:
                     pending_since.pop(job_name, None)
         if not remaining:
@@ -3360,9 +3386,10 @@ def handle_setup_storage(data):
                 log_to_ui(f'📦 Ensuring model files on {existing_pvc} (already-present files are skipped)...', 'info')
                 _ok, _failed_pvcs = _download_model_to_pvcs(model, [existing_pvc], namespace, hf_token, **lora_gen)
                 if not _ok:
+                    _fp = _failed_pvcs or [existing_pvc]
                     emit('storage_setup_result', {
                         'success': False,
-                        'error': f'Model {model} not staged on {existing_pvc}: {", ".join(_failed_pvcs) if _failed_pvcs else "unknown"} — see console'})
+                        'error': f'Model {model} not staged on {existing_pvc}: {", ".join(_fp)} — job name: {", ".join(_job_name(p) for p in _fp)} — see console'})
                     reset_optimization_state('Model staging failed')
                     return
             log_to_ui('✅ Model available on node caches', 'success')

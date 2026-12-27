@@ -1023,7 +1023,7 @@ window._invalidateStagedModel = function _invalidateStagedModel() {
         saveConfig();
         if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
     }
-}
+};
 
 // Save storage class selection
 document.getElementById('storage-class-select').addEventListener('change', (e) => {

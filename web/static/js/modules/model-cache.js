@@ -139,7 +139,15 @@
         var modal = document.getElementById('model-download-modal');
         if (modal) modal.classList.add('active');
     }
-    window.showModelDownloadModal = function () { _openDownloadPopup(null); };
+    window.showModelDownloadModal = function () {
+        if (typeof window._modelDownloadActive === 'function' && window._modelDownloadActive()) {
+            if (typeof logToConsole === 'function') {
+                logToConsole('⏳ A model download is already in progress — wait for it to complete', 'warning');
+            }
+            return;
+        }
+        _openDownloadPopup(null);
+    };
 
     // ── Selection entry point ─────────────────────────────────────────────
     // opts.popup: open the confirmation dialog. Reserved for explicit user
@@ -242,6 +250,7 @@
     // selected but Next stays blocked until a download actually completes.
     window.cancelModelDownload = function () {
         document.getElementById('model-download-modal').classList.remove('active');
+        if (window._modelDownloadState === 'downloading') return;
         _setModelStepLocked(false);
     };
 
@@ -255,19 +264,27 @@
         saveConfig();
         window._lastDownloadErrorModel = model;
         window._lastDownloadError = (data && data.error) || 'unknown error';
-        _renderStatus('❌ Model download failed: ' + escapeHtml(window._lastDownloadError) + '. Check the console, then retry — or pick another model.', 'error');
+        // WHY: which path (mode), which PVCs, and which job to inspect.
+        var where = '';
+        if (data && data.mode && data.mode !== 'in_flight') {
+            where = ' — ' + escapeHtml(data.mode);
+            if (data.pvcs && data.pvcs.length) where += ': ' + escapeHtml(data.pvcs.join(', '));
+            if (data.jobs && data.jobs.length) where += '; job: ' + escapeHtml(data.jobs.join(', '));
+        }
+        _renderStatus('❌ Model download failed' + where + ': ' + escapeHtml(window._lastDownloadError) + '. Check the console, then retry — or pick another model.', 'error');
     }
 
     if (typeof socket !== 'undefined') {
 
         socket.on('disconnect', function () {
+            // Don't flip to failed — the download job keeps running server-side
+            // and socket.io auto-reconnects. Keep state 'downloading' so the
+            // broadcast result is processed normally when we reattach; the
+            // 60-minute watchdog remains the backstop.
             if (window._modelDownloadState === 'downloading') {
-                clearTimeout(window._modelDownloadWatchdog);
-                _downloading = false;
-                _setModelStepLocked(false);
-                _resetForFailure(window._downloadingModel || (config.model || '').trim(), {
-                    error: 'Connection lost — the download may still be running server-side. Reload or re-check with kubectl get jobs.',
-                });
+                if (typeof logToConsole === 'function') {
+                    logToConsole('⚠️ Connection lost — the download continues server-side; reconnecting…', 'warning');
+                }
             }
         });
 
@@ -300,12 +317,18 @@
             }
             var stagedModel = (data && data.model) || '';
             if (stagedModel && model && stagedModel !== model) {
+                if (typeof logToConsole === 'function') {
+                    logToConsole('ℹ️ Download result for a different model (' + stagedModel + ') — ignoring here', 'info');
+                }
                 return;  // success/failure for a model this tab doesn't care about
             }
             var isDownloading = window._modelDownloadState === 'downloading';
             var isBlocked = window._modelDownloadState === 'blocked';
             var isPending = window._modelDownloadState === 'pending';
             if (!isDownloading && !isBlocked && !isPending) {
+                if (typeof logToConsole === 'function') {
+                    logToConsole('ℹ️ Download result arrived but this tab is not tracking a download — ignoring', 'info');
+                }
                 return;  // unrelated/stale result — ignore
             }
             if (data && data.success && (isBlocked || isPending)) {
@@ -368,8 +391,9 @@
                     + ((data && data.pvcs && data.pvcs.length) ? ' (pvcs: ' + data.pvcs.join(', ') + ')' : ''),
             }));
         });
-        // Any server-side error during the download window (e.g. handoff
-        // running, no model) must unlock the wizard instead of hanging it.
+        // Server-side 'error' events (e.g. handoff running, no model): log a
+        // warning only. model_download_result is the single authority for
+        // success/failure — an unrelated error must never flip the download.
         socket.on('error', function (data) {
             // Surface any server error in the console but never flip an
             // in-flight download to failed — model_download_result is the

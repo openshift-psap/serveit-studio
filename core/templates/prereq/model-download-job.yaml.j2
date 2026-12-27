@@ -26,7 +26,7 @@ spec:
 {% endif %}
 {% if target_node is defined and target_node %}
       nodeSelector:
-        kubernetes.io/hostname: {{ target_node }}
+        kubernetes.io/hostname: {{ target_node | tojson }}
 {% endif %}
 {% if tolerate_all_taints is defined and tolerate_all_taints %}
       # Opt-in (DOWNLOAD_TOLERATE_ALL_TAINTS=true): tolerate every taint,
@@ -336,11 +336,11 @@ spec:
         - name: model-cache
 {% if local_disk_path is defined and local_disk_path %}
           hostPath:
-            path: {{ local_disk_path }}/model-cache
+            path: {{ (local_disk_path ~ '/model-cache') | tojson }}
             type: DirectoryOrCreate
 {% else %}
           persistentVolumeClaim:
-            claimName: {{ pvc_name | default('serveit-cache') }}
+            claimName: {{ pvc_name | default('serveit-cache') | tojson }}
 {% endif %}
         - name: tmp-mem
           emptyDir:

@@ -153,11 +153,21 @@ function _applyCustomModel(val) {
     if (typeof refreshModelInfo === 'function') refreshModelInfo();
     if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
 }
+// Warn at most once per 5s while a download is active — a keystroke every
+// 50ms must not spam the console (the input is disabled during downloads,
+// this is belt-and-braces for selections made before the lock kicked in).
+var _lastDownloadWarnAt = 0;
+function _warnDownloadActiveOnce() {
+    var now = Date.now();
+    if (now - _lastDownloadWarnAt < 5000) return;
+    _lastDownloadWarnAt = now;
+    if (typeof logToConsole === 'function') {
+        logToConsole('⏳ A model download is already in progress — wait for it to complete before switching models', 'warning');
+    }
+}
 document.getElementById('custom-model').addEventListener('input', (e) => {
     if (typeof window._modelDownloadActive === 'function' && window._modelDownloadActive()) {
-        if (typeof logToConsole === 'function') {
-            logToConsole('⏳ A model download is already in progress — wait for it to complete before switching models', 'warning');
-        }
+        _warnDownloadActiveOnce();
         return;
     }
     const val = _orgNameOf(e.target.value);
@@ -168,9 +178,7 @@ document.getElementById('custom-model').addEventListener('input', (e) => {
 });
 document.getElementById('custom-model').addEventListener('change', (e) => {
     if (window._modelDownloadActive()) {
-        if (typeof logToConsole === 'function') {
-            logToConsole('⏳ A model download is already in progress — wait for it to complete before switching models', 'warning');
-        }
+        _warnDownloadActiveOnce();
         return;
     }
     const val = _orgNameOf(e.target.value);
