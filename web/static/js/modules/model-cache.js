@@ -219,7 +219,7 @@
             _downloading = false;
             _setModelStepLocked(false);
             _resetForFailure(timedOutModel, {
-                error: 'Download timed out after 60 minutes (or the server restarted mid-download) — job model-download-* for ' + timedOutModel + ' may still be running; check kubectl get jobs -n <namespace> and the server logs.',
+                error: 'Download timed out after 60 minutes (or the server restarted mid-download) — job model-download-* for ' + timedOutModel + ' may still be running; check the job with `oc get jobs`/`kubectl get jobs` and the server logs.',
             });
             logToConsole('⏰ Download watchdog fired — the job may still be running server-side (' + timedOutModel + ')', 'warning');
         };
@@ -362,7 +362,7 @@
                 _armDownloadWatchdog('blocked', function () {
                     var blockedModel = window._downloadingModel || (config.model || '').trim();
                     _resetForFailure(blockedModel, {
-                        error: 'The download did not complete within 60 minutes (or the server restarted mid-download) — job model-download-* for ' + blockedModel + ' may still be running; check kubectl get jobs -n <namespace> and the server logs.',
+                        error: 'The download did not complete within 60 minutes (or the server restarted mid-download) — job model-download-* for ' + blockedModel + ' may still be running; check the job with `oc get jobs`/`kubectl get jobs` and the server logs.',
                     });
                     window.onModelSelectionChanged && window.onModelSelectionChanged();
                 });

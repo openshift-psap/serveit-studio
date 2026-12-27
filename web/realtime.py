@@ -3311,7 +3311,7 @@ def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, mode=None, st
                 phase = pods_out.split(':', 1)[0].split()[0] if pods_out.split(':', 1)[0].split() else ''
                 # Waiting reason + terminated reason + pod-level reason — OOMKilled/Evicted land here.
                 all_reasons = [w for w in pods_out.replace(':', ' ').split() if w and w != phase]
-                bad_reasons = [w for w in all_reasons if w in ('ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'CrashLoopBackOff', 'RunContainerError', 'OOMKilled', 'Evicted', 'DeadlineExceeded')]
+                bad_reasons = [w for w in all_reasons if w in ('ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'CrashLoopBackOff', 'RunContainerError', 'OOMKilled', 'Evicted', 'DeadlineExceeded', 'Error', 'ContainerCannotRun')]
                 if bad_reasons:
                     reason = sorted(set(bad_reasons))[0]
                     log_to_ui(f'   ❌ {job_name} pod wedged ({reason}) — failing fast instead of hanging for an hour', 'error')
