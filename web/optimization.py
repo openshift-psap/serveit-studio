@@ -220,13 +220,15 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             _abandoned_jobs.pop(job_name, None)
             return False
         if uid == '?':
-            # Unknown-generation marker. If OUR job currently resolves to a
-            # uid, a fresh job exists — this stale mark must not silence it.
-            # (When our uid can't resolve either, silence stands — the job
-            # may be gone; [exp] bounds it regardless.)
-            if my_uid:
+            # Unknown-generation marker, set when the uid was unresolvable at
+            # mark time (likely a transient API error). Pop it only when our
+            # job is verifiably alive with OUR uid — then the mark was
+            # spurious. Otherwise stay silent (the job may be gone; [exp]
+            # bounds the window). Never un-silence a stale streamer just
+            # because its start-time my_uid is truthy.
+            if my_uid and _job_uid(namespace, job_name) == my_uid:
                 _abandoned_jobs.pop(job_name, None)
-                logger.debug('abandon marker for %s popped — fresh job uid %s resolves', job_name, my_uid)
+                logger.debug('abandon marker for %s popped — job still lives with own uid', job_name)
                 return False
             return True
         if my_uid is None:
@@ -251,6 +253,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
         MAX_RESTARTS = 5
 
         seen_pods = set()
+        saw_foreign_pod = False
         restart_count = 0
 
         while restart_count <= MAX_RESTARTS:
@@ -270,23 +273,33 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     names = r.stdout.strip().split()
                     # Pick a pod we haven't fully streamed yet
                     fresh = [n for n in names if n not in seen_pods]
-                    if fresh:
+                    picked = None
+                    for _cand in fresh:
                         if my_uid:
                             _po = kubectl.run(
-                                ["get", "pod", fresh[0],
+                                ["get", "pod", _cand,
                                  "-o", "jsonpath={.metadata.ownerReferences[0].uid}"],
                                 check=False, timeout=10)
                             pod_owner = (_po.stdout or "").strip()
                             if pod_owner and pod_owner != my_uid:
-                                # Job was deleted & re-applied under the same
-                                # name — its pod belongs to a new generation.
-                                return
-                        pod_name = fresh[0]
+                                # Pod belongs to a re-applied same-name job
+                                # (different generation) — not ours to
+                                # stream; note it and try the next candidate.
+                                seen_pods.add(_cand)
+                                saw_foreign_pod = True
+                                continue
+                        picked = _cand
+                        break
+                    if picked:
+                        pod_name = picked
                         break
                 time.sleep(1)
 
             if not pod_name:
                 if _abandoned_now():
+                    return
+                if saw_foreign_pod:
+                    logger.info('streamer for %s: only foreign-generation pods seen — exiting silently', job_name)
                     return
                 log_to_ui("⚠️ Could not find download job pod", "warning", job_name=job_name)
                 # Non-node-0 per-node streamers have no other watcher — surface
@@ -408,10 +421,16 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
         for _wait in range(6):
             if _abandoned_now():
                 return
-            if my_uid and _job_uid(namespace, job_name) != my_uid:
-                # Job deleted or re-created under the same name — silence,
-                # don't coerce an unknown phase into success.
-                return
+            if my_uid:
+                _cur_uid = _job_uid(namespace, job_name)
+                if _cur_uid and _cur_uid != my_uid:
+                    # Positive mismatch — job deleted/re-created under the
+                    # same name; silence, don't coerce an unknown phase
+                    # into success.
+                    logger.info('streamer for %s: job generation changed before Succeeded — exiting silently', job_name)
+                    return
+                if _cur_uid is None:
+                    logger.debug('succeeded-wait uid lookup failed for %s — tolerating (transient?)', job_name)
             time.sleep(2)
             proc = kubectl.run(["get", "pod", pod_name, "-o", "jsonpath={.status.phase}"], check=False, timeout=10)
             pod_phase = proc.stdout.strip() if proc.returncode == 0 else ""
