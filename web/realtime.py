@@ -1,6 +1,7 @@
 """SocketIO event handlers — real-time browser communication."""
 
 import dataclasses
+import hashlib
 import os
 import re
 import sys
@@ -616,7 +617,7 @@ def _download_model_now_inner(data):
         failed_list = failed_pvcs or pvcs
         socketio.emit('model_download_result', {'model': model, 'success': False, 'pvcs': failed_list, 'mode': mode,
                                        'jobs': [_job_name(p) for p in failed_list],
-                                       'error': f'Download failed — job name: {", ".join(_job_name(p) for p in failed_list) if failed_list else "unknown"} — see console for the job logs'})
+                                       'error': 'Model download failed — see console for the job logs (job names above)'})
         return
     try:
         dest = _dest_key({**saved_cfg, **data})
@@ -1614,9 +1615,15 @@ def _validate_model_id(model):
 
 
 def _job_name(pvc):
-    """job-name label values must be ≤63 chars — keep the tail (the distinguishing part)."""
+    """job-name label values must be ≤63 chars — keep the tail (the
+    distinguishing part) plus a short hash of the full name, so two long PVCs
+    sharing a trailing substring cannot collide on one job name."""
     full = f'model-download-{pvc}'
-    return full if len(full) <= 63 else 'model-download-' + pvc[-48:]
+    if len(full) <= 63:
+        return full
+    digest = hashlib.sha1(pvc.encode()).hexdigest()[:8]
+    keep = 63 - len('model-download-') - len(digest) - 1
+    return f'model-download-{pvc[-keep:]}-{digest}'
 
 
 def _existing_pvc_target(cfg):
@@ -2848,7 +2855,7 @@ def handle_recreate_storage(data):
                         log_to_ui(f"   ✅ All {len(download_jobs)} model downloads completed", 'success')
                         socketio.emit('recreate_storage_done', {'run_id': run_id})
                         return
-                log_to_ui("   ⚠️  Model download timed out (2.5h)", 'warning')
+                log_to_ui("   ⚠️  Model download timed out (~5h)", 'warning')
                 socketio.emit('recreate_storage_done', {'run_id': run_id, 'error': 'Timed out'})
             spawn(_wait_for_job)
             return
@@ -2908,7 +2915,7 @@ def handle_recreate_storage(data):
                         log_to_ui("   ❌ Model download failed", 'error')
                         socketio.emit('recreate_storage_done', {'run_id': run_id, 'error': 'Download job failed'})
                         return
-                log_to_ui("   ⚠️  Model download timed out (2.5h)", 'warning')
+                log_to_ui("   ⚠️  Model download timed out (~5h)", 'warning')
                 socketio.emit('recreate_storage_done', {'run_id': run_id, 'error': 'Timed out'})
             spawn(_wait_for_job)
             return
@@ -3309,7 +3316,7 @@ def handle_setup_storage(data):
             except Exception as e:
                 print(f"Warning: Could not persist setup_storage params to DB: {e}")
 
-        existing_pvc = data.get('existing_pvc')
+        existing_pvc = data.get('existing_pvc') if data.get('use_existing_pvc', True) else None
         storage_class = data.get('storage_class')
         pvc_size = int(data.get('pvc_size', 256))
         model = data.get('model')
@@ -3556,6 +3563,7 @@ def handle_setup_storage(data):
 
             # Launch one download job per GPU node per model using hostPath
             download_job_names = []
+            _draft_job_names = []
             for dl_model in _models_to_download:
                 if dl_model != model:
                     log_to_ui(f'📥 Also downloading draft model: {dl_model}', 'info')
@@ -3573,6 +3581,8 @@ def handle_setup_storage(data):
                         ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
                     if proc.returncode == 0:
                         download_job_names.append(jn)
+                        if dl_model != model:
+                            _draft_job_names.append(jn)
                         if dl_model == model:
                             log_to_ui(f'   ✅ Download job started on {node}', 'info')
                     else:
@@ -3603,7 +3613,9 @@ def handle_setup_storage(data):
                 })
 
                 for djn in download_job_names:
-                    spawn(stream_job_logs, djn, namespace, hf_token)
+                    # Draft staging must never trigger the optimization run —
+                    # stream_job_logs would launch it with the draft's name.
+                    spawn(stream_job_logs, djn, namespace, hf_token, auto_start=(djn not in _draft_job_names))
                 return
             else:
                 reset_optimization_state('Model download failed to start')
@@ -3821,6 +3833,7 @@ def handle_setup_storage(data):
 
         # Determine if a draft model also needs downloading (e.g. DSpark)
         _draft_model = _pick_draft_model(saved, model)
+        draft_job_name = None
 
         # Create model download job(s)
         log_to_ui(f'📥 Starting model download: {model}', 'info')
@@ -3886,9 +3899,12 @@ def handle_setup_storage(data):
             'existing': False
         })
 
-        # Start background task to stream job logs (target + draft if applicable)
+        # Start background task to stream job logs (target + draft if applicable).
+        # The draft job must never auto-start the run — its job metadata names
+        # the draft model, and whoever reaches Succeeded first would win the
+        # greenlet slot and launch serving the draft with the main plan.
         for _djn in all_download_jobs:
-            spawn(stream_job_logs, _djn, namespace, hf_token)
+            spawn(stream_job_logs, _djn, namespace, hf_token, auto_start=(_djn != draft_job_name))
 
     except Exception as e:
         error_msg = f"Storage setup failed: {str(e)}"

@@ -152,6 +152,7 @@ document.getElementById('start-optimization').addEventListener('click', () => {
 
     socket.emit('setup_storage', {
         existing_pvc: existingPvcName,
+        use_existing_pvc: useExistingPvc,
         storage_class: storageClass,
         pvc_size: pvcSize,
         model: config.model,

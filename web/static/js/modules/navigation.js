@@ -1171,6 +1171,14 @@ socket.on('storage_download_complete', function(data) {
         startBtn.disabled = false;
         startBtn.title = '';
     }
+    if (data && data.success === false) {
+        // WHY: the pod failed — the download jobs never completed, so no
+        // model is staged. Start is re-enabled; fix the reported cause and
+        // press Start again (storage setup re-stages from scratch).
+        if (typeof logToConsole === 'function') {
+            logToConsole('❌ Model download failed' + (data.job_name ? ' (job: ' + data.job_name + ')' : '') + ' — see the job logs above for the cause. Press Start to retry.', 'error');
+        }
+    }
 });
 
 document.getElementById('save-console').addEventListener('click', saveConsoleToFile);

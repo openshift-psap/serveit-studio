@@ -164,6 +164,10 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     if auto_start:
                         # Selection-time staging must never clobber a running benchmark's state.
                         reset_optimization_state("Pod failed to start")
+                        # Mirror the Succeeded path — the client waits for this
+                        # event to clear the "download in progress" banner and
+                        # re-enable Start. Without it the UI wedges forever.
+                        socketio.emit("storage_download_complete", {"success": False, "job_name": job_name})
                     return
                 elif phase == "Succeeded":
                     log_to_ui("✅ Job completed", "success", job_name=job_name)

@@ -390,10 +390,9 @@
                 if (isDownloading) _autoAdvance();
                 return;
             }
-            _resetForFailure(model, Object.assign({}, data, {
-                error: (data && data.error ? data.error : 'Download failed')
-                    + ((data && data.pvcs && data.pvcs.length) ? ' (pvcs: ' + data.pvcs.join(', ') + ')' : ''),
-            }));
+            // mode/pvcs/jobs are rendered once by _resetForFailure's prefix —
+            // don't bake them into the error text as well.
+            _resetForFailure(model, data || { error: 'Download failed' });
         });
         // Server-side 'error' events (e.g. handoff running, no model): log a
         // warning only. model_download_result is the single authority for

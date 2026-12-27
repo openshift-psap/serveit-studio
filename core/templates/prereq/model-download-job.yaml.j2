@@ -164,14 +164,33 @@ spec:
                       progress_thread = threading.Thread(target=track_progress, daemon=True)
                       progress_thread.start()
 
-                  # Download with progress disabled (we track manually)
-                  snapshot_download(
-                      repo_id=model_id,
-                      cache_dir=cache_dir,
-                      token=token if token else None,
-                      max_workers=4,
-                      local_files_only=False
-                  )
+                  # Bounded fallback: if the primary token cannot download the
+                  # model (expired / insufficient scope), retry ONCE with the
+                  # cluster llm-d-hf-token mounted as HF_TOKEN_FALLBACK.
+                  _fb = os.getenv('HF_TOKEN_FALLBACK') or None
+                  if _fb and token and _fb.strip() == token.strip():
+                      _fb = None
+                  try:
+                      # Download with progress disabled (we track manually)
+                      snapshot_download(
+                          repo_id=model_id,
+                          cache_dir=cache_dir,
+                          token=token if token else None,
+                          max_workers=4,
+                          local_files_only=False
+                      )
+                  except Exception:
+                      if not _fb:
+                          raise
+                      print('🔁 Download with the primary token failed — retrying once with the cluster llm-d-hf-token', flush=True)
+                      token = _fb
+                      snapshot_download(
+                          repo_id=model_id,
+                          cache_dir=cache_dir,
+                          token=token,
+                          max_workers=4,
+                          local_files_only=False
+                      )
 
                   # Stop progress tracker
                   download_complete.set()
@@ -314,6 +333,15 @@ spec:
                   key: HF_TOKEN
                   optional: true
             {% endif %}
+            # Cluster-level credential — the job retries ONCE with this when the
+            # primary token cannot download the model. Optional: pod starts fine
+            # when the secret doesn't exist.
+            - name: HF_TOKEN_FALLBACK
+              valueFrom:
+                secretKeyRef:
+                  name: llm-d-hf-token
+                  key: HF_TOKEN
+                  optional: true
             - name: HF_HUB_OFFLINE
               value: "0"
             - name: HF_HUB_CACHE
@@ -331,7 +359,7 @@ spec:
               memory: {{ memory_request | default('16Gi') | tojson }}
             limits:
               cpu: {{ cpu_limit | default(8) | tojson }}
-              memory: {{ memory_limit | default('32Gi') }}
+              memory: {{ memory_limit | default('32Gi') | tojson }}
       volumes:
         - name: model-cache
 {% if local_disk_path is defined and local_disk_path %}
