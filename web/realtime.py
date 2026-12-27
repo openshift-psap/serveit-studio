@@ -606,7 +606,8 @@ def _download_model_now_inner(data):
         return
     if not ok:
         socketio.emit('model_download_result', {'model': model, 'success': False, 'pvcs': failed_pvcs or pvcs, 'mode': mode,
-                                       'error': f'Download failed on: {", ".join(failed_pvcs) if failed_pvcs else "unknown"} — see console for job logs (e.g. 401/token, disk, network)'})
+                                       'jobs': [f'model-download-{p}' for p in (failed_pvcs or pvcs)],
+                                       'error': f'Download failed on: {", ".join(failed_pvcs) if failed_pvcs else "unknown"} — job name: {", ".join("model-download-" + p for p in (failed_pvcs or pvcs))} — see console for job logs (e.g. 401/token, disk, network)'})
         return
     try:
         dest = _dest_key({**saved_cfg, **data})

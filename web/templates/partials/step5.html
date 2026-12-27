@@ -130,7 +130,7 @@
                             config.structured_prefix = c.structured_prefix || false;
                             if (c.model && !(typeof window._modelDownloadActive === 'function' && window._modelDownloadActive())) {
                                 config.model = c.model;
-                                if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
+                                if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged({popup: true});
                             } else if (c.model && typeof logToConsole === 'function') {
                                 logToConsole('⏳ A model download is in progress — not switching the model until it finishes', 'warning');
                             }

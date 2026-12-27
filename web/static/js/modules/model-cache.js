@@ -101,7 +101,7 @@
     function _pendingHtml(model) {
         return '📦 <strong>' + escapeHtml(model) + '</strong> is not downloaded to the model cache yet. ' +
             '<button type="button" class="action-button" style="margin-left:8px;padding:6px 14px;font-size:0.85em;" ' +
-            'onclick="startModelDownload()">⬇ Download now</button>';
+            'onclick="showModelDownloadModal()">⬇ Download now</button>';
     }
 
     function _storageLabel() {
@@ -119,8 +119,27 @@
         return 'ℹ️ <strong>' + escapeHtml(model) + '</strong> will be staged at storage setup on ' + _storageLabel() + '. You can continue.';
     }
 
+    // ── Confirmation popup ────────────────────────────────────────────────
+    // Opens the "Download model?" dialog for the currently selected model.
+    // Only ever triggered by an explicit user action (model selection or the
+    // Download-now button) — never on page load or programmatic re-syncs.
+    function _openDownloadPopup(modelName) {
+        var model = (modelName || (config.model || '')).trim();
+        if (!model) return;
+        var dest = document.getElementById('model-download-dest');
+        if (dest) dest.innerHTML = _storageLabel();
+        var nameEl = document.getElementById('model-download-model');
+        if (nameEl) nameEl.textContent = model;
+        var modal = document.getElementById('model-download-modal');
+        if (modal) modal.classList.add('active');
+    }
+    window.showModelDownloadModal = function () { _openDownloadPopup(null); };
+
     // ── Selection entry point ─────────────────────────────────────────────
-    window.onModelSelectionChanged = function () {
+    // opts.popup: open the confirmation dialog. Reserved for explicit user
+    // selection — every other caller (page load, storage change, seed import
+    // re-sync) passes no options and only re-renders the inline status.
+    window.onModelSelectionChanged = function (opts) {
         if (window._modelDownloadActive()) {
             if (typeof logToConsole === 'function') {
                 logToConsole('⏳ A model download is already in progress — wait for it to complete', 'warning');
@@ -157,11 +176,7 @@
         }
         _setState('pending');
         _renderStatus(_pendingHtml(model), 'info');
-        // Open the confirmation popup right away
-        var dest = document.getElementById('model-download-dest');
-        if (dest) dest.innerHTML = _storageLabel();
-        document.getElementById('model-download-model').textContent = model;
-        document.getElementById('model-download-modal').classList.add('active');
+        if (opts && opts.popup) _openDownloadPopup(model);
     };
 
     window.startModelDownload = function () {
@@ -185,7 +200,7 @@
             });
             logToConsole('⏰ Download watchdog fired — the job may still be running server-side', 'warning');
         }, 60 * 60 * 1000);
-        _renderStatus('⬇️ Downloading <strong>' + escapeHtml(model) + '</strong> to all node caches… progress appears in the console.', 'working');
+        _renderStatus('⬇️ Downloading <strong>' + escapeHtml(model) + '</strong> — progress appears in the console.', 'working');
         socket.emit('download_model_now', { model: model, hf_token: config.hf_token });
     };
 
