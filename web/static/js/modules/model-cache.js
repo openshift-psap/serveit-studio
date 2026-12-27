@@ -103,8 +103,11 @@
         if (c.use_existing_pvc && (c.existing_pvc_name || c.pvc_name)) return 'the existing PVC <strong>' + escapeHtml(c.existing_pvc_name || c.pvc_name) + '</strong> you selected';
         if (c.local_disk_path) return '<strong>' + escapeHtml(c.local_disk_path) + '/model-cache</strong> on each GPU node (at storage setup)';
         if (c.per_node_storage) {
-            var perNodeCfg = (c.node_nfs_pvcs || []).some(function (e) { return e && e.pvc_name; });
-            if (perNodeCfg) return 'each node\'s model-cache PVC (<strong>model-cache-&lt;node&gt;</strong>)';
+            var configured = (c.node_nfs_pvcs || []).filter(function (e) { return e && e.pvc_name; });
+            if (configured.length) {
+                var names = configured.map(function (e) { return e.pvc_name; });
+                return 'each node\'s model-cache PVC (<strong>' + escapeHtml(names.join(', ')) + '</strong>)';
+            }
             // Server stages into the shared RWX cache when no per-node NFS PVCs
             // are configured — the label must promise the same destination.
             return 'the shared <strong>' + escapeHtml(c.pvc_name || 'serveit-cache') + '</strong> PVC (no per-node NFS configured — shared fallback)';

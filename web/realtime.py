@@ -502,9 +502,10 @@ def handle_download_model_now(data):
             import traceback
             tb = traceback.format_exc()
             logger.exception('model download crashed')
+            # The dest-key source is the ui_session_state row, not state —
+            # we don't know it here, so omit it rather than guess wrong.
             _emit_download_failure((data or {}).get('model') if isinstance(data, dict) else '',
-                                   f'Model download failed internally: {tb.splitlines()[-1][:200]} — see server logs',
-                                   mode=_mode_or_none(state.get('current_config') or {}))
+                                   f'Model download failed internally: {tb.splitlines()[-1][:200]} — see server logs')
     finally:
         with state_lock:
             state['_model_download_in_flight'] = False
