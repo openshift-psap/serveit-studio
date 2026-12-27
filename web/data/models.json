@@ -18,18 +18,6 @@
     "category": "Small (1B-3B)"
   },
   {
-    "id": "RedHatAI/granite-3.1-2b-base",
-    "name": "Granite 3.1 2B Base",
-    "description": "IBM Granite 2B base model",
-    "category": "Small (1B-3B)"
-  },
-  {
-    "id": "RedHatAI/granite-3.1-2b-instruct",
-    "name": "Granite 3.1 2B Instruct",
-    "description": "IBM Granite 2B instruction model",
-    "category": "Small (1B-3B)"
-  },
-  {
     "id": "RedHatAI/Llama-3.2-1B-Instruct-FP8",
     "name": "Llama 3.2 1B FP8",
     "description": "Tiny model with static FP8 quantization",
@@ -60,12 +48,6 @@
     "category": "Small (1B-3B)"
   },
   {
-    "id": "RedHatAI/Phi-3.5-mini-instruct-FP8",
-    "name": "Phi 3.5 Mini FP8",
-    "description": "Microsoft Phi 3.5 mini with FP8",
-    "category": "Small (1B-3B)"
-  },
-  {
     "id": "RedHatAI/Qwen2-1.5B-Instruct-FP8",
     "name": "Qwen 2 1.5B FP8",
     "description": "Compact Qwen model with FP8 quantization",
@@ -75,12 +57,6 @@
     "id": "RedHatAI/Qwen2.5-1.5B-quantized.w8a8",
     "name": "Qwen 2.5 1.5B w8a8",
     "description": "Small multilingual w8a8 quantized",
-    "category": "Small (1B-3B)"
-  },
-  {
-    "id": "RedHatAI/Qwen2.5-3B-Instruct-FP8",
-    "name": "Qwen 2.5 3B FP8",
-    "description": "Qwen 2.5 3B with FP8 quantization",
     "category": "Small (1B-3B)"
   },
   {
@@ -144,12 +120,6 @@
     "category": "Medium (8B)"
   },
   {
-    "id": "RedHatAI/granite-3.1-8b-base",
-    "name": "Granite 3.1 8B Base",
-    "description": "IBM Granite 8B base model",
-    "category": "Medium (8B)"
-  },
-  {
     "id": "RedHatAI/granite-3.1-8b-instruct",
     "name": "Granite 3.1 8B Instruct",
     "description": "IBM Granite 8B instruction model",
@@ -195,12 +165,6 @@
     "id": "RedHatAI/Mistral-7B-Instruct-v0.3-FP8",
     "name": "Mistral 7B v0.3 FP8",
     "description": "Mistral 7B instruction model",
-    "category": "Medium (8B)"
-  },
-  {
-    "id": "RedHatAI/Qwen2.5-7B-Instruct-FP8",
-    "name": "Qwen 2.5 7B FP8",
-    "description": "Qwen 2.5 7B with FP8 quantization",
     "category": "Medium (8B)"
   },
   {
@@ -258,12 +222,6 @@
     "category": "Medium (8B-14B)"
   },
   {
-    "id": "RedHatAI/Qwen2.5-14B-Instruct-FP8",
-    "name": "Qwen 2.5 14B FP8",
-    "description": "Qwen 2.5 14B with FP8 quantization",
-    "category": "Medium (8B-14B)"
-  },
-  {
     "id": "RedHatAI/Qwen3-14B-FP8-dynamic",
     "name": "Qwen 3 14B FP8 Dynamic",
     "description": "14B model with dynamic FP8",
@@ -309,18 +267,6 @@
     "id": "RedHatAI/gpt-oss-20b",
     "name": "GPT OSS 20B",
     "description": "Open-source GPT 20B model",
-    "category": "Large (32B-70B)"
-  },
-  {
-    "id": "RedHatAI/gemma-2-27b-it-FP8",
-    "name": "Gemma 2 27B FP8",
-    "description": "Google Gemma 2 27B instruction model",
-    "category": "Large (32B-70B)"
-  },
-  {
-    "id": "RedHatAI/gemma-2-27b-it-quantized.w4a16",
-    "name": "Gemma 2 27B w4a16",
-    "description": "Google Gemma 2 27B with 4-bit quantization",
     "category": "Large (32B-70B)"
   },
   {
@@ -387,12 +333,6 @@
     "id": "RedHatAI/QwQ-32B-FP8-dynamic",
     "name": "QwQ 32B FP8 Dynamic",
     "description": "QwQ reasoning model, dynamic FP8",
-    "category": "Large (32B-70B)"
-  },
-  {
-    "id": "RedHatAI/Qwen2.5-32B-Instruct-FP8",
-    "name": "Qwen 2.5 32B FP8",
-    "description": "Qwen 2.5 32B with FP8 quantization",
     "category": "Large (32B-70B)"
   },
   {
@@ -504,12 +444,6 @@
     "category": "Large (70B+)"
   },
   {
-    "id": "RedHatAI/Llama-3.1-Nemotron-70B-Instruct-HF-FP8",
-    "name": "Llama 3.1 Nemotron 70B FP8",
-    "description": "NVIDIA Nemotron 70B with FP8",
-    "category": "Large (70B+)"
-  },
-  {
     "id": "RedHatAI/Llama-3.1-Nemotron-70B-Instruct-HF-quantized.w4a16",
     "name": "Llama 3.1 Nemotron 70B w4a16",
     "description": "NVIDIA Nemotron 70B with 4-bit quantization",
@@ -543,12 +477,6 @@
     "id": "RedHatAI/Llama-3.1-Nemotron-70B-Instruct-HF-FP8-dynamic",
     "name": "Nemotron 70B FP8 Dynamic",
     "description": "NVIDIA Nemotron 70B reward model",
-    "category": "Large (70B+)"
-  },
-  {
-    "id": "RedHatAI/Qwen2.5-72B-Instruct-FP8",
-    "name": "Qwen 2.5 72B FP8",
-    "description": "Qwen 2.5 72B with FP8 quantization",
     "category": "Large (70B+)"
   },
   {
@@ -762,33 +690,15 @@
     "category": "Code Specialists"
   },
   {
-    "id": "RedHatAI/Qwen2.5-Coder-14B-Instruct-FP8",
-    "name": "Qwen 2.5 Coder 14B FP8",
-    "description": "Code-specialized Qwen 2.5 14B",
-    "category": "Code Specialists"
-  },
-  {
     "id": "RedHatAI/Qwen2.5-Coder-14B-Instruct-FP8-dynamic",
     "name": "Qwen 2.5 Coder 14B FP8",
     "description": "14B code model, dynamic FP8",
     "category": "Code Specialists"
   },
   {
-    "id": "RedHatAI/Qwen2.5-Coder-32B-Instruct-FP8",
-    "name": "Qwen 2.5 Coder 32B FP8",
-    "description": "Code-specialized Qwen 2.5 32B",
-    "category": "Code Specialists"
-  },
-  {
     "id": "RedHatAI/Qwen2.5-Coder-32B-Instruct-FP8-dynamic",
     "name": "Qwen 2.5 Coder 32B FP8",
     "description": "32B code model, dynamic FP8",
-    "category": "Code Specialists"
-  },
-  {
-    "id": "RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8",
-    "name": "Qwen 2.5 Coder 7B FP8",
-    "description": "Code-specialized Qwen 2.5 7B",
     "category": "Code Specialists"
   },
   {
