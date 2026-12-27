@@ -370,7 +370,23 @@
                 return;
             }
             var stagedModel = (data && data.model) || '';
-            if (stagedModel && model && stagedModel !== model) {
+            var mismatch = stagedModel && model && stagedModel !== model;
+            if (mismatch) {
+                // A blocked/pending tab on a DIFFERENT model must never be
+                // wedged by this broadcast: the download it waited on may be
+                // done (success) or dead (failure). Release it — the pending
+                // banner re-offers the download for its own selection.
+                var wasBlocked = window._modelDownloadState === 'blocked';
+                var wasPending = window._modelDownloadState === 'pending';
+                if (wasBlocked || wasPending) {
+                    if (typeof logToConsole === 'function') {
+                        logToConsole('ℹ️ The other download finished — re-checking this tab', 'info');
+                    }
+                    _setModelStepLocked(false);
+                    window._modelDownloadState = 'idle';
+                    if (config.model) window.onModelSelectionChanged();
+                    return;
+                }
                 if (typeof logToConsole === 'function') {
                     logToConsole('ℹ️ Download result for a different model (' + stagedModel + ') — ignoring here', 'info');
                 }
