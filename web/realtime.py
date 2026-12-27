@@ -464,6 +464,49 @@ def _kill_existing_run():
     state['_optimization_greenlet'] = None
 
 
+@socketio.on('download_model_now')
+def handle_download_model_now(data):
+    """Manually trigger the model-cache download jobs for the selected model.
+
+    Same mechanism as the automatic path in handle_setup_storage, but for the
+    wizard's on-selection flow: verify -> download missing PVCs -> emit result.
+    """
+    from web.benchmark_jobs import active_handoff
+    if active_handoff():
+        emit('error', {'message': 'A benchmark handoff is already running'})
+        return
+
+    data = data or {}
+    model = (data.get('model') or '').strip()
+    if not model:
+        cfg = (state.get('current_config') or {})
+        model = (cfg.get('model') or '').strip()
+    if not model:
+        emit('error', {'message': 'No model selected'})
+        return
+    if len(model) > 512:
+        emit('error', {'message': 'Model name too long'})
+        return
+    hf_token = (data.get('hf_token') or '').strip()
+    if not hf_token:
+        hf_token = (state.get('current_config') or {}).get('hf_token') or os.environ.get('HF_TOKEN')
+
+    log_to_ui(f'📦 Checking node caches for {model}...', 'info')
+    try:
+        missing = _verify_model_on_node_caches(model, TARGET_NAMESPACE)
+    except Exception as e:
+        log_to_ui(f'❌ Cache check failed: {e}', 'error')
+        socketio.emit('model_download_result', {'success': False, 'error': str(e)})
+        return
+    if not missing:
+        log_to_ui('✅ Model already present on all node caches', 'success')
+        socketio.emit('model_download_result', {'success': True, 'already_cached': True})
+        return
+    log_to_ui(f'📦 Model missing on: {", ".join(missing)} — downloading...', 'info')
+    ok = _download_model_to_pvcs(model, missing, TARGET_NAMESPACE, hf_token)
+    socketio.emit('model_download_result', {'success': bool(ok), 'missing': missing})
+
+
 @socketio.on('start_optimization')
 def handle_start_optimization(data):
     """Start an optimization run."""

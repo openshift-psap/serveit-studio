@@ -961,6 +961,10 @@ document.getElementById('next-step1').addEventListener('click', () => {
 });
 
 document.getElementById('next-step3').addEventListener('click', () => {
+    if (config.model && !config.use_blis && config.model_cache_ready !== true) {
+        logToConsole('⏳ Model is not downloaded yet — confirm the download first (Step 3)', 'error');
+        return;
+    }
     if (!config.model) {
         logToConsole('❌ Please select a model', 'error');
         return;

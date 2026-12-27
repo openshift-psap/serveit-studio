@@ -23,6 +23,7 @@ function renderModels(models) {
             saveConfig();
             if (typeof refreshModelInfo === 'function') refreshModelInfo();
             if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
+            if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
         });
         modelList.appendChild(card);
     });
@@ -140,6 +141,7 @@ document.getElementById('custom-model').addEventListener('input', (e) => {
         saveConfig();
         if (typeof refreshModelInfo === 'function') refreshModelInfo();
         if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
+        if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
     }
 });
 
