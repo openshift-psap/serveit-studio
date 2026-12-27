@@ -110,8 +110,8 @@ function generateComparison() {
     html += '<tr><td><strong>Goal</strong></td>';
     runs.forEach(r => {
         const rec = r.data.recommendation || {};
-        const goalMap = { ttft: 'TTFT', throughput: 'Throughput', balanced: 'Full Coverage' };
-        html += '<td>' + (goalMap[rec.goal] || rec.goal || '-') + '</td>';
+        const _goalNamesU = (typeof window !== 'undefined' && window.GOAL_NAMES) || {};
+        html += '<td>' + (_goalNamesU[rec.goal] || rec.goal || '-') + '</td>';
     });
     html += '</tr>';
 

@@ -33,8 +33,11 @@ function loadRunList() {
                 const opt = document.createElement('option');
                 opt.value = run.id;
                 const modelShort = (run.model || '').split('/').pop() || '?';
-                const goalMap = { ttft: 'TTFT', throughput: 'Throughput', full_coverage: 'Full Coverage', balanced: 'Full Coverage' };
-                const goal = goalMap[(run.goal || '').toLowerCase()] || run.goal || '?';
+                const _goalNames = (typeof window !== 'undefined' && window.GOAL_NAMES) || {};
+                const _goalNorm = (run.goal || '').toLowerCase();
+                const _isBlis = run.use_blis === 1 || run.use_blis === true || run.use_blis === '1' || run.use_blis === 'true';
+                const _isAsym = run.asym_tp === 1 || run.asym_tp === true || run.asym_tp === '1' || run.asym_tp === 'true';
+                const goal = (_isBlis ? 'BLIS Simulation' : (_goalNames[_goalNorm] || (run.goal ? String(run.goal).replace(/_/g, ' ') : '?'))) + (_isAsym ? ' + asym TP' : '');
                 let workload = '';
                 if (run.isl && run.osl) {
                     // /api/runs returns these pre-extracted; no 6KB blob needed

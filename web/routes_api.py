@@ -530,6 +530,8 @@ def get_runs():
                 d['osl_original_chars'] = c.get('osl_original_chars')
                 d['isl_stdev_original_chars'] = c.get('isl_stdev_original_chars')
                 d['image'] = c.get('image')
+                d['use_blis'] = c.get('use_blis')
+                d['asym_tp'] = c.get('allow_asymmetric_tp')
                 out.append(d)
             return jsonify(out)
     except Exception as e:
