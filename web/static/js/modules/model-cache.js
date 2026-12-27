@@ -206,6 +206,7 @@
             config.model_cache_ready = false;
             config.model_cache_verified = false;
             config.model_cache_verified_for = null;
+            config.model_cache_verified_dest = null;
             saveConfig();
             _renderStatus('❌ Model download failed' + (data && data.error ? ': ' + escapeHtml(data.error) : '') + '. Check the console, then retry — or pick another model.', 'error');
         }

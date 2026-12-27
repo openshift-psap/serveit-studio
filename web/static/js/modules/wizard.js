@@ -144,9 +144,12 @@ document.getElementById('custom-model').addEventListener('input', (e) => {
         }
         return;
     }
-    if (e.target.value) {
+    // Only treat the input as a model once it looks like one (Org/Name), so
+    // a half-typed "q" doesn't pop the consent dialog.
+    const val = e.target.value.trim();
+    if (val && val.includes('/') && val.split('/').every(part => part.length > 1)) {
         document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
-        config.model = e.target.value;
+        config.model = val;
         config.model_max_tokens = null;
         saveConfig();
         if (typeof refreshModelInfo === 'function') refreshModelInfo();

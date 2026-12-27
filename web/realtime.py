@@ -474,7 +474,6 @@ def handle_download_model_now(data):
     """
     with state_lock:
         if state.get('_model_download_in_flight'):
-            emit('error', {'message': 'A model download is already in progress — wait for it to complete'})
             emit('model_download_result', {'success': False, 'mode': 'in_flight', 'error': 'A model download is already in progress'})
             return
         state['_model_download_in_flight'] = True
@@ -590,7 +589,9 @@ def _download_model_now_inner(data):
             log_to_ui(f'📥 Also staging speculative draft model: {_draft}', 'info')
             _draft_ok, _draft_failed = _download_model_to_pvcs(_draft, pvcs, TARGET_NAMESPACE, hf_token)
             if not _draft_ok:
-                log_to_ui(f'⚠️ Draft model download failed on: {", ".join(_draft_failed)} — the main model is staged, but the draft is not', 'warning')
+                emit('model_download_result', {'success': False, 'pvcs': _draft_failed, 'mode': mode,
+                                               'error': f'Draft model {_draft} failed to stage on: {", ".join(_draft_failed)} — the main model is staged, but the draft is not; see console'})
+                return
     except Exception:
         import traceback
         traceback.print_exc()
@@ -1585,6 +1586,12 @@ def _pvc_uid(name, namespace):
     r = KubectlRunner(namespace=namespace).run(
         ['get', 'pvc', name, '-o', 'jsonpath={.metadata.uid}'], check=False, timeout=10)
     return (r.stdout or '').strip() or '?'
+
+
+def _job_name(pvc):
+    """job-name label values must be ≤63 chars — keep the tail (the distinguishing part)."""
+    full = f'model-download-{pvc}'
+    return full if len(full) <= 63 else 'model-download-' + pvc[-48:]
 
 
 def _staging_destination(cfg):
@@ -2978,11 +2985,6 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
     """
     from core import TemplateManager
     tm = TemplateManager()
-    # job-name label values must be ≤63 chars — keep the tail (the distinguishing part)
-    def _job_name(pvc):
-        full = f'model-download-{pvc}'
-        return full if len(full) <= 63 else 'model-download-' + pvc[-48:]
-
     jobs = []            # job names, in order
     job_pvc = {}         # job_name -> pvc
     for pvc in pvcs:
@@ -3450,8 +3452,8 @@ def handle_setup_storage(data):
                         model_name=dl_model, hf_token=hf_token,
                         local_disk_path=local_disk_path, target_node=node,
                     **(lora_gen if dl_model == model else {}), tolerate_all_taints=_DOWNLOAD_TOLERATE_ALL,)
-                    cmd = ['kubectl', 'apply', '-f', '-']
-                    proc = subprocess.run(cmd, input=job_yaml.encode(), capture_output=True, timeout=30)
+                    proc = KubectlRunner(namespace=namespace).run(
+                        ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
                     if proc.returncode == 0:
                         download_job_names.append(jn)
                         if dl_model == model:
@@ -3590,8 +3592,8 @@ def handle_setup_storage(data):
                     model_name=model, pvc_name=nfs['pvc_name'], hf_token=hf_token,
 
                     tolerate_all_taints=_DOWNLOAD_TOLERATE_ALL, **lora_gen)
-                cmd = ['kubectl', 'apply', '-f', '-']
-                proc = subprocess.run(cmd, input=job_yaml.encode(), capture_output=True, timeout=30)
+                proc = KubectlRunner(namespace=namespace).run(
+                    ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
                 if proc.returncode == 0:
                     download_job_names.append(jn)
                 else:
@@ -3725,8 +3727,8 @@ def handle_setup_storage(data):
         ,
                     tolerate_all_taints=_DOWNLOAD_TOLERATE_ALL, **lora_gen)
 
-        cmd = ['kubectl', 'apply', '-f', '-']
-        proc = subprocess.run(cmd, input=job_yaml.encode(), capture_output=True, timeout=30)
+        proc = KubectlRunner(namespace=namespace).run(
+            ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
 
         if proc.returncode != 0:
             raise Exception(f"Job creation failed: {proc.stderr.decode()}")
@@ -3747,7 +3749,8 @@ def handle_setup_storage(data):
                 hf_token=hf_token
             ,
                     tolerate_all_taints=_DOWNLOAD_TOLERATE_ALL,)
-            dp = subprocess.run(['kubectl', 'apply', '-f', '-'], input=draft_yaml.encode(), capture_output=True, timeout=30)
+            dp = KubectlRunner(namespace=namespace).run(
+                ['apply', '-f', '-'], input_data=draft_yaml, check=False, timeout=30)
             if dp.returncode == 0:
                 all_download_jobs.append(draft_job_name)
                 log_to_ui(f'✅ Draft model download job {draft_job_name} started', 'success')

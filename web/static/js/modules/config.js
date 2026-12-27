@@ -1545,7 +1545,10 @@ function applyReportConfig(recId) {
     }
 
     // Restore model and image (prefer per-test image over run-level)
-    if (rc.model) config.model = rc.model;
+    if (rc.model) {
+        config.model = rc.model;
+        if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
+    }
     config.image = ts.image || rc.image || null;
 
     // Restore ALL settings — reset to test values or defaults
