@@ -218,14 +218,11 @@
         if (!el) return;
         if (!info) { el.innerHTML = ''; el.style.display = 'none'; return; }
         if (!info.known || !info.max_position_embeddings) {
-            var savedNote = (config && config.model_max_tokens)
-                ? ' Workload limits use the last saved values for this model (' + Number(config.model_max_tokens).toLocaleString() + ' tokens).'
-                : ' Workload limits are not clamped for this session.';
-            var reason = info.reason ? ' (' + escapeHtml(info.reason) + ')' : '';
-            el.innerHTML = info.transient
-                ? '<span style="color:#b45309;">⚠ Could not load model config from the cluster' + reason + ' — the fetch failed twice (network/unreachable).' + savedNote + '</span>'
-                : '<span style="color:#b45309;">⚠ Could not read model config.json' + reason + ' — the model may be gated or have no config.json reachable from this instance.' + savedNote + '</span>';
-            el.style.display = 'block';
+            // No pre-download complaint: at selection time the model is not
+            // on disk yet, so a Hub/network/token miss says nothing about
+            // the model. Stay silent — clamps fall back to saved caps.
+            el.innerHTML = '';
+            el.style.display = 'none';
             return;
         }
         var arch = info.architecture ? escapeHtml(info.architecture) : 'unknown architecture';
