@@ -316,8 +316,12 @@
                 try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
             }
             _downloading = false;
-            _setModelStepLocked(false);
+            // Terminal result — drop the per-download model marker. The
+            // blocked/pending branches below still track the model they
+            // blocked on via config.model (this tab's live selection).
             var model = window._downloadingModel || (config.model || '').trim();
+            window._downloadingModel = null;
+            _setModelStepLocked(false);
             if (data && data.mode === 'in_flight') {
                 // Requester-only event (server emits sender-scoped): this tab
                 // owns the rejected click — the downloading tab doesn't see it.
