@@ -282,6 +282,26 @@
                         config.model_max_tokens = null;
                         if (typeof window._clearStagedModel === 'function') window._clearStagedModel();
                         else if (typeof saveConfig === 'function') saveConfig();
+                        // Undo the custom-model override the restore path applied
+                        // synchronously (saved non-catalog model => switch flipped,
+                        // gallery dimmed to 0.35 with pointer-events:none). Without
+                        // this the picker stays unclickable for the whole session.
+                        var cmEnabled = document.getElementById('custom-model-enabled');
+                        if (cmEnabled) cmEnabled.checked = false;
+                        var cmBody = document.getElementById('custom-model-body');
+                        if (cmBody) cmBody.style.display = 'none';
+                        var cmInput = document.getElementById('custom-model');
+                        if (cmInput) cmInput.value = '';
+                        var cmSw = document.getElementById('custom-model-switch');
+                        if (cmSw) {
+                            cmSw.style.background = '#ccc';
+                            var cmSp = cmSw.querySelector('span');
+                            if (cmSp) cmSp.style.transform = 'translateX(0)';
+                        }
+                        var gs = document.getElementById('model-gallery-section');
+                        if (gs) { gs.style.opacity = '1'; gs.style.pointerEvents = 'auto'; }
+                        var od = document.getElementById('model-or-divider');
+                        if (od) { od.style.opacity = '1'; }
                         if (typeof logToConsole === 'function') {
                             logToConsole('⚠️ Saved model ' + dead + ' is no longer accessible on Hugging Face — cleared from your restored session. Pick a model from the gallery or enter one in Custom Model.', 'warning');
                         }

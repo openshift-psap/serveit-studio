@@ -25,3 +25,13 @@ def test_config_restore_marks_refresh_as_restore():
 def test_explicit_selection_keeps_the_settings_token_warning():
     # The restore branch must not remove the nag for explicit selections.
     assert 'Add or update a working Hugging Face token in Settings' in INFO
+
+
+def test_restore_clear_re_enables_gallery():
+    # updateUIFromConfig dims #model-gallery-section (0.35, pointer-events:none)
+    # when the saved model is not in the catalog; the restore-clear must undo
+    # that override or the picker stays unclickable for the session.
+    assert "pointerEvents = 'auto'" in INFO
+    assert "model-gallery-section" in INFO
+    assert "custom-model-enabled');" in INFO or "custom-model-enabled" in INFO
+    assert "translateX(0)" in INFO
