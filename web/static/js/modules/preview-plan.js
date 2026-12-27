@@ -7,7 +7,7 @@
     var _lastKey = null;
 
     var ARCH_KEY = { aggregated: 'skip_aggregated', pd: 'skip_pd', ep: 'skip_ep' };
-    var ARCH_ID_PART = { aggregated: 'agg', pd: 'pd', ep: 'ep' };
+
 
     window._testPlanComputing = true;
 
@@ -20,9 +20,10 @@
 
     window.syncArchToggles = function () {
         Object.keys(ARCH_KEY).forEach(function (arch) {
-            ['arch-' + ARCH_ID_PART[arch] + '-toggle', 'arch4-' + ARCH_ID_PART[arch] + '-toggle'].forEach(function (id) {
-                var el = document.getElementById(id);
-                if (el) el.checked = config[ARCH_KEY[arch]] !== true;
+            document.querySelectorAll('.arch-pick[data-arch="' + arch + '"]').forEach(function (el) {
+                var on = config[ARCH_KEY[arch]] !== true;
+                el.classList.toggle('active', on);
+                el.setAttribute('aria-checked', on ? 'true' : 'false');
             });
         });
     };

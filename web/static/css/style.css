@@ -2426,3 +2426,21 @@
     overflow: hidden; clip: rect(0 0 0 0);
     white-space: nowrap;
 }
+
+/* Architecture picker — prominent card-style toggles */
+.arch-pick-panel{border:2px solid #e2e8f0;border-radius:14px;padding:14px 16px;background:linear-gradient(135deg,#f8fafc,#eef2ff);margin:12px 0}
+.arch-pick-head{margin-bottom:10px}
+.arch-pick-title{font-weight:800;font-size:1.02em;color:#1e293b}
+.arch-pick-sub{font-size:0.82em;color:#64748b;margin-top:2px}
+.arch-pick-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+@media (max-width:900px){.arch-pick-grid{grid-template-columns:1fr}}
+.arch-pick{display:flex;align-items:center;gap:10px;padding:12px 14px;background:#ffffff;border:2px solid #e2e8f0;border-radius:12px;cursor:pointer;text-align:left;font:inherit;transition:border-color .15s,background-color .15s,box-shadow .15s}
+.arch-pick:hover{border-color:#94a3b8}
+.arch-pick.active{border-color:#2A7B88;background:#f0fdfa;box-shadow:0 1px 4px rgba(42,123,136,.18)}
+.arch-pick-body{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.arch-pick-name{font-weight:800;color:#1e293b;font-size:1em}
+.arch-pick-desc{font-size:0.78em;color:#64748b;line-height:1.25}
+.arch-pick-knob{width:42px;height:24px;background:#cbd5e1;border-radius:12px;position:relative;transition:background-color .2s;flex-shrink:0}
+.arch-pick-knob::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;background:#ffffff;border-radius:50%;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.arch-pick.active .arch-pick-knob{background:#2A7B88}
+.arch-pick.active .arch-pick-knob::after{transform:translateX(18px)}

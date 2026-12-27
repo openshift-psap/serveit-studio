@@ -1,0 +1,35 @@
+<div class="arch-pick-panel" role="group" aria-label="Architectures to benchmark">
+    <div class="arch-pick-head">
+        <div class="arch-pick-title">What gets tested</div>
+        <div class="arch-pick-sub">Untick an architecture to skip it entirely — applies to BLIS simulations too.</div>
+    </div>
+    <div class="arch-pick-grid">
+        <button type="button" class="arch-pick active" data-arch="aggregated" role="switch" aria-checked="true"
+                onclick="toggleArch('aggregated', this.getAttribute('aria-checked')!=='true')"
+                title="Run full-workload tests on the aggregated architecture">
+            <span class="arch-pick-body">
+                <span class="arch-pick-name">Aggregated</span>
+                <span class="arch-pick-desc">Single engine, all GPUs together</span>
+            </span>
+            <span class="arch-pick-knob" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="arch-pick active" data-arch="pd" role="switch" aria-checked="true"
+                onclick="toggleArch('pd', this.getAttribute('aria-checked')!=='true')"
+                title="Run prefill/decode disaggregated configurations">
+            <span class="arch-pick-body">
+                <span class="arch-pick-name">PD</span>
+                <span class="arch-pick-desc">Prefill and decode on separate pods</span>
+            </span>
+            <span class="arch-pick-knob" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="arch-pick active" data-arch="ep" role="switch" aria-checked="true"
+                onclick="toggleArch('ep', this.getAttribute('aria-checked')!=='true')"
+                title="Run expert-parallel MoE configurations">
+            <span class="arch-pick-body">
+                <span class="arch-pick-name">EP</span>
+                <span class="arch-pick-desc">Expert parallelism for MoE models</span>
+            </span>
+            <span class="arch-pick-knob" aria-hidden="true"></span>
+        </button>
+    </div>
+</div>
