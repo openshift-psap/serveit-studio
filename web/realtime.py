@@ -474,7 +474,7 @@ def handle_download_model_now(data):
     with state_lock:
         if state.get('_model_download_in_flight'):
             # Requester-only — the other tab is mid-download and must not see this.
-            emit('model_download_result', {'success': False, 'mode': 'in_flight', 'error': 'A model download is already in progress'})
+            emit('model_download_result', {'model': (data or {}).get('model') if isinstance(data, dict) else '', 'success': False, 'mode': 'in_flight', 'error': 'A model download is already in progress'})
             return
         state['_model_download_in_flight'] = True
 
@@ -486,6 +486,7 @@ def handle_download_model_now(data):
             tb = traceback.format_exc()
             traceback.print_exc()
             socketio.emit('model_download_result', {
+                'model': (data or {}).get('model') if isinstance(data, dict) else '',
                 'success': False,
                 'error': f'Storage setup failed internally: {tb.splitlines()[-1][:200]} — see server logs for the full traceback',
             })
@@ -502,16 +503,16 @@ def _download_model_now_inner(data):
         model = (cfg.get('model') or '').strip()
     if not model:
         emit('error', {'message': 'No model selected'})
-        socketio.emit('model_download_result', {'success': False, 'error': 'No model selected'})
+        socketio.emit('model_download_result', {'model': model, 'success': False, 'error': 'No model selected'})
         return
     if len(model) > 512:
         emit('error', {'message': 'Model name too long'})
-        socketio.emit('model_download_result', {'success': False, 'error': 'Model name too long'})
+        socketio.emit('model_download_result', {'model': model, 'success': False, 'error': 'Model name too long'})
         return
     from web.benchmark_jobs import active_handoff
     if active_handoff():
         emit('error', {'message': 'A benchmark handoff is already running'})
-        socketio.emit('model_download_result', {'success': False, 'error': 'Benchmark handoff in progress — wait for it to finish'})
+        socketio.emit('model_download_result', {'model': model, 'success': False, 'error': 'Benchmark handoff in progress — wait for it to finish'})
         return
     hf_token = (data.get('hf_token') or '').strip()
     if not hf_token:
@@ -532,7 +533,7 @@ def _download_model_now_inner(data):
     if existing_pvc:
         if not _wait_for_pvc_bound(existing_pvc, TARGET_NAMESPACE, timeout_s=10, poll_s=1):
             log_to_ui(f'❌ Existing PVC {existing_pvc} is missing or not Bound — pick a Ready PVC in Step 2', 'error')
-            socketio.emit('model_download_result', {'success': False, 'error': f'existing PVC {existing_pvc} is not Bound'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'error': f'existing PVC {existing_pvc} is not Bound'})
             return
         pvcs = [existing_pvc]
         mode = 'existing'
@@ -542,7 +543,7 @@ def _download_model_now_inner(data):
             pvcs = _node_cache_pvcs(TARGET_NAMESPACE)
         except Exception:
             log_to_ui('❌ Could not list per-node model-cache PVCs', 'error')
-            socketio.emit('model_download_result', {'success': False, 'error': 'could not list model-cache PVCs'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'error': 'could not list model-cache PVCs'})
             return
         mode = 'per_node'
         configured = saved_cfg.get('node_nfs_pvcs') or []
@@ -562,16 +563,16 @@ def _download_model_now_inner(data):
                     missing = [n for n in configured_names if n not in bound_names]
             if missing:
                 log_to_ui(f'❌ Per-node cache PVCs not Ready: {missing} — those nodes would never get the model', 'error')
-                socketio.emit('model_download_result', {'success': False, 'error': f'node cache PVC(s) not Ready: {", ".join(missing)} — fix the NFS storage classes or storage setup'})
+                socketio.emit('model_download_result', {'model': model, 'success': False, 'error': f'node cache PVC(s) not Ready: {", ".join(missing)} — fix the NFS storage classes or storage setup'})
                 return
             if not pvcs:
                 log_to_ui('❌ Could not create per-node model-cache PVCs — see console', 'error')
-                socketio.emit('model_download_result', {'success': False, 'error': 'could not create per-node model-cache PVCs — fix the NFS storage classes or storage setup'})
+                socketio.emit('model_download_result', {'model': model, 'success': False, 'error': 'could not create per-node model-cache PVCs — fix the NFS storage classes or storage setup'})
                 return
             log_to_ui(f'📦 Downloading {model} to {len(pvcs)} node cache PVC(s)… (already-present files are skipped)', 'info')
     elif saved_cfg.get('local_disk_path'):
         log_to_ui(f'📦 Local NVMe selected — the model will be downloaded to {saved_cfg["local_disk_path"]}/model-cache on each GPU node at storage setup', 'info')
-        socketio.emit('model_download_result', {'success': True, 'staged': False, 'mode': 'local_disk'})
+        socketio.emit('model_download_result', {'model': model, 'success': True, 'staged': False, 'mode': 'local_disk'})
         return
     # mode is None when the per_node toggle was set but nothing was configured
     # (or no storage decision was made) — fall back to the default shared PVC.
@@ -580,7 +581,7 @@ def _download_model_now_inner(data):
         if not _ensure_shared_pvc(pvc_name, TARGET_NAMESPACE,
                                   saved_cfg.get('storage_class') or '',
                                   saved_cfg.get('pvc_size') or '256'):
-            socketio.emit('model_download_result', {'success': False, 'error': f'shared PVC {pvc_name} is not Ready — stage at storage setup or fix the PVC'})
+            socketio.emit('model_download_result', {'model': model, 'success': False, 'error': f'shared PVC {pvc_name} is not Ready — stage at storage setup or fix the PVC'})
             return
         pvcs = [pvc_name]
         mode = 'shared'
@@ -594,17 +595,18 @@ def _download_model_now_inner(data):
             log_to_ui(f'📥 Also staging speculative draft model: {_draft}', 'info')
             _draft_ok, _draft_failed = _download_model_to_pvcs(_draft, pvcs, TARGET_NAMESPACE, hf_token)
             if not _draft_ok:
-                socketio.emit('model_download_result', {'success': False, 'pvcs': _draft_failed, 'mode': mode,
+                socketio.emit('model_download_result', {'model': model, 'success': False, 'pvcs': _draft_failed, 'mode': mode,
                                                'error': f'Draft model {_draft} failed to stage on: {", ".join(_draft_failed)} — the main model is staged, but the draft is not; see console'})
                 return
-    except Exception:
+    except Exception as e:
         import traceback
         traceback.print_exc()
-        log_to_ui('❌ Model download crashed — see server logs for the traceback', 'error')
-        socketio.emit('model_download_result', {'success': False, 'error': 'internal error — see server logs'})
+        log_to_ui(f'❌ Model download crashed: {e}', 'error')
+        socketio.emit('model_download_result', {'model': model, 'success': False,
+                                                'error': f'Download crashed: {e} — see server logs for the full traceback'})
         return
     if not ok:
-        socketio.emit('model_download_result', {'success': False, 'pvcs': failed_pvcs or pvcs, 'mode': mode,
+        socketio.emit('model_download_result', {'model': model, 'success': False, 'pvcs': failed_pvcs or pvcs, 'mode': mode,
                                        'error': f'Download failed on: {", ".join(failed_pvcs) if failed_pvcs else "unknown"} — see console for job logs (e.g. 401/token, disk, network)'})
         return
     try:
@@ -612,7 +614,7 @@ def _download_model_now_inner(data):
     except Exception:
         logger.warning('dest-key resolution failed after a successful download — client will re-stage at storage setup', exc_info=True)
         dest = None
-    socketio.emit('model_download_result', {'success': True, 'pvcs': pvcs, 'mode': mode, 'dest': dest})
+    socketio.emit('model_download_result', {'model': model, 'success': True, 'pvcs': pvcs, 'mode': mode, 'dest': dest})
 
 
 @socketio.on('start_optimization')
@@ -2619,7 +2621,7 @@ def handle_recreate_storage(data):
         from web.app_context import workload_namespace
         namespace = workload_namespace(cfg.get('namespace'))
         storage_class = cfg.get('storage_class') or ''
-        pvc_size = str(cfg.get('pvc_size') or '256').replace('Gi', '').replace('gi', '')
+        pvc_size = _normalize_pvc_size(cfg.get('pvc_size') or '256')
         pvc_name = cfg.get('pvc_name') or 'serveit-cache'
         per_node_storage = cfg.get('per_node_storage', False)
         node_nfs_pvcs = cfg.get('node_nfs_pvcs') or []
@@ -2680,7 +2682,7 @@ def handle_recreate_storage(data):
                         per_node_storage = True
                         node_nfs_pvcs = other_cfg['node_nfs_pvcs']
                         if not pvc_size or pvc_size == '256':
-                            pvc_size = str(other_cfg.get('pvc_size', '256')).replace('Gi', '').replace('gi', '')
+                            pvc_size = _normalize_pvc_size(other_cfg.get('pvc_size', '256'))
                         log_to_ui(f"   Inherited per-node storage config from run #{other[0]}", 'info')
                         break
             except Exception:
@@ -2691,7 +2693,6 @@ def handle_recreate_storage(data):
 
         from core.template_manager import TemplateManager
         tm = TemplateManager()
-        kubectl_cmd = 'kubectl'
         test_id = f'storage-recreate-run{run_id}'
 
         if per_node_storage and node_nfs_pvcs:
@@ -2708,15 +2709,12 @@ def handle_recreate_storage(data):
             prereq._ensure_per_node_pvcs(_cfg, log_callback=lambda msg: log_to_ui(msg, 'info'))
 
             # Create serveit-cache PVC for benchmark results
-            import subprocess
-            r = subprocess.run([kubectl_cmd, 'get', 'pvc', pvc_name, '-n', namespace,
-                               '-o', 'jsonpath={.status.phase}'],
-                              capture_output=True, text=True, timeout=10, check=False)
+            r = KubectlRunner(namespace=namespace).run(
+                ['get', 'pvc', pvc_name, '-o', 'jsonpath={.status.phase}'], check=False, timeout=10)
             pvc_phase = r.stdout.strip() if r.returncode == 0 else ''
             if pvc_phase == 'Pending':
-                r_sc = subprocess.run([kubectl_cmd, 'get', 'pvc', pvc_name, '-n', namespace,
-                                      '-o', 'jsonpath={.spec.storageClassName}'],
-                                     capture_output=True, text=True, timeout=10, check=False)
+                r_sc = KubectlRunner(namespace=namespace).run(
+                    ['get', 'pvc', pvc_name, '-o', 'jsonpath={.spec.storageClassName}'], check=False, timeout=10)
                 existing_sc = r_sc.stdout.strip() if r_sc.returncode == 0 else 'unknown'
                 log_to_ui(f"   ❌ PVC {pvc_name} exists but is Pending (storage class: {existing_sc})", 'error')
                 log_to_ui(f"   Delete it manually first: kubectl delete pvc {pvc_name} -n {namespace}", 'error')
@@ -2727,8 +2725,8 @@ def handle_recreate_storage(data):
                     pvc_name=pvc_name, namespace=namespace, test_id=test_id,
                     model_name=model_name, storage_class=storage_class,
                     storage_size=pvc_size, pvc_access_mode=_detect_pvc_access_mode(storage_class))
-                r_pvc = subprocess.run([kubectl_cmd, 'apply', '-f', '-', '-n', namespace],
-                              input=pvc_yaml, capture_output=True, text=True, timeout=30, check=False)
+                r_pvc = KubectlRunner(namespace=namespace).run(
+                    ['apply', '-f', '-'], input_data=pvc_yaml, check=False, timeout=30)
                 if r_pvc.returncode == 0:
                     log_to_ui(f"   ✅ Created PVC {pvc_name}", 'info')
                 else:
@@ -2744,23 +2742,22 @@ def handle_recreate_storage(data):
                     job_name=job_name, namespace=namespace, test_id=test_id,
                     model_name=model_name, pvc_name=nfs['pvc_name'], hf_token=hf_token,
                     tolerate_all_taints=_DOWNLOAD_TOLERATE_ALL, **lora_gen)
-                subprocess.run([kubectl_cmd, 'delete', 'job', job_name, '-n', namespace, '--ignore-not-found'],
-                              capture_output=True, text=True, timeout=15, check=False)
-                subprocess.run([kubectl_cmd, 'apply', '-f', '-', '-n', namespace],
-                              input=job_yaml, capture_output=True, text=True, timeout=30, check=False)
+                KubectlRunner(namespace=namespace).run(
+                    ['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
+                KubectlRunner(namespace=namespace).run(
+                    ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
                 download_jobs.append(job_name)
             log_to_ui(f"   🚀 {len(download_jobs)} parallel download jobs started (one per node)", 'info')
             def _wait_for_job():
-                import subprocess as _sp
                 log_to_ui(f"   ⏳ Waiting for {len(download_jobs)} download jobs to complete...", 'info')
                 remaining = set(download_jobs)
-                for _ in range(1800):
+                for _ in range(3600):
                     gsleep(5)
                     done = set()
                     for jn in remaining:
-                        r = _sp.run(['kubectl', 'get', 'job', jn, '-n', namespace,
-                                     '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
-                                    capture_output=True, text=True, timeout=10, check=False)
+                        r = KubectlRunner(namespace=namespace).run(
+                            ['get', 'job', jn, '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
+                            check=False, timeout=10)
                         parts = r.stdout.strip().split(',')
                         succeeded = parts[0] if parts else ''
                         failed = parts[1] if len(parts) > 1 else ''
@@ -2781,15 +2778,12 @@ def handle_recreate_storage(data):
             return
         else:
             # Regular shared PVC
-            import subprocess
-            r = subprocess.run([kubectl_cmd, 'get', 'pvc', pvc_name, '-n', namespace,
-                               '-o', 'jsonpath={.status.phase}'],
-                              capture_output=True, text=True, timeout=10, check=False)
+            r = KubectlRunner(namespace=namespace).run(
+                ['get', 'pvc', pvc_name, '-o', 'jsonpath={.status.phase}'], check=False, timeout=10)
             pvc_phase = r.stdout.strip() if r.returncode == 0 else ''
             if pvc_phase == 'Pending':
-                r_sc = subprocess.run([kubectl_cmd, 'get', 'pvc', pvc_name, '-n', namespace,
-                                      '-o', 'jsonpath={.spec.storageClassName}'],
-                                     capture_output=True, text=True, timeout=10, check=False)
+                r_sc = KubectlRunner(namespace=namespace).run(
+                    ['get', 'pvc', pvc_name, '-o', 'jsonpath={.spec.storageClassName}'], check=False, timeout=10)
                 existing_sc = r_sc.stdout.strip() if r_sc.returncode == 0 else 'unknown'
                 log_to_ui(f"   ❌ PVC {pvc_name} exists but is Pending (storage class: {existing_sc})", 'error')
                 log_to_ui(f"   Delete it manually first: kubectl delete pvc {pvc_name} -n {namespace}", 'error')
@@ -2800,8 +2794,8 @@ def handle_recreate_storage(data):
                     pvc_name=pvc_name, namespace=namespace, test_id=test_id,
                     model_name=model_name, storage_class=storage_class,
                     storage_size=pvc_size, pvc_access_mode=_detect_pvc_access_mode(storage_class))
-                r_pvc = subprocess.run([kubectl_cmd, 'apply', '-f', '-', '-n', namespace],
-                              input=pvc_yaml, capture_output=True, text=True, timeout=30, check=False)
+                r_pvc = KubectlRunner(namespace=namespace).run(
+                    ['apply', '-f', '-'], input_data=pvc_yaml, check=False, timeout=30)
                 if r_pvc.returncode == 0:
                     log_to_ui(f"   ✅ Created PVC {pvc_name}", 'info')
                 else:
@@ -2815,19 +2809,18 @@ def handle_recreate_storage(data):
                 job_name=job_name, namespace=namespace, test_id=test_id,
                 model_name=model_name, pvc_name=pvc_name, hf_token=hf_token,
                     tolerate_all_taints=_DOWNLOAD_TOLERATE_ALL, **lora_gen)
-            subprocess.run([kubectl_cmd, 'delete', 'job', job_name, '-n', namespace, '--ignore-not-found'],
-                          capture_output=True, text=True, timeout=15, check=False)
-            subprocess.run([kubectl_cmd, 'apply', '-f', '-', '-n', namespace],
-                          input=job_yaml, capture_output=True, text=True, timeout=30, check=False)
+            KubectlRunner(namespace=namespace).run(
+                ['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
+            KubectlRunner(namespace=namespace).run(
+                ['apply', '-f', '-'], input_data=job_yaml, check=False, timeout=30)
             log_to_ui(f"   🚀 Model download job started ({job_name})", 'info')
             def _wait_for_job():
-                import subprocess as _sp
                 log_to_ui("   ⏳ Waiting for model download to complete...", 'info')
-                for _ in range(1800):
+                for _ in range(3600):
                     gsleep(5)
-                    r = _sp.run(['kubectl', 'get', 'job', job_name, '-n', namespace,
-                                 '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
-                                capture_output=True, text=True, timeout=10, check=False)
+                    r = KubectlRunner(namespace=namespace).run(
+                        ['get', 'job', job_name, '-o', 'jsonpath={.status.succeeded},{.status.failed}'],
+                        check=False, timeout=10)
                     parts = r.stdout.strip().split(',')
                     succeeded = parts[0] if parts else ''
                     failed = parts[1] if len(parts) > 1 else ''
@@ -3474,10 +3467,7 @@ def handle_setup_storage(data):
             template_mgr = TemplateManager()
 
             # Determine if a draft model also needs downloading (e.g. DSpark)
-            _adv = saved.get('advanced_vllm') or {}
-            _spec_model = (_adv.get('speculative_model') or {}).get('value') if isinstance(_adv.get('speculative_model'), dict) else _adv.get('speculative_model')
-            _spec_method = _adv.get('speculative_method')
-            _draft_model = _spec_model if _spec_model and _spec_model != model else None
+            _draft_model = _pick_draft_model(saved, model)
             _models_to_download = [model] + ([_draft_model] if _draft_model else [])
 
             # Launch one download job per GPU node per model using hostPath
@@ -3787,9 +3777,7 @@ def handle_setup_storage(data):
             log_to_ui(f'✅ PVC {pvc_name} already exists (reusing)', 'success')
 
         # Determine if a draft model also needs downloading (e.g. DSpark)
-        _adv = saved.get('advanced_vllm') or {}
-        _spec_model = (_adv.get('speculative_model') or {}).get('value') if isinstance(_adv.get('speculative_model'), dict) else _adv.get('speculative_model')
-        _draft_model = _spec_model if _spec_model and _spec_model != model else None
+        _draft_model = _pick_draft_model(saved, model)
 
         # Create model download job(s)
         log_to_ui(f'📥 Starting model download: {model}', 'info')

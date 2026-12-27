@@ -89,6 +89,9 @@
         var step = (typeof currentStep !== 'undefined') ? currentStep : null;
         if (step === 3) {
             setTimeout(function () {
+                // Re-check — the user may have navigated away during the delay.
+                var nowStep = (typeof currentStep !== 'undefined') ? currentStep : null;
+                if (nowStep !== 3) return;
                 var btn = document.getElementById('next-step3');
                 if (btn && !btn.disabled) btn.click();
             }, 800);
@@ -244,14 +247,27 @@
                 _renderStatus('⏳ A download is already in progress elsewhere — pick the model again after it finishes.', 'info');
                 return;
             }
-            if (window._modelDownloadState !== 'downloading' && window._modelDownloadState !== 'blocked') {
+            var resultModel = (data && data.model) || '';
+            var ourModel = (window._downloadingModel || config.model || '').trim();
+            if (resultModel && ourModel && resultModel !== ourModel) {
+                return;  // success/failure for a model this tab doesn't care about
+            }
+            var isOurs = window._modelDownloadState === 'downloading';
+            var isBlocked = window._modelDownloadState === 'blocked';
+            var isPending = window._modelDownloadState === 'pending';
+            if (!isOurs && !isBlocked && !isPending) {
                 return;  // unrelated/stale result — ignore
             }
-            if (window._modelDownloadState === 'blocked') {
-                // The broadcast completion means the cache is staged for the
-                // model WE now show — un-block this tab.
-                if (!data || !data.success) return;
+            if (data && data.success && (isBlocked || isPending)) {
+                // Another tab finished the download for the model we're on —
+                // un-block this tab; the dest-key was verified server-side.
                 window._modelDownloadState = 'ready';
+            }
+            if (data && !data.success && isBlocked) {
+                // The owning tab failed — tell this tab too, unlock otherwise
+                // it sits on "download in progress" forever.
+                _resetForFailure(ourModel, data);
+                return;
             }
             if (data && data.success) {
                 if (data.staged === false) {
