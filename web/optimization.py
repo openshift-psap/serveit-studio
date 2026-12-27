@@ -90,7 +90,36 @@ def reset_optimization_state(reason: str = ""):
 _active_stream_jobs = set()  # names of jobs being streamed (supports per-node fan-out)
 
 
-def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_start: bool = True):
+def _wait_for_jobs(kubectl, jobs, namespace, timeout_s=1800):
+    """Block until every job reports succeeded (True) or one fails / the
+    deadline passes (False). Used before auto-starting the optimization so a
+    draft/aux model job the run depends on is never launched half-staged."""
+    deadline = time.time() + timeout_s
+    for job in jobs:
+        while time.time() < deadline:
+            r = kubectl.run(
+                ["get", "job", job, "-o", "jsonpath={.status.succeeded},{.status.failed}"],
+                check=False, timeout=10,
+            )
+            parts = (r.stdout or "").strip().split(",")
+            if parts and parts[0] == "1":
+                log_to_ui(f"✅ Auxiliary job {job} completed", "success", job_name=job)
+                break
+            try:
+                failed = int(parts[1]) if len(parts) > 1 and parts[1] not in ("", "None") else 0
+            except ValueError:
+                failed = 0
+            if failed >= 3:
+                log_to_ui(f"❌ Auxiliary job {job} failed (pod failures: {failed})", "error", job_name=job)
+                return False
+            time.sleep(5)
+        else:
+            log_to_ui(f"❌ Auxiliary job {job} did not complete within {timeout_s // 60} minutes", "error", job_name=job)
+            return False
+    return True
+
+
+def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_start: bool = True, wait_for: list = None):
     """
     Stream Kubernetes job logs to UI in real-time.
 
@@ -101,6 +130,11 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             download auto-launches the optimization from current_test_plan.
             The selection-time model download passes auto_start=False — staging
             a model must never start a benchmark.
+        wait_for: Names of auxiliary jobs (e.g. the speculative draft model)
+            that must also Succeed before the optimization auto-starts. Used by
+            the fresh-staging flows — the draft stages alongside the main job
+            but its metadata names the draft model, so it can never itself
+            auto-start the run.
     """
 
     # Register this job as actively streamed — non-superseded streamers keep
@@ -160,14 +194,20 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     log_to_ui("✅ Pod is ready", "success", job_name=job_name)
                     break
                 elif phase == "Failed":
-                    log_to_ui(f"❌ Pod {pod_name} failed", "error", job_name=job_name)
+                    _pr = kubectl.run(
+                        ["get", "pods", "-l", f"job-name={job_name}",
+                         "-o", "jsonpath={.items[*].status.containerStatuses[?(@.state.waiting.reason)].state.waiting.reason}"],
+                        check=False, timeout=10,
+                    )
+                    _reason = (_pr.stdout or "").strip()
+                    log_to_ui(f"❌ Pod {pod_name} failed" + (f" ({_reason})" if _reason else ""), "error", job_name=job_name)
                     if auto_start:
                         # Selection-time staging must never clobber a running benchmark's state.
                         reset_optimization_state("Pod failed to start")
                         # Mirror the Succeeded path — the client waits for this
                         # event to clear the "download in progress" banner and
                         # re-enable Start. Without it the UI wedges forever.
-                        socketio.emit("storage_download_complete", {"success": False, "job_name": job_name})
+                        socketio.emit("storage_download_complete", {"success": False, "job_name": job_name, "reason": _reason or None})
                     return
                 elif phase == "Succeeded":
                     log_to_ui("✅ Job completed", "success", job_name=job_name)
@@ -185,6 +225,9 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             log_to_ui(f"📡 Streaming logs from {pod_name}...", "info", job_name=job_name)
 
             # --- Stream with stall watchdog ---
+            # Sanctioned escape hatch: KubectlRunner has no streaming API, so
+            # this one Popen pipes kubectl's logs directly — deliberately
+            # inheriting the runner's env (KUBECONFIG) via env=.
             log_cmd = [kubectl.kubectl_cmd, "logs", "-n", namespace, "-f", pod_name]
             log_proc = subprocess.Popen(log_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=kubectl._env)
 
@@ -253,6 +296,11 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
         if pod_phase == "Succeeded":
             log_to_ui("✅ Model download completed successfully!", "success", job_name=job_name)
             if auto_start:
+                if wait_for and not _wait_for_jobs(kubectl, wait_for, namespace):
+                    log_to_ui("❌ Auxiliary model job(s) did not succeed — not launching the run", "error", job_name=job_name)
+                    socketio.emit("storage_download_complete", {"success": False, "job_name": ", ".join(wait_for)})
+                    reset_optimization_state("Draft/auxiliary model download failed")
+                    return
                 socketio.emit("storage_download_complete", {"success": True, "job_name": job_name})
 
             # Trigger aggregated deployment

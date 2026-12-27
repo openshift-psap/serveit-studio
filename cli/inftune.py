@@ -635,6 +635,13 @@ def ensure_model_ready(config, log_fn):
     namespace = config.namespace
     model = config.model_name
 
+    # The model id lands inside the rendered job (bash/Python). Only
+    # org/name ids with a safe charset may pass — same rule as the web flow.
+    import re as _re
+    if not _re.match(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$', model or ''):
+        log_fn(f'Unsafe model id: {model!r} — expected org/name from the Hugging Face hub', 'error')
+        return False
+
     r = _sp.run(['kubectl', 'get', 'pvc', pvc_name, '-n', namespace],
                 capture_output=True, timeout=10)
     if r.returncode != 0:

@@ -490,6 +490,9 @@ def handle_download_model_now(data):
             socketio.emit('model_download_result', {
                 'model': (data or {}).get('model') if isinstance(data, dict) else '',
                 'success': False,
+                'mode': _mode_or_none(state.get('current_config') or {}),
+                'pvcs': [],
+                'jobs': [],
                 'error': f'Model download failed internally: {tb.splitlines()[-1][:200]} — see server logs',
             })
     finally:
@@ -505,21 +508,31 @@ def _download_model_now_inner(data):
         model = (cfg.get('model') or '').strip()
     if not model:
         emit('error', {'message': 'No model selected'})
-        socketio.emit('model_download_result', {'model': model, 'success': False, 'error': 'No model selected'})
+        socketio.emit('model_download_result', {'model': model, 'success': False,
+                                                 'mode': _mode_or_none(state.get('current_config') or {}),
+                                                 'pvcs': [], 'jobs': [],
+                                                 'error': 'No model selected'})
         return
     if len(model) > 512:
         emit('error', {'message': 'Model name too long'})
-        socketio.emit('model_download_result', {'model': model, 'success': False, 'error': 'Model name too long'})
+        socketio.emit('model_download_result', {'model': model[:64], 'success': False,
+                                                 'mode': None, 'pvcs': [], 'jobs': [],
+                                                 'error': f'Model name too long ({len(model)} chars > 512)'})
         return
     if not _validate_model_id(model):
         err = f'Invalid model id {model!r} — expected org/name (e.g. meta-llama/Llama-3.1-8B-Instruct)'
         emit('error', {'message': err})
-        socketio.emit('model_download_result', {'model': model, 'success': False, 'error': err})
+        socketio.emit('model_download_result', {'model': model, 'success': False,
+                                                 'mode': None, 'pvcs': [], 'jobs': [],
+                                                 'error': err})
         return
     from web.benchmark_jobs import active_handoff
     if active_handoff():
         emit('error', {'message': 'A benchmark handoff is already running'})
-        socketio.emit('model_download_result', {'model': model, 'success': False, 'error': 'Benchmark handoff in progress — wait for it to finish'})
+        socketio.emit('model_download_result', {'model': model, 'success': False,
+                                                 'mode': _mode_or_none(state.get('current_config') or {}),
+                                                 'pvcs': [], 'jobs': [],
+                                                 'error': 'Benchmark handoff in progress — wait for it to finish'})
         return
     hf_token = (data.get('hf_token') or '').strip()
     if not hf_token:
@@ -1626,6 +1639,16 @@ def _job_name(pvc):
     return f'model-download-{pvc[-keep:]}-{digest}'
 
 
+def _bounded_name(name):
+    """Cap a generated job name at the 63-char k8s label limit — on overflow
+    keep the head and hash-tag the tail (same scheme as _job_name) so long
+    node suffixes / run ids can't silently exceed the pod job-name label."""
+    if len(name) <= 63:
+        return name
+    digest = hashlib.sha1(name.encode()).hexdigest()[:8]
+    return f'{name[:63 - 9]}-{digest}'
+
+
 def _existing_pvc_target(cfg):
     """Destination when 'Use Existing PVC' is ticked: the named PVC, or the PVC
     field as fallback (disclosed to the user). Unticked ⇒ None — the Step-2
@@ -1635,6 +1658,13 @@ def _existing_pvc_target(cfg):
     if not cfg.get('use_existing_pvc'):
         return None
     return cfg.get('existing_pvc_name') or cfg.get('pvc_name')
+
+
+def _mode_or_none(cfg):
+    try:
+        return _storage_mode(cfg)
+    except Exception:
+        return None
 
 
 def _storage_mode(cfg):
@@ -1668,6 +1698,9 @@ def _staging_destination(cfg):
         existing = _existing_pvc_target(cfg)
         return 'existing', [_pvc_uid(existing, TARGET_NAMESPACE)]
     if mode == 'local_disk':
+        # Path-keyed, NOT attestable: a wiped hostPath directory keeps the same
+        # path, so the verified skip deliberately never applies here — storage
+        # setup re-stages (snapshot skip makes re-runs cheap).
         return 'local_disk', [f'local_disk:{cfg["local_disk_path"]}']
     if mode == 'per_node':
         # Destination = the CONFIGURED NFS caches, UID-keyed by exact name —
@@ -1803,7 +1836,8 @@ def _detect_pvc_access_mode(storage_class):
     if not storage_class:
         return 'ReadWriteMany'
     rwo_provisioners = ('topolvm.io', 'rancher.io/local-path',
-                         'kubernetes.io/no-provisioner')
+                        'kubernetes.io/no-provisioner',
+                        'ebs.csi', 'disk.csi', 'vpc.block')
     try:
         r = KubectlRunner(namespace=TARGET_NAMESPACE).run(
             ['get', 'sc', storage_class, '-o', 'jsonpath={.provisioner}'],
@@ -2820,7 +2854,7 @@ def handle_recreate_storage(data):
             # Download model to each per-node PVC independently (parallel jobs)
             download_jobs = []
             for nfs in node_nfs_pvcs:
-                job_name = f'model-download-{nfs["suffix"]}-{run_id}'
+                job_name = _bounded_name(f'model-download-{nfs["suffix"]}-{run_id}')
                 job_yaml = tm.render_template('prereq/model-download-job.yaml.j2',
                     job_name=job_name, namespace=namespace, test_id=test_id,
                     model_name=model_name, pvc_name=nfs['pvc_name'], hf_token=hf_token,
@@ -2887,7 +2921,7 @@ def handle_recreate_storage(data):
                 log_to_ui(f"   ✓ PVC {pvc_name} already exists", 'info')
 
             # Download model
-            job_name = f'model-download-recreate-{run_id}'
+            job_name = _bounded_name(f'model-download-recreate-{run_id}')
             job_yaml = tm.render_template('prereq/model-download-job.yaml.j2',
                 job_name=job_name, namespace=namespace, test_id=test_id,
                 model_name=model_name, pvc_name=pvc_name, hf_token=hf_token,
@@ -3176,6 +3210,8 @@ def _launch_or_fail(data, saved, model, hf_token):
     except Exception as e:
         emit('storage_setup_result', {
             'success': False,
+            'mode': _mode_or_none({**(saved or {}), **(data or {})}),
+            'dest': (data or {}).get('model_cache_verified_dest'),
             'error': f'Model staged, but the optimization could not start: {e}'})
         return False
 
@@ -3316,7 +3352,7 @@ def handle_setup_storage(data):
             except Exception as e:
                 print(f"Warning: Could not persist setup_storage params to DB: {e}")
 
-        existing_pvc = data.get('existing_pvc') if data.get('use_existing_pvc', True) else None
+        existing_pvc = data.get('existing_pvc') if data.get('use_existing_pvc') else None
         storage_class = data.get('storage_class')
         pvc_size = int(data.get('pvc_size', 256))
         model = data.get('model')
@@ -3413,9 +3449,20 @@ def handle_setup_storage(data):
 
         socketio.emit('status_update', {'running': True})
 
-        # Check if user specified an existing PVC
+        # Check if user specified an existing PVC — fail fast with WHY when it
+        # isn't Bound instead of letting the download job sit Pending.
         if existing_pvc:
-            log_to_ui(f'✅ Using existing PVC: {existing_pvc}', 'success')
+            if not _wait_for_pvc_bound(existing_pvc, namespace, timeout_s=10, poll_s=1):
+                log_to_ui(f'❌ Existing PVC {existing_pvc} is missing or not Bound — fix it or pick another storage option in Step 2', 'error')
+                reset_optimization_state('Existing PVC not Bound')
+                emit('storage_setup_result', {
+                    'success': False,
+                    'mode': 'existing',
+                    'pvcs': [existing_pvc],
+                    'jobs': [],
+                    'error': f'existing PVC {existing_pvc} is missing or not Bound — fix it or pick another storage option in Step 2'})
+                return
+            log_to_ui(f'✅ Using existing PVC: {existing_pvc} (Bound)', 'success')
 
             # Skip the download only for the exact model staged this session.
             # Unverified → (re)download into the PVC — HF snapshot_download
@@ -3570,7 +3617,7 @@ def handle_setup_storage(data):
                 for node in gpu_nodes:
                     short = node.split('.')[-1] if '.' in node else node[-5:]
                     mdl_suffix = 'draft' if dl_model != model else 'main'
-                    jn = f'serveit-download-{short}-{mdl_suffix}-{timestamp}'
+                    jn = _bounded_name(f'serveit-download-{short}-{mdl_suffix}-{timestamp}')
                     job_yaml = template_mgr.render_template(
                         'prereq/model-download-job.yaml.j2',
                         job_name=jn, namespace=namespace, test_id=test_id,
@@ -3615,7 +3662,11 @@ def handle_setup_storage(data):
                 for djn in download_job_names:
                     # Draft staging must never trigger the optimization run —
                     # stream_job_logs would launch it with the draft's name.
-                    spawn(stream_job_logs, djn, namespace, hf_token, auto_start=(djn not in _draft_job_names))
+                    # The main jobs auto-start but only after every draft job
+                    # has Succeeded (the run needs the draft present).
+                    spawn(stream_job_logs, djn, namespace, hf_token,
+                          auto_start=(djn not in _draft_job_names),
+                          wait_for=(_draft_job_names or None) if djn not in _draft_job_names else None)
                 return
             else:
                 reset_optimization_state('Model download failed to start')
@@ -3710,7 +3761,7 @@ def handle_setup_storage(data):
             # Launch parallel download jobs — one per PVC, each downloads independently
             download_job_names = []
             for nfs in node_nfs_pvcs:
-                jn = f'serveit-download-{nfs["suffix"]}-{timestamp}'
+                jn = _bounded_name(f'serveit-download-{nfs["suffix"]}-{timestamp}')
                 job_yaml = template_mgr.render_template(
                     'prereq/model-download-job.yaml.j2',
                     job_name=jn, namespace=namespace, test_id=test_id,
@@ -3797,17 +3848,9 @@ def handle_setup_storage(data):
         if not pvc_exists:
             log_to_ui(f'📦 Creating PVC {pvc_name} ({pvc_size}Gi)...', 'info')
 
-            # Determine access mode — LVM/topolvm only supports RWO, CephFS/NFS support RWX
-            pvc_access_mode = 'ReadWriteMany'
-            if storage_class:
-                sc_r = KubectlRunner(namespace=namespace).run(
-                    ['get', 'sc', storage_class, '-o', 'jsonpath={.provisioner}'],
-                    check=False, timeout=10)
-                sc_provisioner = sc_r.stdout.strip() if sc_r.returncode == 0 else ''
-                rwo_provisioners = ('topolvm.io', 'ebs.csi', 'disk.csi', 'vpc.block',
-                                    'kubernetes.io/no-provisioner')
-                if any(p in sc_provisioner for p in rwo_provisioners):
-                    pvc_access_mode = 'ReadWriteOnce'
+            # Access mode: RWO-only classes (TopoLVM/EBS/local-path/no-provisioner)
+            # get RWO, everything else (NFS/CephFS) RWX — single source of truth.
+            pvc_access_mode = _detect_pvc_access_mode(storage_class)
 
             # Render PVC template
             pvc_yaml = template_mgr.render_template(
@@ -3903,8 +3946,11 @@ def handle_setup_storage(data):
         # The draft job must never auto-start the run — its job metadata names
         # the draft model, and whoever reaches Succeeded first would win the
         # greenlet slot and launch serving the draft with the main plan.
+        # The main job auto-starts only after the draft has Succeeded.
         for _djn in all_download_jobs:
-            spawn(stream_job_logs, _djn, namespace, hf_token, auto_start=(_djn != draft_job_name))
+            spawn(stream_job_logs, _djn, namespace, hf_token,
+                  auto_start=(_djn != draft_job_name),
+                  wait_for=([draft_job_name] if _djn == job_name and draft_job_name else None))
 
     except Exception as e:
         error_msg = f"Storage setup failed: {str(e)}"

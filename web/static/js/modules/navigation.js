@@ -1176,7 +1176,8 @@ socket.on('storage_download_complete', function(data) {
         // model is staged. Start is re-enabled; fix the reported cause and
         // press Start again (storage setup re-stages from scratch).
         if (typeof logToConsole === 'function') {
-            logToConsole('❌ Model download failed' + (data.job_name ? ' (job: ' + data.job_name + ')' : '') + ' — see the job logs above for the cause. Press Start to retry.', 'error');
+            var why = data.reason ? ' (' + data.reason + ')' : '';
+            logToConsole('❌ Model download failed' + (data.job_name ? ' (job: ' + data.job_name + ')' : '') + why + ' — see the job logs above for the cause. Press Start to retry.', 'error');
         }
     }
 });
