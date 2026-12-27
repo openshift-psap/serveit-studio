@@ -1011,16 +1011,32 @@ document.getElementById('next-step7').addEventListener('click', () => {
     goToStep(8);
 });
 
+// Any storage decision change invalidates the verified model cache — the
+// destination it was verified against no longer matches, and the banner
+// must not claim the model is staged.
+window._invalidateStagedModel = function _invalidateStagedModel() {
+    if (config.model_cache_verified || config.model_cache_verified_dest) {
+        config.model_cache_verified = false;
+        config.model_cache_verified_for = null;
+        config.model_cache_verified_dest = null;
+        config.model_cache_ready = false;
+        saveConfig();
+        if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
+    }
+}
+
 // Save storage class selection
 document.getElementById('storage-class-select').addEventListener('change', (e) => {
     config.storage_class = e.target.value;
     saveConfig();
+    _invalidateStagedModel();
 });
 
 // Save PVC size selection
 document.getElementById('pvc-size-input').addEventListener('change', (e) => {
     config.pvc_size = parseInt(e.target.value);
     saveConfig();
+    _invalidateStagedModel();
 });
 
 // Handle "Use Existing PVC" checkbox
@@ -1028,6 +1044,7 @@ document.getElementById('use-existing-pvc').addEventListener('change', (e) => {
     const useExisting = e.target.checked;
     config.use_existing_pvc = useExisting;
     saveConfig();
+    _invalidateStagedModel();
 
     // Toggle visibility of fields
     document.getElementById('existing-pvc-group').style.display = useExisting ? 'block' : 'none';
@@ -1048,6 +1065,7 @@ document.getElementById('use-existing-pvc').addEventListener('change', (e) => {
 document.getElementById('existing-pvc-select').addEventListener('change', (e) => {
     config.existing_pvc_name = e.target.value;
     saveConfig();
+    _invalidateStagedModel();
 });
 
 // Track if PVCs have been fetched to avoid duplicate requests

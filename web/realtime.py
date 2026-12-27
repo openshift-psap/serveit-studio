@@ -48,7 +48,7 @@ from core import SystemScanner
 from core.k8s_utils import KubectlRunner
 from core.config_redaction import redact_config
 
-from web.optimization import log_to_ui, run_optimization_background, stream_job_logs
+from web.optimization import log_to_ui, run_optimization_background, stream_job_logs, _reset_optimization_state
 from web.database import save_state, save_deployment_template, get_resumable_run
 
 logger = logging.getLogger(__name__)
@@ -1718,11 +1718,9 @@ def _detect_pvc_access_mode(storage_class):
     rwo_provisioners = ('topolvm.io', 'rancher.io/local-path',
                          'kubernetes.io/no-provisioner')
     try:
-        import subprocess as _sp
-        r = _sp.run(
-            ['kubectl', 'get', 'sc', storage_class,
-             '-o', 'jsonpath={.provisioner}'],
-            capture_output=True, text=True, timeout=10)
+        r = KubectlRunner(namespace=TARGET_NAMESPACE).run(
+            ['get', 'sc', storage_class, '-o', 'jsonpath={.provisioner}'],
+            check=False, timeout=10)
         if r.returncode == 0:
             provisioner = r.stdout.strip()
             for p in rwo_provisioners:
@@ -2619,6 +2617,7 @@ def handle_recreate_storage(data):
         cfg = _json.loads(row[0])
         model_name = cfg.get('model_name') or row[1]
         from web.app_context import workload_namespace
+        from core.k8s_utils import KubectlRunner
         namespace = workload_namespace(cfg.get('namespace'))
         storage_class = cfg.get('storage_class') or ''
         pvc_size = _normalize_pvc_size(cfg.get('pvc_size') or '256')
@@ -2634,9 +2633,9 @@ def handle_recreate_storage(data):
 
         if not storage_class and not data.get('storage_class'):
             # Ask user to provide storage class
-            import subprocess
-            r = subprocess.run(['kubectl', 'get', 'sc', '-o', 'jsonpath={.items[*].metadata.name}'],
-                              capture_output=True, text=True, timeout=10, check=False)
+            r = KubectlRunner(namespace=namespace).run(
+                ['get', 'sc', '-o', 'jsonpath={.items[*].metadata.name}'],
+                check=False, timeout=10)
             available = r.stdout.strip().split() if r.returncode == 0 else []
             emit('recreate_storage_done', {
                 'run_id': run_id,
@@ -2697,7 +2696,6 @@ def handle_recreate_storage(data):
 
         if per_node_storage and node_nfs_pvcs:
             from core import PrereqManager
-            from core.k8s_utils import KubectlRunner
             prereq = PrereqManager(namespace=namespace, kubectl_runner=KubectlRunner(namespace=namespace))
             # Build a simple config object with the attrs _ensure_per_node_pvcs needs
             class _Cfg:
@@ -2840,30 +2838,6 @@ def handle_recreate_storage(data):
     except Exception as e:
         log_to_ui(f"❌ Failed to recreate storage: {e}", 'error')
         emit('recreate_storage_done', {'run_id': run_id, 'error': str(e)})
-
-
-def _pvc_node(namespace, pvc_name):
-    """Node a node-local (RWO LVMS) PVC is attached to, via its PV affinity."""
-    import subprocess as _sp
-    import json as _json
-    r = _sp.run(['kubectl', 'get', 'pvc', pvc_name, '-n', namespace,
-                 '-o', 'jsonpath={.spec.volumeName}'],
-                capture_output=True, text=True, timeout=15, check=False)
-    vol = (r.stdout or '').strip()
-    if not vol:
-        return None
-    r = _sp.run(['kubectl', 'get', 'pv', vol, '-o', 'json'],
-                capture_output=True, text=True, timeout=15, check=False)
-    try:
-        pv = _json.loads(r.stdout)
-        match = (pv['spec'].get('nodeAffinity') or {}).get('required', {}).get('nodeSelectorTerms', [])
-        for term in match:
-            for exp in term.get('matchExpressions', []):
-                if exp.get('key') == 'kubernetes.io/hostname' and exp.get('values'):
-                    return exp['values'][0]
-    except Exception:
-        pass
-    return None
 
 
 def _ensure_node_cache_pvcs(saved_cfg, namespace):
@@ -3314,10 +3288,7 @@ def handle_setup_storage(data):
                         emit('storage_setup_result', {
                             'success': False,
                             'error': f'Draft model {_draft} failed to stage on {existing_pvc}: {", ".join(_failed_draft) if _failed_draft else "unknown"} — see console'})
-                        with state_lock:
-                            state['optimization_running'] = False
-                            save_state()
-                        socketio.emit('status_update', {'running': False})
+                        _reset_optimization_state('Model staging failed')
                         return
                 if lora_gen.get('lora_generate_adapters'):
                     log_to_ui('🧩 LoRA adapters enabled — ensuring they are staged on the existing PVC', 'info')
@@ -3326,10 +3297,7 @@ def handle_setup_storage(data):
                         emit('storage_setup_result', {
                             'success': False,
                             'error': f'LoRA adapter staging failed on {existing_pvc}: {", ".join(_failed_lora) if _failed_lora else "unknown"} — see console'})
-                        with state_lock:
-                            state['optimization_running'] = False
-                            save_state()
-                        socketio.emit('status_update', {'running': False})
+                        _reset_optimization_state('Model staging failed')
                         return
             else:
                 log_to_ui(f'📦 Ensuring model files on {existing_pvc} (already-present files are skipped)...', 'info')
@@ -3338,10 +3306,7 @@ def handle_setup_storage(data):
                     emit('storage_setup_result', {
                         'success': False,
                         'error': f'Model {model} not staged on {existing_pvc}: {", ".join(_failed_pvcs) if _failed_pvcs else "unknown"} — see console'})
-                    with state_lock:
-                        state['optimization_running'] = False
-                        save_state()
-                    socketio.emit('status_update', {'running': False})
+                    _reset_optimization_state('Model staging failed')
                     return
             log_to_ui('✅ Model available on node caches', 'success')
             log_to_ui('', 'info')
@@ -3550,10 +3515,7 @@ def handle_setup_storage(data):
                         emit('storage_setup_result', {
                             'success': False,
                             'error': f'Draft model {_draft} failed to stage on: {", ".join(_failed_draft) if _failed_draft else "unknown"} — see console'})
-                        with state_lock:
-                            state['optimization_running'] = False
-                            save_state()
-                        socketio.emit('status_update', {'running': False})
+                        _reset_optimization_state('Model staging failed')
                         return
                 if lora_gen.get('lora_generate_adapters'):
                     dest_pvcs = [e.get('pvc_name') for e in (node_nfs_pvcs or []) if e.get('pvc_name')]
@@ -3563,10 +3525,7 @@ def handle_setup_storage(data):
                         emit('storage_setup_result', {
                             'success': False,
                             'error': f'LoRA adapter staging failed on: {", ".join(_failed_lora) if _failed_lora else "unknown"} — see console'})
-                        with state_lock:
-                            state['optimization_running'] = False
-                            save_state()
-                        socketio.emit('status_update', {'running': False})
+                        _reset_optimization_state('Model staging failed')
                         return
                 try:
                     _launch_optimization_from_config(data, saved, model, hf_token)
@@ -3693,10 +3652,7 @@ def handle_setup_storage(data):
                     emit('storage_setup_result', {
                         'success': False,
                         'error': f'Draft model {_draft} failed to stage on {pvc_name}: {", ".join(_failed_draft) if _failed_draft else "unknown"} — see console'})
-                    with state_lock:
-                        state['optimization_running'] = False
-                        save_state()
-                    socketio.emit('status_update', {'running': False})
+                    _reset_optimization_state('Model staging failed')
                     return
             if lora_gen.get('lora_generate_adapters'):
                 log_to_ui('🧩 LoRA adapters enabled — ensuring they are staged on the shared cache', 'info')
@@ -3705,10 +3661,7 @@ def handle_setup_storage(data):
                     emit('storage_setup_result', {
                         'success': False,
                         'error': f'LoRA adapter staging failed on {pvc_name}: {", ".join(_failed_lora) if _failed_lora else "unknown"} — see console'})
-                    with state_lock:
-                        state['optimization_running'] = False
-                        save_state()
-                    socketio.emit('status_update', {'running': False})
+                    _reset_optimization_state('Model staging failed')
                     return
             try:
                 _launch_optimization_from_config(data, saved, model, hf_token)

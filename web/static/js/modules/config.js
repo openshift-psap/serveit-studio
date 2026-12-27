@@ -1546,7 +1546,7 @@ function applyReportConfig(recId) {
 
     // Restore model and image (prefer per-test image over run-level)
     if (rc.model) {
-        if (window._modelDownloadState === 'downloading') {
+        if (window._modelDownloadState === 'downloading' || window._modelDownloadState === 'blocked') {
             // Never swap the model out from under an in-flight download.
             if (typeof logToConsole === 'function') {
                 logToConsole('⏳ A model download is in progress — not switching the model until it finishes', 'warning');

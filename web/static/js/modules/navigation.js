@@ -719,7 +719,8 @@ window.renderClusterResources = function(data) {
                 var selectedClass = draClasses.find(function(c) { return savedDra.indexOf(c.name) !== -1 && c.extendedResourceName; });
                 if (selectedClass) {
                     config.dra_gpu_resource_key = selectedClass.extendedResourceName;
-                    saveConfig();
+    saveConfig();
+    if (typeof window._invalidateStagedModel === 'function') window._invalidateStagedModel();
                 }
             }
         }

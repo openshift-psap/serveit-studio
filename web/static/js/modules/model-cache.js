@@ -244,6 +244,14 @@
                 _setNextEnabled(false);
                 _setModelStepLocked(false);
                 saveConfig();
+                clearTimeout(window._modelDownloadWatchdog);
+                window._modelDownloadWatchdog = setTimeout(function () {
+                    if (window._modelDownloadState !== 'blocked') return;
+                    _resetForFailure(window._downloadingModel || (config.model || '').trim(), {
+                        error: 'The download did not complete within 60 minutes — it may still be running elsewhere; check the console.',
+                    });
+                    window.onModelSelectionChanged && window.onModelSelectionChanged();
+                }, 60 * 60 * 1000);
                 _renderStatus('⏳ A download is already in progress elsewhere — pick the model again after it finishes.', 'info');
                 return;
             }

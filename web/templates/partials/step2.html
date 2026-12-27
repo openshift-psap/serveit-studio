@@ -207,7 +207,7 @@
 
                                     <!-- Per-Node Storage toggle -->
                                     <div id="per-node-storage-group" style="margin-top:16px; border-top:1px solid #e2e8f0; padding-top:12px;">
-                                        <div class="vllm-toggle" id="per-node-storage-toggle" onclick="if(this.parentElement.style.pointerEvents==='none')return;var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');config.per_node_storage=on;saveConfig();">
+                                        <div class="vllm-toggle" id="per-node-storage-toggle" onclick="if(this.parentElement.style.pointerEvents==='none')return;var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');config.per_node_storage=on;saveConfig();_invalidateStagedModel();">
                                             <div style="font-size:1.5em;flex-shrink:0;">📦</div>
                                             <div>
                                                 <div style="font-weight:600;color:#1e293b;font-size:0.95em;">Per-Node Storage</div>
