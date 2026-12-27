@@ -541,11 +541,22 @@ def _download_model_now_inner(data):
             emit('model_download_result', {'success': False, 'error': 'could not list model-cache PVCs'})
             return
         mode = 'per_node'
-        if not pvcs:
+        configured = saved_cfg.get('node_nfs_pvcs') or []
+        configured_names = [e.get('pvc_name') for e in configured if e.get('pvc_name')]
+        bound_names = set(pvcs)
+        missing = [n for n in configured_names if n not in bound_names]
+        if missing:
+            # Some configured node PVCs are missing or not Bound — create or
+            # wait for them, otherwise those nodes silently never stage the model.
             node_pvcs_ready = _ensure_node_cache_pvcs(saved_cfg, TARGET_NAMESPACE)
             if node_pvcs_ready:
                 pvcs = _node_cache_pvcs(TARGET_NAMESPACE)
-                log_to_ui(f'✅ Per-node cache PVCs present ({len(pvcs)})', 'success')
+                bound_names = set(pvcs)
+                missing = [n for n in configured_names if n not in bound_names]
+        if missing:
+            log_to_ui(f'❌ Per-node cache PVCs not Ready: {missing} — those nodes would never get the model', 'error')
+            emit('model_download_result', {'success': False, 'error': f'node cache PVC(s) not Ready: {", ".join(missing)} — fix the NFS storage classes or storage setup'})
+            return
         if not pvcs:
             log_to_ui('❌ Could not create per-node model-cache PVCs — see console', 'error')
             emit('model_download_result', {'success': False, 'error': 'could not create per-node model-cache PVCs — fix the NFS storage classes or storage setup'})
@@ -2922,64 +2933,8 @@ def _node_cache_pvcs(namespace, include_pvc=None):
     return pvcs
 
 
-def _verify_model_on_node_caches(model, namespace, include_pvc=None):
-    """Return the node-cache PVCs where the model is MISSING (no weights).
-
-    A one-shot pod per PVC tests for a snapshot dir containing weight
-    files — config.json alone (staged for BLIS overlays) is not enough
-    for a real deployment.
-    """
-    import subprocess as _sp
-    import time as _time
-    repo = model.split('/')[-1]
-    cache_dir = f"/cache/huggingface/models--{model.split('/')[0]}--{repo}"
-    test_cmd = (
-        f"ls {cache_dir}/snapshots/*/*.safetensors "
-        f"{cache_dir}/snapshots/*/*.bin 2>/dev/null | head -1 | grep -q . "
-        f"&& echo MODEL_OK || echo MODEL_MISSING"
-    )
-    missing = []
-    for pvc in _node_cache_pvcs(namespace, include_pvc=include_pvc):
-        pod = f'model-verify-{pvc}'
-        _sp.run(['kubectl', 'delete', 'pod', pod, '-n', namespace, '--ignore-not-found'],
-                capture_output=True, text=True, timeout=15, check=False)
-        _node = _pvc_node(namespace, pvc)
-        _overrides = {
-            'spec': {'containers': [{
-                'name': 'verify', 'image': 'quay.io/bbenshab/serveit-studio:workload-v4',
-                'command': ['bash', '-c', test_cmd],
-                'volumeMounts': [{'name': 'cache', 'mountPath': '/cache'}],
-            }], 'volumes': [{'name': 'cache', 'persistentVolumeClaim': {'claimName': pvc}}],
-             'restartPolicy': 'Never'}}
-        if _node:
-            # node-local volume: the verify pod must land on its node
-            _overrides['spec']['nodeSelector'] = {'kubernetes.io/hostname': _node}
-        _sp.run(
-            ['kubectl', 'run', pod, '-n', namespace, '--restart=Never',
-             '--image=quay.io/bbenshab/serveit-studio:workload-v4',
-             '--overrides', json.dumps(_overrides)],
-            capture_output=True, text=True, timeout=30, check=False)
-        verdict = 'MODEL_MISSING'
-        for _ in range(24):  # up to ~2 min
-            _time.sleep(5)
-            r = _sp.run(['kubectl', 'logs', pod, '-n', namespace],
-                        capture_output=True, text=True, timeout=10, check=False)
-            if r.returncode == 0 and r.stdout.strip():
-                verdict = r.stdout.strip().splitlines()[-1]
-                break
-        _sp.run(['kubectl', 'delete', 'pod', pod, '-n', namespace, '--ignore-not-found'],
-                capture_output=True, text=True, timeout=15, check=False)
-        log_to_ui(f'   {"✓" if verdict == "MODEL_OK" else "✗"} {pvc}: {verdict}', 'info')
-        if verdict != 'MODEL_OK':
-            missing.append(pvc)
-    return missing
-
-
-def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
+def _download_model_to_pvcs(model, pvcs, namespace, hf_token):
     """Download the model into the given model-cache PVCs (jobs).
-
-    Extra keyword arguments are forwarded to the job template render
-    (e.g. lora_generate_adapters / lora_num_adapters / lora_rank).
 
     Returns (ok, failed_pvcs): ok is True only when every destination job
     completed successfully; failed_pvcs lists the destinations whose jobs
@@ -3001,7 +2956,7 @@ def _download_model_to_pvcs(model, pvcs, namespace, hf_token, **render_kwargs):
             'prereq/model-download-job.yaml.j2',
             job_name=job_name, namespace=namespace, test_id='model-select',
             model_name=model, pvc_name=pvc, hf_token=hf_token,
-            tolerate_all_taints=True, **render_kwargs)
+            tolerate_all_taints=True)
         KubectlRunner(namespace=namespace).run(
             ['delete', 'job', job_name, '--ignore-not-found'], check=False, timeout=15)
         r = KubectlRunner(namespace=namespace).run(
@@ -3292,37 +3247,20 @@ def handle_setup_storage(data):
         # Check if user specified an existing PVC
         if existing_pvc:
             log_to_ui(f'✅ Using existing PVC: {existing_pvc}', 'success')
-            emit('storage_setup_result', {
-                'success': True,
-                'pvc_name': existing_pvc,
-                'pvc_size': 'existing',
-                'storage_class': 'existing',
-                'model': model,
-                'existing': True
-            })
 
-            # VERIFY the model actually exists on the per-node model
-            # caches before skipping the download. "Existing PVC" used to
-            # assume presence — runs failed at pod startup with
-            # LocalEntryNotFoundError when only config.json was staged
-            # (BLIS-era models never touched the node caches).
-            # Skipped when the wizard already downloaded the model this
-            # session (model_cache_verified) — saves the flaky verify pods.
-            # Model-scoped: the flag is only trusted for the exact model it was
-            # set for; a different model selection never inherits it.
+            # Skip the download only for the exact model staged this session.
+            # Unverified → (re)download into the PVC — HF snapshot_download
+            # skips files already present, so this is cheap even for big models.
             _verified = _model_staging_verified(data, saved, model)
             if _verified:
-                _missing = []
-                log_to_ui('✅ Model staged this session — skipping cache verification', 'info')
+                log_to_ui('✅ Model staged this session — skipping re-download', 'info')
             else:
-                _missing = _verify_model_on_node_caches(model, namespace, include_pvc=existing_pvc)
-            if _missing:
-                log_to_ui(f'📦 Model not found on node caches ({", ".join(_missing)}) — downloading...', 'info')
-                _ok, _failed_pvcs = _download_model_to_pvcs(model, _missing, namespace, hf_token)
+                log_to_ui(f'📦 Ensuring model files on {existing_pvc} (already-present files are skipped)...', 'info')
+                _ok, _failed_pvcs = _download_model_to_pvcs(model, [existing_pvc], namespace, hf_token, **_lora_gen)
                 if not _ok:
                     emit('storage_setup_result', {
                         'success': False,
-                        'error': f'Model {model} download to node caches failed on: {", ".join(_failed_pvcs) if _failed_pvcs else "unknown"} — see console'})
+                        'error': f'Model {model} not staged on {existing_pvc}: {", ".join(_failed_pvcs) if _failed_pvcs else "unknown"} — see console'})
                     with state_lock:
                         state['optimization_running'] = False
                         save_state()
@@ -3332,6 +3270,15 @@ def handle_setup_storage(data):
             log_to_ui('', 'info')
             log_to_ui('🚀 Starting optimization...', 'info')
 
+            emit('storage_setup_result', {
+                'success': True,
+                'pvc_name': existing_pvc,
+                'pvc_size': 'existing',
+                'storage_class': 'existing',
+                'model': model,
+                'existing': True,
+                'job_name': '',
+            })
             _launch_optimization_from_config(data, saved, model, hf_token)
             return
 
