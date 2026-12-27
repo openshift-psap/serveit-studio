@@ -16,7 +16,7 @@ function renderModels(models) {
             card.classList.add('selected');
         }
         card.addEventListener('click', function() {
-            if (window._modelDownloadState === 'downloading') {
+            if (window._modelDownloadState === 'downloading' || window._modelDownloadState === 'blocked') {
                 logToConsole('⏳ A model download is already in progress — wait for it to complete before switching models', 'warning');
                 return;
             }
@@ -138,7 +138,7 @@ document.getElementById('model-search').addEventListener('input', () => applyMod
 
 // Custom model
 document.getElementById('custom-model').addEventListener('input', (e) => {
-    if (window._modelDownloadState === 'downloading') {
+    if (window._modelDownloadState === 'downloading' || window._modelDownloadState === 'blocked') {
         if (typeof logToConsole === 'function') {
             logToConsole('⏳ A model download is already in progress — wait for it to complete before switching models', 'warning');
         }

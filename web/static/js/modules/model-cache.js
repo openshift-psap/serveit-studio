@@ -118,7 +118,7 @@
 
     // ── Selection entry point ─────────────────────────────────────────────
     window.onModelSelectionChanged = function () {
-        if (window._modelDownloadState === 'downloading') {
+        if (window._modelDownloadState === 'downloading' || window._modelDownloadState === 'blocked') {
             if (typeof logToConsole === 'function') {
                 logToConsole('⏳ A model download is already in progress — wait for it to complete', 'warning');
             }
@@ -229,18 +229,22 @@
             _setModelStepLocked(false);
             var model = window._downloadingModel || (config.model || '').trim();
             if (data && data.mode === 'in_flight') {
-                // Another tab owns the download — surface the note but keep
-                // Next disabled: this tab has no staged model proof either way.
+                // Another tab owns the download. Leave the lock released so this
+                // tab isn't soft-wedged, but keep Next disabled and tell the user
+                // exactly what to do — Next enables on re-selection after the
+                // download completes.
                 if (typeof logToConsole === 'function') {
-                    logToConsole('⏳ A model download is already running elsewhere — Next stays blocked here', 'warning');
+                    logToConsole('⏳ A model download is already running elsewhere — blocked here until it finishes', 'warning');
                 }
+                window._modelDownloadState = 'blocked';
                 config.model_cache_ready = false;
                 _setNextEnabled(false);
                 _setModelStepLocked(false);
-                _renderStatus('⏳ A download is already in progress elsewhere — Next stays blocked until it finishes and you re-select the model.', 'info');
+                saveConfig();
+                _renderStatus('⏳ A download is already in progress elsewhere — pick the model again after it finishes.', 'info');
                 return;
             }
-            if (!_downloading && window._modelDownloadState !== 'downloading') {
+            if (window._modelDownloadState !== 'downloading') {
                 return;  // not our download — ignore stale results from other sessions
             }
             if (data && data.success) {

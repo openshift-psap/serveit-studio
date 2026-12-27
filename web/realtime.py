@@ -430,7 +430,6 @@ def handle_load_config():
 def _kill_existing_run():
     """Kill any running optimization greenlet and clean up state.
     NOTE: caller must NOT hold state_lock when calling this."""
-    import subprocess
     greenlet = state.get('_optimization_greenlet')
     if not greenlet or greenlet.dead:
         state['optimization_running'] = False
@@ -917,7 +916,6 @@ def handle_resume_optimization(data):
 @socketio.on('stop_optimization')
 def handle_stop_optimization():
     """Stop the running optimization. Idempotent — always resets state and notifies UI."""
-    import subprocess
 
     with get_db() as conn:
         handoff = conn.execute("SELECT 1 FROM benchmark_jobs WHERE status='running' LIMIT 1").fetchone()
@@ -3430,8 +3428,8 @@ def handle_setup_storage(data):
             log_to_ui(f'   Found {len(gpu_nodes)} GPU nodes', 'info')
 
             # Create serveit-cache PVC for benchmark results (workload pod needs it)
-            check_cmd = ['kubectl', 'get', 'pvc', 'serveit-cache', '-n', namespace]
-            proc = subprocess.run(check_cmd, capture_output=True, timeout=10)
+            proc = KubectlRunner(namespace=namespace).run(
+                ['get', 'pvc', 'serveit-cache'], check=False, timeout=10)
             if proc.returncode != 0:
                 _tm = TemplateManager()
                 _pvc_yaml = _tm.render_template(
@@ -3442,7 +3440,8 @@ def handle_setup_storage(data):
                     storage_size=50,
                     pvc_access_mode=_detect_pvc_access_mode(storage_class),
                 )
-                subprocess.run(['kubectl', 'apply', '-f', '-'], input=_pvc_yaml.encode(), capture_output=True, timeout=30)
+                KubectlRunner(namespace=namespace).run(
+                    ['apply', '-f', '-'], input_data=_pvc_yaml, check=False, timeout=30)
                 log_to_ui('   ✅ Created serveit-cache PVC (benchmark results)', 'info')
 
             timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
@@ -3585,8 +3584,8 @@ def handle_setup_storage(data):
                     node_nfs_pvcs = created_pvcs
 
             # Create serveit-cache PVC for benchmark results (workload pod needs it)
-            check_cmd = ['kubectl', 'get', 'pvc', 'serveit-cache', '-n', namespace]
-            proc = subprocess.run(check_cmd, capture_output=True, timeout=10)
+            proc = KubectlRunner(namespace=namespace).run(
+                ['get', 'pvc', 'serveit-cache'], check=False, timeout=10)
             if proc.returncode != 0:
                 from core import TemplateManager as _TM
                 _tm = _TM()
@@ -3599,7 +3598,8 @@ def handle_setup_storage(data):
                         storage_class=_sc, storage_size=50,
                         pvc_access_mode=_detect_pvc_access_mode(storage_class),
                     )
-                    subprocess.run(['kubectl', 'apply', '-f', '-'], input=_pvc_yaml.encode(), capture_output=True, timeout=30)
+                    KubectlRunner(namespace=namespace).run(
+                        ['apply', '-f', '-'], input_data=_pvc_yaml, check=False, timeout=30)
                     log_to_ui('   ✅ Created serveit-cache PVC (benchmark results)', 'info')
 
             timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
@@ -3695,8 +3695,8 @@ def handle_setup_storage(data):
         template_mgr = TemplateManager()
 
         # Check if PVC already exists
-        check_cmd = ['kubectl', 'get', 'pvc', pvc_name, '-n', namespace]
-        proc = subprocess.run(check_cmd, capture_output=True, timeout=10)
+        proc = KubectlRunner(namespace=namespace).run(
+            ['get', 'pvc', pvc_name], check=False, timeout=10)
         pvc_exists = proc.returncode == 0
 
         if not pvc_exists:
@@ -3705,10 +3705,9 @@ def handle_setup_storage(data):
             # Determine access mode — LVM/topolvm only supports RWO, CephFS/NFS support RWX
             pvc_access_mode = 'ReadWriteMany'
             if storage_class:
-                sc_r = subprocess.run(
-                    ['kubectl', 'get', 'sc', storage_class,
-                     '-o', 'jsonpath={.provisioner}'],
-                    capture_output=True, text=True, timeout=10)
+                sc_r = KubectlRunner(namespace=namespace).run(
+                    ['get', 'sc', storage_class, '-o', 'jsonpath={.provisioner}'],
+                    check=False, timeout=10)
                 sc_provisioner = sc_r.stdout.strip() if sc_r.returncode == 0 else ''
                 rwo_provisioners = ('topolvm.io', 'ebs.csi', 'disk.csi', 'vpc.block',
                                     'kubernetes.io/no-provisioner')
@@ -3727,11 +3726,11 @@ def handle_setup_storage(data):
                 pvc_access_mode=pvc_access_mode,
             )
 
-            cmd = ['kubectl', 'apply', '-f', '-']
-            proc = subprocess.run(cmd, input=pvc_yaml.encode(), capture_output=True, timeout=30)
+            proc = KubectlRunner(namespace=namespace).run(
+                ['apply', '-f', '-'], input_data=pvc_yaml, check=False, timeout=30)
 
             if proc.returncode != 0:
-                raise Exception(f"PVC creation failed: {proc.stderr.decode()}")
+                raise Exception(f"PVC creation failed: {proc.stderr[:200]}")
 
             log_to_ui(f'✅ PVC {pvc_name} created', 'success')
         else:
