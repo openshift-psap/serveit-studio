@@ -128,7 +128,7 @@
                             config.prefix_cache_mode = c.prefix_cache_mode || c.cache_mode || 'identical';
                             config.prefix_cache_groups = c.prefix_cache_groups || c.prefix_groups || 5;
                             config.structured_prefix = c.structured_prefix || false;
-                            if (c.model && window._modelDownloadState !== 'downloading' && window._modelDownloadState !== 'blocked') {
+                            if (c.model && !(typeof window._modelDownloadActive === 'function' && window._modelDownloadActive())) {
                                 config.model = c.model;
                                 if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
                             } else if (c.model && typeof logToConsole === 'function') {

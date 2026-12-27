@@ -121,7 +121,7 @@
 
     // ── Selection entry point ─────────────────────────────────────────────
     window.onModelSelectionChanged = function () {
-        if (window._modelDownloadState === 'downloading' || window._modelDownloadState === 'blocked') {
+        if (window._modelDownloadActive()) {
             if (typeof logToConsole === 'function') {
                 logToConsole('⏳ A model download is already in progress — wait for it to complete', 'warning');
             }
@@ -255,15 +255,14 @@
                 _renderStatus('⏳ A download is already in progress elsewhere — pick the model again after it finishes.', 'info');
                 return;
             }
-            var resultModel = (data && data.model) || '';
-            var ourModel = (window._downloadingModel || config.model || '').trim();
-            if (resultModel && ourModel && resultModel !== ourModel) {
+            var stagedModel = (data && data.model) || '';
+            if (stagedModel && model && stagedModel !== model) {
                 return;  // success/failure for a model this tab doesn't care about
             }
-            var isOurs = window._modelDownloadState === 'downloading';
+            var isDownloading = window._modelDownloadState === 'downloading';
             var isBlocked = window._modelDownloadState === 'blocked';
             var isPending = window._modelDownloadState === 'pending';
-            if (!isOurs && !isBlocked && !isPending) {
+            if (!isDownloading && !isBlocked && !isPending) {
                 return;  // unrelated/stale result — ignore
             }
             if (data && data.success && (isBlocked || isPending)) {
@@ -274,7 +273,7 @@
             if (data && !data.success && isBlocked) {
                 // The owning tab failed — tell this tab too, unlock otherwise
                 // it sits on "download in progress" forever.
-                _resetForFailure(ourModel, data);
+                _resetForFailure(model, data);
                 return;
             }
             if (data && data.success) {

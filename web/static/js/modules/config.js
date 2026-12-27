@@ -1,5 +1,12 @@
 // config.js — Configuration save/load, wizard UI state restoration
 
+// True while a model download is in-flight or another tab's download may be
+// active — the model-selection UI stays locked for exactly these states.
+// Every guard in the wizard keys off this one predicate.
+window._modelDownloadActive = function() {
+    return window._modelDownloadState === 'downloading' || window._modelDownloadState === 'blocked';
+};
+
 function saveConfig() {
     // Hard-clamp numeric workload fields against the detected model max (if any)
     if (typeof applyModelMaxClamps === 'function') applyModelMaxClamps();
@@ -1546,7 +1553,7 @@ function applyReportConfig(recId) {
 
     // Restore model and image (prefer per-test image over run-level)
     if (rc.model) {
-        if (window._modelDownloadState === 'downloading' || window._modelDownloadState === 'blocked') {
+        if (window._modelDownloadActive()) {
             // Never swap the model out from under an in-flight download.
             if (typeof logToConsole === 'function') {
                 logToConsole('⏳ A model download is in progress — not switching the model until it finishes', 'warning');

@@ -66,7 +66,7 @@ def log_to_ui(message: str, log_type: str = "info", run_id: int = None, job_name
         print(f"Warning: Failed to persist log to database: {e}")
 
 
-def _reset_optimization_state(reason: str = ""):
+def reset_optimization_state(reason: str = ""):
     """Reset optimization running state, unlock config, and notify the UI."""
     with state_lock:
         state["optimization_running"] = False
@@ -178,7 +178,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     break
                 elif phase == "Failed":
                     log_to_ui(f"❌ Pod {pod_name} failed", "error", job_name=job_name)
-                    _reset_optimization_state("Pod failed to start")
+                    reset_optimization_state("Pod failed to start")
                     return
                 elif phase == "Succeeded":
                     log_to_ui("✅ Job completed", "success", job_name=job_name)
@@ -426,12 +426,12 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             if auto_start:
                 socketio.emit("storage_download_complete", {"success": False, "job_name": job_name})
                 log_to_ui("   Deployment will not be triggered automatically", "warning", job_name=job_name)
-                _reset_optimization_state("Model download did not complete")
+                reset_optimization_state("Model download did not complete")
 
     except Exception as e:
         log_to_ui(f"⚠️ Log streaming error: {str(e)}", "warning", job_name=job_name)
         if auto_start:
-            _reset_optimization_state(f"Log streaming error: {str(e)}")
+            reset_optimization_state(f"Log streaming error: {str(e)}")
     finally:
         _active_stream_jobs.discard(job_name)
 

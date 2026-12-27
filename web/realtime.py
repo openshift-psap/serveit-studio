@@ -48,7 +48,7 @@ from core import SystemScanner
 from core.k8s_utils import KubectlRunner
 from core.config_redaction import redact_config
 
-from web.optimization import log_to_ui, run_optimization_background, stream_job_logs, _reset_optimization_state
+from web.optimization import log_to_ui, run_optimization_background, stream_job_logs, reset_optimization_state
 from web.database import save_state, save_deployment_template, get_resumable_run
 
 logger = logging.getLogger(__name__)
@@ -599,8 +599,7 @@ def _download_model_now_inner(data):
                                                'error': f'Draft model {_draft} failed to stage on: {", ".join(_draft_failed)} — the main model is staged, but the draft is not; see console'})
                 return
     except Exception as e:
-        import traceback
-        traceback.print_exc()
+        logger.exception('model download crashed')
         log_to_ui(f'❌ Model download crashed: {e}', 'error')
         socketio.emit('model_download_result', {'model': model, 'success': False,
                                                 'error': f'Download crashed: {e} — see server logs for the full traceback'})
@@ -915,10 +914,7 @@ def handle_resume_optimization(data):
 
     except Exception as e:
         log_to_ui(f'❌ Failed to resume run #{run_id}: {str(e)}', 'error')
-        with state_lock:
-            state['optimization_running'] = False
-            save_state()
-        emit('status_update', {'running': False})
+        reset_optimization_state('Resume failed')
 
 
 @socketio.on('stop_optimization')
@@ -1071,8 +1067,7 @@ def handle_cleanup_deployment(data):
     except Exception as e:
         error_msg = f"Cleanup failed: {str(e)}"
         log_to_ui(f'❌ {error_msg}', 'error')
-        import traceback
-        traceback.print_exc()
+        logger.exception('model-cache cleanup failed')
         emit('cleanup_result', {'success': False, 'error': error_msg})
 
 
@@ -1704,6 +1699,25 @@ def _pick_draft_model(saved_cfg, model):
     draft = spec.get('value') if isinstance(spec, dict) else spec
     return draft if draft and draft != model else None
 
+
+def _ensure_staged_extras(model, dest_pvcs, namespace, hf_token, lora_gen, draft, dest_desc='the cache'):
+    """Re-ensure the speculative draft model and LoRA adapters are staged.
+
+    Used by the verified-skip paths at storage setup: the model weights are
+    trusted (this session staged them) but the draft/adapters may post-date
+    the staging or be targeted at a different PVC list. Returns (ok, error).
+    """
+    if draft:
+        log_to_ui(f'📥 Also re-ensuring speculative draft model: {draft}', 'info')
+        ok_d, failed_d = _download_model_to_pvcs(draft, dest_pvcs, namespace, hf_token)
+        if not ok_d:
+            return False, f'Draft model {draft} failed to stage on: {", ".join(failed_d) if failed_d else "unknown"} — see console'
+    if lora_gen.get('lora_generate_adapters'):
+        log_to_ui(f'🧩 LoRA adapters enabled — ensuring they are staged on {dest_desc}', 'info')
+        ok_l, failed_l = _download_model_to_pvcs(model, dest_pvcs, namespace, hf_token, **lora_gen)
+        if not ok_l:
+            return False, f'LoRA adapter staging failed on: {", ".join(failed_l) if failed_l else "unknown"} — see console'
+    return True, None
 
 def _detect_pvc_access_mode(storage_class):
     """Detect the access mode supported by the storage class.
@@ -3281,24 +3295,13 @@ def handle_setup_storage(data):
             _verified = _model_staging_verified(data, saved, model)
             if _verified:
                 log_to_ui('✅ Model staged this session — skipping re-download', 'info')
-                if _draft:
-                    log_to_ui(f'📥 Also re-ensuring speculative draft model: {_draft}', 'info')
-                    _ok_draft, _failed_draft = _download_model_to_pvcs(_draft, [existing_pvc], namespace, hf_token)
-                    if not _ok_draft:
-                        emit('storage_setup_result', {
-                            'success': False,
-                            'error': f'Draft model {_draft} failed to stage on {existing_pvc}: {", ".join(_failed_draft) if _failed_draft else "unknown"} — see console'})
-                        _reset_optimization_state('Model staging failed')
-                        return
-                if lora_gen.get('lora_generate_adapters'):
-                    log_to_ui('🧩 LoRA adapters enabled — ensuring they are staged on the existing PVC', 'info')
-                    _ok_lora, _failed_lora = _download_model_to_pvcs(model, [existing_pvc], namespace, hf_token, **lora_gen)
-                    if not _ok_lora:
-                        emit('storage_setup_result', {
-                            'success': False,
-                            'error': f'LoRA adapter staging failed on {existing_pvc}: {", ".join(_failed_lora) if _failed_lora else "unknown"} — see console'})
-                        _reset_optimization_state('Model staging failed')
-                        return
+                _ok_extras, _err_extras = _ensure_staged_extras(
+                    model, [existing_pvc], namespace, hf_token, lora_gen, _draft,
+                    dest_desc=f'the existing PVC {existing_pvc}')
+                if not _ok_extras:
+                    emit('storage_setup_result', {'success': False, 'error': _err_extras})
+                    reset_optimization_state('Model staging failed')
+                    return
             else:
                 log_to_ui(f'📦 Ensuring model files on {existing_pvc} (already-present files are skipped)...', 'info')
                 _ok, _failed_pvcs = _download_model_to_pvcs(model, [existing_pvc], namespace, hf_token, **lora_gen)
@@ -3306,7 +3309,7 @@ def handle_setup_storage(data):
                     emit('storage_setup_result', {
                         'success': False,
                         'error': f'Model {model} not staged on {existing_pvc}: {", ".join(_failed_pvcs) if _failed_pvcs else "unknown"} — see console'})
-                    _reset_optimization_state('Model staging failed')
+                    reset_optimization_state('Model staging failed')
                     return
             log_to_ui('✅ Model available on node caches', 'success')
             log_to_ui('', 'info')
@@ -3479,10 +3482,7 @@ def handle_setup_storage(data):
                     spawn(stream_job_logs, djn, namespace, hf_token)
                 return
             else:
-                with state_lock:
-                    state['optimization_running'] = False
-                    save_state()
-                socketio.emit('status_update', {'running': False})
+                reset_optimization_state('Model download failed to start')
                 emit('storage_setup_result', {
                     'success': False,
                     'error': 'Model download could not start on any GPU node — see console for kubectl errors',
@@ -3507,26 +3507,14 @@ def handle_setup_storage(data):
             # NFS per-node path — only when node_nfs_pvcs is populated
             if _verified:
                 node_nfs_pvcs = data.get('node_nfs_pvcs') or saved.get('node_nfs_pvcs', [])
-                if _draft:
-                    dest_pvcs = [e.get('pvc_name') for e in (node_nfs_pvcs or []) if e.get('pvc_name')]
-                    log_to_ui(f'📥 Also re-ensuring speculative draft model: {_draft}', 'info')
-                    _ok_draft, _failed_draft = _download_model_to_pvcs(_draft, dest_pvcs, namespace, hf_token)
-                    if not _ok_draft:
-                        emit('storage_setup_result', {
-                            'success': False,
-                            'error': f'Draft model {_draft} failed to stage on: {", ".join(_failed_draft) if _failed_draft else "unknown"} — see console'})
-                        _reset_optimization_state('Model staging failed')
-                        return
-                if lora_gen.get('lora_generate_adapters'):
-                    dest_pvcs = [e.get('pvc_name') for e in (node_nfs_pvcs or []) if e.get('pvc_name')]
-                    log_to_ui('🧩 LoRA adapters enabled — ensuring they are staged on the node caches', 'info')
-                    _ok_lora, _failed_lora = _download_model_to_pvcs(model, dest_pvcs, namespace, hf_token, **lora_gen)
-                    if not _ok_lora:
-                        emit('storage_setup_result', {
-                            'success': False,
-                            'error': f'LoRA adapter staging failed on: {", ".join(_failed_lora) if _failed_lora else "unknown"} — see console'})
-                        _reset_optimization_state('Model staging failed')
-                        return
+                dest_pvcs = [e.get('pvc_name') for e in (node_nfs_pvcs or []) if e.get('pvc_name')]
+                _ok_extras, _err_extras = _ensure_staged_extras(
+                    model, dest_pvcs, namespace, hf_token, lora_gen, _draft,
+                    dest_desc='the node caches')
+                if not _ok_extras:
+                    emit('storage_setup_result', {'success': False, 'error': _err_extras})
+                    reset_optimization_state('Model staging failed')
+                    return
                 try:
                     _launch_optimization_from_config(data, saved, model, hf_token)
                 except Exception as e:
@@ -3632,10 +3620,7 @@ def handle_setup_storage(data):
                     spawn(stream_job_logs, djn, namespace, hf_token)
                 return
             else:
-                with state_lock:
-                    state['optimization_running'] = False
-                    save_state()
-                socketio.emit('status_update', {'running': False})
+                reset_optimization_state('Model download failed to start')
                 emit('storage_setup_result', {
                     'success': False,
                     'error': 'Model download could not start on any node — see console for kubectl errors',
@@ -3645,24 +3630,13 @@ def handle_setup_storage(data):
         # Create new PVC and download model
         pvc_name = saved.get('pvc_name') or 'serveit-cache'
         if _verified:
-            if _draft:
-                log_to_ui(f'📥 Also re-ensuring speculative draft model: {_draft}', 'info')
-                _ok_draft, _failed_draft = _download_model_to_pvcs(_draft, [pvc_name], namespace, hf_token)
-                if not _ok_draft:
-                    emit('storage_setup_result', {
-                        'success': False,
-                        'error': f'Draft model {_draft} failed to stage on {pvc_name}: {", ".join(_failed_draft) if _failed_draft else "unknown"} — see console'})
-                    _reset_optimization_state('Model staging failed')
-                    return
-            if lora_gen.get('lora_generate_adapters'):
-                log_to_ui('🧩 LoRA adapters enabled — ensuring they are staged on the shared cache', 'info')
-                _ok_lora, _failed_lora = _download_model_to_pvcs(model, [pvc_name], namespace, hf_token, **lora_gen)
-                if not _ok_lora:
-                    emit('storage_setup_result', {
-                        'success': False,
-                        'error': f'LoRA adapter staging failed on {pvc_name}: {", ".join(_failed_lora) if _failed_lora else "unknown"} — see console'})
-                    _reset_optimization_state('Model staging failed')
-                    return
+            _ok_extras, _err_extras = _ensure_staged_extras(
+                model, [pvc_name], namespace, hf_token, lora_gen, _draft,
+                dest_desc='the shared cache')
+            if not _ok_extras:
+                emit('storage_setup_result', {'success': False, 'error': _err_extras})
+                reset_optimization_state('Model staging failed')
+                return
             try:
                 _launch_optimization_from_config(data, saved, model, hf_token)
             except Exception as e:
@@ -3802,10 +3776,7 @@ def handle_setup_storage(data):
         traceback.print_exc()
 
         # Reset optimization state on error
-        with state_lock:
-            state['optimization_running'] = False
-            save_state()
-        emit('status_update', {'running': False})
+        reset_optimization_state('Storage setup failed')
         emit('storage_setup_result', {'success': False, 'error': str(e)})
 
 @socketio.on('reset_database')
