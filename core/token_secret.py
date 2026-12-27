@@ -72,16 +72,23 @@ def stage_user_token_secret(namespace, job_name, hf_token):
     except Exception:
         # Runner/timeout/unknown — the server may still have committed the
         # object; delete unconditionally (ignore-not-found) and report the
-        # generic WHY. The token is never echoed either way.
-        KubectlRunner(namespace=namespace).run(
-            ['delete', 'secret', secret_name, '--ignore-not-found'], check=False, timeout=10)
+        # generic WHY. The token is never echoed either way. The cleanup
+        # delete is itself exception-proof so the (None, WHY) contract holds.
+        try:
+            KubectlRunner(namespace=namespace).run(
+                ['delete', 'secret', secret_name, '--ignore-not-found'], check=False, timeout=10)
+        except Exception:
+            logger.warning('could not delete staged token Secret %s after apply exception', secret_name)
         return None, f'could not stage the Hugging Face token Secret {secret_name} — check that this namespace allows Secret creation'
     if r.returncode != 0:
         # kubectl failing client-side says nothing about whether the object
         # landed — delete unconditionally (ignore-not-found) so a partially
         # applied Secret can't strand a token-bearing object unowned.
-        KubectlRunner(namespace=namespace).run(
-            ['delete', 'secret', secret_name, '--ignore-not-found'], check=False, timeout=10)
+        try:
+            KubectlRunner(namespace=namespace).run(
+                ['delete', 'secret', secret_name, '--ignore-not-found'], check=False, timeout=10)
+        except Exception:
+            logger.warning('could not delete staged token Secret %s after failed apply', secret_name)
         # Never echo the token — and never echo kubectl's stderr either: a
         # strict decoder may quote the offending field value back, which
         # would fan the token out on the failure path. The secret name is
@@ -124,8 +131,12 @@ def delete_user_token_secret(namespace, secret_name):
     Best effort: never raises, never echoes the token."""
     if not secret_name:
         return
-    r = KubectlRunner(namespace=namespace).run(
-        ['delete', 'secret', secret_name, '--ignore-not-found'], check=False, timeout=10)
+    try:
+        r = KubectlRunner(namespace=namespace).run(
+            ['delete', 'secret', secret_name, '--ignore-not-found'], check=False, timeout=10)
+    except Exception as e:
+        logger.warning('could not delete staged token Secret %s — delete it manually: %s', secret_name, e)
+        return
     if r.returncode != 0:
         logger.warning('could not delete staged token Secret %s — delete it manually: %s',
                        secret_name, r.stderr.strip()[:150])

@@ -88,19 +88,33 @@ def reset_optimization_state(reason: str = ""):
 
 
 _active_stream_jobs = set()  # names of jobs being streamed (supports per-node fan-out)
-_abandoned_jobs = set()  # explicitly abandoned siblings — their streamers must stay silent
+# name -> (job uid or '?', expiry) — generation-scoped: a fresh apply reusing
+# the deterministic name gets a NEW uid, so stale marks never silence it.
+# '?' (uid unresolvable at mark time) silences all streamers for the name for
+# the TTL; 900s >> the detection window (~2 min), so abandonment always shows.
+_ABANDON_TTL_S = 900
+_abandoned_jobs = {}
 
 
-def mark_jobs_abandoned(names):
-    """Mark download jobs whose fan-out was abandoned. Callers use this
-    before kubectl-deleting the jobs so their streamers emit nothing — no
-    stray failure frames, no bogus success fallthrough (a deleted job's
-    pod EOF would otherwise read as 'Succeeded'), no re-arming of the UI."""
-    _abandoned_jobs.update(n for n in (names or []) if n)
+def _job_uid(namespace, job_name):
+    try:
+        r = KubectlRunner(namespace=namespace).run(
+            ['get', 'job', job_name, '-o', 'jsonpath={.metadata.uid}'], check=False, timeout=10)
+        return (r.stdout or '').strip() or None
+    except Exception:
+        return None
 
 
-def _is_abandoned(job_name):
-    return job_name in _abandoned_jobs
+def mark_jobs_abandoned(namespace, names):
+    """Mark download jobs whose fan-out was abandoned. Call before
+    kubectl-deleting them so their streamers emit nothing — no stray
+    failure frames, no bogus success fallthrough (a deleted job's pod EOF
+    would otherwise read as 'Succeeded'), no re-arming of the UI."""
+    now = time.time()
+    for n in list(names or []):
+        if not n:
+            continue
+        _abandoned_jobs[n] = (_job_uid(namespace, n) or '?', now + _ABANDON_TTL_S)
 
 
 def _emit_stream_failure(job_name, mode, pvcs, reason, auto_start, storage_setup=False, jobs=None, model=None):
@@ -194,10 +208,21 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
     # Register this job as actively streamed — non-superseded streamers keep
     # streaming so per-node jobs all reach the console.
     _active_stream_jobs.add(job_name)
-    if _is_abandoned(job_name):
+    my_uid = _job_uid(namespace, job_name)
+
+    def _abandoned_now():
+        m = _abandoned_jobs.get(job_name)
+        if not m:
+            return False
+        uid, exp = m
+        if time.time() > exp:
+            _abandoned_jobs.pop(job_name, None)
+            return False
+        return uid == '?' or my_uid is None or uid == my_uid
+
+    if _abandoned_now():
         # Abandoned before we could attach — stay silent.
         _active_stream_jobs.discard(job_name)
-        _abandoned_jobs.discard(job_name)
         return
 
     def _is_superseded():
@@ -215,12 +240,14 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
         restart_count = 0
 
         while restart_count <= MAX_RESTARTS:
-            if _is_superseded() or _is_abandoned(job_name):
+            if _is_superseded() or _abandoned_now():
                 return
             # --- Find the current (possibly new) pod for this job ---
             time.sleep(2)
             pod_name = None
             for _ in range(60):
+                if _abandoned_now():
+                    return
                 r = kubectl.run(
                     ["get", "pods", "-l", f"job-name={job_name}", "-o", "jsonpath={.items[*].metadata.name}"],
                     check=False, timeout=10,
@@ -235,7 +262,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                 time.sleep(1)
 
             if not pod_name:
-                if _is_abandoned(job_name):
+                if _abandoned_now():
                     return
                 log_to_ui("⚠️ Could not find download job pod", "warning", job_name=job_name)
                 # Non-node-0 per-node streamers have no other watcher — surface
@@ -251,6 +278,8 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             last_phase = None
             logged_waiting = False
             for _ in range(300):
+                if _abandoned_now():
+                    return
                 r = kubectl.run(
                     ["get", "pod", pod_name, "-o", "jsonpath={.status.phase}"],
                     check=False, timeout=10,
@@ -260,7 +289,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     log_to_ui("✅ Pod is ready", "success", job_name=job_name)
                     break
                 elif phase == "Failed":
-                    if _is_abandoned(job_name):
+                    if _abandoned_now():
                         return
                     _pr = kubectl.run(
                         ["get", "pod", pod_name,
@@ -347,12 +376,14 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                 break  # pod exited cleanly — done
 
         # If a newer streamer took over — or this job was abandoned — exit silently
-        if _is_superseded() or _is_abandoned(job_name):
+        if _is_superseded() or _abandoned_now():
             return
 
         # Wait for pod to transition to Succeeded (may take a few seconds after logs end)
         pod_phase = "Unknown"
         for _wait in range(6):
+            if _abandoned_now():
+                return
             time.sleep(2)
             proc = kubectl.run(["get", "pod", pod_name, "-o", "jsonpath={.status.phase}"], check=False, timeout=10)
             pod_phase = proc.stdout.strip() if proc.returncode == 0 else ""
@@ -538,7 +569,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                 reset_optimization_state("Model download did not complete")
 
     except Exception as e:
-        if _is_abandoned(job_name):
+        if _abandoned_now():
             return
         log_to_ui(f"⚠️ Log streaming error: {str(e)}", "warning", job_name=job_name)
         # Always surface — non-node-0 streamers have no other watcher.
@@ -547,7 +578,9 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
             reset_optimization_state(f"Log streaming error: {str(e)}")
     finally:
         _active_stream_jobs.discard(job_name)
-        _abandoned_jobs.discard(job_name)
+        m = _abandoned_jobs.get(job_name)
+        if m and (my_uid is None or m[0] in ('?', my_uid)):
+            _abandoned_jobs.pop(job_name, None)
 
 
 def run_optimization_background(data):

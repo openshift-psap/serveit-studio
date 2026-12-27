@@ -48,7 +48,7 @@ from web.app_context import (
 
 from core import SystemScanner
 from core.k8s_utils import KubectlRunner
-from core.token_secret import stage_user_token_secret, link_user_token_secret, delete_user_token_secret
+from core.token_secret import stage_user_token_secret, link_user_token_secret, delete_user_token_secret, _bounded_name as _secret_bounded_name
 from core.config_redaction import redact_config
 
 from web.optimization import log_to_ui, run_optimization_background, stream_job_logs, reset_optimization_state, mark_jobs_abandoned
@@ -3158,10 +3158,13 @@ def _abandon_remaining_jobs(namespace, remaining):
     they'd otherwise linger until TTL. Returns the job names it deleted so the
     caller can surface them in the failure WHY."""
     abandoned = list(remaining)
-    mark_jobs_abandoned(abandoned)  # their streamers must stay silent
+    mark_jobs_abandoned(namespace, abandoned)  # their streamers must stay silent
     for jn in abandoned:
         KubectlRunner(namespace=namespace).run(
             ['delete', 'job', jn, '--ignore-not-found'], check=False, timeout=10)
+        # An abandoned job never runs again — reap its token Secret too
+        # (deterministic name; covers the best-effort link having failed).
+        delete_user_token_secret(namespace, _secret_bounded_name(f'hf-token-{jn}'))
     return abandoned
 
 
@@ -3231,9 +3234,8 @@ def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, mode=None, st
     if len(jobs) != len(pvcs):
         failed = [p for p in pvcs if _job_name(p) not in jobs]
         log_to_ui(f'❌ Download aborted — could not start jobs on: {failed}; cleaning up partial jobs', 'error')
-        for jn in jobs:
-            KubectlRunner(namespace=namespace).run(
-                ['delete', 'job', jn, '--ignore-not-found'], check=False, timeout=10)
+        _abandon_remaining_jobs(namespace, jobs)
+        log_to_ui(f'   🧹 Abandoned partial download jobs: {", ".join(jobs)}', 'info')
         return False, failed
     # Poll all jobs in one loop under a single deadline — a big model on a slow
     # link can legitimately take most of an hour.
@@ -3361,7 +3363,9 @@ def _redact_objects(text, *names):
     duplicate them (the payload and the banner/error print once each)."""
     out = str(text)
     for n in names:
-        if n:
+        # Minimum length guard — short/common names ('cache', 'data') must
+        # not mangle benign error text; object names are ≥6 chars in practice.
+        if n and len(str(n)) >= 6:
             out = out.replace(str(n), '<redacted>')
     return out
 
