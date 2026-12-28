@@ -691,7 +691,12 @@ class PDSearchMixin:
                     )
                     test_config.data_parallel_size = dp_size
                     test_config.data_parallel_size_local = dp_local
-                    test_config.replicas = dp_size  # one pod per DP rank
+                    # Global DP spans pods: each pod hosts dp_local ranks
+                    # (dp_local × tp GPUs). Deploying dp_size pods would
+                    # over-subscribe the cluster by a factor of dp_local
+                    # (e.g. tp=2/dp=8/dp_local=4 demanded 64 GPUs on a
+                    # 16-GPU cluster and the run wedged on capacity).
+                    test_config.replicas = max(1, -(-dp_size // dp_local))
                     test_config.enable_expert_parallel = True
 
                     result = self._execute_test(
