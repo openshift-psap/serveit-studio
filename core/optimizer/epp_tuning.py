@@ -572,6 +572,8 @@ class EPPTuningMixin:
                 self.orchestrator.deployment_manager.kubectl.run(
                     ["delete", "service", "-l", f"test-id={lab}", "-n",
                      self.orchestrator.namespace], check=False)
+                self.orchestrator.deployment_manager.delete_webhook_claim_templates(
+                    lab, log_callback=lambda msg: self.log(msg, "info"))
             for name in siblings:
                 lab_r = self.orchestrator.deployment_manager.kubectl.run(
                     ["get", "leaderworkerset", name, "-n", self.orchestrator.namespace,

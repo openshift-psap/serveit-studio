@@ -135,6 +135,10 @@ class CleanupManager:
                 if log_callback:
                     log_callback('✅ Cleaned up DRA ResourceClaimTemplates')
 
+            # Webhook-minted templates are not labeled for our tests — collect
+            # them by name or the next deploy inherits stale GPU counts
+            self.deployment_manager.delete_webhook_claim_templates(None, log_callback)
+
             if log_callback:
                 log_callback('✅ Cleanup complete')
 
@@ -192,6 +196,9 @@ class CleanupManager:
             if result.returncode == 0 and 'deleted' in result.stdout.lower():
                 if log_callback:
                     log_callback(f'✅ Deleted ResourceClaimTemplates for {test_id}')
+            # Webhook-minted templates are not labeled for our tests — collect
+            # them by name or the next deploy inherits stale GPU counts
+            self.deployment_manager.delete_webhook_claim_templates(test_id, log_callback)
 
             # Delete NetworkAttachmentDefinitions (NAD)
             result = self.kubectl.run(

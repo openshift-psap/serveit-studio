@@ -138,6 +138,11 @@ class DeploymentManager:
         Returns:
             True if all manifests deployed successfully
         """
+        # Purge webhook-minted claim templates for this test BEFORE manifests
+        # are applied — a stale template with the same pod-name prefix would be
+        # reused by the webhook with the previous deployment's GPU counts.
+        self.delete_webhook_claim_templates(config.test_id, log_callback)
+
         if log_callback:
             log_callback(f"🚀 Deploying {config.architecture} configuration: {config.test_id}")
 
@@ -777,6 +782,74 @@ class DeploymentManager:
 
         return False
 
+    def delete_webhook_claim_templates(
+        self,
+        name_prefix: Optional[str] = None,
+        log_callback: Optional[Callable[[str], None]] = None,
+    ) -> bool:
+        """
+        Delete per-pod ResourceClaimTemplates minted by the composite DRA webhook.
+
+        The webhook names them '<pod-name>-composite-gpu-nic-pair' and REUSES an
+        existing template with the same name instead of minting a fresh one — a
+        stale template left by an earlier deployment (e.g. 1 GPU pair vs TP=4) is
+        silently inherited by the next deployment with the same pod names, and the
+        engines crash at startup (run 505: prefills with TP=4 got 1 GPU each).
+        The template is not labeled for our tests, so label-based deletes never
+        collected it. Claims already created from a template are unaffected.
+
+        Args:
+            name_prefix: Only templates whose name starts with f'{name_prefix}-'
+                are deleted. When None, every composite-DRA-webhook claim
+                template in the namespace is deleted (full teardown only).
+            log_callback: Optional callback for logging
+
+        Returns:
+            True if the webhook templates are gone.
+        """
+        try:
+            result = self.kubectl.run(
+                ['get', 'resourceclaimtemplate', '-n', self.namespace, '-o', 'json'],
+                check=False, timeout=60,
+            )
+            if result.returncode != 0:
+                if log_callback:
+                    log_callback(f"⚠️  Could not list ResourceClaimTemplates: {(result.stderr or '').strip()}")
+                return False
+            try:
+                items = json.loads(result.stdout or '{}').get('items', [])
+            except ValueError:
+                items = []
+            names = []
+            for tmpl in items:
+                meta = tmpl.get('metadata') or {}
+                labels = meta.get('labels') or {}
+                name = meta.get('name') or ''
+                if labels.get('app.kubernetes.io/managed-by') != 'composite-dra-webhook':
+                    continue
+                if name_prefix and not name.startswith(f'{name_prefix}-'):
+                    continue
+                if not name.endswith('-composite-gpu-nic-pair'):
+                    continue
+                names.append(name)
+            if not names:
+                return True
+            if log_callback:
+                log_callback(f"🧹 Deleting {len(names)} stale DRA claim template(s): {', '.join(sorted(names))}")
+            del_result = self.kubectl.run(
+                ['delete', 'resourceclaimtemplate', *sorted(names), '-n', self.namespace,
+                 '--ignore-not-found=true'],
+                check=False, timeout=120,
+            )
+            if del_result.returncode != 0 and log_callback:
+                log_callback(f"⚠️  Deleting stale claim templates failed: {(del_result.stderr or '').strip()}")
+            return del_result.returncode == 0
+        except Exception as e:
+            logger.error(f"Failed to delete webhook claim templates ({name_prefix or 'all'}-*): {e}")
+            if log_callback:
+                log_callback(f"⚠️  Could not delete stale DRA claim templates: {e}")
+            return False
+
     def delete_deployment(
         self,
         test_id: str,
@@ -807,6 +880,9 @@ class DeploymentManager:
                 ['delete', 'service', '-l', f'test-id={test_id}', '-n', self.namespace],
                 check=False
             )
+            # Webhook-minted claim templates are not labeled for our tests —
+            # collect them by name or the next deploy inherits stale GPU counts
+            self.delete_webhook_claim_templates(test_id, log_callback)
 
             ok = lws_result.returncode == 0
             if log_callback:
