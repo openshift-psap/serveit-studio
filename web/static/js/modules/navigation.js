@@ -353,9 +353,11 @@ socket.on('load_config_result', function(data) {
     }
 });
 
-window.renderClusterResources = function(data) {
+window.renderClusterResources = function(data, opts) {
     window._clusterScanInProgress = false;
-    logToConsole('✅ Cluster scan complete!', 'success');
+    // "Scan complete" only follows a live hardware scan — cached restore
+    // renders (page load / presets refresh) must not print it again.
+    if (opts && opts.live === true) logToConsole('✅ Cluster scan complete!', 'success');
     logToConsole(`   Total GPUs: ${data.total_gpus}`, 'info');
 
     // Show GPU vendor and model if available
@@ -993,7 +995,7 @@ window.renderClusterResources = function(data) {
 };
 
 socket.on('cluster_scan_result', function(data) {
-    window.renderClusterResources(data);
+    window.renderClusterResources(data, { live: true });
 });
 
 socket.on('test_plan_result', function(data) {
