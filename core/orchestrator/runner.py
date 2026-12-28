@@ -1933,7 +1933,20 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                     _pods = [p for p in (_r.stdout or "").split() if p]
                 except Exception:
                     _pods = []
-                if _pods and not pods_serving(self.deployment_manager.kubectl, self.namespace, _pods):
+                # Cheap pre-filter, then the honest gate: a completion through
+                # the gateway. Kubelet readiness lies — the vLLM container
+                # reports ready while the engine never finished loading
+                # (run 505).
+                _reuse_ok = bool(_pods) and pods_serving(
+                    self.deployment_manager.kubectl, self.namespace, _pods
+                )
+                if _reuse_ok:
+                    if log_callback:
+                        log_callback("⏩ Reuse candidate is kubelet-ready — verifying with a gateway smoke test...")
+                    _reuse_ok = self._reuse_smoke_gate(config, log_callback=log_callback)
+                    if not _reuse_ok and log_callback:
+                        log_callback("⚠️  Reused deployment failed the gateway smoke test — deleting it and re-deploying from scratch")
+                if _pods and not _reuse_ok:
                     if log_callback:
                         log_callback("⚠️  Reused deployment is not serving — deleting it and re-deploying from scratch")
                     try:
@@ -1943,6 +1956,13 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                         if log_callback:
                             log_callback(f"⚠️  Sweep teardown failed: {e}")
                     skip_deploy = False
+                elif not _pods:
+                    # Sweep variants reuse a deployment labeled with the base
+                    # test-id — the exact-selector query matches nothing. The
+                    # sibling gate in epp_tuning (or the Step 5
+                    # smoke test) is the backstop for that case.
+                    if log_callback:
+                        log_callback("⏩ No pods match the exact test-id selector — reusing (sibling gate / Step 5 smoke test is the backstop)")
 
             if skip_deploy:
                 if log_callback:

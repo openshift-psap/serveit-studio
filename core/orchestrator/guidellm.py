@@ -396,6 +396,37 @@ class GuidellmMixin:
                 time.sleep(15)
         return False
 
+    def _reuse_smoke_gate(
+        self,
+        config,
+        log_callback: Optional[Callable[[str], None]] = None,
+        endpoint: Optional[str] = None,
+    ) -> bool:
+        """Ground-truth gate before reusing a live deployment.
+
+        Kubelet readiness lies: the vLLM container reports ready while the
+        engine never finished loading (run 505 — a reused, never-loaded
+        deployment 502'd every EPP variant and the screening pass produced
+        zero results). The kubelet probe stays a cheap pre-filter; a tiny
+        completion through the real gateway path is the decisive check.
+        Callers must treat False as "tear the deployment down and deploy
+        fresh".
+        """
+        if endpoint is None:
+            discover = getattr(self, "_get_service_endpoint", None)
+            if callable(discover):
+                endpoint = discover(config.test_id, config.architecture, log_callback=log_callback)
+        if not endpoint:
+            if log_callback:
+                log_callback("⚠️  Smoke gate: could not discover the gateway — treating the deployment as not serving")
+            return False
+        # The smoke curl execs into the workload pod; make sure one is
+        # running (it is deployed once at optimization start — reuse it).
+        if not self._resolve_guidellm_pod_name(require_running=True):
+            if not self.ensure_guidellm_pod(config, log_callback=log_callback):
+                return False
+        return self._smoke_test_gateway(endpoint, config, log_callback=log_callback)
+
     def _run_guidellm_job(
         self,
         endpoint: str,

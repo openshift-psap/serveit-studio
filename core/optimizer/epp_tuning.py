@@ -819,18 +819,25 @@ class EPPTuningMixin:
                 _prefix = '-'.join(str(epp_test_config.test_id).split('-')[:3]) + '-'
                 _siblings = [n for n in _names if n.startswith(_prefix)]
                 if _siblings:
-                    # Reuse only a deployment whose pods actually serve — a
-                    # dead deployment left behind by a readiness-timeout poisons
-                    # every later variant (observed: 4p3d ptp1-dtp4 stuck for
-                    # 1080s, all sweep variants then 503'd the smoke test).
+                    # Reuse only a deployment that passes BOTH gates:
+                    # 1. kubelet readiness — cheap pre-filter (lies when the
+                    #    engine never finished loading)
+                    # 2. gateway smoke test — a real completion through the
+                    #    HTTP path; the only honest reuse check (run 505:
+                    #    never-loaded deployment passed gate 1, 502'd every
+                    #    variant, and the whole EPP search was lost).
                     from core.pod_health import pods_serving
-                    if pods_serving(self.orchestrator.deployment_manager.kubectl,
-                                    self.orchestrator.namespace, _siblings):
-                        _pods_running = True
-                    else:
-                        self.log(f"  ⚠️  Sweep deployment ({_prefix}*) is not serving — "
+                    _gate_log = lambda msg: self.log(msg, "info")
+                    _serving = pods_serving(self.orchestrator.deployment_manager.kubectl,
+                                            self.orchestrator.namespace, _siblings)
+                    if _serving:
+                        _pods_running = self.orchestrator._reuse_smoke_gate(
+                            epp_test_config, log_callback=_gate_log)
+                    _reason = 'gateway smoke test' if _serving else 'kubelet readiness'
+                    if not _pods_running:
+                        self.log(f"  ⚠️  Sweep deployment ({_prefix}*) failed {_reason} — "
                                  "tearing it down and re-deploying from scratch", "warning")
-                        self._teardown_sweep_deployments(arch, "sweep deployment not serving")
+                        self._teardown_sweep_deployments(arch, f"sweep deployment failed {_reason}")
             except Exception:
                 _pods_running = False
         if not _pods_running and not simulated:
@@ -846,6 +853,17 @@ class EPPTuningMixin:
 
         if not (result and result.guidellm_success):
             self.log(f"  ❌ {spec.name}: benchmark failed", "error")
+            if result is not None:
+                # A failed variant must leave a row behind — otherwise the
+                # run finalizes as 'completed' with zero traceable failure
+                # (run 505: every step11 variant vanished; the EPP search
+                # produced no results and the DB showed only successes).
+                # 'failed' rows are not skipped by resume — the next run
+                # re-attempts them automatically.
+                try:
+                    self._save_epp_test_to_database(epp_test_config, result)
+                except Exception as e:
+                    self.log(f"  ⚠️  Could not persist failed {spec.name} result: {e}", "warning")
             return None
         result.epp_test_config = epp_test_config
 

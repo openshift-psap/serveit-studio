@@ -462,14 +462,32 @@ def run_prepared(prepared: Dict[str, Any],
         return {'status': 'failed', 'request_id': request_id,
                 'run_id': run_id, 'stage': 'optimize', 'error': str(exc)[:1000]}
 
+    # Final status honesty: never report 'completed' for a run whose tests
+    # failed or which the user stopped. Mirrors the UI
+    # (web/optimization.py) path, which sets stopped/completed_with_errors.
+    _stopped = bool((results or {}).get('stopped'))
     with db.get_connection() as conn:
+        try:
+            _failed_count = conn.execute(
+                "SELECT COUNT(*) FROM test_configurations WHERE run_id = ? AND status = 'failed'",
+                (run_id,),
+            ).fetchone()[0]
+        except Exception:
+            _failed_count = 0
+        if _stopped:
+            _final_status = 'stopped'
+        elif _failed_count:
+            _final_status = 'completed_with_errors'
+        else:
+            _final_status = 'completed'
         conn.execute('UPDATE optimization_runs SET status=?, completed_at=? WHERE id=?',
-                     ('completed', _now(), run_id))
+                     (_final_status, _now(), run_id))
 
     return {
         'status': 'ok',
         'request_id': request_id,
         'run_id': run_id,
+        'run_status': _final_status,
         'warnings': list(prepared.get('warnings') or []),
         'run_name': prepared.get('run_name'),
         'mode': prepared.get('mode'),
