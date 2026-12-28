@@ -165,6 +165,19 @@ Metrics tab and EPP tuning; without it metrics collection is disabled and only
 guidellm-derived results are available. Secrets in `openshift-monitoring` are
 not touched.
 
+Thanos reachability is verified automatically — no URL is ever configured.
+At cluster registration the launcher probes the target cluster through the
+workload kubeconfig (discover thanos-querier / prometheus services, port-forward
+to the best candidate, query `/api/v1/query?query=up`) and refuses to register
+the cluster until the probe succeeds — the same discovery the optimizer performs
+at benchmark time. Instance creation re-probes the cluster and the result is
+persisted on the cluster record (`thanos_status` / `thanos_detail` /
+`thanos_checked_at`) and shown as a ✓/✗ badge next to the cluster in the
+dashboard. There is no user-facing Thanos URL field; if a cluster's monitoring
+grant is revoked after registration, the probe fails at instance creation with
+the exact permissions to restore (re-applying the manifest above), not at the
+first benchmark.
+
 Security audit events are stored separately from the user-clearable console
 log in `launcher-security-audit.db` or `instance-security-audit.db` beside the
 application database, with mode `0600`. Events older than 90 days are pruned

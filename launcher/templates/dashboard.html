@@ -32,6 +32,10 @@
         .cluster-item .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.2}
         .cluster-item .target{font-size:0.72em;color:#999;font-weight:400;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:1.1em}
         .cluster-item .count{font-size:0.75em;color:#999;background:#F0F0F0;padding:2px 7px;border-radius:10px;flex-shrink:0}
+        .cluster-item .thanos{font-size:0.68em;font-weight:700;padding:2px 7px;border-radius:10px;flex-shrink:0;white-space:nowrap}
+        .cluster-item .thanos.ok{background:#d1fae5;color:#047857}
+        .cluster-item .thanos.bad{background:#fee2e2;color:#b91c1c}
+        .cluster-item .thanos.unknown{background:#f3f4f6;color:#6b7280}
         .cluster-item.active .count{background:#E0F2F4;color:#1B5E6B}
         .cluster-item .cluster-actions{display:none;flex-shrink:0;gap:2px}
         .cluster-item:hover .cluster-actions{display:flex}
@@ -790,7 +794,8 @@ function saveCluster(){
         if(data.error){
             if(data.namespace_discovery) showNamespaceChoices(data.namespace_discovery);
             var missing = data.permission_check && data.permission_check.missing;
-            document.getElementById('cluster-error-text').textContent=data.error + (missing && missing.length ? '\n' + missing.map(function(p){return p.verb + ' ' + p.resource + (p.group ? '.' + p.group : '') + ' (' + p.status + ')';}).join('\n') : '');
+            var hint = data.permission_check && data.permission_check.hint;
+            document.getElementById('cluster-error-text').textContent=data.error + (missing && missing.length ? '\n' + missing.map(function(p){return p.verb + ' ' + p.resource + (p.group ? '.' + p.group : '') + ' (' + p.status + ')';}).join('\n') : '') + (hint ? '\n\n' + hint : '');
             document.getElementById('cluster-error').style.display='block';
             return;
         }
@@ -886,7 +891,8 @@ function submitReconnect() {
     }).then(function(r){return r.json();}).then(function(data){
         if (data.error) {
             var missing = data.permission_check && data.permission_check.missing;
-            throw new Error(data.error + (missing && missing.length ? '\n' + missing.map(function(p){return p.verb + ' ' + p.resource + (p.group ? '.' + p.group : '') + ' (' + p.status + ')';}).join('\n') : ''));
+            var hint = data.permission_check && data.permission_check.hint;
+            throw new Error(data.error + (missing && missing.length ? '\n' + missing.map(function(p){return p.verb + ' ' + p.resource + (p.group ? '.' + p.group : '') + ' (' + p.status + ')';}).join('\n') : '') + (hint ? '\n\n' + hint : ''));
         }
         hideReconnect();
         showWarn('Cluster reconnected', 'Credentials updated. Rescan the cluster to refresh inventory.');
@@ -1373,7 +1379,9 @@ function createInstance(e){
     .then(function(data){
         if(data.error){
             var missing = data.permission_check && data.permission_check.missing;
+            var hint = data.permission_check && data.permission_check.hint;
             var details = missing && missing.length ? '\n' + missing.map(function(p){return p.verb + ' ' + p.resource + (p.group ? '.' + p.group : '') + ' (' + p.status + ')';}).join('\n') : '';
+            details += hint ? '\n\n' + hint : '';
             overlay.remove();showCreateError(data.error + details);btn.disabled=false;btn.textContent='Create';
             return;
         }
@@ -1538,11 +1546,17 @@ function loadClusters(){
             b.dataset.id=g.id;
             b.onclick=function(){selectCluster(g.id)};
             var canManage = g.is_cluster_owner || IS_ADMIN;
-            b.innerHTML='<span class="icon"></span><span class="name"><span class="name-text"></span><span class="target"></span></span><span class="count"></span>';
+            b.innerHTML='<span class="icon"></span><span class="name"><span class="name-text"></span><span class="target"></span></span><span class="thanos"></span><span class="count"></span>';
             b.querySelector('.icon').textContent=g.icon;
             b.querySelector('.name-text').textContent=g.name;
             b.querySelector('.target').textContent=g.description||'';
             b.querySelector('.count').textContent=g.instance_count;
+            var thanos=b.querySelector('.thanos');
+            if(g.target_cluster && g.target_cluster!=='local'){
+                if(g.thanos_status==='reachable'){thanos.textContent='Thanos ✓';thanos.className='thanos ok';thanos.title='Monitoring reachable (verified '+(g.thanos_checked_at||'recently')+')';}
+                else if(g.thanos_status==='unreachable'){thanos.textContent='Thanos ✗';thanos.className='thanos bad';var detail={};try{detail=JSON.parse(g.thanos_detail||'{}');}catch(e){}thanos.title='Thanos unreachable: '+(detail.error||'monitoring probe failed — see the cluster error for the fix');}
+                else {thanos.textContent='Thanos ?';thanos.className='thanos unknown';thanos.title='Monitoring not verified yet';}
+            }else{thanos.style.display='none';}
             if(canManage){
                 var actions=document.createElement('span'); actions.className='cluster-actions';
                 function action(title, label, callback){var el=document.createElement('span');el.className='cl-btn';el.title=title;el.textContent=label;el.onclick=function(e){e.stopPropagation();callback();};actions.appendChild(el);}

@@ -211,6 +211,9 @@ def test_disconnected_cluster_reconnect_requires_scoped_namespace(monkeypatch, t
     monkeypatch.setattr(instance_manager, '_password_login_kubeconfig', lambda *a, **k: 'config')
     monkeypatch.setattr(instance_manager, '_validate_kubeconfig', lambda *a, **k: ('https://api.example', 'config'))
     monkeypatch.setattr(cluster_permissions, 'require_cluster_permissions', lambda config, proxy, ns: calls.append(('review', ns)) or {'missing': []})
+    monkeypatch.setattr('launcher.thanos_check.check_thanos',
+        lambda *a, **k: {'reachable': True, 'service': 'openshift-monitoring/thanos-querier:9091',
+                         'error': None, 'warnings': [], 'checked_at': '2026-12-28T00:00:00'})
     monkeypatch.setattr(instance_manager, '_kubectl', lambda args, **kw: calls.append(('secret', args)) or subprocess.CompletedProcess(args, 0, '', ''))
     with pytest.raises(ValueError, match='namespace'):
         instance_manager.reconnect_cluster(1, 1, 'management', {'username': 'alice', 'password': 'pass'})

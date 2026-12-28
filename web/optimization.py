@@ -799,19 +799,19 @@ def run_optimization_background(data):
             thanos_url = None
         else:
             thanos_url = data.get("thanos_url", os.environ.get("THANOS_URL"))
-        # Auto-detect Prometheus if not configured. The local probe only
-        # reaches the instance's own cluster — for remote targets (KUBECONFIG
-        # env or kubeconfig arg) it can only fail, and worse, could return a
-        # URL with no data for the target cluster. Remote clusters need an
-        # explicit thanos_url (e.g. a thanos-querier Route) or monitoring
-        # RBAC for their workload SA.
+        # Remote targets auto-discover thanos/prometheus at run time (the
+        # workload kubeconfig lists the monitoring namespaces, port-forwards
+        # to thanos-querier / prometheus-k8s, and verifies a query — see
+        # core/orchestrator/runner.py). No thanos_url is needed unless the
+        # scoped monitoring grant is missing, in which case the orchestrator
+        # reports it loudly at run time. ServeIt instances registered through
+        # the launcher have this verified at registration time as well.
         if not _get("use_blis", False) and not thanos_url and os.environ.get("KUBECONFIG"):
             log_to_ui(
-                "⚠️ Prometheus auto-detect is disabled for remote targets — metrics collection will be DISABLED "
-                "(EPP tuning and the vLLM Metrics tab will be empty). Fix: set thanos_url in the run config "
-                "(or THANOS_URL / a thanos_url recipe key), or grant the workload kubeconfig monitoring RBAC "
-                "(see docs/security/serveit-scoped-rbac-example.yaml).",
-                "warning",
+                "📊 Metrics: no explicit thanos_url — ServeIt will auto-discover thanos-querier/prometheus-k8s "
+                "in the target cluster and port-forward (requires the scoped monitoring grant in "
+                "docs/security/serveit-scoped-rbac-example.yaml; verified at launcher cluster registration).",
+                "info",
             )
         if not _get("use_blis", False) and not thanos_url and not os.environ.get("KUBECONFIG"):
             import ssl

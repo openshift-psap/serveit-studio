@@ -34,6 +34,9 @@ def init_db():
             description TEXT,
             scan_data TEXT,
             scanned_at TEXT,
+            thanos_status TEXT,
+            thanos_detail TEXT,
+            thanos_checked_at TEXT,
             created_at TEXT NOT NULL,
             FOREIGN KEY (owner_id) REFERENCES users(id),
             UNIQUE(owner_id, name)
@@ -124,6 +127,12 @@ def init_db():
             conn.execute("ALTER TABLE clusters ADD COLUMN scan_kubeconfig_secret TEXT")
         if 'workload_namespace' not in cluster_cols:
             conn.execute("ALTER TABLE clusters ADD COLUMN workload_namespace TEXT")
+        if 'thanos_status' not in cluster_cols:
+            conn.execute("ALTER TABLE clusters ADD COLUMN thanos_status TEXT")
+        if 'thanos_detail' not in cluster_cols:
+            conn.execute("ALTER TABLE clusters ADD COLUMN thanos_detail TEXT")
+        if 'thanos_checked_at' not in cluster_cols:
+            conn.execute("ALTER TABLE clusters ADD COLUMN thanos_checked_at TEXT")
 
     # Migrate group_id → cluster_id
     cur = conn.execute("PRAGMA table_info(instances)")

@@ -9,6 +9,13 @@ import pytest
 from launcher import cluster_permissions, database, instance_manager
 
 
+@pytest.fixture(autouse=True)
+def _thanos_ok(monkeypatch):
+    monkeypatch.setattr('launcher.thanos_check.check_thanos',
+        lambda *a, **k: {'reachable': True, 'service': 'openshift-monitoring/thanos-querier:9091',
+                         'error': None, 'warnings': [], 'checked_at': '2026-12-28T00:00:00'})
+
+
 @pytest.fixture
 def launcher_db(monkeypatch, tmp_path):
     monkeypatch.setattr(database, 'DB_PATH', str(tmp_path / 'launcher.db'))

@@ -605,6 +605,7 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
     target_cluster = 'local'
     kubeconfig_secret = None
     permission_report = None
+    thanos_report = None
     if storage_class is not None and (not isinstance(storage_class, str) or len(storage_class) > 253
             or not re.fullmatch(r'[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?', storage_class)):
         raise ValueError('Invalid storage class')
@@ -630,6 +631,13 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
                     raise NamespaceSelectionRequired(discovery)
                 workload_namespace = discovery['namespaces'][0]['name']
         permission_report = require_cluster_permissions(kubeconfig_data, proxy, workload_namespace)
+        thanos_report = None
+        if workload_namespace:
+            from launcher.thanos_check import check_thanos, thanos_unreachable_error
+            thanos_report = check_thanos(kubeconfig_data, proxy=proxy,
+                                         workload_namespace=workload_namespace)
+            if not thanos_report['reachable']:
+                raise thanos_unreachable_error(thanos_report)
 
         # Check duplicate cluster URL
         with get_db() as conn:
@@ -668,10 +676,17 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
                 raise RuntimeError('You already have a local cluster')
 
     try:
+        thanos_status = thanos_checked_at = thanos_detail = None
+        if thanos_report and thanos_report['reachable']:
+            thanos_status = 'reachable'
+            thanos_checked_at = thanos_report['checked_at']
+            thanos_detail = json.dumps({'service': thanos_report['service'],
+                                        'warnings': thanos_report.get('warnings') or []})
+
         with get_db() as conn:
             conn.execute(
-                "INSERT INTO clusters (name, icon, owner_id, kubeconfig_secret, target_cluster, storage_class, proxy, description, workload_namespace, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (name, icon, owner_id, kubeconfig_secret, target_cluster, storage_class, proxy or None, description or None, workload_namespace, datetime.now().isoformat())
+                "INSERT INTO clusters (name, icon, owner_id, kubeconfig_secret, target_cluster, storage_class, proxy, description, workload_namespace, thanos_status, thanos_detail, thanos_checked_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (name, icon, owner_id, kubeconfig_secret, target_cluster, storage_class, proxy or None, description or None, workload_namespace, thanos_status, thanos_detail, thanos_checked_at, datetime.now().isoformat())
             )
             cid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
     except Exception:
@@ -681,7 +696,8 @@ def create_cluster(owner_id: int, name: str, icon: str = '🖥️',
 
     return {'id': cid, 'name': name, 'icon': icon, 'target_cluster': target_cluster,
             'workload_namespace': workload_namespace,
-            'permission_check': permission_report}
+            'permission_check': permission_report,
+            'thanos': thanos_report}
 
 
 def delete_cluster(cluster_id: int, owner_id: int, is_admin: bool = False, namespace: str = 'serveit') -> bool:
@@ -801,6 +817,16 @@ def reconnect_cluster(cluster_id: int, owner_id: int, namespace: str, login: dic
         allow_insecure_rewrite=login.get('insecure_tls') is True)
     from launcher.cluster_permissions import require_cluster_permissions
     permission_report = require_cluster_permissions(config, row['proxy'], selected)
+    from launcher.thanos_check import check_thanos, thanos_unreachable_error
+    thanos_report = check_thanos(config, proxy=row['proxy'], workload_namespace=selected)
+    if not thanos_report['reachable']:
+        with get_db() as conn:
+            conn.execute('UPDATE clusters SET thanos_status = ?, thanos_detail = ?, thanos_checked_at = ? WHERE id = ? AND owner_id = ?',
+                         ('unreachable',
+                          json.dumps({'error': thanos_report.get('error'),
+                                      'warnings': thanos_report.get('warnings') or []}),
+                          thanos_report['checked_at'], cluster_id, owner_id))
+        raise thanos_unreachable_error(thanos_report)
     import secrets
     secret_name = row['kubeconfig_secret'] or f'serveit-kubeconfig-{owner_id}-{secrets.token_hex(8)}'
     secret = json.dumps({'apiVersion': 'v1', 'kind': 'Secret',
@@ -810,8 +836,12 @@ def reconnect_cluster(cluster_id: int, owner_id: int, namespace: str, login: dic
     if result.returncode:
         raise RuntimeError('Failed to update cluster credential Secret')
     with get_db() as conn:
-        conn.execute('UPDATE clusters SET kubeconfig_secret = ?, workload_namespace = ?, scan_data = NULL, scanned_at = NULL WHERE id = ? AND owner_id = ?',
-                     (secret_name, selected, cluster_id, owner_id))
+        conn.execute('UPDATE clusters SET kubeconfig_secret = ?, workload_namespace = ?, scan_data = NULL, scanned_at = NULL, thanos_status = ?, thanos_detail = ?, thanos_checked_at = ? WHERE id = ? AND owner_id = ?',
+                     (secret_name, selected, 'reachable',
+                      json.dumps({'service': thanos_report['service'],
+                                  'warnings': thanos_report.get('warnings') or []}),
+                      thanos_report['checked_at'],
+                      cluster_id, owner_id))
     return permission_report
 
 
@@ -1224,6 +1254,30 @@ def prepare_instance_namespace(owner_id: int, cluster_id: int, namespace: str,
     return {'cluster': cluster, 'workload_namespace': selected, 'kubeconfig': kubeconfig_data}
 
 
+def _recheck_thanos(cluster: dict, kubeconfig: str) -> None:
+    """Re-probe thanos at instance provisioning; raise PermissionCheckError if unreachable.
+
+    Registration already gates this once — this catches monitoring regressions
+    (RBAC reverted, stack down) between registration and launch. One retry to
+    ride out a flaky port-forward; the badge is updated either way.
+    """
+    from launcher.thanos_check import check_thanos, thanos_unreachable_error
+    proxy = cluster.get('proxy')
+    namespace = cluster.get('workload_namespace')
+    report = check_thanos(kubeconfig, proxy=proxy, workload_namespace=namespace)
+    if not report['reachable']:
+        time.sleep(3)
+        report = check_thanos(kubeconfig, proxy=proxy, workload_namespace=namespace)
+    reachable = report['reachable']
+    detail = json.dumps({'service': report.get('service'), 'error': report.get('error'),
+                         'warnings': report.get('warnings') or []})
+    with get_db() as conn:
+        conn.execute('UPDATE clusters SET thanos_status = ?, thanos_detail = ?, thanos_checked_at = ? WHERE id = ?',
+                     ('reachable' if reachable else 'unreachable', detail, report['checked_at'], cluster.get('id')))
+    if not reachable:
+        raise thanos_unreachable_error(report)
+
+
 def create_instance(owner_id: int, username: str, name: str,
                     cluster_id: int = None,
                     namespace: str = 'serveit',
@@ -1238,6 +1292,8 @@ def create_instance(owner_id: int, username: str, name: str,
 
     prepared = prepared or prepare_instance_namespace(owner_id, cluster_id, namespace,
                                                        workload_namespace or default_workload_namespace(username, name))
+    if prepared['cluster'].get('kubeconfig_secret'):
+        _recheck_thanos(prepared['cluster'], prepared['kubeconfig'])
     if prepared['cluster'].get('target_cluster') not in (None, '', 'local'):
         return _create_target_instance(owner_id, username, name, cluster_id, namespace, image, prepared,
                                        preset_gpus, preset_nodes, storage_size, storage_class_override)
