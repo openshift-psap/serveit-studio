@@ -4209,7 +4209,11 @@ spec:
             "calibration_analysis": getattr(self, "_calibration_analysis", None),
             "feasible_splits_count": len(self.feasible_splits),
             "pareto_front_count": len(self.pareto_results),
-            "total_tests_run": len(self.all_test_results),
+            # Total tests the decision rests on: rows loaded from an earlier
+            # interrupted run (resume) plus rows executed in this process.
+            # all_test_results alone under-reports on resume (fresh run:
+            # completed_tests is empty after clear_previous_results()).
+            "total_tests_run": len(self.all_test_results) + len(getattr(self, "completed_tests", {}) or {}),
             "pareto_configurations": [
                 {
                     "prefill_pods": split.prefill_pods,

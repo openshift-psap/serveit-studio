@@ -114,3 +114,94 @@ def test_stopped_wins_over_failed_rows(monkeypatch, tmp_path):
                        failed_count=2)
     assert status == 'stopped'
     assert out['run_status'] == 'stopped'
+
+
+class _CaptureCursor(FakeCursor):
+    """Records every UPDATE with its params for payload assertions."""
+
+    def execute(self, sql, params=()):
+        if sql.strip().upper().startswith('UPDATE'):
+            self.updates.append((sql, params))
+            self._result = ()
+            return self
+        return super().execute(sql, params)
+
+
+def _run_capture(monkeypatch, tmp_path, *, optimize_results, failed_count, log=None):
+    import core.recipe_executor as executor
+    import core.model_staging as ms
+
+    monkeypatch.setattr(ms, 'ensure_model_staged',
+                        lambda **kw: {'status': 'ok', 'jobs': []})
+
+    cursor = _CaptureCursor(failed_count)
+
+    class FakeDB:
+        def __init__(self, db_path=None):
+            self._cursor = cursor
+
+        def get_connection(self):
+            return _Conn(self._cursor)
+
+    import core.database_manager as dbm
+    monkeypatch.setattr(dbm, 'DatabaseManager', FakeDB)
+
+    class FakeOptimizer:
+        def __init__(self, **kw):
+            pass
+
+        def optimize(self, resume=True):
+            return optimize_results
+
+    import core.recipe_optimizer as ro
+    monkeypatch.setattr(ro, 'RecipeOptimizer', FakeOptimizer)
+
+    logs = []
+    out = executor.run_prepared(_prepared(tmp_path), log=lambda m: logs.append(str(m)))
+    final = [u for u in cursor.updates
+             if u[1] and len(u[1]) == 5 and u[1][0] in ('completed', 'completed_with_errors', 'stopped')]
+    assert len(final) == 1
+    return out, final[0][1], logs
+
+
+def test_recipe_run_persists_optimal_config_and_constraint_notes(monkeypatch, tmp_path):
+    import json as _json
+    results = {
+        'stopped': False,
+        'optimal_decode_tp': 1,
+        'optimal_prefill_tp': 2,
+        'decode_tpsg': 1234.5,
+        'gpu_sizing': {'concurrency': 32},
+        'optimization_goal': 'ttft',
+        'pareto_configurations': [{'prefill_tp': 2, 'decode_tp': 4}],
+        'constraint_notes': ['prefill skipped: unsupported'],
+        'not_a_persisted_key': 'must-not-be-saved',
+    }
+    out, params, _ = _run_capture(monkeypatch, tmp_path,
+                                  optimize_results=results,
+                                  failed_count=0)
+    assert params[0] == 'completed'
+    constraint_notes = _json.loads(params[2])
+    optimal_config = _json.loads(params[3])
+    assert constraint_notes == ['prefill skipped: unsupported']
+    assert optimal_config['optimal_decode_tp'] == 1
+    assert optimal_config['optimal_prefill_tp'] == 2
+    assert optimal_config['decode_tpsg'] == 1234.5
+    assert optimal_config['gpu_sizing'] == {'concurrency': 32}
+    assert optimal_config['optimization_goal'] == 'ttft'
+    assert optimal_config['pareto_configurations'] == [{'prefill_tp': 2, 'decode_tp': 4}]
+    assert 'not_a_persisted_key' not in optimal_config
+
+
+def test_serialization_failure_does_not_block_finalize_but_logs(monkeypatch, tmp_path):
+    class NotSerializable:
+        pass
+
+    out, params, logs = _run_capture(monkeypatch, tmp_path,
+                                     optimize_results={'stopped': False,
+                                                       'gpu_sizing': {'bad': NotSerializable()}},
+                                     failed_count=0)
+    # Status still lands on the row; optimal_config is NULL with a logged warning.
+    assert params[0] == 'completed'
+    assert params[3] is None
+    assert any('optimal_config serialization failed' in m for m in logs)

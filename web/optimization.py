@@ -1586,47 +1586,6 @@ data:
                 log_to_ui("", "info")
                 log_to_ui(f"💾 All {results['total_tests_run']} test results already saved to database", "success")
 
-                # Update run status and save constraint notes
-                constraint_notes_json = None
-                if results.get("constraint_notes"):
-                    import json as _json
-
-                    constraint_notes_json = _json.dumps(results["constraint_notes"])
-
-                optimal_config_json = None
-                try:
-                    import json as _json2
-
-                    serializable_keys = {
-                        "optimal_decode_tp",
-                        "optimal_prefill_tp",
-                        "decode_tpsg",
-                        "prefill_tpsg",
-                        "concurrency",
-                        "total_gpus_available",
-                        "gpu_sizing",
-                        "feasible_splits_count",
-                        "pareto_front_count",
-                        "total_tests_run",
-                        "pareto_configurations",
-                        "aggregated_result",
-                        "calibrated_qps",
-                        "calibrated_concurrency",
-                        "sustainable_throughput_rps",
-                        "calibrated_pd_result",
-                        "calibrated_agg_result",
-                        "calibration_analysis",
-                        "concurrency_sweep",
-                        "cache_sweep",
-                        "best_ep",
-                        "calibrated_ep_result",
-                        "optimization_goal",
-                        "stopped",
-                    }
-                    optimal_config_json = _json2.dumps({k: v for k, v in results.items() if k in serializable_keys})
-                except Exception:
-                    pass
-
                 if results.get("stopped"):
                     run_status = "stopped"
                 else:
@@ -1643,17 +1602,12 @@ data:
                         pass
                     run_status = "completed_with_errors" if has_failed else "completed"
 
+                from core.run_finalize import (
+                    persist_constraint_notes_and_optimal_config as _finalize_run,
+                )
+
                 with get_db() as conn:
-                    conn.execute(
-                        """
-                        UPDATE optimization_runs
-                        SET status = ?, completed_at = ?,
-                            constraint_notes = ?,
-                            optimal_config = ?
-                        WHERE id = ?
-                    """,
-                        (run_status, datetime.now().isoformat(), constraint_notes_json, optimal_config_json, run_id),
-                    )
+                    _finalize_run(conn, run_id, results, run_status, lambda m: log_to_ui(m, 'warning'))
 
                 log_to_ui("", "info")
                 if results.get("stopped"):

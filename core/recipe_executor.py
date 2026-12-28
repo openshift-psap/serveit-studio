@@ -480,8 +480,9 @@ def run_prepared(prepared: Dict[str, Any],
             _final_status = 'completed_with_errors'
         else:
             _final_status = 'completed'
-        conn.execute('UPDATE optimization_runs SET status=?, completed_at=? WHERE id=?',
-                     (_final_status, _now(), run_id))
+        from core.run_finalize import persist_constraint_notes_and_optimal_config
+        persist_constraint_notes_and_optimal_config(
+            conn, run_id, results, _final_status, log=lambda m: log(m))
 
     return {
         'status': 'ok',
