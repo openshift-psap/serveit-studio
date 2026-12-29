@@ -548,6 +548,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     "tp_pair_top_n": saved_config.get("tp_pair_top_n", 4),
                     "allow_asymmetric_tp": saved_config.get("allow_asymmetric_tp", False),
                     "skip_tp16": saved_config.get("skip_tp16", True),
+                    "allow_partial_sweep": saved_config.get("allow_partial_sweep", False),
                     "skip_aggregated": saved_config.get("skip_aggregated", False),
                     "skip_pd": saved_config.get("skip_pd", False),
                     "skip_ep": saved_config.get("skip_ep", False),
@@ -867,6 +868,7 @@ def run_optimization_background(data):
         tp_pair_top_n = int(_get("tp_pair_top_n", 4))
         allow_asymmetric_tp = _get("allow_asymmetric_tp", False)
         skip_tp16 = _get("skip_tp16", True)
+        allow_partial_sweep = _get("allow_partial_sweep", False)
         skip_aggregated = _get("skip_aggregated", False)
         skip_pd = _get("skip_pd", False)
         skip_ep = _get("skip_ep", False)
@@ -1304,6 +1306,7 @@ data:
                 tp_pair_top_n=tp_pair_top_n,
                 allow_asymmetric_tp=allow_asymmetric_tp,
                 skip_tp16=skip_tp16,
+                allow_partial_sweep=allow_partial_sweep,
                 skip_aggregated=skip_aggregated,
                 skip_pd=skip_pd,
                 skip_ep=skip_ep,

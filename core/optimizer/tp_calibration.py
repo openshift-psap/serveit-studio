@@ -436,6 +436,26 @@ class TPCalibrationMixin:
                 self.orchestrator.cleanup_deployment(decode_config,
                     log_callback=lambda msg: self.log(msg, 'info'))
 
+        # ── Sweep completeness gate ─────────────────────────────
+        # Every downstream step derives from the sweep, so refuse to proceed
+        # on partial calibration data unless explicitly allowed. Missing
+        # names cover OOM-skips, config-generation skips, cached rows whose
+        # metrics were unusable, and evidence-dropped resume rows. (Hard
+        # failures already raised RuntimeError inside the loop.) User-stopped
+        # runs are exempt — stopping is a deliberate abort.
+        if not self._should_stop() and not getattr(self.config, 'allow_partial_sweep', False):
+            d_have = {c[0] for c in decode_candidates}
+            p_have = {c[0] for c in prefill_candidates}
+            missing = [f"decode tp{tp}" for tp in sorted(decode_tps) if tp not in d_have]
+            missing += [f"prefill tp{tp}" for tp in sorted(prefill_tps) if tp not in p_have]
+            if missing:
+                raise RuntimeError(
+                    "Sweep incomplete — no trustworthy result for: " + ", ".join(missing)
+                    + ". Recipe testing depends on sweep results, so refusing to proceed "
+                    "with partial calibration data. Set allow_partial_sweep=true in the "
+                    "run config to proceed anyway."
+                )
+
         # ── Select optimal TPs ──────────────────────────────────────────
         self.optimal_decode_tp = self._select_best_tp(decode_candidates, 'Decode', use_ttft)
         self.decode_tp_results = [

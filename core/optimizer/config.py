@@ -157,6 +157,12 @@ class RecipeOptimizerConfig:
     # On 8-GPU-per-node clusters TP16 always spans 2 nodes and needs full-node
     # capacity — skipped by default; uncheck in Test Config to include it.
     skip_tp16: bool = True
+    # Sweep strictness (Steps 2-3). When False (default), a missing or
+    # untrustworthy sweep result aborts the run before any downstream step —
+    # every later step is derived from the sweep, so partial calibration
+    # data is never silently tolerated. Set True only for clusters where an
+    # infeasible TP is an expected, legitimate sweep outcome.
+    allow_partial_sweep: bool = False
     # Per-architecture opt-out for the benchmark phases (full-coverage style
     # runs only; single_test / job modes ignore these). BLIS runs honor them
     # identically — the skipped phase is omitted from the simulated plan too.
