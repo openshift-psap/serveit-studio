@@ -54,3 +54,15 @@ def test_terminal_states_resolve_the_overlay():
     assert '_failProgressOverlay' in MODEL_CACHE[i:i + 700]
     # Stale-lock release and in-flight rejection both hide it.
     assert '_hideProgressOverlay();' in MODEL_CACHE
+
+
+def test_unlock_restores_pointer_events_and_respects_custom_mode():
+    # The bug: unlock set opacity to '1' but never touched pointerEvents,
+    # stranding a gallery dimmed and unclickable by the custom-model knob.
+    i = MODEL_CACHE.index('function _setModelStepLocked')
+    body = MODEL_CACHE[i:i + 2600]
+    assert "pointerEvents" in body
+    # Unlock re-derives BOTH locks (custom mode keeps gallery dim + unclickable).
+    assert 'custom-model-enabled' in body
+    assert "id === 'model-gallery-section' ? 'none' : 'auto'" in body
+    assert "el.style.pointerEvents = 'auto'" in body

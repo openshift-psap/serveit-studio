@@ -60,14 +60,40 @@
 
     // Block the selection UI while a download is in flight — no more
     // stacking popups on every card click.
+    //
+    // The custom-model mode owns its own lock on the gallery (opacity 0.35 +
+    // pointerEvents:none on gallery/divider). A blanket unlock that only
+    // restored opacity to '1' left the gallery looking enabled but dead —
+    // the download lock and the custom-mode lock stepped on each other and
+    // the only way out was toggling the custom-model knob. Unlock must
+    // therefore re-derive BOTH locks: dim + dead-gallery when custom mode is
+    // on, fully restored otherwise.
     function _setModelStepLocked(locked) {
         // Visual dimming, not pointer-events blocking — clicking a card while
         // downloading must surface the "download in progress" warning instead
         // of being swallowed silently.
+        var customOn = false;
+        try {
+            var cm = document.getElementById('custom-model-enabled');
+            customOn = !!cm && cm.checked;
+        } catch (e) { /* checkbox absent on this page variant */ }
         ['model-or-divider', 'model-gallery-section', 'custom-model-toggle', 'custom-model-body'].forEach(function (id) {
             var el = document.getElementById(id);
             if (!el) return;
-            el.style.opacity = locked ? '0.45' : '1';
+            if (locked) {
+                el.style.opacity = '0.45';
+                return;
+            }
+            // Unlock: restore opacity AND interactivity — but keep the
+            // custom-mode lock (dimmed + gallery non-clickable) when the
+            // knob is on, so we don't resurrect the gallery in custom mode.
+            if (customOn && id !== 'custom-model-toggle' && id !== 'custom-model-body') {
+                el.style.opacity = '0.35';
+                el.style.pointerEvents = id === 'model-gallery-section' ? 'none' : 'auto';
+            } else {
+                el.style.opacity = '1';
+                el.style.pointerEvents = 'auto';
+            }
         });
         ['model-search', 'custom-model'].forEach(function (id) {
             var el = document.getElementById(id);
@@ -253,6 +279,7 @@
         if (nameEl) nameEl.textContent = model;
         var modal = document.getElementById('model-download-modal');
         if (modal) modal.classList.add('active');
+        if (typeof window.renderDetected === 'function') window.renderDetected();
     }
     window.showModelDownloadModal = function () {
         if (typeof window._modelDownloadActive === 'function' && window._modelDownloadActive()) {

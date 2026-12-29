@@ -214,7 +214,7 @@
     };
 
     function renderDetected() {
-        var el = document.getElementById('model-detected');
+        var el = document.getElementById('model-download-detected');
         if (!el) return;
         if (!info) { el.innerHTML = ''; el.style.display = 'none'; return; }
         if (!info.known || !info.max_position_embeddings) {
@@ -232,6 +232,7 @@
             ' · max context: <span style="font-weight:800;color:#0f766e;">' + maxTok + '</span>';
         el.style.display = 'block';
     }
+    window.renderDetected = renderDetected;
 
     // Live re-clamp on every edit — the banner appears immediately, not only on save
     ['isl-input', 'osl-input', 'isl-input-mt', 'osl-input-mt',
