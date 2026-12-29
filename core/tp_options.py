@@ -80,7 +80,7 @@ def pp_supported_architectures() -> List[str]:
                      'Qwen3ForCausalLM', 'GemmaForCausalLM', 'GLMForCausalLM', 'GPT2LMHeadModel',
                      'GPTNeoForCausalLM', 'GPTNeoXForCausalLM', 'BloomForCausalLM',
                      'Falcon', 'FalconForCausalLM', 'DeepseekForCausalLM',
-                     'DeepseekV4ForCausalLM', 'Yi']
+                     'DeepseekV4ForCausalLM', 'Qwen3NextForCausalLM', 'Yi']
     _PP_SUPPORTED_CACHE = supported
     return supported
 
