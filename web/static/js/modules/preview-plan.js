@@ -45,9 +45,11 @@
         if (btn && btn.disabled) return;
         config[ARCH_KEY[arch]] = !on;
         if (arch === 'dpep' || arch === 'ep') {
-            // The user took over — this model's EP / D-EP state is now manual.
-            // Never re-untick a deliberate choice on the next refresh.
-            config[arch + '_auto_disabled_for'] = (config.model || null);
+            // The user took over — sticky manual state that survives model
+            // switches; clear any auto marker so the capability pass never
+            // reverses a deliberate untick (marker means "we unticked it").
+            config[arch + '_user_disabled'] = !!config[ARCH_KEY[arch]];
+            config[arch + '_auto_disabled_for'] = null;
         }
         saveConfig();
         window.refreshTestPlanPreview();

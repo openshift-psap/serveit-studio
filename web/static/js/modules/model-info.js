@@ -332,12 +332,19 @@
                 var modelId = (config.model || '').trim();
                 if (info.known && modelId) {
                     var archLabel = { ep: 'EP', dpep: 'D-EP' };
-                    var skipKeyFor = function (a) { return 'skip_' + a; };
                     [['ep', info.ep_supported !== false], ['dpep', info.deepep_supported !== false]].forEach(function (pair) {
                         var arch = pair[0], ok = pair[1];
-                        var skipKey = skipKeyFor(arch), markerKey = arch + '_auto_disabled_for';
+                        var skipKey = 'skip_' + arch;
+                        // Marker = "WE auto-unticked it (and for which model)" — set
+                        // only when the auto-branch unticks. toggleArch clears it and
+                        // sticks the user's state in _user_disabled instead, so a
+                        // manual choice and an auto-untick are never conflated.
+                        var markerKey = arch + '_auto_disabled_for', userKey = arch + '_user_disabled';
                         if (!ok) {
-                            if (config[skipKey] !== true && config[markerKey] !== modelId) {
+                            // Auto-untick once. If the user already disabled it,
+                            // their state stands — never stamp our marker on a
+                            // deliberate untick and then "restore" over it later.
+                            if (config[skipKey] !== true) {
                                 config[skipKey] = true;
                                 config[markerKey] = modelId;
                                 if (typeof saveConfig === 'function') saveConfig();
@@ -353,10 +360,12 @@
                             }
                             if (typeof window._setArchUnavailable === 'function') window._setArchUnavailable(arch, true);
                         } else {
-                            // Supported again — restore a card WE blanked for an
-                            // incapable model. A marker equal to this modelId
-                            // means the user chose the untick themselves; keep it.
-                            if (config[skipKey] === true && config[markerKey] && config[markerKey] !== modelId) {
+                            // Supports it again — reverse an auto-untick WE made
+                            // (for any model, including this one). A marker is set
+                            // only by the auto branch; toggleArch clears it and its
+                            // sticky user flag blocks this too — so a deliberate
+                            // choice is always kept.
+                            if (config[skipKey] === true && config[markerKey] && !config[userKey]) {
                                 config[skipKey] = false;
                                 config[markerKey] = null;
                                 if (typeof saveConfig === 'function') saveConfig();
@@ -364,7 +373,7 @@
                                 if (typeof updateStartStepVisibility === 'function') updateStartStepVisibility();
                                 if (typeof logToConsole === 'function') {
                                     logToConsole('ℹ️ ' + archLabel[arch] + ' re-enabled — ' + (info.architecture || 'this model') +
-                                        ' supports it; it was only unticked for the previous model.', 'info');
+                                        ' supports it; it was auto-disabled for a model that did not.', 'info');
                                 }
                             }
                             if (typeof window._setArchUnavailable === 'function') window._setArchUnavailable(arch, null);
