@@ -835,6 +835,9 @@ window.renderClusterResources = function(data, opts) {
             option.dataset.localPath = sc.local_path || '';
             select.appendChild(option);
         });
+        if (window.SelectSearch) {
+            window.SelectSearch.refresh(document.getElementById('storage-class-filter'), select, 'storage classes');
+        }
         if (config.storage_class) {
             select.value = config.storage_class;
             if (!select.value) config.storage_class = '';
@@ -1158,9 +1161,13 @@ socket.on('pvc_list_result', function(data) {
         if (config.existing_pvc_name) {
             select.value = config.existing_pvc_name;
         }
+        if (window.SelectSearch) {
+            window.SelectSearch.refresh(document.getElementById('existing-pvc-filter'), select, 'PVCs');
+        }
     } else {
         logToConsole('⚠️  No PVCs found in namespace', 'warning');
         select.innerHTML = '<option value="">-- No PVCs found --</option>';
+        if (window.SelectSearch) window.SelectSearch.hide(document.getElementById('existing-pvc-filter'));
     }
 });
 

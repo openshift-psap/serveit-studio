@@ -1830,6 +1830,10 @@ socket.on('image_tags_result', function(data) {
             selectEl.appendChild(opt);
         });
         selectEl.style.display = 'block';
+        // Show the tag filter with the live count (e.g. "Filter 2143 tags…")
+        var filterEl = document.getElementById(
+            (selectMap[target] || 'image-tag-select').replace('-select', '-filter'));
+        if (window.SelectSearch) window.SelectSearch.refresh(filterEl, selectEl, 'tags');
         selectEl.onchange = function() {
             var v = this.value;
             if (v && inputEl) {

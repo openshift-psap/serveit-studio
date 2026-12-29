@@ -315,6 +315,9 @@ function loadResumeRuns() {
                     });
                     if (!classes.length) {
                         sel.innerHTML = '<option value="">No storage classes found</option>';
+                        if (window.SelectSearch) window.SelectSearch.hide(document.getElementById('storage-class-modal-filter'));
+                    } else if (window.SelectSearch) {
+                        window.SelectSearch.refresh(document.getElementById('storage-class-modal-filter'), sel, 'storage classes');
                     }
                     modal.classList.add('active');
                     var runId = data.run_id;
