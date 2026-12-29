@@ -57,6 +57,56 @@ window.updateCalibrateCopy = function() {
     }
 };
 
+// Gallery selection + Custom Model knob restore.
+//
+// The gallery renders asynchronously (fetch /api/models → renderModels), so
+// deciding "model not in catalog ⇒ custom" at config-restore time — when zero
+// cards exist yet — flipped the knob ON spuriously, dimmed the gallery and
+// read as a locked page. The knob therefore defaults OFF and is decided only
+// from the loaded catalog: when allModels is populated, decide now; otherwise
+// defer until renderModels() re-invokes this via window.__restoreModelSelection.
+// renderModels() itself marks the matching card 'selected'.
+function restoreModelSelection() {
+    if (!config.model) return;
+    var catalog = (typeof allModels !== 'undefined' && allModels.length) ? allModels : null;
+    var toggle = document.getElementById('custom-model-enabled');
+    var inCatalog = catalog ? catalog.some(function (m) { return m.id === config.model; }) : false;
+
+    if (catalog && (inCatalog || config.use_blis)) {
+        // Default OFF — nothing custom about a catalogued model. Never leave a
+        // stale knob ON (it dead-ends the gallery).
+        if (toggle && toggle.checked) {
+            toggle.checked = false;
+            var body = document.getElementById('custom-model-body');
+            if (body) body.style.display = 'none';
+            var sw = document.getElementById('custom-model-switch');
+            if (sw) { sw.style.background = '#ccc'; sw.querySelector('span').style.transform = 'translateX(0)'; }
+        }
+        var gs = document.getElementById('model-gallery-section');
+        var od = document.getElementById('model-or-divider');
+        if (gs) { gs.style.opacity = '1'; gs.style.pointerEvents = 'auto'; }
+        if (od) { od.style.opacity = '1'; }
+        return;
+    }
+    if (catalog && !inCatalog && !config.use_blis) {
+        // Genuinely custom model — knob ON so the gated input is visible.
+        var custom = document.getElementById('custom-model');
+        if (!custom) return;
+        custom.value = config.model;
+        toggle.checked = true;
+        document.getElementById('custom-model-body').style.display = 'block';
+        var cmSw = document.getElementById('custom-model-switch');
+        if (cmSw) { cmSw.style.background = '#0ea5e9'; cmSw.querySelector('span').style.transform = 'translateX(18px)'; }
+        var gs2 = document.getElementById('model-gallery-section');
+        var od2 = document.getElementById('model-or-divider');
+        if (gs2) { gs2.style.opacity = '0.35'; gs2.style.pointerEvents = 'none'; }
+        if (od2) { od2.style.opacity = '0.35'; }
+        return;
+    }
+    // Catalog not loaded yet — defer; renderModels() (success path) re-invokes.
+    window.__restoreModelSelection = restoreModelSelection;
+}
+
 // Update UI from current config state
 function updateUIFromConfig() {
     // Restore UI selections
@@ -100,27 +150,8 @@ function updateUIFromConfig() {
         selectSingleTestArch(config.single_test_architecture);
     }
 
-    if (config.model) {
-        const modelCards = document.querySelectorAll('.model-card');
-        let found = false;
-        modelCards.forEach(card => {
-            if (card.dataset.model === config.model) {
-                card.classList.add('selected');
-                found = true;
-            }
-        });
-        if (!found && document.getElementById('custom-model')) {
-            document.getElementById('custom-model').value = config.model;
-            document.getElementById('custom-model-enabled').checked = true;
-            document.getElementById('custom-model-body').style.display = 'block';
-            var cmSw = document.getElementById('custom-model-switch');
-            if (cmSw) { cmSw.style.background = '#0ea5e9'; cmSw.querySelector('span').style.transform = 'translateX(18px)'; }
-            var gs = document.getElementById('model-gallery-section');
-            var od = document.getElementById('model-or-divider');
-            if (gs) { gs.style.opacity = '0.35'; gs.style.pointerEvents = 'none'; }
-            if (od) { od.style.opacity = '0.35'; }
-        }
-    }
+    // Gallery selection + Custom Model knob restore.
+    restoreModelSelection();
 
     if (typeof refreshModelInfo === 'function') refreshModelInfo({restore: true});
 

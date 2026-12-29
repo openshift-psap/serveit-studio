@@ -112,6 +112,14 @@ function loadModelGallery() {
             allModels = models;
             buildCategoryFilters();
             renderModels(models);
+            // Resolve the Custom Model knob now that the catalog is known —
+            // deferred from updateUIFromConfig when the gallery wasn't ready.
+            if (typeof window.__restoreModelSelection === 'function') {
+                var _re;
+                try { _re = window.__restoreModelSelection; } catch (e) { _re = null; }
+                window.__restoreModelSelection = null;
+                if (_re) _re();
+            }
             // A previously-selected model that the BLIS catalog can't
             // simulate must not silently carry into the run
             if (config.use_blis && config.model &&
