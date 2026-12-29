@@ -728,10 +728,10 @@ function updateUIFromConfig() {
         }
     }
 
-    // Restore run description
-    if (config.run_description && document.getElementById('run-description-input')) {
-        document.getElementById('run-description-input').value = config.run_description;
-    }
+    // Run description is no longer collected in Step 1 — descriptions live per-run
+    // in Manage Runs (resume overlay, /api/runs/<id>/notes). Drop any stale value
+    // restored from localStorage so it doesn't leak into new runs silently.
+    config.run_description = '';
 
     // Restore advanced vLLM settings
     restoreAdvVllm();

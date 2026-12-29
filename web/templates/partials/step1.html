@@ -18,10 +18,12 @@
                                 <span class="route-top">
                                     <span class="route-cost">Long run</span>
                                 </span>
-                                <span class="route-icon" aria-hidden="true">
-                                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5l9.5 5.25L12 13 2.5 7.75 12 2.5z"/><path d="M2.5 12.25l9.5 5.25 9.5-5.25"/><path d="M2.5 16.75l9.5 5.25 9.5-5.25"/></svg>
+                                <span class="route-head">
+                                    <span class="route-icon" aria-hidden="true">
+                                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5l9.5 5.25L12 13 2.5 7.75 12 2.5z"/><path d="M2.5 12.25l9.5 5.25 9.5-5.25"/><path d="M2.5 16.75l9.5 5.25 9.5-5.25"/></svg>
+                                    </span>
+                                    <span class="route-title">Full configuration sweep</span>
                                 </span>
-                                <span class="route-title">Full configuration sweep</span>
                                 <span class="route-sub">Every supported architecture gets deployed and benchmarked end to end, for this exact model on this exact cluster — <strong>Aggregated</strong>, <strong>PD</strong> disaggregation with split search, and <strong>EP</strong> for MoE.</span>
                                 <span class="route-chips">
                                     <span class="route-chip">Aggregated</span>
@@ -29,10 +31,6 @@
                                     <span class="route-chip">Expert Parallel</span>
                                     <span class="route-chip">EPP tuning</span>
                                     <span class="route-chip">Concurrency calibration</span>
-                                </span>
-                                <span class="route-foot">
-                                    <span class="route-foot-label">Winner named per criterion — throughput · TTFT · ITL · cost</span>
-                                    <span class="route-cta">Start the sweep →</span>
                                 </span>
                             </button>
 
@@ -44,19 +42,17 @@
                                     <span class="route-kicker">No GPU required</span>
                                     <span class="route-cost">Minutes</span>
                                 </span>
-                                <span class="route-icon" aria-hidden="true">
-                                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3h5"/><path d="M10.5 3v5.2L5.3 17a2.1 2.1 0 0 0 1.9 2.8h9.6a2.1 2.1 0 0 0 1.9-2.8L13.5 8.2V3"/><path d="M7.6 14h8.8"/></svg>
+                                <span class="route-head">
+                                    <span class="route-icon" aria-hidden="true">
+                                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3h5"/><path d="M10.5 3v5.2L5.3 17a2.1 2.1 0 0 0 1.9 2.8h9.6a2.1 2.1 0 0 0 1.9-2.8L13.5 8.2V3"/><path d="M7.6 14h8.8"/></svg>
+                                    </span>
+                                    <span class="route-title">Simulation (BLIS)</span>
                                 </span>
-                                <span class="route-title">Simulation (BLIS)</span>
                                 <span class="route-sub">Model the same architectures, TP values and routing decisions on paper — against your scanned cluster, or one you describe — and get the results matrix without deploying anything.</span>
                                 <span class="route-chips">
                                     <span class="route-chip">Zero GPU time</span>
                                     <span class="route-chip">Same TP matrix</span>
                                     <span class="route-chip">Fabric-aware</span>
-                                </span>
-                                <span class="route-foot">
-                                    <span class="route-foot-label">Simulated results — unsupported settings are reported &amp; excluded</span>
-                                    <span class="route-cta">Simulate first →</span>
                                 </span>
                             </button>
                         </div>
@@ -126,14 +122,7 @@
                             </div>
                         </div>
 
-                        <!-- Run description -->
-                        <div class="run-desc">
-                            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l4.2-1.1L19.6 7.5a2.1 2.1 0 0 0-3-3L5.2 15.9 4 20z"/><path d="M13.5 6.5l3 3"/></svg>
-                            <div class="run-desc-body">
-                                <label class="run-desc-label" for="run-description-input">Run description <span>(optional)</span></label>
-                                <input type="text" id="run-description-input" placeholder="e.g. Baseline test with 80% prefix cache on H200s" autocomplete="off" oninput="config.run_description=this.value;saveConfig();">
-                            </div>
-                        </div>
+                        <!-- Run description: intentionally not collected here — editable per run in Manage Runs -->
 
                         <!-- Advanced: specific jobs -->
                         <details class="advanced-section goal-advanced" style="border:1.5px solid #e2e8f0;border-radius:14px;overflow:hidden;margin-top:18px;background:#ffffff;">
@@ -142,27 +131,33 @@
                                 <p style="font-size:0.9em;color:#64748b;margin:0 0 14px;">Not an optimization — fixed tasks. Selecting one morphs the wizard accordingly.</p>
                                 <div class="goal-jobs">
                                     <button type="button" class="job-card goal-pressable" data-goal="config_gen" aria-pressed="false">
+                                        <span class="job-head">
                                         <span class="job-icon" aria-hidden="true">
                                             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h8L19.5 8v13a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 21V4A1.5 1.5 0 0 1 6 2.5z"/><path d="M13.5 2.5V8H19"/><path d="M8.5 13h7M8.5 17h7"/></svg>
                                         </span>
                                         <span class="job-title">Generate configs</span>
-                                        <span class="job-desc">Scans the cluster and renders every deployable configuration for this model — nothing is deployed or benchmarked.</span>
+                                    </span>
+                                    <span class="job-desc">Scans the cluster and renders every deployable configuration for this model — nothing is deployed or benchmarked.</span>
                                         <span class="job-cost">Manifests only</span>
                                     </button>
                                     <button type="button" class="job-card goal-pressable" data-goal="single_test" aria-pressed="false">
+                                        <span class="job-head">
                                         <span class="job-icon" aria-hidden="true">
                                             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.75"/><circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none"/></svg>
                                         </span>
                                         <span class="job-title">Single test</span>
-                                        <span class="job-desc">Deploy one exact architecture, TP and pod count; benchmark it.</span>
+                                    </span>
+                                    <span class="job-desc">Deploy one exact architecture, TP and pod count; benchmark it.</span>
                                         <span class="job-cost">Moderate</span>
                                     </button>
                                     <button type="button" class="job-card goal-pressable" data-goal="long_run" aria-pressed="false">
+                                        <span class="job-head">
                                         <span class="job-icon" aria-hidden="true">
                                             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 13.6-5.7"/><path d="M17.6 2.5v4h-4"/><path d="M20 12a8 8 0 0 1-13.6 5.7"/><path d="M6.4 21.5v-4h4"/></svg>
                                         </span>
                                         <span class="job-title">Soak test</span>
-                                        <span class="job-desc">One deployment, N cycles, never restarted. Catches leaks and drift.</span>
+                                    </span>
+                                    <span class="job-desc">One deployment, N cycles, never restarted. Catches leaks and drift.</span>
                                         <span class="job-cost job-cost-long">Long</span>
                                     </button>
                                 </div>

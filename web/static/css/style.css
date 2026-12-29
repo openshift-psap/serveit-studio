@@ -2615,9 +2615,14 @@
     color: #075985; background: #e0f2fe; border-color: #7dd3fc;
 }
 
+/* Icon + title, icon left of the title */
+#step1-section .route-head { display: flex; align-items: center; gap: 14px; }
+#step1-section .job-head { display: flex; align-items: center; gap: 12px; }
+
 #step1-section .route-icon {
+    flex-shrink: 0;
     display: inline-flex; align-items: center; justify-content: center;
-    width: 54px; height: 54px; border-radius: 16px; margin-top: 2px;
+    width: 56px; height: 56px; border-radius: 16px;
 }
 #step1-section .route-primary .route-icon {
     background: rgba(91, 184, 199, 0.14); border: 1px solid rgba(91, 184, 199, 0.35);
@@ -2646,20 +2651,6 @@
     color: #075985; background: #f0f9ff; border-color: #bae6fd;
 }
 
-#step1-section .route-foot {
-    margin-top: auto; display: flex; align-items: flex-end; justify-content: space-between;
-    gap: 16px; border-top: 1px solid rgba(255, 255, 255, 0.1); padding-top: 14px;
-}
-#step1-section .route-sim .route-foot { border-top-color: #dbeafe; }
-#step1-section .route-foot-label { font-size: 0.8rem; line-height: 1.5; color: #9a9aa2; max-width: 64ch; }
-#step1-section .route-sim .route-foot-label { color: #54748c; }
-#step1-section .route-cta {
-    font-size: 0.92rem; font-weight: 700; color: var(--rh-red-lighter);
-    white-space: nowrap; transition: transform 0.2s ease;
-}
-#step1-section .route-cta-blue { color: #0284c7; }
-#step1-section .route-card:hover .route-cta { transform: translateX(4px); }
-
 /* Selected check badge */
 #step1-section .route-check {
     position: absolute; top: 16px; right: 16px;
@@ -2686,29 +2677,6 @@
 }
 #step1-section .blis-panel-hint {
     font-size: 0.88rem; color: #456a84; line-height: 1.55; margin-bottom: 12px;
-}
-
-/* ── Run description ── */
-#step1-section .run-desc {
-    display: flex; align-items: center; gap: 12px;
-    border: 1.5px solid #e2e8f0; border-radius: 12px; background: #ffffff;
-    padding: 12px 16px; margin-top: 18px;
-    transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-#step1-section .run-desc:focus-within {
-    border-color: var(--rh-red-primary);
-    box-shadow: 0 0 0 3px rgba(42, 123, 136, 0.15);
-}
-#step1-section .run-desc svg { flex-shrink: 0; color: #94a3b8; }
-#step1-section .run-desc-body { flex: 1; min-width: 0; }
-#step1-section .run-desc-label {
-    display: block; font-size: 0.74rem; font-weight: 700;
-    letter-spacing: 0.09em; text-transform: uppercase; color: #64748b; margin-bottom: 3px;
-}
-#step1-section .run-desc-label span { text-transform: none; letter-spacing: 0; font-weight: 500; color: #a8b3c0; }
-#step1-section #run-description-input {
-    width: 100%; border: none; outline: none; background: transparent;
-    font-size: 0.98rem; font-family: var(--font-body); color: var(--rh-black); padding: 2px 0;
 }
 
 /* ── Advanced jobs ── */
@@ -2740,6 +2708,7 @@
     box-shadow: 0 0 0 3px rgba(42, 123, 136, 0.25), 0 12px 30px rgba(42, 123, 136, 0.2);
 }
 #step1-section .job-icon {
+    flex-shrink: 0;
     width: 42px; height: 42px; border-radius: 12px; display: flex;
     align-items: center; justify-content: center;
     background: var(--rh-red-very-pale); border: 1px solid #C9E4E9; color: var(--rh-red-primary);
@@ -2771,13 +2740,10 @@
 
 @media (prefers-reduced-motion: reduce) {
     #step1-section .route-card,
-    #step1-section .route-cta,
     #step1-section .route-check,
-    #step1-section .job-card,
-    #step1-section .run-desc { transition: none; }
+    #step1-section .job-card { transition: none; }
     #step1-section .route-card:hover,
-    #step1-section .job-card:hover,
-    #step1-section .route-card:hover .route-cta { transform: none; }
+    #step1-section .job-card:hover { transform: none; }
 }
 
 /* BLIS manual-cluster switch row — real <label> + focusable checkbox (a11y) */
