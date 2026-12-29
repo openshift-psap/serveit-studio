@@ -2514,12 +2514,12 @@
    Fedora-inspired asymmetric radii (PatternFly 6 "Hero" language),
    dark slate sweep card vs light sky BLIS card. Class names are
    step1-scoped (#step1-section) so other steps are untouched.      */
-#step1-section .goal-hero { margin: 4px 0 30px; max-width: 900px; }
+#step1-section .goal-hero { margin: 2px 0 22px; }
 #step1-section .goal-hero-kicker {
     display: flex; align-items: center; gap: 8px;
-    font-family: var(--font-mono); font-size: 0.72rem; font-weight: 600;
+    font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600;
     letter-spacing: 0.14em; text-transform: uppercase; color: var(--rh-red-primary);
-    margin-bottom: 12px;
+    margin-bottom: 8px;
 }
 #step1-section .goal-hero-dot {
     width: 8px; height: 8px; border-radius: 50%;
@@ -2528,12 +2528,12 @@
 }
 #step1-section .goal-hero-title {
     font-family: var(--font-display); font-weight: 900;
-    font-size: clamp(2rem, 4.4vw, 2.9rem); line-height: 1.12;
-    letter-spacing: -0.03em; color: var(--rh-black);
-    margin-bottom: 12px; text-wrap: balance;
+    font-size: clamp(1.55rem, 2.5vw, 2rem); line-height: 1.15;
+    letter-spacing: -0.025em; color: var(--rh-black);
+    margin-bottom: 6px; white-space: nowrap;
 }
 #step1-section .goal-hero-sub {
-    color: #5b6472; font-size: 1.08rem; line-height: 1.6; max-width: 620px;
+    color: #5b6472; font-size: 0.98rem; line-height: 1.55; max-width: none;
     margin: 0; text-wrap: pretty;
 }
 
@@ -2802,4 +2802,7 @@
     position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
     background: #ffffff; border-radius: 50%;
     transition: transform 0.2s ease; box-shadow: 0 1px 3px rgba(0,0,0,0.25);
+}
+@media (max-width: 720px) {
+    #step1-section .goal-hero-title { white-space: normal; }
 }
