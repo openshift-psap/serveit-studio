@@ -1247,6 +1247,9 @@ def get_model_info():
         from core.optimizer.dpep_search import DPEPSearchMixin
         deepep_supported = bool(archs) and any(
             a in DPEPSearchMixin._DEEPEP_SUPPORTED_ARCHS for a in archs)
+        from core.tp_options import pp_supported_architectures
+        pp_supported = bool(archs) and any(
+            a in pp_supported_architectures() for a in archs)
         mtp_layers = (cfg.get('num_nextn_predict_layers')
                       or cfg.get('mtp_num_hidden_layers')
                       or (text.get('num_nextn_predict_layers') if isinstance(text, dict) else None)
@@ -1268,6 +1271,8 @@ def get_model_info():
             # EP requires experts to sharded; dense models can't use it.
             'ep_supported': is_moe,
             'deepep_supported': deepep_supported,
+            # Pipeline Parallelism needs a listed architecture (vLLM PP support matrix).
+            'pp_supported': pp_supported,
         }
     except Exception as e:
         # Unknown config.json / gated model / network hiccup → wizard continues unclamped.

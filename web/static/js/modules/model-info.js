@@ -323,16 +323,22 @@
                     if (typeof saveConfig === 'function') saveConfig();
                     if (typeof updateStartStepVisibility === 'function') updateStartStepVisibility();
                 }
-                // EP and D-EP are MoE-only. Leverage the same config.json
-                // capability detection the run-time pipeline applies — once the
-                // model is known (selection or the post-download refresh),
-                // untick the knob, once per model, when the model can't run the
-                // path, and blank the card out entirely (disabled, grayed,
-                // reason shown). Applies to BLIS simulations too (same flags).
+                // EP and D-EP are MoE-only; PP needs an architecture on the
+                // vLLM PP support matrix (core/tp_options.pp_supported_architectures).
+                // Leverage the same config.json capability detection the run-time
+                // pipeline applies — once the model is known (selection or the
+                // post-download refresh), untick the knob, once per model, when the
+                // model can't run the path, and blank the card out entirely
+                // (disabled, grayed, reason shown). Applies to BLIS simulations too.
                 var modelId = (config.model || '').trim();
                 if (info.known && modelId) {
-                    var archLabel = { ep: 'EP', dpep: 'D-EP' };
-                    [['ep', info.ep_supported !== false], ['dpep', info.deepep_supported !== false]].forEach(function (pair) {
+                    var archLabel = { ep: 'EP', dpep: 'D-EP', pp: 'Pipeline Parallelism' };
+                    var archReason = {
+                        ep: ' is not a MoE model; there are no experts to shard.',
+                        dpep: ' is not a DeepSeek-class MoE; the DeepEP all-to-all path would not run.',
+                        pp: " is not on the vLLM Pipeline Parallelism support matrix.",
+                    };
+                    [['ep', info.ep_supported !== false], ['dpep', info.deepep_supported !== false], ['pp', info.pp_supported !== false]].forEach(function (pair) {
                         var arch = pair[0], ok = pair[1];
                         var skipKey = 'skip_' + arch;
                         // Marker = "WE auto-unticked it (and for which model)" — set
@@ -353,8 +359,7 @@
                                 if (typeof logToConsole === 'function') {
                                     logToConsole('ℹ️ ' + archLabel[arch] + ' disabled — detected architecture (' +
                                         (info.architecture || 'unknown') + ')' +
-                                        (arch === 'ep' ? ' is not a MoE model; there are no experts to shard.'
-                                                       : ' is not a DeepSeek-class MoE; the DeepEP all-to-all path would not run.'),
+                                        (archReason[arch] || ' cannot run this path.'),
                                         'info');
                                 }
                             }
@@ -380,10 +385,11 @@
                         }
                     });
                 } else {
-                    // Capability unknown (fetch failed) — leave both cards usable.
+                    // Capability unknown (fetch failed) — leave all cards usable.
                     if (typeof window._setArchUnavailable === 'function') {
                         window._setArchUnavailable('ep', null);
                         window._setArchUnavailable('dpep', null);
+                        window._setArchUnavailable('pp', null);
                     }
                 }
                 var mm = (info && info.known) ? (info.max_position_embeddings || null) : null;

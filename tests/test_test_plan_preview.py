@@ -222,6 +222,39 @@ def test_fail_soft_returns_error_payload():
     assert preview['totals']['tests'] >= 0
 
 
+def test_pp_variants_included_for_supported_arch_without_rdma():
+    res = FakeResources(has_rdma=False)
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(), resources=res,
+        model_config=_moe_config(architectures=['LlamaForCausalLM']),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    agg = next(s for s in preview['stages'] if s['kind'] == 'aggregated')
+    pp_items = [it for it in agg['items'] if it['label'].startswith('pp')]
+    assert pp_items, 'expected multi-node PP variants for a PP-supported arch'
+
+
+def test_skip_pp_drops_pp_variants():
+    res = FakeResources(has_rdma=False)
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(skip_pp=True), resources=res,
+        model_config=_moe_config(architectures=['LlamaForCausalLM']),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    agg = next(s for s in preview['stages'] if s['kind'] == 'aggregated')
+    assert not any(it['label'].startswith('pp') for it in agg['items'])
+    # aggregated TP configs themselves are untouched
+    assert any(it['label'].startswith('agg-tp') for it in agg['items'])
+
+
+def test_pp_variants_absent_for_unsupported_arch():
+    res = FakeResources(has_rdma=False)
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(), resources=res,
+        model_config=_moe_config(architectures=['NotASupportedArchForPP']),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    agg = next(s for s in preview['stages'] if s['kind'] == 'aggregated')
+    assert not any(it['label'].startswith('pp') for it in agg['items'])
+
+
 def test_no_rdma_plan_is_aggregated_only():
     res = FakeResources(has_rdma=False)
     preview = test_plan_preview.build_preview(

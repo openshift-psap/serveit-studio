@@ -32,6 +32,16 @@
             </span>
             <span class="arch-pick-knob" aria-hidden="true"></span>
         </button>
+        <button type="button" class="arch-pick active" data-arch="pp" role="switch" aria-checked="true"
+                onclick="toggleArch('pp', this.getAttribute('aria-checked')!=='true')"
+                title="Run pipeline-parallel configurations (multi-node, no RDMA; TP stays node-local)">
+            <span class="arch-pick-body">
+                <span class="arch-pick-name">Pipeline Parallelism</span>
+                <span class="arch-pick-desc">Stages split across nodes · TP stays node-local</span>
+                <span class="arch-pick-na" hidden>Not available — this architecture is not on the vLLM PP support matrix</span>
+            </span>
+            <span class="arch-pick-knob" aria-hidden="true"></span>
+        </button>
     </div>
     <div class="arch-pick-axis" role="group" aria-label="Data-Parallel + Expert-Parallel (DP+EP) — DeepSeek-class MoE">
         <div class="arch-pick-axis-label">Separate axis — composes with either path</div>

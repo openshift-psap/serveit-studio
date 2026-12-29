@@ -381,10 +381,11 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
             gpus = tp * replicas
             agg_items.append({'label': f'agg-tp{tp} · {replicas}×TP{tp} · {gpus} GPU',
                               'tp': tp, 'replicas': replicas, 'gpus': gpus})
-        # PP variants when no RDMA and architecture supports PP
-        for item in _pp_variants(tp_options, total_gpus=total_gpus,
-                                 resources=resources, model_config=model_config):
-            agg_items.append(item)
+        # PP variants when no RDMA and architecture supports PP — unless disabled
+        if not bool(getattr(cfg, 'skip_pp', False)):
+            for item in _pp_variants(tp_options, total_gpus=total_gpus,
+                                     resources=resources, model_config=model_config):
+                agg_items.append(item)
         per_test = BLIS_TEST_S if use_blis else test_duration
         stages.append({'name': 'Aggregated search (full workload)', 'kind': 'aggregated',
                        'exactness': 'exact', 'items': agg_items, 'count': len(agg_items),

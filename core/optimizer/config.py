@@ -170,6 +170,7 @@ class RecipeOptimizerConfig:
     skip_pd: bool = False
     skip_ep: bool = False
     skip_dpep: bool = False
+    skip_pp: bool = False
 
     # LoRA serving: mount N adapters (agent-01..agent-N) on every serving pod.
     # Deployment-level capability — identical adapter set on all ranks/roles

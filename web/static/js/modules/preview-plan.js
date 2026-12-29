@@ -6,7 +6,7 @@
     var _debounce = null;
     var _lastKey = null;
 
-    var ARCH_KEY = { aggregated: 'skip_aggregated', pd: 'skip_pd', ep: 'skip_ep', dpep: 'skip_dpep' };
+    var ARCH_KEY = { aggregated: 'skip_aggregated', pd: 'skip_pd', ep: 'skip_ep', dpep: 'skip_dpep', pp: 'skip_pp' };
 
     // Blank out an architecture the selected model cannot run. Disables the
     // card (no clicks, no knob), shows a short inline reason, and flips
@@ -16,6 +16,7 @@
         var reasonText = {
             ep: 'Not available — this model has no experts to shard',
             dpep: 'Not available — DeepSeek-class MoE only',
+            pp: 'Not available — this architecture does not support Pipeline Parallelism',
         };
         document.querySelectorAll('.arch-pick[data-arch="' + arch + '"]').forEach(function (el) {
             var off = !!reason;
@@ -44,10 +45,11 @@
         var btn = document.querySelector('.arch-pick[data-arch="' + arch + '"]');
         if (btn && btn.disabled) return;
         config[ARCH_KEY[arch]] = !on;
-        if (arch === 'dpep' || arch === 'ep') {
+        if (arch === 'dpep' || arch === 'ep' || arch === 'pp') {
             // The user took over — sticky manual state that survives model
             // switches; clear any auto marker so the capability pass never
             // reverses a deliberate untick (marker means "we unticked it").
+            // Applies to PP too (capability-gated via pp_supported).
             config[arch + '_user_disabled'] = !!config[ARCH_KEY[arch]];
             config[arch + '_auto_disabled_for'] = null;
         }
@@ -192,7 +194,7 @@
                 loraOn: !!config.lora_enabled,
                 loraMode: config.lora_benchmark_mode,
                 skip16: config.skip_tp16 !== false,
-                skipArch: [!!config.skip_aggregated, !!config.skip_pd, !!config.skip_ep, !!config.skip_dpep],
+                skipArch: [!!config.skip_aggregated, !!config.skip_pd, !!config.skip_ep, !!config.skip_dpep, !!config.skip_pp],
                 // Jobs-morph + advanced-vLLM sizing knobs
                 sta: config.single_test_architecture, stp: config.single_test_tp,
                 sr: config.single_test_replicas, spp: config.single_test_pipeline_parallelism,

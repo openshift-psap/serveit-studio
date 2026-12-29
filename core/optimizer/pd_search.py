@@ -593,7 +593,9 @@ class PDSearchMixin:
         gpu_node_count = self.cluster_resources.gpu_node_count if self.cluster_resources else 1
         has_rdma = self.cluster_resources.has_rdma if self.cluster_resources else False
         gpus_per_node = self.cluster_resources.max_gpus_per_node if self.cluster_resources else 8
-        if (gpu_node_count >= 2 and not has_rdma):
+        if getattr(self.config, 'skip_pp', False):
+            self.log("Pipeline Parallelism (PP) — SKIPPED (disabled by user)", 'decision')
+        elif (gpu_node_count >= 2 and not has_rdma):
             # Check if model supports Pipeline Parallelism before testing
             if not self._supports_pp:
                 self.log("⚠️  Skipping PP tests — model does not support Pipeline Parallelism", 'warning')
