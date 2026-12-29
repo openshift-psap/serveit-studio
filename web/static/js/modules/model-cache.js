@@ -13,6 +13,8 @@
     'use strict';
 
     var _downloading = false;
+    var _dlElapsedTimer = null;
+    var _dlStartedAt = 0;
 
     // Client trusts the SERVER-issued dest (stored at download time) — the
     // client cannot know the live Bound PVC set, so it must not recompute it.
@@ -77,6 +79,122 @@
         window._modelDownloadState = state;
         config.model_cache_ready = (state === 'ready');
         _setNextEnabled(state === 'ready' || state === 'idle');
+    }
+
+    // ── Full-page download progress overlay ─────────────────────────────
+    // Blocking overlay on the model step, live from the moment the user
+    // confirms "Start Download" until the result broadcast arrives. It parses
+    // the job's "Downloaded: N/M files (P%)" console lines for a determinate
+    // bar. It is not user-dismissable while downloading: overlays have no
+    // backdrop/Escape dismissal and no close control is rendered, so the
+    // model page stays blocked until the download reaches a terminal state.
+    function _fmtDlElapsed(totalSeconds) {
+        var m = Math.floor(totalSeconds / 60);
+        var s = totalSeconds % 60;
+        return m + ':' + (s < 10 ? '0' : '') + s;
+    }
+
+    function _dlEl(id) { return document.getElementById(id); }
+
+    function _startDlElapsed() {
+        _dlStartedAt = Date.now();
+        clearInterval(_dlElapsedTimer);
+        _dlElapsedTimer = setInterval(function () {
+            var e = _dlEl('model-download-progress-elapsed');
+            if (e) e.textContent = 'Elapsed ' + _fmtDlElapsed(Math.floor((Date.now() - _dlStartedAt) / 1000));
+        }, 1000);
+        var e = _dlEl('model-download-progress-elapsed');
+        if (e) e.textContent = 'Elapsed 0:00';
+    }
+
+    function _stopDlElapsed() {
+        clearInterval(_dlElapsedTimer);
+        _dlElapsedTimer = null;
+    }
+
+    function _resetDlOverlayChrome(icon, title, subtitle, headerBg) {
+        var h = _dlEl('model-download-progress-header');
+        if (h) h.style.background = headerBg;
+        var i = _dlEl('model-download-progress-icon');
+        if (i) i.textContent = icon;
+        var t = _dlEl('model-download-progress-title');
+        if (t) t.textContent = title;
+        var s = _dlEl('model-download-progress-subtitle');
+        if (s) s.textContent = subtitle;
+        var err = _dlEl('model-download-progress-error');
+        if (err) err.style.display = 'none';
+        var foot = _dlEl('model-download-progress-footer');
+        if (foot) foot.style.display = 'none';
+        var note = _dlEl('model-download-progress-note');
+        if (note) note.style.display = 'block';
+    }
+
+    function _showProgressOverlay(model) {
+        var ov = _dlEl('model-download-progress-modal');
+        if (!ov) return;
+        _resetDlOverlayChrome('⬇️', 'Downloading model…', 'Do not close this window — progress appears below',
+                              'linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%)');
+        var spin = _dlEl('model-download-progress-spinner');
+        if (spin) spin.style.display = 'block';
+        var m = _dlEl('model-download-progress-model');
+        if (m) m.textContent = model;
+        var d = _dlEl('model-download-progress-dest');
+        if (d) d.innerHTML = _storageLabel();
+        var st = _dlEl('model-download-progress-status');
+        if (st) st.textContent = 'Waiting for the download job to start…';
+        var bar = _dlEl('model-download-progress-bar');
+        if (bar) bar.style.width = '0%';
+        var detail = _dlEl('model-download-progress-detail');
+        if (detail) detail.textContent = '0 / — files';
+        _startDlElapsed();
+        ov.classList.add('active');
+    }
+
+    function _hideProgressOverlay() {
+        var ov = _dlEl('model-download-progress-modal');
+        if (ov) ov.classList.remove('active');
+        _stopDlElapsed();
+    }
+
+    function _completeProgressOverlay() {
+        var ov = _dlEl('model-download-progress-modal');
+        if (!ov) return;
+        _resetDlOverlayChrome('✅', 'Download complete', 'Model staged — opening your test plan…',
+                              'linear-gradient(135deg, #059669 0%, #047857 100%)');
+        var spin = _dlEl('model-download-progress-spinner');
+        if (spin) spin.style.display = 'none';
+        var note = _dlEl('model-download-progress-note');
+        if (note) note.style.display = 'none';
+        var st = _dlEl('model-download-progress-status');
+        if (st) st.textContent = '✅ Verified and staged';
+        var bar = _dlEl('model-download-progress-bar');
+        if (bar) bar.style.width = '100%';
+        var detail = _dlEl('model-download-progress-detail');
+        if (detail) detail.textContent = 'All files staged';
+        _stopDlElapsed();
+        setTimeout(function () {
+            var modal = _dlEl('model-download-progress-modal');
+            if (modal) modal.classList.remove('active');
+        }, 1600);
+    }
+
+    function _failProgressOverlay(message) {
+        var ov = _dlEl('model-download-progress-modal');
+        if (!ov) return;
+        _resetDlOverlayChrome('❌', 'Download failed', 'The model was not staged',
+                              'linear-gradient(135deg, #ef4444 0%, #b91c1c 100%)');
+        var spin = _dlEl('model-download-progress-spinner');
+        if (spin) spin.style.display = 'none';
+        var note = _dlEl('model-download-progress-note');
+        if (note) note.style.display = 'none';
+        var err = _dlEl('model-download-progress-error');
+        if (err) {
+            err.textContent = message || 'unknown error';
+            err.style.display = 'block';
+        }
+        var foot = _dlEl('model-download-progress-footer');
+        if (foot) foot.style.display = 'flex';
+        _stopDlElapsed();
     }
 
     function _readyHtml(model) {
@@ -216,6 +334,7 @@
     // download completes or the cache verifies, which is by design.
     window.releaseModelLockIfIdle = function () {
         var release = function () {
+            _hideProgressOverlay();
             clearTimeout(window._modelDownloadWatchdog);
             try { localStorage.removeItem('serveit-model-download'); } catch (e) { /* storage may be unavailable */ }
             _downloading = false;
@@ -289,6 +408,7 @@
         try { localStorage.setItem('serveit-model-download', JSON.stringify({ model: model, ts: Date.now() })); } catch (e) {}
         _armDownloadWatchdog('downloading', _makeDownloadTimeoutReset());
         _renderStatus('⬇️ Downloading <strong>' + escapeHtml(model) + '</strong> — progress appears in the console.', 'working');
+        _showProgressOverlay(model);
         // Send the Step-2 decision too — the DB write is async, and the
         // selection-time staging must honor the user's latest storage choice,
         // not whatever the DB still holds.
@@ -340,6 +460,7 @@
             // download state, unlocks the wizard, or clears the resume record.
             return;
         }
+        _failProgressOverlay((data && (data.error || data.reason)) || 'unknown error');
         _setState('error');
         _dropResumeRecordIfModel(model);
         window._clearStagedModel();
@@ -360,6 +481,7 @@
             // Any armed watchdog and the resume record are stale too.
             var stuck = window._modelDownloadState === 'downloading' || window._modelDownloadState === 'blocked';
             if (stuck) {
+                _hideProgressOverlay();
                 clearTimeout(window._modelDownloadWatchdog);
                 _downloading = false;
                 window._downloadingModel = null;
@@ -401,6 +523,7 @@
             window._downloadingModel = null;
             _setModelStepLocked(false);
             if (data && data.mode === 'in_flight') {
+                _hideProgressOverlay();
                 // Requester-only event (server emits sender-scoped): this tab
                 // owns the rejected click — the downloading tab doesn't see it.
                 // The shared resume record stays intact (handled above). Go to
@@ -428,6 +551,7 @@
             var stagedModel = (data && data.model) || '';
             var mismatch = stagedModel && model && stagedModel !== model;
             if (mismatch) {
+                _hideProgressOverlay();
                 // This tab may be blocked/pending/downloading a DIFFERENT model.
                 // The download it tracks will either never broadcast again
                 // (own job silently finished during a restart) or belongs to a
@@ -478,6 +602,7 @@
                 if (data.staged === false) {
                     // Deferred staging (local-disk at storage setup) — nothing
                     // to wait for here, so advance like any other completion.
+                    _hideProgressOverlay();
                     window._clearStagedModel();
                     config.model_cache_ready = true;
                     saveConfig();
@@ -488,6 +613,7 @@
                     _autoAdvance();
                     return;
                 }
+                if (isDownloading) _completeProgressOverlay();
                 if (data.dest) {
                     // Full verified cache — storage setup skips re-stage.
                     config.model_cache_ready = true;
@@ -533,6 +659,31 @@
                 logToConsole('⚠️ ' + msg + ' (see server logs)', 'warning');
             }
         });
+
+        // Drive the blocking progress overlay from the job's console lines.
+        // The download job prints "📥 Downloaded: N/M files (P%)" once per
+        // file; the info-type timestamp prefix is tolerated by the regexes.
+        socket.on('console_log', function (data) {
+            if (window._modelDownloadState !== 'downloading') return;
+            var msg = (data && data.message) || '';
+            var dl = /Downloaded:\s*(\d+)\s*\/\s*(\d+)\s*files[^%]*?(\d+)%/.exec(msg);
+            var bar = _dlEl('model-download-progress-bar');
+            var statusEl = _dlEl('model-download-progress-status');
+            var detail = _dlEl('model-download-progress-detail');
+            if (dl) {
+                var count = parseInt(dl[1], 10);
+                var total = parseInt(dl[2], 10);
+                var pct = parseInt(dl[3], 10);
+                if (bar) bar.style.width = pct + '%';
+                if (detail) detail.textContent = count + ' / ' + total + ' files';
+                if (statusEl) statusEl.textContent = 'Downloading model files…';
+                return;
+            }
+            var totalSize = /Total size:\s*~?([\d.]+)\s*GB/.exec(msg);
+            if (totalSize && statusEl && bar && parseFloat(bar.style.width) === 0) {
+                statusEl.textContent = '~' + totalSize[1] + ' GB of weights to fetch';
+            }
+        });
     }
 
     // ── Restore path: disable Next synchronously if a model is selected but
@@ -574,6 +725,7 @@
                             _setModelStepLocked(true);
                             _armDownloadWatchdog('downloading', _makeDownloadTimeoutReset());
                             _renderStatus('⬇️ Downloading <strong>' + escapeHtml(rec.model) + '</strong> — progress appears in the console (resumed after refresh).', 'working');
+                            _showProgressOverlay(rec.model);
                         };
                         var _unlock = function () {
                             try { localStorage.removeItem('serveit-model-download'); } catch (e) {}

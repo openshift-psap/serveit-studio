@@ -33,6 +33,42 @@
         </div>
     </div>
 
+    <!-- Model download progress overlay — blocks the model page while staging -->
+    <div class="modal-overlay" id="model-download-progress-modal">
+        <div class="modal-content" style="max-width:480px;">
+            <div class="modal-header" id="model-download-progress-header" style="background: linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%);">
+                <div class="modal-header-icon" id="model-download-progress-icon">⬇️</div>
+                <div class="modal-header-text">
+                    <h3 id="model-download-progress-title">Downloading model…</h3>
+                    <p id="model-download-progress-subtitle">Do not close this window — progress appears below</p>
+                </div>
+            </div>
+            <div class="modal-body">
+                <div style="display:flex;align-items:center;gap:14px;margin-bottom:6px;">
+                    <div id="model-download-progress-spinner" style="width:38px;height:38px;flex:0 0 auto;border:4px solid #e2e8f0;border-top-color:#0ea5e9;border-radius:50%;animation:spin 1s linear infinite;"></div>
+                    <div style="min-width:0;">
+                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;word-break:break-all;" id="model-download-progress-model">—</div>
+                        <div style="color:#64748b;font-size:0.82em;margin-top:2px;">to <span id="model-download-progress-dest">—</span></div>
+                    </div>
+                </div>
+                <div id="model-download-progress-status" style="color:#0c4a6e;font-size:0.9em;font-weight:600;margin:14px 0 8px;">Waiting for the download job to start…</div>
+                <div style="background:#e2e8f0;border-radius:10px;height:22px;overflow:hidden;">
+                    <div id="model-download-progress-bar" style="background:linear-gradient(90deg,#0ea5e9,#0369a1);height:100%;width:0%;border-radius:10px;transition:width 0.3s ease;"></div>
+                </div>
+                <div style="display:flex;justify-content:space-between;margin-top:6px;">
+                    <span id="model-download-progress-detail" style="color:#475569;font-size:0.82em;">0 / — files</span>
+                    <span id="model-download-progress-elapsed" style="color:#475569;font-size:0.82em;">Elapsed 0:00</span>
+                </div>
+                <p id="model-download-progress-note" style="color:#94a3b8;font-size:0.75em;margin:12px 0 0;line-height:1.5;">Progress counts files, not bytes — large weight shards take longer per file, and already-present files are skipped instantly.</p>
+                <div id="model-download-progress-error" style="display:none;background:#fef2f2;border-left:4px solid #ef4444;border-radius:8px;padding:12px 14px;margin-top:14px;color:#991b1b;font-size:0.85em;line-height:1.5;"></div>
+            </div>
+            <div class="modal-footer" id="model-download-progress-footer" style="display:none;gap:12px;">
+                <button class="modal-button" style="background:#e2e8f0;color:#475569;" onclick="document.getElementById('model-download-progress-modal').classList.remove('active')">Close</button>
+                <button class="modal-button" style="background:linear-gradient(135deg,#0ea5e9,#0369a1);color:white;" onclick="document.getElementById('model-download-progress-modal').classList.remove('active'); window.showModelDownloadModal()">Retry Download</button>
+            </div>
+        </div>
+    </div>
+
     <!-- REST/API Control Overlay -->
     <div class="modal-overlay" id="rest-control-modal">
         <div class="modal-content">
