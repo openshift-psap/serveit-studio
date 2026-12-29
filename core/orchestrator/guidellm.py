@@ -239,6 +239,15 @@ class GuidellmMixin:
             if _refreshed:
                 config.node_nfs_pvcs = _refreshed
                 _node_pvcs = _refreshed
+            else:
+                # Refresh failed — never render pods against PVC refs that
+                # don't exist. Degrade to shared-cache and say so loudly.
+                if log_callback:
+                    log_callback("⚠️ Per-node storage could not be provisioned — "
+                                 "the workload pod will use the shared model cache instead.")
+                config.node_nfs_pvcs = []
+                config.per_node_storage = False
+                _node_pvcs = []
         # Volume order is part of the pod template hash. Sort so two renders
         # of the same PVC set never trigger a needless rollout.
         _node_pvcs = sorted(_node_pvcs, key=lambda x: (x.get("suffix") or "", x.get("pvc_name") or ""))

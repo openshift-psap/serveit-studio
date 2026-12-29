@@ -141,6 +141,92 @@ def _namespace_uid_range_start(kc: KubectlRunner) -> Optional[int]:
         return None
 
 
+RWX_PROVISIONERS = ('cephfs', 'nfs', 'efs', 'azurefile', 'filestore')
+_NODE_LOCAL_PROVISIONERS = ('topolvm.io', 'rancher.io/local-path',
+                            'kubernetes.io/no-provisioner',
+                            'ebs.csi', 'disk.csi', 'vpc.block')
+
+
+def node_suffix(node: str) -> str:
+    """Node-name suffix used for per-node PVCs (worker-gpu-h200-66lrw -> 66lrw)."""
+    return node.split('.')[0].split('-')[-1]
+
+
+def find_rwx_class(kc: KubectlRunner, suffix: Optional[str] = None,
+                   node_suffixes=()) -> Optional[str]:
+    """Resolve the storage class to back per-node PVCs from the live cluster.
+
+    Per-node PVCs must be multi-attach (RWX-capable) because every pod mounts
+    all of them — node-local block classes are never eligible.
+
+    Resolution order:
+      1. exact purpose-built ``nfs-<suffix>`` class (when suffix is given),
+      2. the first shared ``nfs-*`` class (sorted — 'rwx'-style names are the
+         shared case). Classes named ``nfs-<other-node-suffix>`` are dedicated
+         to that node and are never reused for a different node.
+      3. the first RWX distributed-filesystem class by provisioner substring.
+
+    ``node_suffixes`` — suffixes of every GPU node in play; their dedicated
+    classes are excluded from the shared fallback when resolving for another
+    node. Returns None when nothing suitable exists — callers must fail closed.
+    """
+    import json as _json
+    r = kc.run(['get', 'sc', '-o', 'json'], check=False, timeout=15)
+    if r.returncode != 0:
+        return None
+    try:
+        items = (_json.loads(r.stdout or '{}') or {}).get('items') or []
+    except ValueError:
+        return None
+    names = [((it.get('metadata') or {}).get('name') or '',
+              (it.get('provisioner') or ''))
+             for it in items]
+    all_names = sorted(n for n, _ in names if n)
+    nfs = [n for n in all_names if n.startswith('nfs-') and n != 'nfs']
+    if suffix:
+        exact = f'nfs-{suffix}'
+        if exact in nfs:
+            return exact
+    # Other nodes' dedicated classes are not a shared pool.
+    taken = {f'nfs-{s}' for s in node_suffixes if s and s != suffix}
+    for n in nfs:
+        if n not in taken:
+            return n
+    for n, prov in names:
+        if n in taken:
+            continue
+        if any(p in (prov or '').lower() for p in RWX_PROVISIONERS):
+            return n
+    return None
+
+
+def sc_exists(kc: KubectlRunner, storage_class: Optional[str]) -> bool:
+    """True when the storage class exists on the cluster."""
+    if not storage_class:
+        return False
+    r = kc.run(['get', 'sc', storage_class, '-o', 'name'], check=False, timeout=10)
+    return r.returncode == 0
+
+
+def is_node_local_class(kc: KubectlRunner, storage_class: Optional[str]) -> Optional[str]:
+    """Node-local (RWO-only, node-pinned) provisioner for the class, else None.
+
+    Per-node PVCs must be multi-attach RWX — a pod on node A cannot attach
+    node B's local block volume, so such classes are never eligible. Unknown
+    provisioners return None (treated as unknown, not as node-local).
+    """
+    if not storage_class:
+        return None
+    provisioner = _short(kc, ['get', 'sc', storage_class,
+                              '-o', 'jsonpath={.provisioner}']).lower()
+    if not provisioner:
+        return None
+    for p in _NODE_LOCAL_PROVISIONERS:
+        if p in provisioner:
+            return provisioner
+    return None
+
+
 def _derive_per_node_pvcs(kc: KubectlRunner, gpu_nodes: Optional[List[str]],
                           stated_storage_class: str, log: Callable[[str], None]) -> List[Dict[str, str]]:
     """Derive the per-node model-cache PVC list server-side — the same algorithm
@@ -175,12 +261,10 @@ def _derive_per_node_pvcs(kc: KubectlRunner, gpu_nodes: Optional[List[str]],
     if not nodes:
         return []
 
-    def node_suffix(node: str) -> str:
-        return node.split('.')[0].split('-')[-1]
-
     if stated_storage_class:
         return [{'suffix': node_suffix(n), 'pvc_name': f'model-cache-{node_suffix(n)}',
-                 'storage_class': stated_storage_class} for n in nodes]
+                 'storage_class': stated_storage_class,
+                 'sc_name': stated_storage_class} for n in nodes]
 
     r = kc.run(['get', 'sc', '-o', 'json'], check=False, timeout=15)
     if r.returncode != 0:
@@ -196,28 +280,43 @@ def _derive_per_node_pvcs(kc: KubectlRunner, gpu_nodes: Optional[List[str]],
            if name.startswith('nfs-') and name != 'nfs'}
     resolved: List[Dict[str, str]] = []
     unmatched = []
+    matched_suffixes = set()
     for node in nodes:
-        hit = next((sfx for sfx in nfs if sfx in node), None)
+        hit = next((sfx for sfx in sorted(nfs) if sfx in node), None)
         if hit:
+            matched_suffixes.add(hit)
             resolved.append({'suffix': hit, 'pvc_name': f'model-cache-{hit}',
-                             'storage_class': nfs[hit]})
+                             'storage_class': nfs[hit],
+                             'sc_name': nfs[hit]})
         else:
             unmatched.append(node)
-    if unmatched and nfs:
-        shared_sc = next(iter(nfs.values()))
-        for node in unmatched:
-            s = node_suffix(node)
-            resolved.append({'suffix': s, 'pvc_name': f'model-cache-{s}',
-                             'storage_class': shared_sc})
-    elif unmatched:
-        distributed = ('cephfs', 'nfs', 'efs', 'azurefile', 'filestore')
-        rwx_sc = next((name for name, prov in classes
-                       if any(p in (prov or '').lower() for p in distributed)), None)
-        if rwx_sc:
+    if unmatched:
+        # Shared pool: first an unmatched nfs-* class; else the first RWX
+        # distributed-filesystem class. Classes dedicated to nodes matched in
+        # this loop are never a shared pool.
+        taken = {nfs[sfx] for sfx in matched_suffixes}
+        shared = sorted(cls for sfx, cls in nfs.items() if sfx not in matched_suffixes)
+        shared_sc = shared[0] if shared else next(
+            (name for name, prov in sorted(classes, key=lambda kv: kv[0])
+             if name not in taken
+             and any(p in (prov or '').lower() for p in RWX_PROVISIONERS)),
+            None)
+        if shared_sc:
             for node in unmatched:
                 s = node_suffix(node)
                 resolved.append({'suffix': s, 'pvc_name': f'model-cache-{s}',
-                                 'storage_class': rwx_sc})
+                                 'storage_class': shared_sc,
+                                 'sc_name': shared_sc})
+        # else: nothing resolves for these nodes — fail closed (caller falls
+        # back to the shared PVC path with a loud warning).
+    if len(resolved) != len(nodes):
+        # All-or-nothing: pods mount every per-node PVC and select their own
+        # by node name — a partial set leaves pods on unbacked nodes with no
+        # model. Fall back to the shared PVC path instead.
+        log('⚠️ Per-node cache could not be derived for every GPU node '
+            f'({len(resolved)}/{len(nodes)} resolvable) — refusing a partial set; '
+            'falling back to the shared cache')
+        return []
     if resolved:
         log(f'📦 Derived {len(resolved)} per-node cache PVC(s) from the cluster '
             f'({", ".join(sorted({e["storage_class"] for e in resolved}))}) — no hand-listing needed')
@@ -264,6 +363,9 @@ def _ensure_pvc(kc: KubectlRunner, *, name: str, namespace: str, storage_class: 
     if not storage_class:
         return (f'PVC {name} does not exist and the recipe declares no storage_class — '
                 f'a PVC cannot be created without one (e.g. nfs-rwx)')
+    if not sc_exists(kc, storage_class):
+        return (f'storage class {storage_class} does not exist — cannot create PVC {name}; '
+                f'check the storage class configuration and ask your admin to create it')
     from core.template_manager import TemplateManager
     size = _normalize_size(pvc_size)
     pvc_yaml = TemplateManager().render_template(
@@ -458,8 +560,21 @@ def ensure_model_staged(*, config, log: Callable[[str], None] = logger.info,
                     if not name or not suffix:
                         return _fail('per-node entry missing suffix/pvc_name — cannot stage',
                                      db_path, run_id, jobs)
+                    sc = (entry.get('sc_name') or entry.get('storage_class') or storage_class
+                          or find_rwx_class(kc, suffix,
+                                            [e.get('suffix') for e in entries]))
+                    if not sc:
+                        return _fail(f'no RWX-capable storage class for the per-node cache on '
+                                     f'node suffix {suffix} — create an nfs-<suffix> or shared RWX '
+                                     f'class, or stage into the shared PVC instead',
+                                     db_path, run_id, jobs)
+                    local_prov = is_node_local_class(kc, sc)
+                    if local_prov:
+                        return _fail(f'storage class {sc} is node-local ({local_prov}) — the per-node '
+                                     f'cache requires multi-attach RWX storage; fix the per-node storage class',
+                                     db_path, run_id, jobs)
                     err = _ensure_pvc(kc, name=name, namespace=namespace,
-                                      storage_class=entry.get('storage_class') or storage_class or f'nfs-{suffix}',
+                                      storage_class=sc,
                                       pvc_size=pvc_size,
                                       test_id=test_id, model_name=model, log=log)
                     if err:

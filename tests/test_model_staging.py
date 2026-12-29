@@ -359,6 +359,9 @@ def test_per_node_explicit_list_wins_over_derivation(monkeypatch):
             return FakeResult(1)
         if args[:2] == ['get', 'sc'] and 'json' in args:
             raise AssertionError('derivation must not run when node_nfs_pvcs is given')
+        if args[:2] == ['get', 'sc'] and args[2] == 'nfs-rwx':
+            # eligibility probe (is_node_local_class) — not derivation
+            return FakeResult(0, stdout='nfs.csi.k8s.io')
         if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}' in args:
             return FakeResult(0, stdout='Bound')
         if args[:2] == ['get', 'pvc'] and 'jsonpath={.spec.storageClassName}' in args:

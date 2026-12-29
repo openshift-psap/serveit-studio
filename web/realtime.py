@@ -1233,58 +1233,91 @@ def _check_lws_vct(scanner):
         pass
     return False
 
-def _detect_node_nfs_classes(scanner, resources):
-    """Detect storage classes suitable for per-node storage.
+from core.model_staging import node_suffix
 
-    Per-node storage creates one PVC per GPU node with a local model copy.
-    Works with any RWX-capable storage: NFS, CephFS, or other distributed FS.
+def _detect_node_nfs_classes(scanner, resources):
+    """Detect storage classes suitable for per-node (RWX) model caching.
+
+    Per-node staging creates one PVC per GPU node (model-cache-<suffix>); the
+    inference/benchmark pods mount ALL of them and symlink the node's own, so
+    the backing class MUST be multi-attach (RWX-capable): NFS / CephFS or a
+    similar shared filesystem. Node-local block classes (TopoLVM, local-path,
+    is_local) are NOT eligible — a pod on node A cannot attach node B's RWO,
+    node-pinned volume. Those clusters use the local-disk (hostPath) path
+    instead.
 
     Priority:
-    1. nfs-<suffix> classes matched to GPU node names (purpose-built per-node NFS)
-    2. Any RWX-capable distributed filesystem (CephFS, NFS provisioner, etc.)
+    1. Purpose-built nfs-<suffix> classes matched to GPU node names.
+    2. Any shared RWX-capable distributed filesystem (nfs-* class first,
+       then CephFS/EFS/AzureFile/Filestore by provisioner) — one class
+       backs every unmatched node's per-node PVC.
+    3. Otherwise [] — the UI disables the per-node toggle (fail closed).
+
+    Every entry carries its storage class (sc_name) so downstream creation
+    paths never fabricate one. Entries missing a class are not emitted.
     """
     try:
-        # First: look for purpose-built nfs-<suffix> classes
-        nfs_classes = {}
-        for sc in resources.storage_classes:
-            if sc.name.startswith('nfs-') and sc.name != 'nfs':
-                suffix = sc.name[4:]
-                nfs_classes[suffix] = sc.name
-
-        if nfs_classes:
-            gpu_nodes = [n.name for n in resources.nodes if n.gpus > 0]
-            result = []
-            for node in gpu_nodes:
-                for suffix, sc_name in nfs_classes.items():
-                    if suffix in node:
-                        result.append({'suffix': suffix, 'sc_name': sc_name, 'node': node})
-                        break
-            if result:
-                return result
-            # No GPU node matches any nfs-<suffix> class — the class name is
-            # not a node descriptor (e.g. a shared 'nfs-rwx' class where
-            # 'rwx' is the access mode, not a node). Derive per-node entries
-            # from the GPU node names (same suffix logic as
-            # _ensure_per_node_pvcs) so PVC references are
-            # model-cache-<node-suffix>. Emitting the class suffix here
-            # produced references to non-existent PVCs (model-cache-rwx)
-            # and pods that Pending-fail forever.
-            _shared_sc = next(iter(nfs_classes.values()))
-            return [
-                {'suffix': n.split('.')[0].split('-')[-1], 'sc_name': _shared_sc, 'node': n}
-                for n in gpu_nodes
-            ]
-
-        # Second: look for any distributed/RWX filesystem (CephFS, NFS provisioner, etc.)
-        distributed_provisioners = ('cephfs', 'nfs', 'efs', 'azurefile', 'filestore')
         gpu_nodes = [n.name for n in resources.nodes if n.gpus > 0]
-        for sc in resources.storage_classes:
-            provisioner = getattr(sc, 'provisioner', '') or ''
-            if any(p in provisioner.lower() for p in distributed_provisioners):
-                return [{'suffix': node.split('.')[0].split('-')[-1], 'sc_name': sc.name, 'node': node}
-                        for node in gpu_nodes]
+        if not gpu_nodes:
+            return []
+        sc_list = list(resources.storage_classes or [])
 
-        return []
+        def _is_local(sc):
+            return bool(getattr(sc, 'is_local', False))
+
+        # Multi-attach requirement: eligibility needs the scanner's inferred
+        # access mode to say RWX (or, as a fallback, a known RWX provisioner
+        # when access_mode is absent). An nfs-*-named class inferred RWO is
+        # not eligible.
+        def _is_rwx(sc):
+            am = getattr(sc, 'access_mode', None)
+            if am is not None:
+                return str(am).lower() in ('readwritemany', 'rwx')
+            return any(p in (getattr(sc, 'provisioner', '') or '').lower()
+                       for p in ('cephfs', 'nfs', 'efs', 'azurefile', 'filestore', 'vast', 'weka'))
+
+        # Purpose-built nfs-<suffix> classes only (never is_local, RWX only).
+        nfs_classes = {}
+        for sc in sc_list:
+            if sc.name.startswith('nfs-') and sc.name != 'nfs' and not _is_local(sc) and _is_rwx(sc):
+                nfs_classes[sc.name[4:]] = sc.name
+
+        chosen = {}  # node -> (sc_name, kind)
+        matched = set()
+        remaining = []
+        for node in sorted(gpu_nodes):
+            hit = next((s for s in sorted(nfs_classes) if s in node), None)
+            if hit:
+                chosen[node] = (nfs_classes[hit], 'nfs-dedicated')
+                matched.add(hit)
+            else:
+                remaining.append(node)
+
+        if remaining:
+            from core.model_staging import RWX_PROVISIONERS as distributed
+            taken = {nfs_classes[s] for s in matched}
+            # Shared candidates: nfs-* classes that are not dedicated to a
+            # matched node (e.g. 'rwx') — never reuse a node-named class for
+            # a different node.
+            shared_nfs = sorted({sc for sfx, sc in nfs_classes.items() if sfx not in matched})
+            shared_sc = shared_nfs[0] if shared_nfs else next(
+                (sc.name for sc in sorted(sc_list, key=lambda s: s.name)
+                 if not _is_local(sc) and _is_rwx(sc) and sc.name not in taken
+                 and any(p in (getattr(sc, 'provisioner', '') or '').lower() for p in distributed)),
+                None)
+            if not shared_sc:
+                # A GPU node we cannot serve would leave pods referencing a
+                # PVC that can never exist — report nothing (toggle stays off).
+                return []
+            for node in remaining:
+                chosen[node] = (shared_sc, 'shared-rwx')
+
+        return [{'suffix': node_suffix(n),
+                 'pvc_name': f'model-cache-{node_suffix(n)}',
+                 'sc_name': chosen[n][0],
+                 'kind': chosen[n][1],
+                 'node': n}
+                for n in gpu_nodes]
     except Exception:
         return []
 
@@ -3138,17 +3171,41 @@ def _ensure_node_cache_pvcs(saved_cfg, namespace):
     nfs = saved_cfg.get('node_nfs_pvcs') or []
     if not nfs:
         return False
-    tm = TemplateManager()
-    size = _normalize_pvc_size(saved_cfg.get('pvc_size'))
+    from core.model_staging import find_rwx_class, is_node_local_class
+    kc = KubectlRunner(namespace=namespace)
+    # Resolve one storage class per entry — sc_name from the UI scan wins,
+    # then the derived storage_class key, then live-cluster discovery
+    # (exact nfs-<suffix>, else the shared RWX class). Never invent a name.
+    entries = []
     for entry in nfs:
-        name = entry.get('pvc_name')
-        suffix = entry.get('suffix')
+        name = entry.get('pvc_name') if isinstance(entry, dict) else None
+        suffix = entry.get('suffix') if isinstance(entry, dict) else None
         if not name or not suffix:
             log_to_ui('❌ Per-node NFS entry missing suffix/pvc_name — cannot create the node cache PVC', 'error')
             return False
-        storage_class = f'nfs-{suffix}'
-        r = KubectlRunner(namespace=namespace).run(
-            ['get', 'pvc', name, '-o', 'name'], check=False, timeout=10)
+        sc = (entry.get('sc_name') or entry.get('storage_class')
+              or find_rwx_class(kc, suffix,
+                                [e.get('suffix') for e in nfs if isinstance(e, dict)]))
+        if not sc:
+            log_to_ui(f'❌ No RWX storage class for per-node cache PVC {name} (suffix {suffix}) — '
+                      f'fix Step 2 (rescan) or create an nfs-{suffix} class', 'error')
+            return False
+        chk = kc.run(['get', 'sc', sc, '-o', 'name'], check=False, timeout=10)
+        if chk.returncode != 0:
+            log_to_ui(f'❌ Storage class {sc} for per-node cache PVC {name} does not exist — '
+                      f'fix Step 2 (rescan) or ask your admin to create it', 'error')
+            return False
+        local_prov = is_node_local_class(kc, sc)
+        if local_prov:
+            log_to_ui(f'❌ Storage class {sc} is node-local ({local_prov}) — the per-node cache '
+                      f'requires multi-attach RWX storage; pick a different class in Step 2', 'error')
+            return False
+        entries.append({'pvc_name': name, 'suffix': suffix, 'sc': sc})
+    tm = TemplateManager()
+    size = _normalize_pvc_size(saved_cfg.get('pvc_size'))
+    for entry in entries:
+        name, suffix, storage_class = entry['pvc_name'], entry['suffix'], entry['sc']
+        r = kc.run(['get', 'pvc', name, '-o', 'name'], check=False, timeout=10)
         if r.returncode == 0 and r.stdout.strip():
             continue
         pvc_yaml = tm.render_template(
@@ -3159,18 +3216,15 @@ def _ensure_node_cache_pvcs(saved_cfg, namespace):
             storage_size=size,
             pvc_access_mode=_detect_pvc_access_mode(storage_class),
         )
-        r = KubectlRunner(namespace=namespace).run(
-            ['apply', '-f', '-'], input_data=pvc_yaml, check=False, timeout=60)
+        r = kc.run(['apply', '-f', '-'], input_data=pvc_yaml, check=False, timeout=60)
         if r.returncode != 0:
-            log_to_ui(f'❌ Could not create PVC {name}: {r.stderr.strip()[:150]}', 'error')
+            log_to_ui(f'❌ Could not create PVC {name} ({storage_class}): {r.stderr.strip()[:150]}', 'error')
             return False
-        log_to_ui(f'✅ Created per-node PVC {name}', 'success')
-    for entry in nfs:
-        name = entry.get('pvc_name')
-        if not name:
-            continue
+        log_to_ui(f'✅ Created per-node PVC {name} ({storage_class})', 'success')
+    for entry in entries:
+        name = entry['pvc_name']
         if not _wait_for_pvc_bound(name, namespace, timeout_s=120, poll_s=3):
-            log_to_ui(f'❌ PVC {name} did not become Bound within 2 minutes', 'error')
+            log_to_ui(f'❌ PVC {name} ({entry["sc"]}) did not become Bound within 2 minutes', 'error')
             return False
     return True
 
@@ -4049,7 +4103,8 @@ def handle_setup_storage(data):
                     'pvc_name': (node_nfs_pvcs[0].get('pvc_name') if node_nfs_pvcs else ''),
                     'pvc_display': f'{len(node_nfs_pvcs)}x per-node',
                     'pvc_size': str(pvc_size),
-                    'storage_class': storage_class or ('nfs-' + node_nfs_pvcs[0]['suffix'] if node_nfs_pvcs else 'unknown'),
+                    'storage_class': storage_class or next((e.get('sc_name') for e in (node_nfs_pvcs or [])
+                                                             if isinstance(e, dict) and e.get('sc_name')), 'unknown'),
                     'model': model,
                     'existing': True,   # client: only 'existing' verified-skip paths skip the storage_download_complete wait
                     'job_name': '',
@@ -4073,6 +4128,17 @@ def handle_setup_storage(data):
                 created_pvcs = pm._ensure_per_node_pvcs(_pvc_cfg, log_callback=lambda msg: log_to_ui(msg, 'info'))
                 if created_pvcs:
                     node_nfs_pvcs = created_pvcs
+                else:
+                    # Refresh failed — abort instead of applying pods/jobs
+                    # that reference PVC refs that don't exist.
+                    _pending = [e.get('pvc_name') for e in (node_nfs_pvcs or [])
+                                if isinstance(e, dict) and e.get('pvc_name')]
+                    log_to_ui('❌ Per-node storage could not be provisioned — see console; '
+                              'fix the per-node storage classes (Step 2) and try again', 'error')
+                    _emit_staging_failure('per_node', _pending, [],
+                                          'per-node cache PVCs could not be provisioned — fix the storage classes and try again')
+                    reset_optimization_state('Per-node storage setup failed')
+                    return
 
             # Create serveit-cache PVC for benchmark results (workload pod needs it)
             proc = KubectlRunner(namespace=namespace).run(
@@ -4080,14 +4146,23 @@ def handle_setup_storage(data):
             if proc.returncode != 0:
                 from core import TemplateManager as _TM
                 _tm = _TM()
-                _sc = storage_class or ('nfs-' + node_nfs_pvcs[0]['suffix'] if node_nfs_pvcs else None)
+                _entry_sc = next((e.get('sc_name') for e in node_nfs_pvcs
+                                  if isinstance(e, dict) and e.get('sc_name')), None)
+                _sc = storage_class or _entry_sc
+                _sc_ok = False
                 if _sc:
+                    _chk = KubectlRunner(namespace=namespace).run(
+                        ['get', 'sc', _sc, '-o', 'name'], check=False, timeout=10)
+                    _sc_ok = _chk.returncode == 0
+                if _sc and not _sc_ok:
+                    log_to_ui(f'   ❌ Benchmark results PVC not created: storage class {_sc} does not exist', 'error')
+                elif _sc:
                     _pvc_yaml = _tm.render_template(
                         'prereq/model-cache-pvc.yaml.j2',
                         pvc_name='serveit-cache', namespace=namespace,
                         test_id='serveit-cache', model_name=model,
                         storage_class=_sc, storage_size=50,
-                        pvc_access_mode=_detect_pvc_access_mode(storage_class),
+                        pvc_access_mode=_detect_pvc_access_mode(_sc),
                     )
                     _rc = KubectlRunner(namespace=namespace).run(
                         ['apply', '-f', '-'], input_data=_pvc_yaml, check=False, timeout=30)
@@ -4095,6 +4170,8 @@ def handle_setup_storage(data):
                         log_to_ui(f'   ❌ Benchmark results PVC serveit-cache apply failed: {_rc.stderr.strip()[:150]}', 'error')
                     else:
                         log_to_ui('   ✅ Created serveit-cache PVC (benchmark results)', 'info')
+                else:
+                    log_to_ui('   ⚠️ Benchmark results PVC not created: no storage class known — Stage will re-create it via the shared path', 'info')
 
             timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
             test_id = f'serveit-setup-{timestamp}'
@@ -4163,7 +4240,8 @@ def handle_setup_storage(data):
 
             if download_job_names:
 
-                _sc_display = storage_class or ('nfs-' + node_nfs_pvcs[0]['suffix'] if node_nfs_pvcs else 'unknown')
+                _sc_display = storage_class or next((e.get('sc_name') for e in node_nfs_pvcs
+                                                     if isinstance(e, dict) and e.get('sc_name')), 'unknown')
                 emit('storage_setup_result', {
                     'success': True,
                     'pvc_name': (node_nfs_pvcs[0].get('pvc_name') if node_nfs_pvcs else ''),

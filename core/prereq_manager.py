@@ -676,6 +676,16 @@ class PrereqManager:
                 node_nfs_pvcs = self._ensure_per_node_pvcs(optimizer_config, log)
                 if node_nfs_pvcs:
                     optimizer_config.node_nfs_pvcs = node_nfs_pvcs
+                else:
+                    # Fail closed: pods mount whatever is listed in
+                    # node_nfs_pvcs — never reference PVCs that don't exist.
+                    # Degrade to the shared-cache path and say so.
+                    if (getattr(optimizer_config, "per_node_storage", False)
+                            or getattr(optimizer_config, "node_nfs_pvcs", None)):
+                        log("   ⚠️ Per-node storage could not be provisioned — "
+                            "workload pods will use the shared model cache instead")
+                    optimizer_config.node_nfs_pvcs = []
+                    optimizer_config.per_node_storage = False
 
             # Deploy in order (RBAC -> ConfigMap -> Service -> Deployment -> InferencePool -> Gateway)
             configmap_template = f"prereq/gaie-configmap-{architecture}.yaml.j2"
@@ -1844,53 +1854,64 @@ class PrereqManager:
         gpu_nodes = [n.strip() for n in r.stdout.strip().splitlines() if n.strip()]
 
         storage_class = getattr(config, "storage_class", None)
-        nfs_classes = {}
-        if not storage_class:
-            r = self.kubectl.run(
-                ["get", "sc", "-o", 'jsonpath={range .items[*]}{.metadata.name}{"\\n"}{end}'], check=False
-            )
-            if r.returncode == 0:
-                for sc in r.stdout.strip().splitlines():
-                    sc = sc.strip()
-                    if sc.startswith("nfs-") and sc != "nfs":
-                        nfs_classes[sc[4:]] = sc
-                        self._ensure_nfs_mount_options(sc, log)
+        from core.model_staging import find_rwx_class, sc_exists, node_suffix
+        entries = getattr(config, "node_nfs_pvcs", None) or []
+        entries_by_suffix = {e.get("suffix"): e for e in entries
+                             if isinstance(e, dict) and e.get("suffix")}
 
         node_nfs_pvcs = []
         pvc_size = getattr(config, "pvc_size", None) or "200Gi"
+        from core.model_staging import _NODE_LOCAL_PROVISIONERS
+        created_pvcs = []
+
+        def _rollback_created():
+            # Fail closed AND clean: never leave PVCs behind from this run
+            # that no workload will reference.
+            self._delete_pvcs_best_effort(created_pvcs, log)
+
         for node in gpu_nodes:
-            # Match the node to an nfs-<suffix> storage class
+            # Prefer the scan-time entries (UI writes suffix+sc_name there);
+            # fall back to the node-name suffix. Never fabricate a class.
             short_name = node.split(".")[0]
-            suffix = None
-            for nfs_suffix in nfs_classes:
-                if nfs_suffix in node:
-                    suffix = nfs_suffix
-                    break
+            suffix = next((s for s in sorted(entries_by_suffix) if s in node), None)
             if not suffix:
-                suffix = short_name.split("-")[-1]
-            pvc_name = f"model-cache-{suffix}"
-            node_nfs_pvcs.append({"suffix": suffix, "pvc_name": pvc_name})
+                suffix = node_suffix(node)
+            entry = entries_by_suffix.get(suffix) or {}
+            pvc_name = entry.get("pvc_name") or f"model-cache-{suffix}"
+            sc = (entry.get("sc_name") or entry.get("storage_class")
+                  or storage_class
+                  or find_rwx_class(self.kubectl, suffix,
+                                    [node_suffix(n) for n in gpu_nodes]))
+            if not sc:
+                log(f"   ❌ Node {node}: no RWX storage class for the per-node cache "
+                    f"(need an nfs-{suffix} class or a shared RWX class such as nfs-rwx)")
+                _rollback_created()
+                return []
+            if not sc_exists(self.kubectl, sc):
+                log(f"   ❌ Node {node}: storage class {sc} does not exist — the per-node cache "
+                    f"cannot be provisioned (check the storage classes for this run)")
+                _rollback_created()
+                return []
+            r_prov = self.kubectl.run(["get", "sc", sc, "-o", "jsonpath={.provisioner}"], check=False)
+            provisioner = (r_prov.stdout or "").strip() if r_prov.returncode == 0 else ""
+            if any(p in provisioner for p in _NODE_LOCAL_PROVISIONERS):
+                log(f"   ❌ Node {node}: storage class {sc} is node-local ({provisioner}) — "
+                    "per-node PVCs must be multi-attach (RWX); refusing to provision")
+                _rollback_created()
+                return []
+            if "nfs" in provisioner.lower():
+                self._ensure_nfs_mount_options(sc, log)
 
             # Check if PVC already exists
-            r = self.kubectl.run(["get", "pvc", pvc_name, "-n", self.namespace], check=False)
+            r = self.kubectl.run(["get", "pvc", pvc_name, "-n", self.namespace,
+                                  "-o", "jsonpath={.spec.storageClassName}"], check=False)
             if r.returncode == 0:
+                existing_sc = (r.stdout or "").strip()
+                reported = existing_sc or sc
+                log(f"   ✓ PVC {pvc_name} already exists (class: {reported})")
+                node_nfs_pvcs.append({"suffix": suffix, "pvc_name": pvc_name,
+                                      "sc_name": reported, "storage_class": reported})
                 continue
-
-            # Use user-selected storage class, fallback to nfs-<suffix> if available
-            sc = storage_class or nfs_classes.get(suffix)
-            if not sc:
-                log(f"   ⚠️  No storage class for node {node} (suffix {suffix})")
-                continue
-
-            # Detect the access mode supported by this storage class
-            access_mode = "ReadWriteMany"
-            r_prov = self.kubectl.run(["get", "sc", sc, "-o", "jsonpath={.provisioner}"], check=False)
-            if r_prov.returncode == 0:
-                provisioner = r_prov.stdout.strip()
-                if any(
-                    p in provisioner for p in ("topolvm.io", "rancher.io/local-path", "kubernetes.io/no-provisioner")
-                ):
-                    access_mode = "ReadWriteOnce"
 
             pvc_yaml = json.dumps(
                 {
@@ -1902,24 +1923,41 @@ class PrereqManager:
                         "labels": {"app": "serveit-cache", "node-suffix": suffix},
                     },
                     "spec": {
-                        "accessModes": [access_mode],
+                        "accessModes": ["ReadWriteMany"],
                         "storageClassName": sc,
                         "resources": {"requests": {"storage": pvc_size}},
                     },
                 }
             )
             r = self.kubectl.run(["apply", "-f", "-", "-n", self.namespace], input_data=pvc_yaml, check=False)
-            if r.returncode == 0:
-                log(f"   ✅ Created PVC {pvc_name} ({sc})")
-            else:
-                log(f"   ❌ Failed to create PVC {pvc_name}: {r.stderr}")
+            if r.returncode != 0:
+                log(f"   ❌ Failed to create PVC {pvc_name} ({sc}): {r.stderr}")
+                _rollback_created()
+                return []
+            log(f"   ✅ Created PVC {pvc_name} ({sc})")
+            created_pvcs.append(pvc_name)
+            node_nfs_pvcs.append({"suffix": suffix, "pvc_name": pvc_name,
+                                  "sc_name": sc, "storage_class": sc})
 
         if node_nfs_pvcs:
-            log(f"   📦 Per-node NFS storage: {len(node_nfs_pvcs)} PVCs for {len(gpu_nodes)} GPU nodes")
+            classes = ", ".join(sorted({e["sc_name"] for e in node_nfs_pvcs}))
+            log(f"   📦 Per-node storage: {len(node_nfs_pvcs)} PVCs for {len(gpu_nodes)} GPU nodes (class: {classes})")
         else:
-            log("   ⚠️  No matching NFS storage classes found for GPU nodes")
+            log("   ⚠️  No per-node cache PVCs provisioned")
 
         return node_nfs_pvcs
+
+    def _delete_pvcs_best_effort(self, pvc_names, log):
+        """Best-effort cleanup of PVCs created earlier in the same call."""
+        for name in pvc_names:
+            r = self.kubectl.run(
+                ["delete", "pvc", name, "-n", self.namespace, "--ignore-not-found", "--wait=false"],
+                check=False,
+            )
+            if r.returncode == 0:
+                log(f"   🧹 Deleted PVC {name} created earlier in this run (avoiding an orphaned per-node cache)")
+            else:
+                log(f"   ⚠️ Could not delete PVC {name} during cleanup: {(r.stderr or '').strip()[:150]}")
 
     def _ensure_nfs_mount_options(self, sc_name, log=None):
         """Ensure NFS storage class has vers=3 mount option (NFSv3 fallback)."""

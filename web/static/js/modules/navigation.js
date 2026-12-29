@@ -47,7 +47,7 @@ window.handleStorageClassChange = function(selectedOption) {
     var localPath = sc ? sc.local_path : '';
     var perNodeGroup = document.getElementById('per-node-storage-group');
     var toggle = document.getElementById('per-node-storage-toggle');
-    var descEl = perNodeGroup ? perNodeGroup.querySelector('div[style*="color:#64748b"]') : null;
+    var descEl = (perNodeGroup && typeof perNodeGroup.querySelector === 'function') ? perNodeGroup.querySelector('div[style*="color:#64748b"]') : null;
     if (!perNodeGroup || !toggle) return;
 
     if (isLocal) {
@@ -71,9 +71,9 @@ window.handleStorageClassChange = function(selectedOption) {
                    'The model is downloaded once and instantly available on every node. ' +
                    'When enabled, ServeIT Studio creates one shared PVC instead of per-node volumes.';
         } else {
-            desc = 'Each node gets its own NFS-backed PVC for model caching. Pods are automatically linked ' +
-                   'to their node\'s local NFS share via symlink. The model is downloaded once per node and ' +
-                   'shared by all pods on that node.';
+            desc = 'Per-node RWX storage — each node gets its own model-cache PVC backed by shared RWX-capable ' +
+                   'storage (NFS/CephFS/VAST/Weka). Pods are automatically linked to their node\'s PVC via symlink. ' +
+                   'The model is downloaded once per node and shared by all pods on that node.';
         }
         if (descEl) descEl.textContent = desc;
     }
@@ -844,10 +844,15 @@ window.renderClusterResources = function(data, opts) {
         if (selOpt) window.handleStorageClassChange && window.handleStorageClassChange(selOpt);
     }
 
-    // Per-node storage toggle
+    // Per-node storage toggle — enabled only when the scan found RWX-capable
+    // backing for per-node PVCs (dedicated nfs-<node> classes or a shared RWX
+    // class). Local/node-pinned block classes (TopoLVM etc.) don't qualify:
+    // pods mount every per-node PVC, so the class must be multi-attach.
     var perNodeGroup = document.getElementById('per-node-storage-group');
+    var _qs = function(el, sel) { return (el && typeof el.querySelector === 'function') ? el.querySelector(sel) : null; };
     if (perNodeGroup) {
-        var hasNodeNfs = data.node_nfs_classes && data.node_nfs_classes.length > 0;
+        var nodeNfs = data.node_nfs_classes || [];
+        var hasNodeNfs = nodeNfs.length > 0;
         var selectedScName = select ? select.value : '';
         var selectedSc = (window._storageClassList || []).find(function(s) { return s.name === selectedScName; });
         var selectedIsLocal = selectedSc && selectedSc.is_local;
@@ -856,7 +861,11 @@ window.renderClusterResources = function(data, opts) {
         } else if (!hasNodeNfs) {
             perNodeGroup.style.opacity = '0.4';
             perNodeGroup.style.pointerEvents = 'none';
-            perNodeGroup.title = 'No per-node NFS storage classes found (nfs-<node-suffix>).';
+            perNodeGroup.title = 'No RWX-capable storage for per-node caching — need an nfs-<node> class or a shared RWX class (e.g. nfs-rwx); none detected';
+            var _offToggle = _qs(perNodeGroup, '.vllm-toggle');
+            if (_offToggle) _offToggle.classList.remove('active');
+            var _offDesc = _qs(perNodeGroup, 'div[style*="color:#64748b"]');
+            if (_offDesc) _offDesc.textContent = 'Requires RWX-capable storage (nfs-<node> classes or a shared RWX class such as NFS/CephFS) — none detected on this cluster.';
             if (config.per_node_storage) {
                 config.per_node_storage = false;
                 config.node_nfs_pvcs = [];
@@ -864,11 +873,29 @@ window.renderClusterResources = function(data, opts) {
                 if (typeof window._invalidateStagedModel === 'function') window._invalidateStagedModel();
             }
         } else {
+            var _scNames = [];
+            nodeNfs.forEach(function(c) {
+                if (c.sc_name && _scNames.indexOf(c.sc_name) === -1) _scNames.push(c.sc_name);
+            });
+            var _dedicated = nodeNfs.some(function(c) { return c.kind === 'nfs-dedicated'; });
             perNodeGroup.style.opacity = '1';
             perNodeGroup.style.pointerEvents = 'auto';
-            perNodeGroup.title = data.node_nfs_classes.length + ' per-node NFS classes available';
-            var _newNfs = data.node_nfs_classes.map(function(c) {
-                return {suffix: c.suffix, pvc_name: 'model-cache-' + c.suffix};
+            perNodeGroup.title = _dedicated
+                ? 'Dedicated per-node classes matched to GPU nodes: ' + _scNames.join(', ')
+                : 'Per-node PVCs on shared RWX class ' + _scNames.join(', ');
+            var _desc = _qs(perNodeGroup, 'div[style*="color:#64748b"]');
+            if (_desc) {
+                _desc.textContent = (_dedicated
+                    ? 'Each node gets its own model-cache PVC on a dedicated class (' + _scNames.join(', ') + '). '
+                    : 'Each node gets its own model-cache PVC on shared RWX class ' + _scNames.join(', ') + '. ')
+                    + 'The model is downloaded once per node and shared by all pods on that node.';
+            }
+            var _newNfs = nodeNfs.map(function(c) {
+                return {suffix: c.suffix,
+                        pvc_name: c.pvc_name || ('model-cache-' + c.suffix),
+                        sc_name: c.sc_name || null,
+                        storage_class: c.sc_name || null,
+                        kind: c.kind || 'shared-rwx'};
             });
             // Invalidate only when the scan actually changed the list — a
             // cached re-render (page restore) must not wipe the verified flag.

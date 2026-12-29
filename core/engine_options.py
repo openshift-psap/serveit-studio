@@ -169,7 +169,7 @@ REGISTRY: List[OptionSpec] = [
     _i('per_node_storage', 'ServeIt Sizing',
        'Per-node NFS model cache: create one PVC per GPU node (model-cache-<node-suffix>) and symlink it into pods instead of a single shared PVC. The model is downloaded once per node. Pass an nfs storage_class to choose the class; without one ServeIt auto-detects nfs-<suffix> classes.', 'bool'),
     _i('node_nfs_pvcs', 'ServeIt Sizing',
-       'Explicit per-node NFS PVCs (list of {suffix, pvc_name}). Skips auto-discovery; use when nfs-<suffix> storage classes are absent but per-node PVCs already exist.', 'nfs-pvcs'),
+       'Explicit per-node PVCs (list of {suffix, pvc_name[, sc_name]}). Skips auto-discovery; the named PVCs must already exist or be creatable on the given sc_name (or a shared RWX class).', 'nfs-pvcs'),
     _i('warmup_enabled', 'ServeIt Sizing',
        'GuideLLM warmup phase (default on). Warmup requests run before the measurement window and are excluded from the reported metric percentiles. Set false to disable warmup entirely. Real GPU benchmarks only; ignored by BLIS.', 'bool'),
     _i('warmup_duration_s', 'ServeIt Sizing',
@@ -279,7 +279,16 @@ def _coerce(spec: OptionSpec, value, warnings: List[str], path: str):
                 sfx = str(e.get('suffix') or '').strip()
                 pvc = str(e['pvc_name']).strip()
                 if not pvc or len(pvc) > 100: raise ValueError('node_nfs_pvcs pvc_name must be a valid PVC name')
-                out.append({'suffix': sfx, 'pvc_name': pvc})
+                entry = {'suffix': sfx, 'pvc_name': pvc}
+                sc = e.get('sc_name') or e.get('storage_class')
+                if sc:
+                    sc = str(sc).strip()
+                    if not sc or len(sc) > 100: raise ValueError('node_nfs_pvcs storage class must be a valid class name')
+                    entry['sc_name'] = sc
+                    entry['storage_class'] = sc
+                if e.get('kind'):
+                    entry['kind'] = str(e['kind']).strip()
+                out.append(entry)
             return out
         if vt == 'kv-entries':
             if not isinstance(value, list): raise ValueError('expected a list of {key, value} objects')
