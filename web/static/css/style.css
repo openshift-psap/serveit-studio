@@ -2772,3 +2772,187 @@
 @media (max-width: 720px) {
     #step1-section .goal-hero-title { white-space: normal; }
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   ServeIt Studio — UI refresh (Step 1 design language, app-wide)
+   Dark slate sidebar, fedora radii, Syne display type, mono kickers,
+   teal glow accents. Additive overrides — JS hooks untouched.
+   ══════════════════════════════════════════════════════════════════════ */
+
+::selection { background: rgba(91, 184, 199, 0.35); }
+
+/* ── Sidebar: dark slate ── */
+.sidebar {
+    background: linear-gradient(180deg, #1E1E24 0%, #15151A 100%);
+    border-right: 1px solid #26262C;
+}
+.sidebar-header { border-bottom: 1px solid #26262C; }
+.sidebar-header::before {
+    height: 2px;
+    background: linear-gradient(90deg, transparent, rgba(91, 184, 199, 0.75) 30%, rgba(91, 184, 199, 0.75) 70%, transparent);
+}
+.sidebar-nav::-webkit-scrollbar { width: 8px; }
+.sidebar-nav::-webkit-scrollbar-track { background: transparent; }
+.sidebar-nav::-webkit-scrollbar-thumb { background: #34343C; border-radius: 4px; }
+.sidebar-section-label {
+    color: #7D7D85; font-family: var(--font-mono); font-size: 0.64rem;
+    font-weight: 600; letter-spacing: 0.18em; padding: 14px 16px 6px;
+}
+.sidebar-separator { background: #26262C; }
+.sidebar-footer {
+    border-top: 1px solid #26262C; color: #9A9AA2;
+    font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.1em;
+    text-transform: uppercase;
+}
+.step-indicator { color: #B9B9C1; border-radius: 10px; }
+.step-indicator:hover { background: rgba(255, 255, 255, 0.05); }
+.step-indicator.active {
+    background: linear-gradient(90deg, rgba(91, 184, 199, 0.14), rgba(91, 184, 199, 0.02));
+    box-shadow: inset 3px 0 0 #5BB8C7;
+}
+.step-number { background: #222228; border-color: #34343C; color: #A1A1AA; border-radius: 12px; }
+.step-number:hover { border-color: #5BB8C7; color: #E4E4E7; }
+.step-indicator.active .step-number {
+    background: #5BB8C7; border-color: #5BB8C7; color: #082F38;
+    box-shadow: 0 0 16px rgba(91, 184, 199, 0.4);
+}
+.step-indicator.completed .step-number {
+    background: #3BAA3B; border-color: #3BAA3B; color: #08150C;
+    box-shadow: 0 0 12px rgba(59, 170, 59, 0.35);
+}
+.step-label { color: #C9C9CF; }
+.step-indicator.active .step-label { color: #FFFFFF; }
+.step-indicator.completed .step-label { color: #A9D4B4; }
+
+/* ── Breadcrumb / console toolbar: slimmer accent line, hairline borders ── */
+.breadcrumb-bar { border-bottom: 1px solid #E2E8F0; border-right: 1px solid #E2E8F0 !important; }
+.console-toolbar { border-bottom: 1px solid #E2E8F0; background: #FFFFFF; }
+.breadcrumb-bar::before,
+.console-toolbar::before {
+    height: 2px;
+    background: linear-gradient(90deg, transparent, rgba(42, 123, 136, 0.45), transparent);
+}
+
+/* ── Wizard content: faint dot grid + cooler panel tone ── */
+.panel,
+.panel-content { background: #F2F5F7; }
+.panel-content {
+    background-image: radial-gradient(rgba(42, 123, 136, 0.06) 1px, transparent 1.2px);
+    background-size: 20px 20px;
+}
+.panel-content::-webkit-scrollbar { width: 10px; }
+.panel-content::-webkit-scrollbar-track { background: transparent; }
+.panel-content::-webkit-scrollbar-thumb { background: #C6CFD6; border-radius: 5px; }
+
+/* ── Step hero: per-step kicker + title (markup: .step-hero) ── */
+.step-hero { margin: 2px 0 4px; }
+.step-kicker {
+    display: flex; align-items: center; gap: 8px;
+    font-family: var(--font-mono); font-size: 0.68rem; font-weight: 600;
+    letter-spacing: 0.16em; text-transform: uppercase; color: var(--rh-red-primary);
+    margin-bottom: 8px;
+}
+.step-kicker-dot {
+    width: 8px; height: 8px; border-radius: 50%; background: var(--rh-red-primary);
+    box-shadow: 0 0 0 4px rgba(42, 123, 136, 0.15); flex-shrink: 0;
+}
+.step-section .step-hero-title {
+    font-family: var(--font-display); font-weight: 900;
+    font-size: clamp(1.45rem, 2vw, 1.8rem); line-height: 1.15;
+    letter-spacing: -0.025em; margin: 0 0 8px; color: var(--rh-black);
+}
+.step-section .description.step-hero-sub {
+    color: #5B6472; font-size: 0.97rem; line-height: 1.55;
+    margin: 0 0 22px; max-width: 100ch;
+}
+
+/* ── Cards: white, softer border, fedora-ish radius, hover lift, selected ring ── */
+.arch-card {
+    background: #FFFFFF;
+    border: 1.5px solid #E2E8F0;
+    border-radius: 16px;
+    padding: 26px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.arch-card:hover {
+    border-color: var(--rh-red-light);
+    transform: translateY(-4px);
+    box-shadow: 0 18px 38px rgba(42, 123, 136, 0.18);
+}
+.arch-card.selected {
+    border-color: var(--rh-red-primary);
+    background: var(--rh-red-very-pale);
+    box-shadow: 0 0 0 3px rgba(42, 123, 136, 0.25), 0 14px 32px rgba(42, 123, 136, 0.2);
+}
+
+/* ── Chips: teal-tinted pills ── */
+.chip {
+    background: #E8F4F5; color: #1F6672; border: 1px solid #B9DDE1;
+    border-radius: 999px; padding: 5px 13px; font-size: 0.88em; font-weight: 600;
+}
+
+/* ── Primary CTA: match Step 1 radii/type scale ── */
+.action-button {
+    border-radius: 14px;
+    font-size: 1.02em;
+    letter-spacing: 0.08em;
+}
+
+/* ── Inputs: unified teal focus ring (incl. inline-styled fields) ── */
+.panel-content input[type="text"]:focus,
+.panel-content input[type="number"]:focus,
+.panel-content input[type="password"]:focus,
+.panel-content input[type="search"]:focus,
+.panel-content select:focus,
+.panel-content textarea:focus {
+    outline: none !important;
+    border-color: var(--rh-red-primary) !important;
+    box-shadow: 0 0 0 3px rgba(42, 123, 136, 0.18) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .arch-card,
+    .action-button,
+    .step-number,
+    .step-indicator { transition: none !important; }
+    .arch-card:hover,
+    .action-button:hover:not(:disabled) { transform: none !important; }
+}
+
+/* ── Shared panels: match the refreshed card language ── */
+.model-card { border-radius: 14px; background: #FFFFFF; border: 1.5px solid #E2E8F0; }
+.model-card:hover { background: var(--rh-red-very-pale); }
+.model-card.selected { background: var(--rh-red-very-pale); }
+.custom-input-box { border-radius: 14px; background: #FFFFFF; border: 1.5px solid #E2E8F0; }
+.info-box {
+    background: var(--rh-red-very-pale); border: 1px solid #C9E4E9;
+    border-left: 5px solid var(--rh-red-primary); border-radius: 12px;
+}
+.search-box { border-radius: 12px !important; }
+.input-grid .input-group,
+.input-group { border-radius: 12px; }
+.preset-group { border-radius: 12px; }
+.advanced-section { border-radius: 16px !important; }
+.advanced-section > summary { border-radius: 14px; }
+
+/* ── Arch picker: align title with the Syne/kicker language ── */
+.arch-pick-title { font-family: var(--font-display); font-weight: 800; letter-spacing: -0.015em; }
+.arch-pick-panel { border-radius: 16px; }
+
+/* ── Disabled Continue buttons: mute inline red gradients ── */
+.panel-content .action-button:disabled {
+    background: #CBD5E1 !important;
+    color: #64748B !important;
+    border: 1.5px solid #B7C3CD !important;
+    box-shadow: none !important;
+    cursor: not-allowed !important;
+    transform: none !important;
+}
+
+/* ── Sidebar logo: intentional white chip on the dark header ── */
+.sidebar-header img {
+    background: #FFFFFF;
+    border-radius: 14px;
+    padding: 7px 14px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}

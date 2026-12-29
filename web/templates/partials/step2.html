@@ -1,11 +1,14 @@
                     <div class="step-section" id="step2-section">
-                        <div style="display: flex; justify-content: space-between; align-items: center;">
-                            <h3>Infrastructure & Deployment</h3>
-                            <button id="rescan-cluster-btn" onclick="rescanCluster()" style="display: none; padding: 6px 14px; background: #0ea5e9; color: white; border: none; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.2s;">
+                        <div class="step-hero" style="display: flex; justify-content: space-between; align-items: flex-start; gap: 18px;">
+                            <div>
+                                <div class="step-kicker"><span class="step-kicker-dot"></span> Step 2 · Infrastructure</div>
+                                <h3 class="step-hero-title">Infrastructure &amp; Deployment</h3>
+                                <p class="description step-hero-sub">Select which llm-d version to deploy, configure cluster hardware, and set up model storage.</p>
+                            </div>
+                            <button id="rescan-cluster-btn" onclick="rescanCluster()" style="display: none; flex-shrink: 0; margin-top: 6px; padding: 9px 18px; background: #0ea5e9; color: white; border: none; border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.2s;">
                                 Re-scan Hardware
                             </button>
                         </div>
-                        <p class="description">Select which llm-d version to deploy, configure cluster hardware, and set up model storage.</p>
 
                         <!-- Container Image Selection (hidden in BLIS mode — nothing is deployed) -->
                         <div id="images-card" style="border:2px solid #0ea5e9;border-radius:12px;overflow:hidden;margin-bottom:20px;">

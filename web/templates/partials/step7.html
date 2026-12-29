@@ -1,6 +1,9 @@
                     <div class="step-section" id="step7-section" style="display: none;">
-                        <h3>EPP Configuration</h3>
-                        <p class="description">Configure how the gateway routes inference requests to your pods. The Endpoint Picker (EPP) uses scoring plugins to decide which pod handles each request.</p>
+                        <div class="step-hero">
+                            <div class="step-kicker"><span class="step-kicker-dot"></span> Step 7 · EPP &amp; Routing</div>
+                            <h3 class="step-hero-title">EPP Configuration</h3>
+                            <p class="description step-hero-sub">Configure how the gateway routes inference requests to your pods. The Endpoint Picker (EPP) uses scoring plugins to decide which pod handles each request.</p>
+                        </div>
 
                         <!-- EPP Mode Toggle -->
                         <div class="vllm-toggle" id="epp-custom-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');document.getElementById('epp-custom-enabled').checked=on;toggleEppCustomMode(on);" style="margin-bottom:20px;">
