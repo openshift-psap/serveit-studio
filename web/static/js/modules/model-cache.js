@@ -55,7 +55,10 @@
         btn.style.opacity = on ? '1' : '0.5';
         btn.style.cursor = on ? 'pointer' : 'not-allowed';
         btn.textContent = on ? 'Continue to Test Plan →'
-            : (window._modelDownloadState === 'downloading' ? 'Downloading model…' : 'Download the model to continue');
+            : (window._modelDownloadState === 'downloading' ? 'Downloading model…'
+                : ((((typeof config !== 'undefined' && config && config.model) || '').trim())
+                    ? 'Download the model to continue'
+                    : 'Select a model to continue'));
     }
 
     // Block the selection UI while a download is in flight — no more

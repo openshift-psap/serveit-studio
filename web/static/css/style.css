@@ -1684,8 +1684,8 @@
         }
 
         .action-button:disabled {
-            background: var(--rh-gray-mid);
-            color: var(--rh-gray-light);
+            background: var(--rh-gray-400);
+            color: var(--rh-gray-700);
             cursor: not-allowed;
             box-shadow: none;
         }
