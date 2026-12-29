@@ -619,70 +619,65 @@ class PDSearchMixin:
                     self.log("Testing same-node PP variants (user opt-in; PP pod fits a single node):", 'info')
                 else:
                     self.log(f"Testing aggregated PP variants (no RDMA, {gpu_node_count} nodes):", 'info')
-                for tp in valid_tp:
+                from core.tp_options import pp_variant_grid
+                for tp, pp in pp_variant_grid(valid_tp, total_gpus=total_gpus,
+                                              gpu_node_count=gpu_node_count, has_rdma=has_rdma,
+                                              gpus_per_node=gpus_per_node,
+                                              allow_intra_node=allow_intra_node):
                     if self._should_stop():
                         break
-                    if tp > gpus_per_node:
-                        continue  # PP uses node-local TP; multi-node TP already covered above
-                    if allow_intra_node:
-                        pp_upper = gpus_per_node // tp
+                    replicas = total_gpus // (tp * pp)
+                    actual_gpus = tp * pp * replicas
+
+                    test_id = f"step6-agg-tp{tp}-pp{pp}-{replicas}r"
+                    self.log(f"  PP Test: TP={tp}, PP={pp}, {replicas} replicas ({actual_gpus} GPUs)", 'info')
+
+                    if test_id in self.completed_tests:
+                        row = self.completed_tests[test_id]
+                        result = self._make_test_result_from_db(row)
+                        self.log("    ⏩ Resuming from DB (already completed)", 'info')
                     else:
-                        pp_upper = min(gpu_node_count, total_gpus // tp)
-                    for pp in range(2, pp_upper + 1):
-                        replicas = total_gpus // (tp * pp)
-                        if replicas < 1:
-                            continue
-                        actual_gpus = tp * pp * replicas
+                        test_config = self._create_aggregated_config(
+                            tp=tp,
+                            num_gpus=actual_gpus,
+                            isl=self.config.isl,
+                            osl=self.config.osl,
+                            test_id=test_id,
+                            use_concurrency=True,
+                            pipeline_parallel_size=pp
+                        )
 
-                        test_id = f"step6-agg-tp{tp}-pp{pp}-{replicas}r"
-                        self.log(f"  PP Test: TP={tp}, PP={pp}, {replicas} replicas ({actual_gpus} GPUs)", 'info')
+                        result = self._execute_test(
+                            test_config,
+                            cleanup=True,
+                            log_callback=lambda msg: self.log(msg, 'info'),
+                            stop_check=self._should_stop
+                        )
 
-                        if test_id in self.completed_tests:
-                            row = self.completed_tests[test_id]
-                            result = self._make_test_result_from_db(row)
-                            self.log("    ⏩ Resuming from DB (already completed)", 'info')
-                        else:
-                            test_config = self._create_aggregated_config(
-                                tp=tp,
-                                num_gpus=actual_gpus,
-                                isl=self.config.isl,
-                                osl=self.config.osl,
-                                test_id=test_id,
-                                use_concurrency=True,
-                                pipeline_parallel_size=pp
-                            )
+                        self.all_test_results.append((test_config, result))
+                        self._save_test_to_database(test_config, result)
 
+                        if self._should_stop():
+                            break
+
+                        if not result or not result.guidellm_success:
+                            self.log("    ⚠️  Test failed — retrying", 'warning')
                             result = self._execute_test(
-                                test_config,
-                                cleanup=True,
+                                test_config, cleanup=True,
                                 log_callback=lambda msg: self.log(msg, 'info'),
                                 stop_check=self._should_stop
                             )
-
                             self.all_test_results.append((test_config, result))
                             self._save_test_to_database(test_config, result)
-
-                            if self._should_stop():
-                                break
-
                             if not result or not result.guidellm_success:
-                                self.log("    ⚠️  Test failed — retrying", 'warning')
-                                result = self._execute_test(
-                                    test_config, cleanup=True,
-                                    log_callback=lambda msg: self.log(msg, 'info'),
-                                    stop_check=self._should_stop
-                                )
-                                self.all_test_results.append((test_config, result))
-                                self._save_test_to_database(test_config, result)
-                                if not result or not result.guidellm_success:
-                                    self.log(f"    ⚠️  PP test {test_id} failed after retries — skipping this config", 'warning')
-                                    continue
+                                self.log(f"    ⚠️  PP test {test_id} failed after retries — skipping this config", 'warning')
+                                continue
 
-                        if result and result.guidellm_success:
-                            ttft = result.ttft_p90 or result.ttft_p50 or 1000000.0
-                            throughput = result.throughput_mean or result.throughput_p90 or 0.0
-                            self.log(f"    ✅ TTFT p90: {ttft:.1f}ms, Throughput mean: {throughput:.2f} req/s", 'success')
-                            self.aggregated_search_results.append((tp, pp, result))
+                    if result and result.guidellm_success:
+                        ttft = result.ttft_p90 or result.ttft_p50 or 1000000.0
+                        throughput = result.throughput_mean or result.throughput_p90 or 0.0
+                        self.log(f"    ✅ TTFT p90: {ttft:.1f}ms, Throughput mean: {throughput:.2f} req/s", 'success')
+                        self.aggregated_search_results.append((tp, pp, result))
 
         # Also test DP (data parallel) variants for MoE models on multi-node clusters
         # Skip if model fits on 1 GPU (TP=1 valid) — independent replicas are simpler and faster

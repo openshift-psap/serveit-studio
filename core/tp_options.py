@@ -61,6 +61,45 @@ def effective_isl(isl, turns, prefix_tokens=0, osl=None):
     return i * t + (t - 1) * o + p + overhead
 
 
+def parse_pipeline_parallel_size(value) -> int:
+    """Tolerant int parse for PP sizes restored from cache/JSON (may be str/None/garbage).
+
+    Unparseable or missing values map to 0 (no PP). Callers use `> 1` checks.
+    """
+    try:
+        v = int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, v)
+
+
+def pp_variant_grid(tp_options, *, total_gpus, gpu_node_count, has_rdma, gpus_per_node,
+                    allow_intra_node=False):
+    """Yield (tp, pp) PP candidates for the applicable tier — mutually exclusive.
+
+    - allow_intra_node (user opt-in): same-node candidates — the whole pod
+      footprint (tp × pp) fits one node; valid with or without RDMA.
+    - otherwise, multi-node tier: node_count >= 2 without RDMA; each stage on
+      its own node with node-local TP.
+
+    Pairs whose pod footprint leaves no replica (total_gpus // (tp*pp) < 1) are
+    dropped. Callers must still apply skip/capability/BLIS gates before use.
+    """
+    for tp in tp_options:
+        if tp > gpus_per_node:
+            continue  # PP uses node-local TP
+        if allow_intra_node:
+            pp_upper = gpus_per_node // tp
+        elif gpu_node_count >= 2 and not has_rdma:
+            pp_upper = min(gpu_node_count, total_gpus // tp)
+        else:
+            continue
+        for pp in range(2, pp_upper + 1):
+            if total_gpus // (tp * pp) < 1:
+                continue
+            yield tp, pp
+
+
 def pp_supported_architectures() -> List[str]:
     """Model architectures that support vLLM Pipeline Parallelism (from pp_supported_models.yaml)."""
     global _PP_SUPPORTED_CACHE

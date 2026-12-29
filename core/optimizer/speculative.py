@@ -38,7 +38,8 @@ class SpeculativeMixin:
         configs_to_test = []
 
         if self.aggregated_result and self.aggregated_tp:
-            agg_pp = getattr(self, 'aggregated_pp', None) or 1
+            from core.tp_options import parse_pipeline_parallel_size
+            agg_pp = parse_pipeline_parallel_size(getattr(self, 'aggregated_pp', None))
             if agg_pp > 1:
                 self.log(f"  ⚠️  Aggregated winner used Pipeline Parallelism (PP{agg_pp}) — "
                          "skipping speculative re-test (vLLM cannot combine PP with speculative decoding)", 'warning')

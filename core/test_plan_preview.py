@@ -166,37 +166,19 @@ def _pp_variants(tp_options, *, total_gpus, resources, model_config, allow_intra
     node_count = getattr(resources, 'gpu_node_count', 1) or 1
     has_rdma = getattr(resources, 'has_rdma', False)
     archs = (model_config or {}).get('architectures') or []
-    from core.tp_options import pp_supported_architectures
+    from core.tp_options import pp_supported_architectures, pp_variant_grid
     if not any(a in pp_supported_architectures() for a in archs):
         return items
     gpus_per_node = getattr(resources, 'max_gpus_per_node', 8) or 8
-    seen = set()
 
-    def _add(tp, pp, scope):
+    for tp, pp in pp_variant_grid(tp_options, total_gpus=total_gpus, gpu_node_count=node_count,
+                                  has_rdma=has_rdma, gpus_per_node=gpus_per_node,
+                                  allow_intra_node=allow_intra_node):
         replicas = total_gpus // (tp * pp)
-        if replicas < 1:
-            return
-        key = (tp, pp, replicas)
-        if key in seen:
-            return
-        seen.add(key)
         gpus = tp * pp * replicas
-        suffix = f' · {scope}' if scope else ''
+        suffix = ' · same-node' if allow_intra_node else ''
         items.append({'label': f'pp{pp} · TP{tp} · {replicas}×TP{tp} · {gpus} GPU{suffix}',
                       'tp': tp, 'pp': pp, 'replicas': replicas, 'gpus': gpus})
-
-    if allow_intra_node:
-        for tp in tp_options:
-            if tp > gpus_per_node:
-                continue
-            for pp in range(2, gpus_per_node // tp + 1):
-                _add(tp, pp, 'same-node')
-    elif node_count >= 2 and not has_rdma:
-        for tp in tp_options:
-            if tp > gpus_per_node:
-                continue
-            for pp in range(2, min(node_count, total_gpus // tp) + 1):
-                _add(tp, pp, None)
     return items
 
 
@@ -255,14 +237,15 @@ def _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_exper
     for tp in tp_options:
         replicas = total_gpus // tp if tp else 0
         gpus = tp * replicas
-        items.append({'label': f'manifest · aggregated · TP{tp} · {replicas}×{tp} · {gpus} GPU',
+        items.append({'label': f'manifest · aggregated · TP{tp} · {replicas}×TP{tp} · {gpus} GPU',
                       'tp': tp, 'gpus': gpus})
-    # PP is never simulated — BLIS excludes it from the plan entirely
-    pp_items = ([] if use_blis else _pp_variants(
+    # PP is never simulated — BLIS excludes it from the plan entirely;
+    # unticking PP skips it here as everywhere else
+    pp_items = ([] if use_blis or bool(getattr(cfg, 'skip_pp', False)) else _pp_variants(
         tp_options, total_gpus=total_gpus, resources=resources, model_config=model_config,
         allow_intra_node=bool(getattr(cfg, 'allow_intra_node_pp', False))))
     for item in pp_items:
-        items.append({'label': f"manifest · PP{item['pp']} · TP{item['tp']} · {item['replicas']}×{item['tp']} · {item['gpus']} GPU",
+        items.append({'label': f"manifest · PP{item['pp']} · TP{item['tp']} · {item['replicas']}×TP{item['tp']} · {item['gpus']} GPU",
                       'tp': item['tp'], 'gpus': item['gpus']})
     pairs = _tp_pairs(tp_options, **_pair_kwargs(cfg))
     for p, d in pairs:

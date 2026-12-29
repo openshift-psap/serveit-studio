@@ -349,6 +349,47 @@ class TestPlan:
     cloud_provider: Optional[str] = None  # Cloud provider name
 
 
+def _pp_candidate_tests(tp_options, *, recipe_step, step_name, workload_isl, workload_osl,
+                        max_gpus_to_use, node_count, has_rdma,
+                        max_gpus_per_node, allow_intra_node_pp, use_blis, skip_pp,
+                        pp_model_supported, architecture):
+    """PP candidate tests for the Steps 2/3 sweeps (display/planner artifact).
+
+    Mirrors the executor and the preview: same-node opt-in REPLACES the
+    multi-node tier; BLIS and a PP untick exclude PP entirely; PP only for
+    models on the vLLM PP support matrix. The actual run is gated again by
+    the executor — this keeps the printed plan honest too.
+    """
+    if use_blis or skip_pp or not pp_model_supported:
+        return []
+    from core.tp_options import pp_variant_grid
+    tests = []
+    for tp, pp in pp_variant_grid(tp_options, total_gpus=max_gpus_to_use,
+                                  gpu_node_count=node_count, has_rdma=has_rdma,
+                                  gpus_per_node=max_gpus_per_node,
+                                  allow_intra_node=allow_intra_node_pp):
+        replicas = max_gpus_to_use // (tp * pp)
+        total_gpus = tp * pp * replicas
+        tests.append(TestConfiguration(
+            test_name=f"Step {recipe_step}: {step_name} - TP={tp}xPP={pp}",
+            architecture=architecture,
+            gpus_required=total_gpus,
+            tp=tp,
+            pipeline_parallelism=pp,
+            prefill_pods=0,
+            decode_pods=0,
+            ep_pods=replicas,
+            description=f"{'Decode' if workload_isl == 1 else 'Prefill'}-focused: PP, "
+                        f"ISL={workload_isl}, OSL={workload_osl}, TP={tp}xPP={pp}×{replicas} = {total_gpus} GPUs",
+            recipe_step=recipe_step,
+            recipe_phase='decode_pareto' if recipe_step == 2 else 'prefill_efficiency',
+            workload_isl=workload_isl,
+            workload_osl=workload_osl,
+            adaptive_guided=True,
+        ))
+    return tests
+
+
 class TestPlanner:
     """Plans test configurations based on model requirements and available resources."""
 
@@ -903,7 +944,10 @@ class TestPlanner:
         cloud_provider: CloudProvider = CloudProvider.UNKNOWN,
         node_count: int = 1,
         has_rdma: bool = False,
-        kubectl_runner=None
+        kubectl_runner=None,
+        skip_pp: bool = False,
+        allow_intra_node_pp: bool = False,
+        use_blis: bool = False,
     ) -> TestPlan:
         """
         Plan all tests for recipe-based optimization run.
@@ -974,6 +1018,17 @@ class TestPlanner:
 
         logger.info(f"Recipe mode: Will explore TP values {tp_options} (capped at max_gpus_per_node={max_gpus_per_node})")
 
+        # PP model capability for the candidate lists below. Unknown config
+        # (fetch failed) keeps PP listed — the executor applies its own gate.
+        _planner_model_config = (getattr(self, '_last_model_config', None)
+                                 or getattr(self, '_pvc_model_config', None) or {})
+        _planner_archs = _planner_model_config.get('architectures') or []
+        if _planner_archs:
+            from core.tp_options import pp_supported_architectures
+            pp_model_supported = any(a in pp_supported_architectures() for a in _planner_archs)
+        else:
+            pp_model_supported = True
+
         # Initialize cloud filtering tracking
         cloud_filtered_count = 0
         cloud_filter_reason = None
@@ -1040,34 +1095,17 @@ class TestPlanner:
             )
             step2_tests.append(test)
 
-            # Pipeline parallelism variants (multi-node, no RDMA).
-            # Without RDMA, multi-node TP falls back to slow eth0, so multi-node
-            # scaling is done via PP. PP caps at node_count; TP stays node-local
-            # so each stage fits one node. Applies to all optimization goals.
-            if node_count >= 2 and not has_rdma and tp <= max_gpus_per_node:
-                for pp in range(2, node_count + 1):
-                    if tp * pp > max_gpus_to_use:
-                        continue
-                    replicas = max(1, max_gpus_to_use // (tp * pp))
-                    total_gpus = tp * pp * replicas
-
-                    pp_test = TestConfiguration(
-                        test_name=f"Step 2: Decode Pareto - TP={tp}xPP={pp}",
-                        architecture=test_arch,
-                        gpus_required=total_gpus,
-                        tp=tp,
-                        pipeline_parallelism=pp,
-                        prefill_pods=0,
-                        decode_pods=0,
-                        ep_pods=replicas,
-                        description=f"Decode-focused: PP, ISL=1, OSL={osl}, TP={tp}xPP={pp}×{replicas} = {total_gpus} GPUs",
-                        recipe_step=2,
-                        recipe_phase='decode_pareto',
-                        workload_isl=1,
-                        workload_osl=osl,
-                        adaptive_guided=True
-                    )
-                    step2_tests.append(pp_test)
+            _pp_tests = _pp_candidate_tests(
+                tp_options, recipe_step=2, step_name='Decode Pareto',
+                workload_isl=1, workload_osl=osl,
+                max_gpus_to_use=max_gpus_to_use, node_count=node_count,
+                has_rdma=has_rdma, max_gpus_per_node=max_gpus_per_node,
+                allow_intra_node_pp=allow_intra_node_pp, use_blis=use_blis,
+                skip_pp=skip_pp, pp_model_supported=pp_model_supported,
+                architecture=test_arch)
+            step2_tests.extend(_pp_tests)
+            _pp_note = '' if pp_model_supported else ' (omitted: model not on the PP support matrix)'
+            logger.info(f"Step 2: PP candidates: {len(_pp_tests)}{_pp_note}")
 
         logger.info(f"Step 2 (Decode Pareto): Generated {len(step2_tests)} candidate tests")
         logger.info("  Optimizer will intelligently select tests from this search space")
@@ -1111,34 +1149,17 @@ class TestPlanner:
                 )
                 step3_tests.append(test)
 
-            # Pipeline parallelism variants (multi-node, no RDMA).
-            # Without RDMA, multi-node TP falls back to slow eth0, so multi-node
-            # scaling is done via PP. PP caps at node_count; TP stays node-local
-            # so each stage fits one node. Applies to all optimization goals.
-            if node_count >= 2 and not has_rdma and tp <= max_gpus_per_node:
-                for pp in range(2, node_count + 1):
-                    if tp * pp > max_gpus_to_use:
-                        continue
-                    replicas = max(1, max_gpus_to_use // (tp * pp))
-                    total_gpus = tp * pp * replicas
-
-                    pp_test = TestConfiguration(
-                        test_name=f"Step 3: Prefill Efficiency - TP={tp}xPP={pp}",
-                        architecture=test_arch,
-                        gpus_required=total_gpus,
-                        tp=tp,
-                        pipeline_parallelism=pp,
-                        prefill_pods=0,
-                        decode_pods=0,
-                        ep_pods=replicas,
-                        description=f"Prefill-focused: PP, ISL={isl}, OSL=1, TP={tp}xPP={pp}×{replicas} = {total_gpus} GPUs",
-                        recipe_step=3,
-                        recipe_phase='prefill_efficiency',
-                        workload_isl=isl,
-                        workload_osl=1,
-                        adaptive_guided=True
-                    )
-                    step3_tests.append(pp_test)
+            _pp_tests = _pp_candidate_tests(
+                tp_options, recipe_step=3, step_name='Prefill Efficiency',
+                workload_isl=isl, workload_osl=1,
+                max_gpus_to_use=max_gpus_to_use, node_count=node_count,
+                has_rdma=has_rdma, max_gpus_per_node=max_gpus_per_node,
+                allow_intra_node_pp=allow_intra_node_pp, use_blis=use_blis,
+                skip_pp=skip_pp, pp_model_supported=pp_model_supported,
+                architecture=test_arch)
+            step3_tests.extend(_pp_tests)
+            _pp_note = '' if pp_model_supported else ' (omitted: model not on the PP support matrix)'
+            logger.info(f"Step 3: PP candidates: {len(_pp_tests)}{_pp_note}")
 
         logger.info(f"Step 3 (Prefill Efficiency): Generated {len(step3_tests)} candidate tests")
         if step3_tests:

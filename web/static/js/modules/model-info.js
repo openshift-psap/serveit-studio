@@ -388,13 +388,19 @@
                         }
                     });
                 } else {
-                    // Capability unknown (fetch failed) — leave all cards usable.
+                    // Capability unknown (fetch failed) — forget any stale
+                    // verdict from a previous model; leave all cards usable.
+                    window._archCapability = {};
                     if (typeof window._setArchUnavailable === 'function') {
                         window._setArchUnavailable('ep', null);
                         window._setArchUnavailable('dpep', null);
                         window._setArchUnavailable('pp', null);
                     }
                 }
+                // Re-apply the BLIS gate LAST: it owns the PP disable in BLIS
+                // mode and restores the capability verdict otherwise — a model
+                // scan must never silently re-enable PP under BLIS.
+                if (typeof window.updateBlisBlockVisibility === 'function') window.updateBlisBlockVisibility();
                 var mm = (info && info.known) ? (info.max_position_embeddings || null) : null;
                 if (mm) {
                     if (config.model_max_tokens !== mm || config.model_max_tokens_model !== model) {
@@ -421,7 +427,9 @@
                 if (seq !== fetchSeq) return;
                 if (!retried) { retried = true; setTimeout(doFetch, 2500); return; }
                 info = { known: false, transient: true };
+                window._archCapability = {};
                 renderDetected();
+                if (typeof window.updateBlisBlockVisibility === 'function') window.updateBlisBlockVisibility();
                 if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
             });
         };

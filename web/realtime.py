@@ -2222,7 +2222,10 @@ def handle_generate_test_plan(data):
             cloud_provider=cluster_resources.cloud_provider,
             node_count=cluster_resources.gpu_node_count,
             has_rdma=cluster_resources.has_rdma,
-            kubectl_runner=scanner.kubectl
+            kubectl_runner=scanner.kubectl,
+            skip_pp=bool(_cfg('skip_pp', False)),
+            allow_intra_node_pp=bool(_cfg('allow_intra_node_pp', False)),
+            use_blis=use_blis,
         )
 
         if test_plan.can_proceed:
@@ -2813,7 +2816,7 @@ def handle_preview_test_plan(data):
     except Exception:
         logger.exception('preview_test_plan failed')
         emit('preview_test_plan_result',
-             {'stages': None, 'error': 'Preview unavailable (the server could not compute the plan). Start is unaffected.'})
+             {'stages': None, 'error': 'Test plan unavailable (the server could not compute the plan). Start is unaffected.'})
 
 
 @socketio.on('list_pvcs')

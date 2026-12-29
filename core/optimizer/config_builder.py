@@ -302,21 +302,16 @@ class ConfigBuilderMixin:
 
     def _strip_speculative_for_pp(self, cfg, pipeline_parallel_size):
         """Remove speculative-decoding settings when PP > 1 (vLLM does not
-        support PP + speculative decoding). Returns the config unchanged."""
-        try:
-            pp = int(pipeline_parallel_size or 0)
-        except (TypeError, ValueError):
-            pp = 0
+        support PP + speculative decoding). Mutates and returns cfg."""
+        from core.tp_options import parse_pipeline_parallel_size
+        pp = parse_pipeline_parallel_size(pipeline_parallel_size)
         if pp <= 1:
             return cfg
-        had = (getattr(cfg, 'speculative_num_tokens', None) or getattr(cfg, 'speculative_method', None)
-               or getattr(cfg, 'speculative_model', None) or getattr(cfg, 'prefill_speculative_num_tokens', None))
-        if had and hasattr(self, 'log'):
-            try:
-                self.log("Pipeline Parallelism: disabling speculative decoding — "
-                         "vLLM cannot combine PP with speculative decoding", 'warning')
-            except Exception:
-                pass
+        had_speculative = (getattr(cfg, 'speculative_num_tokens', None) or getattr(cfg, 'speculative_method', None)
+                           or getattr(cfg, 'speculative_model', None) or getattr(cfg, 'prefill_speculative_num_tokens', None))
+        if had_speculative:
+            self.log("Pipeline Parallelism: disabling speculative decoding — "
+                     "vLLM cannot combine PP with speculative decoding", 'warning')
         cfg.speculative_num_tokens = None
         cfg.speculative_model = None
         cfg.speculative_method = None

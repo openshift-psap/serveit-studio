@@ -1570,7 +1570,9 @@ class RecipeOptimizer(
                 if tc_raw:
                     try:
                         tc = json.loads(tc_raw)
-                        self.aggregated_pp = tc.get("pipeline_parallel_size") or None
+                        from core.tp_options import parse_pipeline_parallel_size
+                        _restored_pp = parse_pipeline_parallel_size(tc.get("pipeline_parallel_size"))
+                        self.aggregated_pp = _restored_pp if _restored_pp > 1 else None
                         if tc.get('replicas'):
                             self.aggregated_gpus = int(tc['replicas']) * int(self.aggregated_tp) * int(self.aggregated_pp or 1)
                     except Exception:

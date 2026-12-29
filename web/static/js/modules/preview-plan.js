@@ -12,6 +12,11 @@
     // card (no clicks, no knob), shows a short inline reason, and flips
     // aria-disabled. Pass reason=null to restore the card to available.
     // Called by model-info.js once the capability verdict is known.
+    // Contract: reason is polymorphic by design — null/false ⇒ available,
+    // true ⇒ unavailable with the built-in per-arch text, string ⇒ unavailable
+    // with that exact text (e.g. BLIS-mode PP, where the model supports PP but
+    // the simulator does not). Callers: model-info.js (capability verdicts),
+    // config.js (BLIS gate restore).
     window._setArchUnavailable = function (arch, reason) {
         // reason=true/false toggles with the built-in text; a string reason
         // overrides the built-in text (e.g. BLIS-mode PP: model supports PP,
@@ -254,6 +259,23 @@
     }
 
     var _previewRetry = null;
+    var _previewResponseTimer = null;
+
+    function _clearResponseTimer() {
+        if (_previewResponseTimer) { clearTimeout(_previewResponseTimer); _previewResponseTimer = null; }
+    }
+
+    function _armResponseTimer() {
+        // A socket that looks connected but never emits preview_test_plan_result
+        // (half-open after a deploy/restart) must not strand the wizard either:
+        // give up after 20s — Next stays enabled and the totals stay blanked.
+        _clearResponseTimer();
+        _previewResponseTimer = setTimeout(function () {
+            _previewResponseTimer = null;
+            _lastKey = null;
+            _renderError('Test plan did not respond — the server may have restarted. Start remains available; toggle an option or hard-refresh (Cmd+Shift+R) to retry.');
+        }, 20000);
+    }
 
     function _emitIfConnected() {
         if (typeof socket === 'undefined' || !socket || !socket.connected) return false;
@@ -263,6 +285,7 @@
         if (emptyEl) emptyEl.style.display = 'block';
         if (stagesEl) stagesEl.style.display = 'none';
         socket.emit('preview_test_plan', JSON.parse(JSON.stringify(config)));
+        _armResponseTimer();
         return true;
     }
 
@@ -298,6 +321,7 @@
 
     if (typeof socket !== 'undefined') {
         socket.on('preview_test_plan_result', function (data) {
+            _clearResponseTimer();
             if (!data || data.error || !Array.isArray(data.stages)) {
                 _renderError(data && data.error ? data.error : undefined);
                 return;

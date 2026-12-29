@@ -978,7 +978,7 @@ document.getElementById('next-step3').addEventListener('click', () => {
 
 document.getElementById('next-step4').addEventListener('click', () => {
     if (window._testPlanComputing) {
-        logToConsole('⏳ Test plan still computing — wait for the preview to finish', 'error');
+        logToConsole('⏳ Test plan still computing — wait until it finishes', 'error');
         return;
     }
     logToConsole('\n📋 Step 4 Complete: Test plan reviewed', 'success');
