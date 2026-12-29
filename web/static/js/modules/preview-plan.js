@@ -66,6 +66,39 @@
                 el.setAttribute('aria-checked', on ? 'true' : 'false');
             });
         });
+        if (typeof window.syncIntraNodePpToggle === 'function') window.syncIntraNodePpToggle();
+    };
+
+    // Same-node PP opt-in (default off) — visible/enabled only while the PP
+    // card itself is enabled and available. Toggling invalidates the preview
+    // key so the plan recomputes with/without the intra-node PP candidates.
+    window.toggleIntraNodePp = function () {
+        var row = document.getElementById('intra-node-pp-row');
+        if (row && row.dataset.disabled === 'true') return;  // PP unticked/unavailable
+        config.allow_intra_node_pp = !config.allow_intra_node_pp;
+        if (typeof saveConfig === 'function') saveConfig();
+        window.syncIntraNodePpToggle();
+        window.refreshTestPlanPreview();
+    };
+
+    window.syncIntraNodePpToggle = function () {
+        var cb = document.getElementById('intra-node-pp');
+        var sw = document.getElementById('intra-node-pp-switch');
+        var row = document.getElementById('intra-node-pp-row');
+        if (!cb || !sw || !row) return;
+        var ppBtn = document.querySelector('.arch-pick[data-arch="pp"]');
+        var ppEnabled = config.skip_pp !== true && !(ppBtn && ppBtn.disabled);
+        var on = !!config.allow_intra_node_pp;
+        cb.checked = on;
+        sw.style.background = on ? '#2563eb' : '#ccc';
+        var knob = sw.querySelector('span');
+        if (knob) knob.style.transform = on ? 'translateX(18px)' : 'translateX(0)';
+        row.dataset.disabled = ppEnabled ? 'false' : 'true';
+        row.style.opacity = ppEnabled ? '1' : '0.55';
+        row.style.cursor = ppEnabled ? 'pointer' : 'not-allowed';
+        row.title = ppEnabled
+            ? 'Add same-node TP×PP candidates even with RDMA'
+            : 'Enable the Pipeline Parallelism card above to allow same-node PP';
     };
 
     function _setNextEnabled(on) {
@@ -195,6 +228,7 @@
                 loraMode: config.lora_benchmark_mode,
                 skip16: config.skip_tp16 !== false,
                 skipArch: [!!config.skip_aggregated, !!config.skip_pd, !!config.skip_ep, !!config.skip_dpep, !!config.skip_pp],
+                intraNodePp: !!config.allow_intra_node_pp,
                 // Jobs-morph + advanced-vLLM sizing knobs
                 sta: config.single_test_architecture, stp: config.single_test_tp,
                 sr: config.single_test_replicas, spp: config.single_test_pipeline_parallelism,

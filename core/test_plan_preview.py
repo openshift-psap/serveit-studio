@@ -150,26 +150,52 @@ def _ep_grid(valid_tp, *, total_gpus, num_experts, allow_asymmetric):
     return configs
 
 
-def _pp_variants(tp_options, *, total_gpus, resources, model_config):
-    """Multi-node PP variants when no RDMA and the architecture supports PP."""
+def _pp_variants(tp_options, *, total_gpus, resources, model_config, allow_intra_node=False):
+    """PP variants for supported architectures.
+
+    Two tiers:
+    - multi-node PP (default, only without RDMA): each stage sits on its own
+      node with node-local TP — the eth0-friendly scaling path.
+    - same-node PP (opt-in via allow_intra_node): the whole PP pod footprint
+      (tp × pp GPUs) fits a single node — valid even with RDMA, e.g.
+      TP4×PP2 on an 8-GPU node. vLLM cannot combine PP with speculative
+      decoding; the executor strips speculative settings for PP configs.
+    """
     items = []
     node_count = getattr(resources, 'gpu_node_count', 1) or 1
     has_rdma = getattr(resources, 'has_rdma', False)
     archs = (model_config or {}).get('architectures') or []
     from core.tp_options import pp_supported_architectures
-    if node_count < 2 or has_rdma or not any(a in pp_supported_architectures() for a in archs):
+    if not any(a in pp_supported_architectures() for a in archs):
         return items
     gpus_per_node = getattr(resources, 'max_gpus_per_node', 8) or 8
-    for tp in tp_options:
-        if tp > gpus_per_node:
-            continue
-        for pp in range(2, min(node_count, total_gpus // tp) + 1):
-            replicas = total_gpus // (tp * pp)
-            if replicas < 1:
+    seen = set()
+
+    def _add(tp, pp, scope):
+        replicas = total_gpus // (tp * pp)
+        if replicas < 1:
+            return
+        key = (tp, pp, replicas)
+        if key in seen:
+            return
+        seen.add(key)
+        gpus = tp * pp * replicas
+        suffix = f' · {scope}' if scope else ''
+        items.append({'label': f'pp{pp} · TP{tp} · {replicas}×TP{tp} · {gpus} GPU{suffix}',
+                      'tp': tp, 'pp': pp, 'replicas': replicas, 'gpus': gpus})
+
+    if node_count >= 2 and not has_rdma:
+        for tp in tp_options:
+            if tp > gpus_per_node:
                 continue
-            gpus = tp * pp * replicas
-            items.append({'label': f'pp{pp} · TP{tp} · {replicas}×{tp} · {gpus} GPU',
-                          'tp': tp, 'pp': pp, 'replicas': replicas, 'gpus': gpus})
+            for pp in range(2, min(node_count, total_gpus // tp) + 1):
+                _add(tp, pp, None)
+    if allow_intra_node:
+        for tp in tp_options:
+            if tp > gpus_per_node:
+                continue
+            for pp in range(2, gpus_per_node // tp + 1):
+                _add(tp, pp, 'same-node')
     return items
 
 
@@ -229,7 +255,8 @@ def _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_exper
         gpus = tp * replicas
         items.append({'label': f'manifest · aggregated · TP{tp} · {replicas}×{tp} · {gpus} GPU',
                       'tp': tp, 'gpus': gpus})
-    for item in _pp_variants(tp_options, total_gpus=total_gpus, resources=resources, model_config=model_config):
+    for item in _pp_variants(tp_options, total_gpus=total_gpus, resources=resources, model_config=model_config,
+                             allow_intra_node=bool(getattr(cfg, 'allow_intra_node_pp', False))):
         items.append({'label': f"manifest · PP{item['pp']} · TP{item['tp']} · {item['replicas']}×{item['tp']} · {item['gpus']} GPU",
                       'tp': item['tp'], 'gpus': item['gpus']})
     pairs = _tp_pairs(tp_options, **_pair_kwargs(cfg))
@@ -381,10 +408,11 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
             gpus = tp * replicas
             agg_items.append({'label': f'agg-tp{tp} · {replicas}×TP{tp} · {gpus} GPU',
                               'tp': tp, 'replicas': replicas, 'gpus': gpus})
-        # PP variants when no RDMA and architecture supports PP — unless disabled
+        # PP variants (multi-node without RDMA; same-node with the opt-in) — unless disabled
         if not bool(getattr(cfg, 'skip_pp', False)):
             for item in _pp_variants(tp_options, total_gpus=total_gpus,
-                                     resources=resources, model_config=model_config):
+                                     resources=resources, model_config=model_config,
+                                     allow_intra_node=bool(getattr(cfg, 'allow_intra_node_pp', False))):
                 agg_items.append(item)
         per_test = BLIS_TEST_S if use_blis else test_duration
         stages.append({'name': 'Aggregated search (full workload)', 'kind': 'aggregated',

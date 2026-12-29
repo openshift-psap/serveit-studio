@@ -558,6 +558,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     "skip_ep": saved_config.get("skip_ep", False),
                     "skip_dpep": saved_config.get("skip_dpep", False),
                     "skip_pp": saved_config.get("skip_pp", False),
+                    "allow_intra_node_pp": saved_config.get("allow_intra_node_pp", False),
                     "lora_enabled": saved_config.get("lora_enabled", False),
                     "lora_num_adapters": saved_config.get("lora_num_adapters", 20),
                     "lora_adapter_size_mb": saved_config.get("lora_adapter_size_mb"),
@@ -873,6 +874,7 @@ def run_optimization_background(data):
         skip_ep = _get("skip_ep", False)
         skip_dpep = _get("skip_dpep", False)
         skip_pp = _get("skip_pp", False)
+        allow_intra_node_pp = _get("allow_intra_node_pp", False)
         lora_enabled = _get("lora_enabled", False)
         lora_num_adapters = int(_get("lora_num_adapters", 20) or 20)
         lora_adapter_size_mb = _get("lora_adapter_size_mb")
@@ -1307,6 +1309,7 @@ data:
                 skip_ep=skip_ep,
                 skip_dpep=skip_dpep,
                 skip_pp=skip_pp,
+                allow_intra_node_pp=allow_intra_node_pp,
                 lora_enabled=lora_enabled,
                 lora_num_adapters=lora_num_adapters,
                 lora_adapter_size_mb=lora_adapter_size_mb,

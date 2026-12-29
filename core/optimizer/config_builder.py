@@ -293,6 +293,34 @@ class ConfigBuilderMixin:
             if not _spec_explicit:
                 cfg.speculative_num_tokens = None
                 cfg.speculative_model = None
+        # PP and speculative decoding cannot be combined in vLLM — the
+        # MTP/draft path assumes contiguous layer execution. Strip any
+        # speculative settings (including a user-set MTP/draft choice) so a
+        # PP test cannot crashloop every serving pod.
+        cfg = self._strip_speculative_for_pp(cfg, pipeline_parallel_size)
+        return cfg
+
+    def _strip_speculative_for_pp(self, cfg, pipeline_parallel_size):
+        """Remove speculative-decoding settings when PP > 1 (vLLM does not
+        support PP + speculative decoding). Returns the config unchanged."""
+        try:
+            pp = int(pipeline_parallel_size or 0)
+        except (TypeError, ValueError):
+            pp = 0
+        if pp <= 1:
+            return cfg
+        had = (getattr(cfg, 'speculative_num_tokens', None) or getattr(cfg, 'speculative_method', None)
+               or getattr(cfg, 'speculative_model', None) or getattr(cfg, 'prefill_speculative_num_tokens', None))
+        if had and hasattr(self, 'log'):
+            try:
+                self.log("Pipeline Parallelism: disabling speculative decoding — "
+                         "vLLM cannot combine PP with speculative decoding", 'warning')
+            except Exception:
+                pass
+        cfg.speculative_num_tokens = None
+        cfg.speculative_model = None
+        cfg.speculative_method = None
+        cfg.prefill_speculative_num_tokens = None
         return cfg
 
     def _get_profiled_kv_cache_bytes(self, tp: int) -> Optional[int]:

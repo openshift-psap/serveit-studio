@@ -38,16 +38,21 @@ class SpeculativeMixin:
         configs_to_test = []
 
         if self.aggregated_result and self.aggregated_tp:
-            agg_cfg = self._create_aggregated_config(
-                tp=self.aggregated_tp,
-                num_gpus=self.config.total_gpus,
-                isl=self.config.isl,
-                osl=self.config.osl,
-                test_id=f"step12-spec-aggregated-{method}",
-                use_concurrency=True,
-                pipeline_parallel_size=getattr(self, 'aggregated_pp', None) or 1
-            )
-            configs_to_test.append(('aggregated', agg_cfg, self.aggregated_result))
+            agg_pp = getattr(self, 'aggregated_pp', None) or 1
+            if agg_pp > 1:
+                self.log(f"  ⚠️  Aggregated winner used Pipeline Parallelism (PP{agg_pp}) — "
+                         "skipping speculative re-test (vLLM cannot combine PP with speculative decoding)", 'warning')
+            else:
+                agg_cfg = self._create_aggregated_config(
+                    tp=self.aggregated_tp,
+                    num_gpus=self.config.total_gpus,
+                    isl=self.config.isl,
+                    osl=self.config.osl,
+                    test_id=f"step12-spec-aggregated-{method}",
+                    use_concurrency=True,
+                    pipeline_parallel_size=getattr(self, 'aggregated_pp', None) or 1
+                )
+                configs_to_test.append(('aggregated', agg_cfg, self.aggregated_result))
 
         if self.pareto_results:
             from core.orchestrator.parser import objective_percentile
@@ -73,6 +78,17 @@ class SpeculativeMixin:
         for arch, cfg, baseline_result in configs_to_test:
             if self._should_stop():
                 break
+
+            # Belt and braces: never force speculative decoding onto a PP config
+            cfg_pp = getattr(cfg, 'pipeline_parallel_size', None) or 1
+            try:
+                cfg_pp = int(cfg_pp)
+            except (TypeError, ValueError):
+                cfg_pp = 1
+            if cfg_pp > 1:
+                self.log(f"  ⚠️  Skipping speculative re-test for {arch} — "
+                         "vLLM cannot combine PP with speculative decoding", 'warning')
+                continue
 
             self.log(f"\n  --- Speculative: {arch.upper()} ({method}, n={num_tokens}) ---", 'decision')
 

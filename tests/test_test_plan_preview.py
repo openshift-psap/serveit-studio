@@ -287,3 +287,59 @@ def test_concurrency_sweep_stage_uses_inferencex_flag():
         model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
     kinds = [s['kind'] for s in preview['stages']]
     assert 'concurrency_sweep' in kinds
+
+
+def test_intra_node_pp_adds_same_node_variants_with_rdma():
+    res = FakeResources(has_rdma=True)
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(allow_intra_node_pp=True), resources=res,
+        model_config=_moe_config(architectures=['LlamaForCausalLM']),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    agg = next(s for s in preview['stages'] if s['kind'] == 'aggregated')
+    pp_items = [it for it in agg['items'] if it['label'].startswith('pp')]
+    assert pp_items, 'expected same-node PP variants with the opt-in enabled'
+    for it in pp_items:
+        assert it['tp'] * it['pp'] <= FakeResources().max_gpus_per_node, \
+            'same-node PP pod must fit one node'
+
+
+def test_intra_node_pp_off_by_default_with_rdma():
+    res = FakeResources(has_rdma=True)
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(), resources=res,
+        model_config=_moe_config(architectures=['LlamaForCausalLM']),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    agg = next(s for s in preview['stages'] if s['kind'] == 'aggregated')
+    assert not any(it['label'].startswith('pp') for it in agg['items'])
+
+
+def test_intra_node_pp_ignored_for_unsupported_arch():
+    res = FakeResources(has_rdma=True)
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(allow_intra_node_pp=True), resources=res,
+        model_config=_moe_config(architectures=['NotASupportedArchForPP']),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    agg = next(s for s in preview['stages'] if s['kind'] == 'aggregated')
+    assert not any(it['label'].startswith('pp') for it in agg['items'])
+
+
+def test_intra_node_pp_respects_skip_pp():
+    res = FakeResources(has_rdma=False)
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(skip_pp=True, allow_intra_node_pp=True), resources=res,
+        model_config=_moe_config(architectures=['LlamaForCausalLM']),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    agg = next(s for s in preview['stages'] if s['kind'] == 'aggregated')
+    assert not any(it['label'].startswith('pp') for it in agg['items'])
+
+
+def test_intra_node_pp_dedupes_against_multi_node():
+    # No RDMA + opt-in: same-node combos must not appear twice
+    res = FakeResources(has_rdma=False)
+    preview = test_plan_preview.build_preview(
+        cfg=_cfg(allow_intra_node_pp=True), resources=res,
+        model_config=_moe_config(architectures=['LlamaForCausalLM']),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    agg = next(s for s in preview['stages'] if s['kind'] == 'aggregated')
+    keys = [(it['tp'], it['pp']) for it in agg['items'] if it['label'].startswith('pp')]
+    assert len(keys) == len(set(keys))

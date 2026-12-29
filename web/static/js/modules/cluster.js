@@ -178,6 +178,7 @@ document.getElementById('start-optimization').addEventListener('click', () => {
         tp_pair_top_n: config.tp_pair_top_n || 4,
         allow_asymmetric_tp: !!config.allow_asymmetric_tp,
         skip_tp16: config.skip_tp16 !== false,
+        allow_intra_node_pp: !!config.allow_intra_node_pp,
         lora_enabled: !!config.lora_enabled,
         lora_num_adapters: config.lora_num_adapters || 20,
         lora_adapter_size_mb: config.lora_adapter_size_mb || null,

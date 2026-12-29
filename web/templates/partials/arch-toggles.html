@@ -34,14 +34,26 @@
         </button>
         <button type="button" class="arch-pick active" data-arch="pp" role="switch" aria-checked="true"
                 onclick="toggleArch('pp', this.getAttribute('aria-checked')!=='true')"
-                title="Run pipeline-parallel configurations (multi-node, no RDMA; TP stays node-local)">
+                title="Run pipeline-parallel configurations (multi-node without RDMA; same-node opt-in when RDMA is present)">
             <span class="arch-pick-body">
                 <span class="arch-pick-name">Pipeline Parallelism</span>
-                <span class="arch-pick-desc">Stages split across nodes · TP stays node-local</span>
+                <span class="arch-pick-desc">Stages split across GPUs · TP stays node-local</span>
                 <span class="arch-pick-na" hidden>Not available — this architecture is not on the vLLM PP support matrix</span>
             </span>
             <span class="arch-pick-knob" aria-hidden="true"></span>
         </button>
+    </div>
+    <div id="intra-node-pp-row" role="group" aria-label="Same-node Pipeline Parallelism (opt-in)" style="margin-top:12px;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;cursor:pointer;"
+         onclick="window.toggleIntraNodePp && window.toggleIntraNodePp()" title="Add same-node TP×PP candidates even with RDMA">
+        <div>
+            <div style="font-weight:700;color:#1e40af;font-size:0.9em;">Same-node PP <span style="display:inline-block;background:#dbeafe;color:#1d4ed8;border-radius:8px;padding:1px 8px;font-size:0.78em;margin-left:4px;vertical-align:baseline;">opt-in</span></div>
+            <div style="font-size:0.8em;color:#334155;margin-top:2px;">Adds <strong>same-node</strong> TP×PP candidates whose whole pod fits one node (e.g. TP4×PP2) — even with RDMA. Multi-node PP over RDMA is not included.</div>
+            <div style="font-size:0.78em;color:#b45309;margin-top:4px;">⚠ Enabling pipeline parallelism disables speculative decoding in PP tests — vLLM cannot combine PP with speculative decoding.</div>
+        </div>
+        <input type="checkbox" id="intra-node-pp" style="display:none;" tabindex="0">
+        <div id="intra-node-pp-switch" aria-hidden="true" style="width:40px;height:22px;background:#ccc;border-radius:11px;position:relative;transition:background-color 0.2s;flex-shrink:0;margin-left:16px;margin-top:2px;">
+            <span style="position:absolute;top:2px;left:2px;width:18px;height:18px;background:#fff;border-radius:50%;transition:transform 0.2s;box-shadow:0 1px 2px rgba(0,0,0,0.2);"></span>
+        </div>
     </div>
     <div class="arch-pick-axis" role="group" aria-label="Data-Parallel + Expert-Parallel (DP+EP) — DeepSeek-class MoE">
         <div class="arch-pick-axis-label">Separate axis — composes with either path</div>
