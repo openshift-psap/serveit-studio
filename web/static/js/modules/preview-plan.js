@@ -187,6 +187,11 @@
         stagesEl.style.display = 'none';
         bannerEl.style.display = 'none';
         _setNextEnabled(true);
+        // Don't leave the previous run's numbers on screen looking authoritative
+        ['preview-total-tests', 'preview-total-duration', 'preview-total-gpu-hours', 'preview-tp-options'].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.textContent = '–';
+        });
         errorEl.textContent = message || 'Test plan preview unavailable — estimates could not be computed. Start remains available.';
         errorEl.style.display = 'block';
     }
@@ -244,21 +249,46 @@
         } catch (e) { return String(Date.now()); }
     }
 
+    var _previewRetry = null;
+
+    function _emitIfConnected() {
+        if (typeof socket === 'undefined' || !socket || !socket.connected) return false;
+        if (_previewRetry) { clearInterval(_previewRetry); _previewRetry = null; }
+        var emptyEl = document.getElementById('preview-plan-empty');
+        var stagesEl = document.getElementById('preview-plan-stages');
+        if (emptyEl) emptyEl.style.display = 'block';
+        if (stagesEl) stagesEl.style.display = 'none';
+        socket.emit('preview_test_plan', JSON.parse(JSON.stringify(config)));
+        return true;
+    }
+
     window.refreshTestPlanPreview = function () {
         if (_debounce) clearTimeout(_debounce);
         _debounce = setTimeout(function () {
             var key = _computeKey();
             if (key === _lastKey) { return; }
-            _lastKey = key;
             _setNextEnabled(false);
-            if (typeof socket === 'undefined' || !socket.connected) {
-                _setNextEnabled(true);
-                _renderError('Test plan preview requires a live server connection.');
+            if (_emitIfConnected()) {
+                _lastKey = key;
                 return;
             }
-            document.getElementById('preview-plan-empty').style.display = 'block';
-            document.getElementById('preview-plan-stages').style.display = 'none';
-            socket.emit('preview_test_plan', JSON.parse(JSON.stringify(config)));
+            // No live socket right now — nudge a reconnect and retry for ~9s
+            // instead of instantly bannering. The 'connect' handler below also
+            // forces a recompute the moment we're back.
+            _lastKey = null;
+            if (typeof socket !== 'undefined' && socket && typeof socket.connect === 'function') {
+                try { socket.connect(); } catch (e) { /* reconnect happens anyway on the client */ }
+            }
+            if (_previewRetry) clearInterval(_previewRetry);
+            var waited = 0;
+            _previewRetry = setInterval(function () {
+                waited += 1;
+                if (_emitIfConnected()) { _lastKey = key; return; }
+                if (waited >= 6) {
+                    clearInterval(_previewRetry); _previewRetry = null;
+                    _renderError('Test plan preview lost its server connection — reconnecting… If this does not recover, hard-refresh (Cmd+Shift+R). Start remains available.');
+                }
+            }, 1500);
         }, 500);
     };
 
@@ -269,6 +299,12 @@
                 return;
             }
             _render(data);
+        });
+        socket.on('connect', function () {
+            // Connection came back (deploy restart, idle timeout, network blip)
+            // — discard any stale key and redo the pending compute.
+            _lastKey = null;
+            window.refreshTestPlanPreview();
         });
     }
 
