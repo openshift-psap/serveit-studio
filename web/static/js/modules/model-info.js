@@ -339,8 +339,10 @@
                         dpep: ' is not a DeepSeek-class MoE; the DeepEP all-to-all path would not run.',
                         pp: " is not on the vLLM Pipeline Parallelism support matrix.",
                     };
+                    window._archCapability = {};
                     [['ep', info.ep_supported !== false], ['dpep', info.deepep_supported !== false], ['pp', info.pp_supported !== false]].forEach(function (pair) {
                         var arch = pair[0], ok = pair[1];
+                        window._archCapability[arch] = ok;
                         var skipKey = 'skip_' + arch;
                         // Marker = "WE auto-unticked it (and for which model)" — set
                         // only when the auto-branch unticks. toggleArch clears it and

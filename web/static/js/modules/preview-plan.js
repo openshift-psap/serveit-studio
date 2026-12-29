@@ -1,5 +1,5 @@
-// Test Plan preview — live grouped stage list of what this configuration will execute.
-// Recompute is debounced; the preview fails soft (never blocks Next).
+// Test Plan — live grouped stage list of what this configuration will execute.
+// Recompute is debounced; the plan fails soft (never blocks Next).
 (function () {
     'use strict';
 
@@ -13,11 +13,15 @@
     // aria-disabled. Pass reason=null to restore the card to available.
     // Called by model-info.js once the capability verdict is known.
     window._setArchUnavailable = function (arch, reason) {
+        // reason=true/false toggles with the built-in text; a string reason
+        // overrides the built-in text (e.g. BLIS-mode PP: model supports PP,
+        // the simulator does not)
         var reasonText = {
             ep: 'Not available — this model has no experts to shard',
             dpep: 'Not available — DeepSeek-class MoE only',
             pp: 'Not available — this architecture does not support Pipeline Parallelism',
         };
+        var custom = (typeof reason === 'string') ? reason : null;
         document.querySelectorAll('.arch-pick[data-arch="' + arch + '"]').forEach(function (el) {
             var off = !!reason;
             el.disabled = off;
@@ -27,7 +31,7 @@
             var tag = el.querySelector('.arch-pick-na');
             if (tag) {
                 if (off) {
-                    tag.textContent = reasonText[arch] || String(reason);
+                    tag.textContent = custom || reasonText[arch] || String(reason);
                     tag.hidden = false;
                 } else {
                     tag.hidden = true;
@@ -192,7 +196,7 @@
             var el = document.getElementById(id);
             if (el) el.textContent = '–';
         });
-        errorEl.textContent = message || 'Test plan preview unavailable — estimates could not be computed. Start remains available.';
+        errorEl.textContent = message || 'Test plan unavailable — estimates could not be computed. Start remains available.';
         errorEl.style.display = 'block';
     }
 
@@ -286,7 +290,7 @@
                 if (_emitIfConnected()) { _lastKey = key; return; }
                 if (waited >= 6) {
                     clearInterval(_previewRetry); _previewRetry = null;
-                    _renderError('Test plan preview lost its server connection — reconnecting… If this does not recover, hard-refresh (Cmd+Shift+R). Start remains available.');
+                    _renderError('Test plan lost its server connection — reconnecting… If this does not recover, hard-refresh (Cmd+Shift+R). Start remains available.');
                 }
             }, 1500);
         }, 500);

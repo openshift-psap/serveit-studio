@@ -605,6 +605,8 @@ class PDSearchMixin:
         run_pp = pp_multi_node or allow_intra_node
         if getattr(self.config, 'skip_pp', False):
             self.log("Pipeline Parallelism (PP) — SKIPPED (disabled by user)", 'decision')
+        elif run_pp and getattr(self.config, 'use_blis', False):
+            self.log("🔬 BLIS: Pipeline Parallelism is not mapped by the simulator — PP tests skipped", 'decision')
         elif run_pp:
             # Check if model supports Pipeline Parallelism before testing
             if not self._supports_pp:

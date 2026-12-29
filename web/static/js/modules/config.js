@@ -1269,6 +1269,18 @@ function updateBlisBlockVisibility() {
     var pdl = document.getElementById('preview-desc-blis');
     if (pd) pd.style.display = config.use_blis ? 'none' : '';
     if (pdl) pdl.style.display = config.use_blis ? '' : 'none';
+    // Pipeline Parallelism can never be simulated — in BLIS mode the PP card
+    // is unavailable (inline reason, hidden Same-node PP row); restoring on
+    // BLIS-off uses the last capability verdict (unknown => leave usable).
+    if (typeof window._setArchUnavailable === 'function') {
+        if (config.use_blis) {
+            window._setArchUnavailable('pp', 'Not simulatable in BLIS — PP is excluded from the simulated plan');
+        } else {
+            var ppCap = (window._archCapability && typeof window._archCapability.pp === 'boolean') ? window._archCapability.pp : null;
+            window._setArchUnavailable('pp', ppCap === false ? true : null);
+        }
+        if (typeof window.syncArchToggles === 'function') window.syncArchToggles();
+    }
     var blisBanner = document.getElementById('blis-review-banner');
     if (blisBanner) blisBanner.style.display = config.use_blis ? 'block' : 'none';
 

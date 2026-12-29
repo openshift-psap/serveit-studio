@@ -249,6 +249,7 @@ def _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_exper
     """config_gen flow: enumerate every configuration that would be rendered — no deployments."""
     total_gpus = getattr(cfg, 'total_gpus', 0) or 0
     allow_asymmetric = getattr(cfg, 'allow_asymmetric_tp', False)
+    use_blis = bool(getattr(cfg, 'use_blis', False))
 
     items = []
     for tp in tp_options:
@@ -256,8 +257,11 @@ def _manifest_stages(cfg, tp_options, resources, model_config, is_moe, num_exper
         gpus = tp * replicas
         items.append({'label': f'manifest · aggregated · TP{tp} · {replicas}×{tp} · {gpus} GPU',
                       'tp': tp, 'gpus': gpus})
-    for item in _pp_variants(tp_options, total_gpus=total_gpus, resources=resources, model_config=model_config,
-                             allow_intra_node=bool(getattr(cfg, 'allow_intra_node_pp', False))):
+    # PP is never simulated — BLIS excludes it from the plan entirely
+    pp_items = ([] if use_blis else _pp_variants(
+        tp_options, total_gpus=total_gpus, resources=resources, model_config=model_config,
+        allow_intra_node=bool(getattr(cfg, 'allow_intra_node_pp', False))))
+    for item in pp_items:
         items.append({'label': f"manifest · PP{item['pp']} · TP{item['tp']} · {item['replicas']}×{item['tp']} · {item['gpus']} GPU",
                       'tp': item['tp'], 'gpus': item['gpus']})
     pairs = _tp_pairs(tp_options, **_pair_kwargs(cfg))
@@ -412,17 +416,22 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
         # PP variants — unless disabled. Same-node opt-in replaces the
         # multi-node tier entirely (even without RDMA): the candidates are the
         # whole-pod-fits-one-node TP×PP configurations (e.g. TP4×PP2).
-        if not bool(getattr(cfg, 'skip_pp', False)):
+        # Excluded entirely in BLIS mode: the simulator cannot map Pipeline
+        # Parallelism, so advertising the tests would pad the plan with runs
+        # that fail at scenario generation.
+        if not use_blis and not bool(getattr(cfg, 'skip_pp', False)):
             for item in _pp_variants(tp_options, total_gpus=total_gpus,
                                      resources=resources, model_config=model_config,
                                      allow_intra_node=bool(getattr(cfg, 'allow_intra_node_pp', False))):
                 agg_items.append(item)
         per_test = BLIS_TEST_S if use_blis else test_duration
+        blis_pp_note = '; PP excluded in BLIS (not simulated)' if use_blis else ''
         stages.append({'name': 'Aggregated search (full workload)', 'kind': 'aggregated',
                        'exactness': 'exact', 'items': agg_items, 'count': len(agg_items),
                        'est_duration_s': len(agg_items) * (per_test + model_load_s),
-                       'detail': (f'{len(agg_items)} aggregated configurations (simulated)' if use_blis
-                                  else f'{len(agg_items)} aggregated configurations × ({test_duration}s + ~{model_load_s // 60} min load)')})
+                       'detail': ((f'{len(agg_items)} aggregated configurations (simulated)' if use_blis
+                                   else f'{len(agg_items)} aggregated configurations × ({test_duration}s + ~{model_load_s // 60} min load)')
+                                  + blis_pp_note)})
 
     # PD candidate pairs — splits adapt after calibration
     include_pd = (not bool(getattr(cfg, 'skip_pd', False))
