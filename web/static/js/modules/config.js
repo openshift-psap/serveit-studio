@@ -1192,12 +1192,13 @@ document.querySelectorAll('[data-goal]').forEach(card => {
         // Selecting a job card clears the simulation toggle
         config.use_blis = false;
         config.blis_manual = false;
-        syncBlisCards();
         config.goal = this.dataset.goal;
+        syncBlisCards();
         updateGoalSummary(config.goal);
         updateSingleTestVisibility();
         updateBlisBlockVisibility();
         saveConfig();
+        syncGoalAria();
         if (typeof loadModelGallery === 'function') loadModelGallery();
         if (typeof updateCalibrateCopy === 'function') updateCalibrateCopy();
     });
@@ -1229,11 +1230,25 @@ function detectBlisFabric(data) {
 }
 window.detectBlisFabric = detectBlisFabric;
 
+// Keep aria-pressed in sync with the .selected class on the goal buttons
+// (route cards + job cards). Cheap and idempotent — called after any toggle.
+function syncGoalAria() {
+    document.querySelectorAll('.goal-pressable').forEach(function (el) {
+        el.setAttribute('aria-pressed', el.classList.contains('selected') ? 'true' : 'false');
+    });
+}
+window.syncGoalAria = syncGoalAria;
+
 function syncBlisCards() {
     var bc = document.getElementById('goal-blis-card');
     var fc = document.getElementById('goal-full-coverage-card');
+    // BLIS card mirrors use_blis; the full-coverage card is the "selected"
+    // route only for the sweep goal — a job card (config_gen/single_test/
+    // long_run) must not leave the sweep card lit up beside it.
+    var isSweep = config.goal === 'full_coverage';
     if (bc) bc.classList.toggle('selected', !!config.use_blis);
-    if (fc) fc.classList.toggle('selected', !config.use_blis);
+    if (fc) fc.classList.toggle('selected', !config.use_blis && isSweep);
+    syncGoalAria();
 }
 window.syncBlisCards = syncBlisCards;
 

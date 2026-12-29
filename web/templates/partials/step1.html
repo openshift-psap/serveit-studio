@@ -1,81 +1,96 @@
                     <!-- Step 1: What to run -->
                     <div class="step-section" id="step1-section" style="display: block;">
-                        <h3>What do you want to run?</h3>
-                        <p class="description">
-                            Pick the kind of run. The default is a full configuration sweep across every architecture;
-                            you can also benchmark a single job or just simulate the whole thing.
-                        </p>
 
-                        <div class="goal-zone">
-                            <div class="arch-card goal-card goal-primary selected" data-goal="full_coverage" id="goal-full-coverage-card" style="border:3px solid var(--rh-red-primary); background: linear-gradient(135deg,#fff5f5 0%,#ffffff 100%); padding:28px 32px;">
-                                <div class="goal-kicker" style="color:var(--rh-red-primary);">Recommended</div>
-                                <h4 style="font-size:1.4em;margin:8px 0 12px;">Full configuration sweep</h4>
-                                <p style="font-size:1.05em;color:#334155;max-width:760px;">
-                                    Every supported architecture gets deployed and benchmarked end to end, for this
-                                    exact model on this exact cluster: <strong>Aggregated</strong> (single engine),
-                                    <strong>PD</strong> (prefill/decode disaggregation with a split search across TP
-                                    combinations), and <strong>EP</strong> (Expert Parallel for MoE models).
-                                    The sweep runs every valid tensor-parallel value, the PD/EP split search, EPP
-                                    routing-weight tuning, and concurrency calibration at full load. You get the
-                                    complete performance matrix — and the Recommendation tab in the report names the
-                                    winner per criterion (throughput, TTFT, ITL, cost), so you pick from data, not guesses.
-                                </p>
-                                <div class="goal-chips" style="margin-top:14px;">
-                                    <span class="chip">Aggregated</span>
-                                    <span class="chip">PD</span>
-                                    <span class="chip">EP</span>
-                                    <span class="chip">EPP tuning</span>
-                                    <span class="cost-badge cost-long">Long</span>
-                                </div>
-                            </div>
-
-                            <div class="arch-card goal-card" id="goal-blis-card" style="border:2px solid #0ea5e9;background:linear-gradient(135deg,#f0f9ff,#ffffff);padding:24px 28px;margin-top:14px;">
-                                <div class="goal-kicker" style="color:#0369a1;">No GPU Required</div>
-                                <h4 style="font-size:1.2em;margin:8px 0 10px;">Run a Simulation (BLIS) 🔬</h4>
-                                <p style="font-size:0.98em;color:#334155;max-width:760px;margin:0;">
-                                    Simulate the full configuration sweep on your cluster (or a cluster you describe)
-                                    instead of deploying anything. BLIS models the same architectures, TP values and
-                                    routing decisions — results are simulations and unsupported settings are reported
-                                    and excluded.
-                                </p>
-                                <div class="goal-chips" style="margin-top:12px;">
-                                    <span class="chip">No GPU time</span>
-                                    <span class="chip">Simulator</span>
-                                    <span class="cost-badge">Minutes</span>
-                                </div>
-                            </div>
+                        <!-- Hero -->
+                        <div class="goal-hero">
+                            <div class="goal-hero-kicker"><span class="goal-hero-dot"></span> Step 1 · Select your run</div>
+                            <h3 class="goal-hero-title">What do you want to run?</h3>
+                            <p class="goal-hero-sub">Benchmark this model on this cluster — or simulate the whole sweep on paper before a single GPU is touched.</p>
                         </div>
 
-                        <div id="blis-options" style="display:none;border:2px solid #0ea5e9;border-radius:14px;background:#f0f9ff;padding:16px 20px;margin-top:14px;">
-                            <div style="font-weight:700;color:#0c4a6e;font-size:1em;margin-bottom:10px;">🔬 Simulation inputs</div>
-                            <div style="font-size:0.88em;color:#475569;margin-bottom:12px;line-height:1.5;">
-                                Runs against your scanned cluster automatically — GPU type, memory and network fabric are auto-detected.
-                                You can override the fabric and fleet size, or describe a cluster yourself and skip the scan entirely.
-                            </div>
+                        <!-- Two routes -->
+                        <div class="goal-routes">
 
-                            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;margin-bottom:12px;padding:10px 14px;background:#e0f2fe;border:1px solid #7dd3fc;border-radius:10px;" onclick="var on=!document.getElementById('blis-manual').checked;document.getElementById('blis-manual').checked=on;config.blis_manual=on;var sw=document.getElementById('blis-manual-switch');sw.style.background=on?'#0ea5e9':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';saveConfig();updateBlisBlockVisibility();">
-                                <div>
-                                    <div style="font-size:0.95em;color:#0c4a6e;font-weight:600;">Describe a simulated cluster manually</div>
-                                    <div style="font-size:0.8em;color:#0369a1;margin-top:2px;">Skip any cluster scan — you provide nodes, GPUs, host RAM and fabric. The Infrastructure step is skipped.</div>
-                                </div>
-                                <input type="checkbox" id="blis-manual" style="display:none;" onchange="config.blis_manual=this.checked;saveConfig();updateBlisBlockVisibility();">
-                                <div id="blis-manual-switch" style="width:40px;height:22px;background:#ccc;border-radius:11px;position:relative;transition:background-color 0.2s;flex-shrink:0;">
-                                    <span style="position:absolute;top:2px;left:2px;width:18px;height:18px;background:white;border-radius:50%;transition:transform 0.2s;box-shadow:0 1px 3px rgba(0,0,0,0.2);display:block;"></span>
-                                </div>
+                            <button type="button" class="route-card route-primary goal-pressable selected" data-goal="full_coverage" id="goal-full-coverage-card" aria-pressed="true">
+                                <span class="route-check" aria-hidden="true">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>
+                                </span>
+                                <span class="route-top">
+                                    <span class="route-kicker">Recommended</span>
+                                    <span class="route-cost">Long run</span>
+                                </span>
+                                <span class="route-icon" aria-hidden="true">
+                                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5l9.5 5.25L12 13 2.5 7.75 12 2.5z"/><path d="M2.5 12.25l9.5 5.25 9.5-5.25"/><path d="M2.5 16.75l9.5 5.25 9.5-5.25"/></svg>
+                                </span>
+                                <span class="route-title">Full configuration sweep</span>
+                                <span class="route-sub">Every supported architecture gets deployed and benchmarked end to end, for this exact model on this exact cluster — <strong>Aggregated</strong>, <strong>PD</strong> disaggregation with split search, and <strong>EP</strong> for MoE.</span>
+                                <span class="route-chips">
+                                    <span class="route-chip">Aggregated</span>
+                                    <span class="route-chip">PD + split search</span>
+                                    <span class="route-chip">Expert Parallel</span>
+                                    <span class="route-chip">EPP tuning</span>
+                                    <span class="route-chip">Concurrency calibration</span>
+                                </span>
+                                <span class="route-foot">
+                                    <span class="route-foot-label">Winner named per criterion — throughput · TTFT · ITL · cost</span>
+                                    <span class="route-cta">Start the sweep →</span>
+                                </span>
+                            </button>
+
+                            <button type="button" class="route-card route-sim goal-pressable" id="goal-blis-card" aria-pressed="false">
+                                <span class="route-check" aria-hidden="true">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>
+                                </span>
+                                <span class="route-top">
+                                    <span class="route-kicker">No GPU required</span>
+                                    <span class="route-cost">Minutes</span>
+                                </span>
+                                <span class="route-icon" aria-hidden="true">
+                                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3h5"/><path d="M10.5 3v5.2L5.3 17a2.1 2.1 0 0 0 1.9 2.8h9.6a2.1 2.1 0 0 0 1.9-2.8L13.5 8.2V3"/><path d="M7.6 14h8.8"/></svg>
+                                </span>
+                                <span class="route-title">Simulation (BLIS)</span>
+                                <span class="route-sub">Model the same architectures, TP values and routing decisions on paper — against your scanned cluster, or one you describe — and get the results matrix without deploying anything.</span>
+                                <span class="route-chips">
+                                    <span class="route-chip">Zero GPU time</span>
+                                    <span class="route-chip">Same TP matrix</span>
+                                    <span class="route-chip">Fabric-aware</span>
+                                </span>
+                                <span class="route-foot">
+                                    <span class="route-foot-label">Simulated results; unsupported settings are reported &amp; excluded</span>
+                                    <span class="route-cta">Simulate first →</span>
+                                </span>
+                            </button>
+                        </div>
+
+                        <!-- BLIS options (revealed when the simulation card is selected) -->
+                        <div id="blis-options" class="blis-panel" style="display:none;">
+                            <div class="blis-panel-title">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 3h5"/><path d="M10.5 3v5.2L5.3 17a2.1 2.1 0 0 0 1.9 2.8h9.6a2.1 2.1 0 0 0 1.9-2.8L13.5 8.2V3"/><path d="M7.6 14h8.8"/></svg>
+                                Simulation inputs
                             </div>
+                            <p class="blis-panel-hint">Runs against your scanned cluster automatically — GPU type, memory and network fabric are auto-detected. Override the fabric and fleet size, or describe a cluster yourself and skip the scan entirely.</p>
+
+                            <label class="blis-switch-row" for="blis-manual">
+                                <span>
+                                    <span style="display:block;font-size:0.95em;color:#0c4a6e;font-weight:600;">Describe a simulated cluster manually</span>
+                                    <span style="display:block;font-size:0.8em;color:#0369a1;margin-top:2px;">Skip any cluster scan — you provide nodes, GPUs, host RAM and fabric. The Infrastructure step is skipped.</span>
+                                </span>
+                                <input type="checkbox" id="blis-manual" class="blis-switch-input" onchange="config.blis_manual=this.checked;saveConfig();updateBlisBlockVisibility();">
+                                <span id="blis-manual-switch" class="blis-switch"><span></span></span>
+                            </label>
 
                             <div id="blis-manual-fields" style="display:none;padding:14px 16px;background:#ffffff;border:1px solid #bae6fd;border-radius:10px;">
                                 <div style="display:flex;flex-wrap:wrap;gap:12px;">
                                     <div style="min-width:150px;flex:1;">
-                                        <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;">GPU nodes</label>
+                                        <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;" for="blis-cluster-nodes">GPU nodes</label>
                                         <input type="number" id="blis-cluster-nodes" min="1" max="999" placeholder="e.g. 2" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" oninput="config.blis_cluster_nodes=(parseInt(this.value)||0);saveConfig();updateBlisBlockVisibility();">
                                     </div>
                                     <div style="min-width:150px;flex:1;">
-                                        <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;">GPUs per node</label>
+                                        <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;" for="blis-gpus-per-node">GPUs per node</label>
                                         <input type="number" id="blis-gpus-per-node" min="1" max="64" placeholder="e.g. 8" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" oninput="config.blis_gpus_per_node=(parseInt(this.value)||0);saveConfig();updateBlisBlockVisibility();">
                                     </div>
                                     <div style="min-width:170px;flex:1;">
-                                        <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;">GPU model</label>
+                                        <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;" for="blis-gpu-model">GPU model</label>
                                         <select id="blis-gpu-model" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" onchange="config.blis_gpu_model=this.value||null;saveConfig();updateBlisBlockVisibility();">
                                             <option value="h200">NVIDIA H200</option>
                                             <option value="h100">NVIDIA H100</option>
@@ -89,7 +104,7 @@
                                         </select>
                                     </div>
                                     <div style="min-width:150px;flex:1;">
-                                        <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;">Host memory / node (GiB)</label>
+                                        <label style="font-size:0.85em;font-weight:600;color:#0c4a6e;display:block;margin-bottom:4px;" for="blis-host-memory-gb">Host memory / node (GiB)</label>
                                         <input type="number" id="blis-host-memory-gb" min="0" max="4096" placeholder="e.g. 1762" style="width:100%;padding:8px 10px;border:2px solid #7dd3fc;border-radius:8px;font-size:0.95em;box-sizing:border-box;" oninput="config.blis_host_memory_gb=(parseInt(this.value)||0);saveConfig();updateBlisBlockVisibility();">
                                     </div>
                                 </div>
@@ -112,32 +127,45 @@
                             </div>
                         </div>
 
-                        <div style="border:2px solid #e2e8f0;border-radius:14px;background:#ffffff;padding:14px 20px;margin-top:18px;">
-                            <label for="run-description-input" style="font-weight:700;color:#0c4a6e;display:block;margin-bottom:6px;">Run description <span style="font-weight:400;color:#94a3b8;font-size:0.85em;">(optional)</span></label>
-                            <p style="font-size:0.85em;color:#64748b;margin:0 0 10px;">A short note to identify this run — shows up in the run list and reports.</p>
-                            <input type="text" id="run-description-input" placeholder="e.g., Baseline test with 80% prefix cache on H200s" style="width:100%;padding:10px 14px;border:2px solid #e2e8f0;border-radius:8px;font-size:0.98em;box-sizing:border-box;" oninput="config.run_description=this.value;saveConfig();">
+                        <!-- Run description -->
+                        <div class="run-desc">
+                            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l4.2-1.1L19.6 7.5a2.1 2.1 0 0 0-3-3L5.2 15.9 4 20z"/><path d="M13.5 6.5l3 3"/></svg>
+                            <div class="run-desc-body">
+                                <label class="run-desc-label" for="run-description-input">Run description <span>(optional)</span></label>
+                                <input type="text" id="run-description-input" placeholder="e.g. Baseline test with 80% prefix cache on H200s" autocomplete="off" oninput="config.run_description=this.value;saveConfig();">
+                            </div>
                         </div>
 
-                        <details class="advanced-section" style="border:2px solid #e2e8f0;border-radius:16px;overflow:hidden;margin-top:18px;">
-                            <summary style="padding:14px 20px;background:#f1f5f9;cursor:pointer;font-weight:700;color:#334155;">⚡ Advanced — run a specific job</summary>
-                            <div style="padding:20px;">
+                        <!-- Advanced: specific jobs -->
+                        <details class="advanced-section goal-advanced" style="border:1.5px solid #e2e8f0;border-radius:14px;overflow:hidden;margin-top:18px;background:#ffffff;">
+                            <summary>⚡ Advanced — run a specific job</summary>
+                            <div style="padding:18px 20px 20px;">
                                 <p style="font-size:0.9em;color:#64748b;margin:0 0 14px;">Not an optimization — fixed tasks. Selecting one morphs the wizard accordingly.</p>
-                                <div class="job-grid">
-                                    <div class="arch-card job-card" data-goal="config_gen">
-                                        <h4>Generate configs</h4>
-                                        <p>Scans the cluster and renders every deployable configuration for this model — nothing is deployed or benchmarked.</p>
-                                        <div class="goal-chips"><span class="cost-badge">Manifests only</span></div>
-                                    </div>
-                                    <div class="arch-card job-card" data-goal="single_test">
-                                        <h4>Single test</h4>
-                                        <p>Deploy one exact architecture, TP and pod count; benchmark it.</p>
-                                        <div class="goal-chips"><span class="cost-badge">Moderate</span></div>
-                                    </div>
-                                    <div class="arch-card job-card" data-goal="long_run">
-                                        <h4>Soak test</h4>
-                                        <p>One deployment, N cycles, never restarted. Catches leaks and drift.</p>
-                                        <div class="goal-chips"><span class="cost-badge cost-long">Long</span></div>
-                                    </div>
+                                <div class="goal-jobs">
+                                    <button type="button" class="job-card goal-pressable" data-goal="config_gen" aria-pressed="false">
+                                        <span class="job-icon" aria-hidden="true">
+                                            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h8L19.5 8v13a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 21V4A1.5 1.5 0 0 1 6 2.5z"/><path d="M13.5 2.5V8H19"/><path d="M8.5 13h7M8.5 17h7"/></svg>
+                                        </span>
+                                        <span class="job-title">Generate configs</span>
+                                        <span class="job-desc">Scans the cluster and renders every deployable configuration for this model — nothing is deployed or benchmarked.</span>
+                                        <span class="job-cost">Manifests only</span>
+                                    </button>
+                                    <button type="button" class="job-card goal-pressable" data-goal="single_test" aria-pressed="false">
+                                        <span class="job-icon" aria-hidden="true">
+                                            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.75"/><circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none"/></svg>
+                                        </span>
+                                        <span class="job-title">Single test</span>
+                                        <span class="job-desc">Deploy one exact architecture, TP and pod count; benchmark it.</span>
+                                        <span class="job-cost">Moderate</span>
+                                    </button>
+                                    <button type="button" class="job-card goal-pressable" data-goal="long_run" aria-pressed="false">
+                                        <span class="job-icon" aria-hidden="true">
+                                            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 13.6-5.7"/><path d="M17.6 2.5v4h-4"/><path d="M20 12a8 8 0 0 1-13.6 5.7"/><path d="M6.4 21.5v-4h4"/></svg>
+                                        </span>
+                                        <span class="job-title">Soak test</span>
+                                        <span class="job-desc">One deployment, N cycles, never restarted. Catches leaks and drift.</span>
+                                        <span class="job-cost job-cost-long">Long</span>
+                                    </button>
                                 </div>
                             </div>
                         </details>
