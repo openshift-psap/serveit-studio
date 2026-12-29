@@ -2479,8 +2479,15 @@ function updateAgentxPanelMode() {
     var trace = !!(config.use_corpus && (config.dataset_source_mode || 'corpus') === 'wekatrace');
     var syn = document.getElementById('synthetic-workload-panel');
     var ax = document.getElementById('agentx-trace-panel');
+    // Workload Type (continuous vs multi-turn) is synthetic-shape UI — the
+    // trace carries session shape, so hide it too. config.workload_type is
+    // left untouched (model-info probes and the backend read it).
+    var wt = document.getElementById('workload-type-card');
+    var seed = document.getElementById('seed-import-card');
     if (syn) syn.style.display = trace ? 'none' : 'block';
     if (ax) ax.style.display = trace ? 'block' : 'none';
+    if (wt) wt.style.display = trace ? 'none' : 'block';
+    if (seed) seed.style.display = trace ? 'none' : 'block';
     var summary = document.querySelector('#workload-advanced > summary');
     if (summary) {
         summary.innerHTML = trace

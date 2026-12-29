@@ -86,8 +86,8 @@
                             <summary style="padding:14px 20px;background:#f1f5f9;cursor:pointer;font-weight:700;color:#334155;font-size:0.95em;">⚙️ Advanced settings — fine-tune ISL/OSL, workload type, variation, corpus &amp; prefix cache</summary>
                             <div style="padding:4px 20px 20px;">
 
-                        <!-- Seed Import -->
-                        <div style="border:2px solid #0ea5e9;border-radius:12px;overflow:hidden;margin-bottom:20px;">
+                        <!-- Seed Import — hidden under AgentX trace replay (seeds carry synthetic shape) -->
+                        <div id="seed-import-card" style="border:2px solid #0ea5e9;border-radius:12px;overflow:hidden;margin-bottom:20px;">
                             <div style="background:linear-gradient(135deg,#f0f9ff,#e0f2fe);padding:12px 20px;display:flex;align-items:center;justify-content:space-between;">
                                 <div>
                                     <div style="font-weight:700;color:#0369a1;font-size:0.95em;">🔑 Import from Seed</div>
@@ -161,8 +161,8 @@
                         }
                         </script>
 
-                        <!-- Workload Type Selector (Continuous vs Multi-Turn) -->
-                        <div style="border:2px solid #3b82f6;border-radius:12px;overflow:hidden;margin-bottom:20px;">
+                        <!-- Workload Type Selector (Continuous vs Multi-Turn) — hidden under AgentX trace replay (the trace drives session shape) -->
+                        <div id="workload-type-card" style="border:2px solid #3b82f6;border-radius:12px;overflow:hidden;margin-bottom:20px;">
                             <div style="background:linear-gradient(135deg,#eff6ff,#dbeafe);padding:16px 20px;">
                                 <div style="font-weight:700;color:#1e40af;font-size:1.05em;margin-bottom:8px;">🔄 Workload Type</div>
                                 <div style="display:flex;gap:12px;flex-wrap:wrap;">
