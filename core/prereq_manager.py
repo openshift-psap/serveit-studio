@@ -1872,7 +1872,6 @@ class PrereqManager:
         for node in gpu_nodes:
             # Prefer the scan-time entries (UI writes suffix+sc_name there);
             # fall back to the node-name suffix. Never fabricate a class.
-            short_name = node.split(".")[0]
             suffix = next((s for s in sorted(entries_by_suffix) if s in node), None)
             if not suffix:
                 suffix = node_suffix(node)

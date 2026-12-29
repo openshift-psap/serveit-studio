@@ -12,7 +12,6 @@ core/model_staging.ensure_model_staged and its wiring in run_prepared:
 - success flows into the optimizer unchanged
 """
 
-import sys
 import types
 import pytest
 
@@ -187,7 +186,7 @@ def test_job_failure_aborts_with_log_tail(monkeypatch):
             return FakeResult(0, stdout='Downloading…\nPermissionError: [Errno 13] Permission denied: /model-cache/.locks\n')
         raise AssertionError(f'unexpected call: {args}')
 
-    holder = _install(monkeypatch, h)
+    _install(monkeypatch, h)
     out = staging.ensure_model_staged(config=_cfg(), log=lambda *_: None, run_id=45)
     assert out['status'] == 'failed'
     assert out['stage'] == 'model-download'
@@ -266,7 +265,6 @@ def _stateful_pvc_cluster():
             return FakeResult(0, stdout='nfs.csi.k8s.io')
         if args[:2] == ['apply', '-f']:
             if input_data and 'PersistentVolumeClaim' in input_data:
-                import json as _json
                 # extract name from the rendered yaml text
                 for line in input_data.splitlines():
                     if line.strip().startswith('name:'):

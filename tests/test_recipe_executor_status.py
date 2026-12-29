@@ -6,8 +6,6 @@ screening never produced a single result — every failed variant left no
 trace and the DB showed only successes.
 """
 
-import types
-
 from core.config_generator import TestConfig
 
 

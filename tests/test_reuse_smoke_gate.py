@@ -7,8 +7,6 @@ check both the EPP sweep reuse path (sibling deployments) and the
 same-selector reuse path must pass before skipping a fresh deploy.
 """
 
-import types
-
 from core.config_generator import TestConfig
 from core.orchestrator.guidellm import GuidellmMixin
 

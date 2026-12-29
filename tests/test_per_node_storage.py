@@ -20,8 +20,6 @@ import os
 import tempfile
 import types
 
-import pytest
-
 # Tests that import web.* must point the app DB at a writable tmp path first.
 os.environ.setdefault('SECRET_KEY', 'test-secret')
 os.environ.setdefault('DB_PATH', os.path.join(tempfile.mkdtemp(prefix='per-node-test-'), 'test.db'))
@@ -475,7 +473,6 @@ def _stale_handler(args):
     if args[:2] == ['get', 'sc'] and 'json' in args:
         return FakeResult(0, _sc_json('nfs-rwx'))
     if args[:2] == ['get', 'sc']:
-        sc = args[2]
         if 'jsonpath={.provisioner}' in args:
             return FakeResult(0, 'example.com/nfs')
         return FakeResult(0, 'storageclass.storage.k8s.io/nfs-rwx')
