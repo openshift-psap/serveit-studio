@@ -7,7 +7,7 @@ command is stateless and returns JSON or YAML the agent can parse directly.
 Set once:
 
 ```bash
-URL=https://serveit-admin-66lrw-psap-fire-athena-ui-inftune.apps.ocp4.intlab.redhat.com
+URL=https://<instance-route>
 KEY=<instance API key — launcher → Instances → your instance → Copy API Key>
 ```
 
@@ -150,7 +150,8 @@ curl -s -X POST "$URL/api/recipe/apply" \
   --data-binary @recipe.yaml
 # → 202 {"run_id": 479, "request_id": "example-smoke-001", "status": "running"}
 
-curl -s "$URL/api/runs/<run_id>" -H "Authorization: Bearer $KEY"           # full config + results
+curl -s "$URL/api/runs/<run_id>/config" -H "Authorization: Bearer $KEY"    # run config (UI snapshot + recipe fields)
+curl -s "$URL/api/runs/<run_id>/charts" -H "Authorization: Bearer $KEY"    # results, charts and recommendation
 curl -s "$URL/api/runs/<run_id>/measurements" -H "Authorization: Bearer $KEY"   # measurement bundle (schema v1)
 ```
 
@@ -163,9 +164,13 @@ instead of provisioning GPUs.
 
 ## 6. CLI
 
+The CLI ships in the repo as `cli/inftune.py` (inside the pod:
+`/mnt/storage/app/cli/inftune.py`); there is no `serveit` entry point on
+`PATH` by default:
+
 ```bash
-serveit apply recipe.yaml --dry-run
-serveit apply recipe.yaml --output results.json
+python3 cli/inftune.py apply recipe.yaml --dry-run
+python3 cli/inftune.py apply recipe.yaml --output results.json
 ```
 
 ---
@@ -186,7 +191,8 @@ serveit apply recipe.yaml --output results.json
 - Launcher MCP: `https://<launcher-route>/mcp` — session-cookie auth; tools
   include `list_clusters`, `scan_cluster(cluster_id, format='yaml')`,
   `apply_recipe(cluster_id, recipe, dry_run=true)`,
-  `get_apply_recipe_status(cluster_id, request_id)`
+  `get_apply_recipe_status(cluster_id, request_id)`,
+  `get_apply_recipe_measurements(cluster_id, run_id)`
 - Full option + route index: `docs/api-and-mcp-reference.md`
 - Request contract: `docs/recipe-request.md`; engine catalog:
   `docs/engine-options.md`; scan-only: `docs/cluster-scan.md`

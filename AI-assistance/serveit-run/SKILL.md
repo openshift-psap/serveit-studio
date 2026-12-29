@@ -24,7 +24,7 @@ When this skill is invoked, start by explaining to the user what ServeIt Studio 
 
 > **ServeIt Studio** is an automated LLM inference optimization platform. It finds the best deployment configuration for serving any model on your specific hardware — extracting the maximum performance out of your cluster.
 >
-> It tests different architectures (Aggregated, Prefill/Decode disaggregation, Expert Parallel), tensor parallelism settings, pod counts, EPP routing strategies, and vLLM engine parameters — then provides you with:
+> It tests different architectures (Aggregated, Prefill-Decode Disaggregation, Expert Parallelism, and Pipeline Parallelism) — plus Data-Parallel + Expert-Parallel for DeepSeek-class MoE models — tensor parallelism settings, pod counts, EPP routing strategies, and vLLM engine parameters — then provides you with:
 > - **The best configuration** for your workload (lowest latency, highest throughput, most efficient)
 > - **Interactive charts** — Pareto frontier, TTFT vs throughput scatter, efficiency comparisons
 > - **Downloadable deployment manifests** — ready-to-apply YAML for your best config
@@ -607,13 +607,13 @@ Ask: **"What optimization mode do you want to run?"**
 
 1. **Response time** (`ttft`) — optimize for the shortest time to first token. Best for: chat, IDE, real-time apps where users wait for a response.
 2. **Throughput** (`throughput`) — optimize for maximum requests per second. Best for: batch processing, CI pipelines, high-volume APIs.
-3. **Full coverage** (`balanced`) — test for both latency and throughput across all architectures (Aggregated, PD, EP). Most tests, most complete picture. Best when you're not sure what matters most.
+3. **Full coverage** (`balanced`, aliased to `full_coverage`) — test for both latency and throughput across all architectures (Aggregated, Prefill-Decode Disaggregation, Expert Parallelism — plus Pipeline Parallelism variants on multi-node clusters without RDMA). Most tests, most complete picture. Best when you're not sure what matters most.
 
 **Architecture-specific modes** — restrict the search to one architecture only:
 
-4. **Aggregated only** (`aggregated_only`) — only test standard aggregated configs (all pods do both prefill and decode). Skips PD and EP.
-5. **PD only** (`pd_only`) — only test prefill/decode disaggregated configs. Skips aggregated and EP.
-6. **EP only** (`ep_only`) — only test expert parallel configs. Only for MoE models (Qwen3 MoE, DeepSeek V3/V4, Gemma 4, etc.).
+4. **Aggregated only** (`aggregated_only`) — only test standard aggregated configs (all pods do both prefill and decode). Skips Prefill-Decode Disaggregation and Expert Parallelism.
+5. **Prefill-Decode Disaggregation only** (`pd_only`) — only test Prefill-Decode Disaggregation configs. Skips Aggregated and Expert Parallelism.
+6. **Expert Parallelism only** (`ep_only`) — only test Expert Parallelism configs. Only for MoE models (Qwen3 MoE, DeepSeek V3/V4, Gemma 4, etc.). For DeepSeek-class MoE there is also a dedicated objective, `dpep_only`, for Data-Parallel + Expert-Parallel configurations.
 
 **Single test mode** — run one exact configuration you specify, no sweeps:
 
@@ -622,15 +622,15 @@ Ask: **"What optimization mode do you want to run?"**
 If the user picks **Single test (7)**, ask these follow-up questions one at a time:
 
 **"Which architecture?"**
-   1. Aggregated — all pods do everything
-   2. PD — separate prefill and decode pods
-   3. EP — expert parallel (MoE models only)
+   1. Aggregated — all pods do everything (Pipeline Parallelism is set via `single_test_pipeline_parallelism`, not as a separate choice)
+   2. Prefill-Decode Disaggregation (separate prefill and decode pods)
+   3. Expert Parallelism (MoE models only)
 
-**For Aggregated or EP:**
+**For Aggregated or Expert Parallelism:**
    - "How many GPUs per pod (TP)?" — e.g., 1, 2, 4, 8
    - "How many replicas?" — e.g., 1, 2, 4
 
-**For PD:**
+**For Prefill-Decode Disaggregation:**
    - "Prefill TP?" — GPUs per prefill pod (e.g., 4)
    - "Decode TP?" — GPUs per decode pod (e.g., 8)
    - "Prefill pods?" — number of prefill pods (e.g., 1, 2, 3)
@@ -641,14 +641,16 @@ If the user picks **Single test (7)**, ask these follow-up questions one at a ti
 Set in config:
 - `goal: "single_test"`
 - `single_test_architecture: "aggregated" | "pd" | "ep"`
-- `single_test_tp: N` (for aggregated/EP)
-- `single_test_replicas: N` (for aggregated/EP)
-- `single_test_prefill_tp: N` (for PD)
-- `single_test_decode_tp: N` (for PD)
-- `single_test_prefill_pods: N` (for PD)
-- `single_test_decode_pods: N` (for PD)
+- `single_test_tp: N` (for Aggregated/Expert Parallelism)
+- `single_test_replicas: N` (for Aggregated/Expert Parallelism)
+- `single_test_prefill_tp: N` (for Prefill-Decode Disaggregation)
+- `single_test_decode_tp: N` (for Prefill-Decode Disaggregation)
+- `single_test_prefill_pods: N` (for Prefill-Decode Disaggregation)
+- `single_test_decode_pods: N` (for Prefill-Decode Disaggregation)
 
 8. **Other** — describe your priority.
+
+**Architecture unticks ("What gets tested")** — in the wizard's Test Plan step there is a "What gets tested" panel with one card per architecture: **Aggregated**, **Prefill-Decode Disaggregation**, **Expert Parallelism**, **Pipeline Parallelism**, and — as a separate axis that composes with either path (Aggregated / Expert Parallelism, or Prefill-Decode Disaggregation — or both) — **Data-Parallel + Expert-Parallel** (DeepSeek-class MoE only). Unticking a card skips that architecture entirely (config flags `skip_aggregated`, `skip_pd`, `skip_ep`, `skip_pp`, `skip_dpep`) and also applies to BLIS simulations. Pipeline Parallelism only ever runs on multi-node clusters **without RDMA** (each pipeline stage sits on its own node with node-local TP); the test plan and the run both skip it there otherwise, and skip it when the selected model is not on the Pipeline Parallelism support matrix. If a model cannot run an architecture (e.g. Expert Parallelism for a model with no experts, Data-Parallel + Expert-Parallel for a non-DeepSeek-class MoE, Pipeline Parallelism for an unsupported architecture), the card is disabled with an inline reason; a manual untick is sticky and survives model switches, while an automatic untick made by capability detection is reversible — it re-enables when you select a model that supports the architecture. These flags can also be pinned directly in the `/api/config` payload.
 
 ### 3e. Do you expect prefix cache hits?
 
@@ -736,7 +738,7 @@ Explain: The optimizer splits your GPUs in different ways — different numbers 
 
 Ask: **"Do you want to test every possible GPU configuration, or just the ones most likely to be the best?"**
 
-- **"Just the best ones"** → Set `tp_pair_top_n: 2`. The optimizer first measures all GPU-per-pod sizes (TP) to find which work best on your hardware, then picks the top 2 for deeper testing. Each "config" can be a different architecture — Aggregated (all pods do everything), PD (separate prefill and decode pods), or EP (expert parallel for MoE models). So the top 2 might be "Aggregated with 8 GPUs/pod" and "PD with 4 GPUs/pod" for example.
+- **"Just the best ones"** → Set `tp_pair_top_n: 2`. The optimizer first measures all GPU-per-pod sizes (TP) to find which work best on your hardware, then picks the top 2 for deeper testing. Each "config" can be a different architecture — Aggregated (all pods do everything), Prefill-Decode Disaggregation (separate prefill and decode pods), or Expert Parallelism (expert parallel for MoE models). So the top 2 might be "Aggregated with 8 GPUs/pod" and "Prefill-Decode Disaggregation with 4 GPUs/pod" for example.
 - **"Test more combinations"** → Set `tp_pair_top_n: 3`. Picks the top 3 GPU sizes and crosses them = up to 9 configs across architectures. More thorough, takes longer.
 - **"Test everything"** → Set `tp_pair_top_n: 4`. Tests all GPU sizes across all architectures (up to 16 configs). Most thorough but takes significantly longer.
 - **"I'm in a hurry"** → Set `tp_pair_top_n: 1`. Only tests the single best GPU size per architecture. Fastest, but might miss a better config.
@@ -786,20 +788,22 @@ If the user enables concurrency sweep, explain:
 
 **"Now that we know which configurations work best, we'll test each one by simulating different numbers of users working in parallel — for example 20 users, 40 users, 60 users, 80 users, and so on. Think of it like test-driving a car at different speeds — a car might feel great at 60 mph but struggle at 90. Same with inference: a config that's amazing at 50 users might fall apart at 80, while another config that looked worse in the stress test actually performs better at medium load.**
 
-**We'll take the top 4 configs — the ones our recommendation engine picked as Best Balanced, Lowest TTFT, Highest Throughput, and Most Efficient — and run each through 8-10 stress scenarios, from light traffic all the way up to heavy load. That gives us a complete performance map: you'll see exactly where each config starts to struggle and where it shines."**
+**We'll take the top recommendation configs — the ones our recommendation engine picked as Best Balanced, Lowest TTFT, Highest Throughput, and Most Efficient (plus the best config per architecture under the default architecture-aware sweep) — and run each through 8-10 stress scenarios, from light traffic all the way up to heavy load. That gives us a complete performance map: you'll see exactly where each config starts to struggle and where it shines."**
 
 Then set:
 - `concurrency_sweep_count: 8` (8 stress scenarios from light to heavy load)
 - `concurrency_sweep_step_pct: 20`
-- `concurrency_sweep_all_configs: true` (include the 4 recommendation configs: Best Balanced, Lowest TTFT, Highest Throughput, Most Efficient)
-- `concurrency_sweep_max_configs: 0` (default — no extra configs beyond the 4 recommendations. User can increase to add more.)
+- `concurrency_sweep_mode: "all_recommendations"` — which configs the sweep covers:
+  - `architecture_aware` (default) — best config per architecture, plus the overall recommendations
+  - `all_recommendations` — just the 4 recommendation configs (Best Balanced, Lowest TTFT, Highest Throughput, Most Efficient)
+  - `all` — every tested config (many more tests, substantially longer run)
+  (Legacy: `concurrency_sweep_all_configs: true` maps to `all`; `concurrency_sweep_max_configs` is ignored.)
 - `concurrency_sweep_use_epp_tuned: true`
 
 If the user wants to customize:
 - They can change the number of user loads (fewer = faster, more = smoother curve)
-- They can specify exact user counts instead (e.g., "10, 30, 50, 80, 100, 150")
-- They can test only one best config per architecture instead of all 4 recommendations
-- They can add extra configs beyond the top 4. For example, the user might say "take the top 4 and add the next best 2 as well" — in that case set `concurrency_sweep_max_configs: 2` to add 2 more configs ranked by score from the results pool. These extras can reveal configs that looked mediocre under stress but actually perform better at realistic loads.
+- They can specify exact user counts instead (e.g., "10, 30, 50, 80, 100, 150") via `concurrency_sweep_levels: [10, 30, 50, 80, 100, 150]`
+- They can widen the sweep — `architecture_aware` (default) covers the best per architecture plus the recommendations; `all_recommendations` sweeps only the 4 recommendations; `all` sweeps every tested config.
 
 #### Cache hit sweep (optional)
 
@@ -896,7 +900,7 @@ If the user wants to see all options, print these tables:
 **Offloading (for very large models):**
 | Setting | Description | Auto value |
 |---------|-------------|------------|
-| `cpu-offload-gb` | Offload KV cache to CPU RAM. Extends prefix cache for long sessions. PD mode only. | Disabled |
+| `cpu-offload-gb` | Offload KV cache to CPU RAM. Extends prefix cache for long sessions. Prefill-Decode Disaggregation mode only. | Disabled |
 | `weight-cpu-offload-gb` | Offload model weights to CPU. Frees GPU for KV cache, slower inference. | Disabled |
 | `model-loader-extra-config` | Multi-threaded model loading for 550B+ models. | Disabled |
 
@@ -1037,7 +1041,7 @@ Ready to optimize:
   Asymmetric TP:    <yes / no>
   Latency SLA:      <none / Xms at PYY>
   Calibrated load:  <yes / no>
-  Concurrency sweep: <yes — top N configs + M extra, K user loads / no>
+  Concurrency sweep: <yes — architecture_aware/all_recommendations/all, K user loads / no>
   EPP tuned sweep:  <yes / no>
   Cache sweep:      <yes / no>
   vLLM auto-tune:   <on / off + any overrides listed>
@@ -1121,8 +1125,7 @@ curl -sk -b /tmp/serveit-cookies.txt -X POST "$URL/api/config" \
     "inferencex_sweep_enabled": <true/false>,
     "concurrency_sweep_count": <N or null>,
     "concurrency_sweep_step_pct": <20>,
-    "concurrency_sweep_all_configs": <true/false>,
-    "concurrency_sweep_max_configs": <N or null>,
+    "concurrency_sweep_mode": "<architecture_aware|all_recommendations|all>",
     "concurrency_sweep_use_epp_tuned": <true/false>,
     "cache_sweep_enabled": <true/false>,
     "workload_mode": "synthetic",
@@ -1140,10 +1143,10 @@ For `goal: "single_test"` — add the single test fields:
 // Single test: Aggregated TP4 with 2 replicas (8 GPUs)
 {"goal": "single_test", "single_test_architecture": "aggregated", "single_test_tp": 4, "single_test_replicas": 2}
 
-// Single test: PD with 3 prefill pods × TP4 + 1 decode pod × TP8 (20 GPUs)
+// Single test: Prefill-Decode Disaggregation with 3 prefill pods × TP4 + 1 decode pod × TP8 (20 GPUs)
 {"goal": "single_test", "single_test_architecture": "pd", "single_test_prefill_tp": 4, "single_test_decode_tp": 8, "single_test_prefill_pods": 3, "single_test_decode_pods": 1}
 
-// Single test: EP TP2 with 4 replicas (8 GPUs, MoE only)
+// Single test: Expert Parallelism TP2 with 4 replicas (8 GPUs, MoE only)
 {"goal": "single_test", "single_test_architecture": "ep", "single_test_tp": 2, "single_test_replicas": 4}
 ```
 
@@ -1174,8 +1177,8 @@ Long-run mechanics to know when reading consoles and reports:
 **Quick reference — complete config examples by goal:**
 
 ```json
-// Balanced (default) — full sweep across all architectures
-{"goal": "balanced", "model": "RedHatAI/Qwen2.5-Coder-32B-Instruct-FP8-dynamic", "isl": 2000, "osl": 2000, "users": 50, "max_gpus": 8, "tp_pair_top_n": 2, "calibrated_load_enabled": true, "inferencex_sweep_enabled": true}
+// Full coverage (default) — full sweep across all architectures ("balanced" is accepted as a legacy alias)
+{"goal": "full_coverage", "model": "RedHatAI/Qwen2.5-Coder-32B-Instruct-FP8-dynamic", "isl": 2000, "osl": 2000, "users": 50, "max_gpus": 8, "tp_pair_top_n": 2, "calibrated_load_enabled": true, "inferencex_sweep_enabled": true}
 
 // TTFT — optimize for latency only
 {"goal": "ttft", "model": "meta-llama/Llama-3.1-8B-Instruct", "isl": 4000, "osl": 500, "users": 20, "max_gpus": 8}
@@ -1183,16 +1186,16 @@ Long-run mechanics to know when reading consoles and reports:
 // Throughput — optimize for req/s
 {"goal": "throughput", "model": "RedHatAI/Meta-Llama-3.1-70B-Instruct-FP8-dynamic", "isl": 2000, "osl": 2000, "users": 100, "max_gpus": 16}
 
-// Aggregated only — skip PD/EP
+// Aggregated only — skip Prefill-Decode Disaggregation and Expert Parallelism
 {"goal": "aggregated_only", "model": "Qwen/Qwen3-32B", "isl": 2000, "osl": 2000, "users": 50, "max_gpus": 8}
 
-// PD only — skip aggregated/EP
+// Prefill-Decode Disaggregation only — skip Aggregated and Expert Parallelism
 {"goal": "pd_only", "model": "RedHatAI/Meta-Llama-3.1-70B-Instruct-FP8-dynamic", "isl": 2000, "osl": 2000, "users": 100, "max_gpus": 16}
 
-// EP only — MoE models only
+// Expert Parallelism only — MoE models only
 {"goal": "ep_only", "model": "RedHatAI/Qwen3-Coder-480B-A35B-Instruct-FP8", "isl": 2000, "osl": 2000, "users": 50, "max_gpus": 16}
 
-// Single test — PD with PTP4/DTP8, 2P+1D
+// Single test — Prefill-Decode Disaggregation with PTP4/DTP8, 2 prefill pods + 1 decode pod
 {"goal": "single_test", "single_test_architecture": "pd", "single_test_prefill_tp": 4, "single_test_decode_tp": 8, "single_test_prefill_pods": 2, "single_test_decode_pods": 1, "model": "RedHatAI/Meta-Llama-3.1-70B-Instruct-FP8-dynamic", "isl": 2000, "osl": 2000, "users": 50, "max_gpus": 16}
 
 // Single test — Aggregated 8xTP1 with custom EPP and pre-built dataset
@@ -1221,7 +1224,7 @@ Long-run mechanics to know when reading consoles and reports:
    }
  }}
 
-// GLM-5.3 — 1M context PD split with HiSparse (PCP prefill + sparse MLA decode)
+// GLM-5.3 — 1M context Prefill-Decode Disaggregation split with HiSparse (PCP prefill + sparse MLA decode)
 // Agentic multi-user workload: 300 turns, 160K first-turn context, 15s tool delay
 // Real text corpus, 60% prefix cache (10 groups), ISL=7000±3000, OSL=500±500
 // Requires: quay.io/llm-d/llm-d-cuda-ubuntu@sha256:38fbb9970ecaaef364a62c2119b96c6b9b135f186f9e64ee9aa9e19bc22de7f5
@@ -1279,9 +1282,10 @@ Long-run mechanics to know when reading consoles and reports:
  ]}
 
 // run.py equivalent — why is run.py needed?
-// The API uses Socket.IO (WebSockets), not plain REST. run.py handles:
-//   1. Session cookie auth  2. Socket.IO connection  3. Async scan/download wait
-//   4. Config save  5. Optimization start  6. Progress polling
+// The control plane is plain REST; Socket.IO is only used for live console streaming.
+// run.py handles:
+//   1. Session cookie auth  2. Scan/download wait  3. Config save
+//   4. Optimization start  5. Progress polling
 // For one-shot runs where storage is already set up, you can use just curl:
 //
 //   URL="https://serveit-admin-kermit-kermit-ui-inftune.apps.ocp4.intlab.redhat.com"
@@ -1290,19 +1294,21 @@ Long-run mechanics to know when reading consoles and reports:
 //   # 2. Save config (replace values as needed)
 //   curl -sb /tmp/sck -X POST "$URL/api/config" -H 'Content-Type: application/json' -d '{...}'
 //   # 3. Start optimization
-//   curl -sb /tmp/sck -X POST "$URL/api/start"
+//   curl -sb /tmp/sck -X POST "$URL/api/start_optimization"
 //
 // run.py automates all of this end-to-end including waiting for results.
+// (Socket.IO is only used for live console streaming; the control plane is plain REST.)
 
-// run.py full command for this workload:
-// python3 AI-assistance/serveit-run/run.py \
-//   --url <instance-url> --model zai-org/GLM-5.3 --objective pd_only --gpus 16 \
+// run.py full command for this workload — note run.py supports a minimal flag
+// set (no --turns / --first-prompt-tokens / agentic-workload flags), so for
+// agentic workloads prefer the REST config payload shown above.
+// (run.py lives at .claude/skills/serveit-run/run.py in this checkout — it is
+// not tracked in the public repo, so a fresh clone needs the skill installer.)
+// python3 .claude/skills/serveit-run/run.py \
+//   --url <instance-url> --model zai-org/GLM-5.3 --objective pd_only --gpus 32 \
 //   --isl 7000 --isl-stdev 3000 --osl 500 --osl-stdev 500 --users 30 \
-//   --turns 300 --turn-delay 15 --turn-delay-stdev 55 --turn-delay-min 1 --turn-delay-max 100 \
-//   --first-prompt-tokens 160000 --first-prompt-tokens-stdev 233600 \
-//   --first-prompt-tokens-min 10000 --first-prompt-tokens-max 990000 \
 //   --prefix-cache-pct 60 --prefix-cache-mode multi_group --prefix-cache-groups 10 \
-//   --use-corpus --storage-class serveit-local
+//   --storage-class serveit-local
 
 // Agentic workload — Nemotron-3-Ultra-550B (replicates llm-d guide)
 // Multi-turn with 160K dynamic system prompt, tool call delays, CPU KV offload
@@ -1388,22 +1394,21 @@ After verification passes, show the confirmation summary (same format as the sum
 
 **Important: if the optimization stops or fails at any point, it can always be resumed from where it left off. There is never a need to restart from scratch — all completed tests are saved and the optimizer picks up from the last successful step.**
 
-**You can download an HTML report at any time** — as soon as the very first test completes (even just TP1 in the calibration sweep), the report is available with whatever results have been collected so far. As more tests complete, the report grows with more data, charts, and recommendations. In the wizard UI, click the 💾 **Download** button in the sidebar to get a self-contained HTML file you can open offline or share with your team.
+**You can download an HTML report at any time** — as soon as the very first test completes (even just TP1 in the calibration sweep), the report is available with whatever results have been collected so far. As more tests complete, the report grows with more data, charts, and recommendations. In the wizard UI, open the **Analytics** view for the run and click **Download HTML Report** — the file is self-contained and can be opened offline or shared with your team. Over REST, `GET /api/runs/<id>/report` serves the same self-contained HTML.
 
 **Would you like me to start the optimization and stream the console output here?"**
 
 ---
 
-## Step 6: Generate Test Plan (Setup Storage)
+## Step 6: Setup Storage (Model Cache)
 
-**This step is mandatory before starting the optimization.** The test plan is generated in-memory by the optimizer — it is NOT persisted to disk. If the optimizer pod restarts (due to a code sync, pod eviction, or manual restart), the test plan is lost and must be regenerated before you can start or resume optimization. Calling `start_optimization` without a test plan will fail with: `❌ Cannot start: No valid test plan.`
+**This step stages the model weights before the optimization can run.** The test plan — the list of TP/pod/architecture combinations to try — is derived from the current saved config. The wizard's Test Plan step (or `POST /api/generate_test_plan`) computes it and caches it in `ui_session_state.config_json.test_plan`, so it survives pod restarts and the UI can display it. `POST /api/start_optimization` always discards the cached plan and regenerates it from the current config (look for `🔄 Test plan regenerated from current config` or `🔄 No test plan found — auto-generating...` in the console) — a stale plan can never silently run the wrong workload. If the saved config lacks the model, storage class, or network type, or the planner rejects it (e.g. GPUs below the model's minimum), start fails fast with `Cannot start: missing configuration — <model name / storage class / network type>. …` or `Cannot start: <planner reason>` — you do not need to call anything else first.
 
-The `setup_storage` endpoint handles three things in sequence:
+The REST wrapper `POST /api/setup_storage` spawns the work asynchronously (returns `{"success": true, "message": "Storage setup started..."}`; `409` if a benchmark handoff is active) and does two things in sequence:
 1. Creates the model cache PVC (if it doesn't already exist)
-2. Downloads the model weights (if not already cached)
-3. **Generates the test plan** — calculates all TP/pod/architecture combinations to test based on the saved config
+2. Downloads the model weights into it (if not already cached)
 
-If the model is already downloaded and storage exists, steps 1-2 are skipped and only the test plan is generated (~30 seconds).
+It also sets the run state to in-flight immediately, and when the download job succeeds it **auto-starts the optimization** from the saved config (unless the model name can't be determined or another run is already active — a warning is logged instead). Passing `"use_blis": true` skips storage and download entirely and starts the BLIS simulation immediately. If the model is already staged, already-present files are skipped, so the download job completes quickly and auto-start proceeds.
 
 ```bash
 curl -sk -b /tmp/serveit-cookies.txt -X POST "$URL/api/setup_storage" \
@@ -1416,26 +1421,22 @@ curl -sk -b /tmp/serveit-cookies.txt -X POST "$URL/api/setup_storage" \
   }"
 ```
 
-Wait for the test plan to be generated before starting the optimization:
+Note: `/api/status` reports `running: true` as soon as storage setup starts — it does **not** mean the run has launched. Watch the console (`GET /api/logs`) for `✅ Model download completed successfully!` / `🚀 Starting optimization...`, or poll `GET /api/model-download/status` until `{"in_flight": false}`. (The old heuristic of waiting for a download-phase log line to disappear no longer exists — download lines are tagged `job_name` and are invisible to the run-activity liveness check.)
 
-```bash
-while true; do
-  RESULT=$(curl -sk -b /tmp/serveit-cookies.txt "$URL/api/status" 2>/dev/null)
-  RUNNING=$(echo "$RESULT" | python3 -c "import json,sys; print(json.load(sys.stdin).get('running', False))" 2>/dev/null)
-  echo "$(date +%H:%M:%S) Running: $RUNNING"
-  # If optimization auto-started after setup, we're done
-  [ "$RUNNING" = "True" ] && echo "Optimization auto-started!" && break
-  sleep 10
-done
-```
+If the optimization does NOT auto-start (e.g. another run is active, or the model name is unresolvable), proceed to Step 7 to start it manually.
 
-If the optimization does NOT auto-start, proceed to Step 7 to start it manually.
+While the model downloads, the job streams lines like:
+- `📊 Fetching model metadata...` → `📦 Model contains N files`
+- `💾 Total size: ~X.XX GB (...)` — printed **only when HuggingFace provides size metadata**; otherwise `💾 Total size: Unknown (HuggingFace did not provide size metadata)`.
+- `📥 Downloaded: N/M files` — file-count progress only; there is **no percentage** in the console output.
+
+Model download / staging jobs tag every console line with `job_name`. Only run-phase logs (no `job_name`) count as run activity for the server's "is a run alive?" liveness check — a mid-download page refresh will not resurrect a stopped run as "running". To check whether a download is in flight: `GET /api/model-download/status` → `{"in_flight": true|false}`.
 
 ---
 
 ## Step 7: Start Optimization
 
-Set the UI to step 8 (Review & Run) and start the optimization. Use `/api/set_state` which persists to the database — not `/api/config` which only updates in-memory state.
+Set the UI to step 8 (Review & Run) and start the optimization. `/api/set_state` sets the wizard step (1–8) and running flag, persists to the database, and emits a `status_update` event. (`/api/config` is for merging configuration keys — it persists `ui_session_state` too — but it does not set the wizard step.) `/api/start_optimization` returns `409` if a run is already active.
 
 ```bash
 curl -sk -b /tmp/serveit-cookies.txt -X POST "$URL/api/set_state" \
@@ -1494,13 +1495,13 @@ best = summary.get('best_configs', {})
 print(f'Tests: {summary.get(\"successful_tests\", 0)}/{summary.get(\"total_tests\", 0)} successful')
 if best.get('lowest_latency'):
     ll = best['lowest_latency']
-    print(f'Best TTFT:       {ll.get(\"ttft_p90\")}ms — {ll.get(\"config_name\")} ({ll.get(\"throughput_mean\")} req/s)')
+    print(f'Best TTFT:       {ll.get(\"ttft_p90\")}ms — {ll.get(\"name\")} ({ll.get(\"throughput_mean\")} req/s)')
 if best.get('highest_throughput'):
     ht = best['highest_throughput']
-    print(f'Best Throughput: {ht.get(\"throughput_mean\")} req/s — {ht.get(\"config_name\")} ({ht.get(\"ttft_p90\")}ms TTFT)')
+    print(f'Best Throughput: {ht.get(\"throughput_mean\")} req/s — {ht.get(\"name\")} ({ht.get(\"ttft_p90\")}ms TTFT)')
 if best.get('most_efficient'):
     me = best['most_efficient']
-    print(f'Most Efficient:  {me.get(\"efficiency\")} req/s/GPU — {me.get(\"config_name\")}')
+    print(f'Most Efficient:  {me.get(\"efficiency\")} req/s/GPU — {me.get(\"name\")}')
 "
 ```
 
@@ -1575,9 +1576,9 @@ Common issues and how to handle them:
 
 **Config overwritten by UI** — The browser UI auto-saves config on every page load. Use `POST /api/config/lock` before saving config via REST to prevent this. Auto-unlocks on stop/complete/failure.
 
-**"Cannot start: No valid test plan"** — The test plan is held in memory, not on disk. Any optimizer pod restart (code sync, eviction, manual restart) clears it. Fix: re-run `POST /api/setup_storage` with the model name, HF token, and storage class — this regenerates the test plan in ~30 seconds if the model is already downloaded. Then retry `POST /api/start_optimization`.
+**"Cannot start: missing configuration — …" / "Cannot start: test plan generation failed"** — `start_optimization` auto-generates the test plan from the saved config at every start; it hard-fails only if the saved config lacks the model, storage class, or network type, or the planner rejected the config (e.g. GPUs below the model's minimum). Fix the underlying config (Step 5) or cluster access, then retry `POST /api/start_optimization` (or explicitly regenerate with `POST /api/generate_test_plan`). Note `/api/setup_storage` only stages storage/weights — it does not generate the plan.
 
-**Server restart clears state** — Syncing code (`deploy.py --sync-all`) restarts the server, clearing in-memory config lock, running state, AND the test plan. Re-apply lock and state with `POST /api/config/lock` and `POST /api/set_state`. If the optimization was running, it continues in the background but cannot be restarted without regenerating the test plan via `POST /api/setup_storage`.
+**Server restart clears state** — Syncing code (`deploy.py --sync-all`) restarts the server. The in-memory config lock and running state are cleared (the running flag is reset on load), and the cached test plan restored from the DB is discarded and rebuilt on the next start. Re-apply the lock with `POST /api/config/lock` and the wizard state with `POST /api/set_state`. A run that was in flight continues in the background; a fresh `POST /api/start_optimization` needs the config complete (model, storage class, network type) and will auto-regenerate the plan from the saved config.
 
 **Pod stuck in ContainerCreating** — Usually pulling the vLLM image (~1.7GB). First pull takes 3-5 minutes. Check with `kubectl describe pod <name>`.
 

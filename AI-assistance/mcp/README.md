@@ -1,8 +1,10 @@
 # ServeIt Studio MCP server
 
 The MCP server exposes the existing ServeIt instance API to an agent:
-cluster scan, configuration, storage/test-plan preparation, run start/resume/
-stop, progress logs, results, measurements and recipes. It follows the workflow
+cluster scan, configuration (any `/api/config` key — e.g. `skip_pp`, the
+pipeline-parallelism opt-out), storage/test-plan preparation, run start/resume/
+stop, progress logs, results, measurements, recipes and the engine-option
+catalog. It follows the workflow
 documented in `AI-assistance/serveit-run/SKILL.md`; asynchronous operations
 return immediately, so check status and logs to establish the actual outcome.
 `prepare_storage`, `generate_test_plan`, `start_optimization`, and
@@ -17,18 +19,22 @@ workloads already owned by this instance are included in the in-use count.
 The server starts automatically with each ServeIt instance and is reachable at
 `https://<instance-route>/mcp` using MCP streamable HTTP. Authenticate each
 request with `Authorization: Bearer <instance API key>`. Launcher-issued keys
-expire within one hour and default to `configiq` (scan + recipe apply +
-benchmark jobs + read inventory); request `read`, `benchmark`, or `operate`
-scope through `POST /api/instances/{id}/api-key` with JSON `scope` when a
-narrower or broader key is needed.
+default to the `configiq` scope (scan, recipe apply/resume/stop, benchmark
+jobs and reads) and live for the requesting user's credential lifetime — one
+day by default, configurable per request with `ttl_seconds` (minimum one day,
+or `unlimited`) or per user in their settings; they do not expire within the
+hour. Request `read`, `benchmark`,
+or `operate` scope through `POST /api/instances/{id}/api-key` with JSON
+`scope` when a narrower or broader key is needed.
 The listener itself binds only to loopback; Flask forwards the
 instance route to it. Set `SERVEIT_MCP_ENABLED=false` to disable the process.
 
-For standalone installations without an `AUTO_LOGIN_TOKEN`, configure a
-dedicated `SERVEIT_MCP_TOKEN` signing key and `SERVEIT_MCP_USERNAME` /
-`SERVEIT_MCP_PASSWORD` for an existing instance account. The dedicated token is
-used to issue short-lived scoped MCP credentials; the account credentials are used only for the local API.
-The server image installs the MCP dependencies in `/opt/serveit-mcp`. Older
+For installations without an `AUTO_LOGIN_TOKEN`, configure a dedicated
+`SERVEIT_MCP_TOKEN` signing key — the hosted endpoint requires it and rejects
+every request without it. Caller credentials are signed with this key (see
+`core/mcp_credentials.py`); the caller's own credential is forwarded to the
+local instance API and re-validated there against the same key.
+`SERVEIT_MCP_USERNAME` / `SERVEIT_MCP_PASSWORD` were removed; the hosted endpoint requires the signing key. The server image installs the MCP dependencies in `/opt/serveit-mcp`. Older
 images without that runtime automatically create an isolated environment on the
 instance PVC from the pinned MCP requirements on first startup. This requires
 package-index access; startup retries if installation is unavailable. The hosted
@@ -46,6 +52,11 @@ start once, then poll the job and retrieve its correlated measurements. The
 executor supports restricted aggregate and P/D subsets; the assessment lists
 blockers for other cases. This handoff runs one exact configuration, whereas
 the optimizer searches multiple candidates.
+
+`list_engine_options` returns the same `serveit.engine-options` v1 manifest
+the API, the recipe validator and the UI's Advanced settings render from
+(generated from `core/engine_options.py`); the launcher MCP server exposes the
+same tool.
 
 ## Hosted launcher endpoint
 
@@ -65,7 +76,9 @@ an administrator-prepared dedicated namespace; see the launcher API reference.
 Instance creation is asynchronous: poll `list_instances` for status and
 `creation_error` if it fails. The launcher exposes the same handoff tools with
 an `instance_id` argument, including measurement retrieval without sharing the
-instance API key.
+instance API key. It can also apply recipe requests to a registered cluster
+(`apply_recipe`), poll the outcome (`get_apply_recipe_status`) and fetch the
+resulting measurement bundle (`get_apply_recipe_measurements`).
 
 ## Local stdio mode
 
@@ -99,4 +112,6 @@ Do not put credentials in tracked configuration files. A Kubernetes
 port-forward can provide the localhost URL. For launcher cluster and instance
 tools, additionally set `SERVEIT_LAUNCHER_URL`, `SERVEIT_LAUNCHER_USERNAME`,
 and `SERVEIT_LAUNCHER_PASSWORD`; the launcher uses a separate session. Launcher
-instance login tokens are not returned to the agent.
+instance login tokens are not returned to the agent. Hosted instance endpoints
+hide these launcher-only tools (`list_clusters`, `list_instances`,
+`get_cluster_inventory`); use the launcher endpoint for them.

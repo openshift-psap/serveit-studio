@@ -77,6 +77,10 @@ _request_token = ContextVar('serveit_mcp_token', default=None)
 _client_local = threading.local()
 
 
+def _loopback_base() -> str:
+    return f'http://127.0.0.1:{os.environ.get("SERVEIT_PORT", "5000")}'
+
+
 def _client():
     global _instance
     if _hosted:
@@ -84,15 +88,14 @@ def _client():
         if not token:
             raise RuntimeError('Authenticated MCP request required')
         api_token = os.environ.get('SERVEIT_MCP_TOKEN') or os.environ.get('AUTO_LOGIN_TOKEN', '')
-        username = os.environ.get('SERVEIT_MCP_USERNAME', '')
-        password = os.environ.get('SERVEIT_MCP_PASSWORD', '')
-        if not api_token and not (username and password):
-            raise RuntimeError('Hosted MCP requires an instance token or local account credentials')
-        # Forward the caller's short-lived scoped credential, not the signing key.
-        # sessions across agents or concurrent tool calls.
+        if not api_token:
+            # The hosted endpoint re-validates the caller's bearer on every
+            # loopback request; without the signing key there is no path in.
+            raise RuntimeError('Hosted MCP requires SERVEIT_MCP_TOKEN (or AUTO_LOGIN_TOKEN)')
+        # Forward the caller's short-lived scoped credential, never the signing key.
         client = getattr(_client_local, 'client', None)
         if client is None or client.token != token:
-            client = ServeItClient('http://127.0.0.1:5000', token=token, username=username, password=password)
+            client = ServeItClient(_loopback_base(), token=token)
             _client_local.client = client
         return client
     if _instance is None:
@@ -370,7 +373,10 @@ _launcher = None
 @mcp.tool()
 def list_clusters() -> list[dict[str, Any]]:
     """List clusters accessible to the configured launcher account."""
-    return _launcher_client().request('GET', '/api/clusters')
+    clusters = _launcher_client().request('GET', '/api/clusters')
+    # Launcher responses carry cluster credentials; never surface them to agents.
+    return [{k: v for k, v in item.items() if k not in ('kubeconfig_secret', 'scan_kubeconfig_secret', 'proxy', 'scan_data')}
+            for item in clusters]
 
 
 @mcp.tool()

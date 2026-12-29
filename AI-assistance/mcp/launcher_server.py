@@ -17,6 +17,10 @@ _session = ContextVar('launcher_session', default=None)
 _thread = threading.local()
 
 
+def _loopback_base() -> str:
+    return f'http://127.0.0.1:{os.environ.get("SERVEIT_PORT", "5000")}'
+
+
 def _request(method: str, path: str, **kwargs) -> Any:
     cookie = _session.get()
     if not cookie:
@@ -26,8 +30,8 @@ def _request(method: str, path: str, **kwargs) -> Any:
         client = requests.Session()
         client.trust_env = False
         _thread.client = client
-    response = client.request(method, 'http://127.0.0.1:5000' + path,
-        headers={'Cookie': 'session=' + cookie, 'Origin': 'http://127.0.0.1:5000'},
+    response = client.request(method, _loopback_base() + path,
+        headers={'Cookie': 'session=' + cookie, 'Origin': _loopback_base()},
         timeout=120, allow_redirects=False, **kwargs)
     if response.status_code in (301, 302, 303, 307, 308, 401):
         raise RuntimeError('Launcher session expired or access was denied')
@@ -117,7 +121,8 @@ def apply_recipe(cluster_id: int, recipe: str, dry_run: bool = False) -> Any:
 @mcp.tool()
 def get_apply_recipe_status(cluster_id: int, request_id: str) -> dict:
     """Poll the status of a recipe-request applied earlier."""
-    return _request('GET', f'/api/clusters/{cluster_id}/apply-recipe/{request_id}')
+    from urllib.parse import quote
+    return _request('GET', f'/api/clusters/{cluster_id}/apply-recipe/' + quote(str(request_id), safe=''))
 
 
 @mcp.tool()
@@ -243,7 +248,7 @@ def hosted_app():
     async def app(scope, receive, send):
         if scope['type'] != 'http':
             return await inner(scope, receive, send)
-        headers = dict(scope.get('headers', []))
+        headers = {k.lower(): v for k, v in scope.get('headers', [])}
         auth = headers.get(b'authorization', b'')
         cookie = auth[7:].decode('utf-8', 'replace') if auth.lower().startswith(b'bearer ') else ''
         if not cookie or any(c in cookie for c in '\r\n;'):
@@ -253,7 +258,7 @@ def hosted_app():
         def validate():
             with requests.Session() as client:
                 client.trust_env = False
-                return client.get('http://127.0.0.1:5000/api/clusters',
+                return client.get(_loopback_base() + '/api/clusters',
                     headers={'Cookie': 'session=' + cookie}, timeout=20, allow_redirects=False)
         try:
             response = await anyio.to_thread.run_sync(validate)
@@ -262,6 +267,28 @@ def hosted_app():
         if response.status_code != 200 or 'application/json' not in response.headers.get('Content-Type', ''):
             return await JSONResponse({'error': 'launcher_session_invalid'}, status_code=401,
                 headers={'WWW-Authenticate': 'Bearer'})(scope, receive, send)
+        if scope.get('method') == 'POST':
+            body = bytearray()
+            while True:
+                message = await receive()
+                if message['type'] != 'http.request':
+                    return await JSONResponse({'error': 'invalid_request'}, status_code=400)(scope, receive, send)
+                body.extend(message.get('body', b''))
+                if len(body) > 1024 * 1024:
+                    return await JSONResponse({'error': 'request_too_large'}, status_code=413)(scope, receive, send)
+                if not message.get('more_body'):
+                    break
+            consumed = False
+            original_receive = receive
+
+            async def replay():
+                nonlocal consumed
+                if not consumed:
+                    consumed = True
+                    return {'type': 'http.request', 'body': bytes(body), 'more_body': False}
+                return await original_receive()
+
+            receive = replay
         marker = _session.set(cookie)
         try:
             await inner(scope, receive, send)

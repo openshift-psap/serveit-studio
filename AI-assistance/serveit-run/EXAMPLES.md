@@ -16,7 +16,7 @@ curl -sk -c /tmp/sck -X POST "$URL/login" \
   -d "username=admin&password=serveit123" -L -o /dev/null
 ```
 
-Option B — API key (copy from launcher → 🔑 Copy API Key button):
+Option B — launcher API key (copy from launcher → 🔑 Copy API Key button). Note the scope: the button issues a `configiq`-scoped credential, which authorizes only a subset of the wizard REST API — GET `/api/version`, `/api/status`, `/api/config`, `/api/runs`, `/api/logs`, `/api/runs/<id>/measurements`, `/api/runs/<id>/charts`, plus POST `/api/scan`, `/api/resume_optimization`, `/api/stop_optimization`. It does **not** authorize the write steps below (`/api/config`, `/api/config/lock`, `/api/setup_storage`, `/api/start_optimization`) — those require cookie auth (Option A). An `operate`-scoped credential (`POST /api/instances/<id>/api-key` with `{"scope": "operate"}`) authorizes everything under `/api/`, but is broader than needed.
 ```bash
 TOKEN="<paste token from launcher>"
 curl -sk -H "Authorization: Bearer $TOKEN" "$URL/api/version"
@@ -85,7 +85,7 @@ curl -sk -b /tmp/sck -X POST "$URL/api/config" \
     },
     "rate_type": "concurrent",
     "stop_mode": "duration",
-    "max_test_duration": 300
+    "duration": 300
   }'
 ```
 
@@ -118,10 +118,13 @@ import json, sys; print(json.load(sys.stdin))
 curl -sk -b /tmp/sck "$URL/api/status" | python3 -c "
 import json, sys
 d = json.load(sys.stdin)
-print('Running:', d.get('optimization_running'))
-print('Run ID:', d.get('current_run_id'))
+print('Running:', d.get('running'))
+print('Model download in flight:', d.get('model_download_in_flight'))
+print('Config locked:', d.get('config_locked'))
 "
 ```
+
+Note: `/api/status` does not return a run id. Use `/api/runs` — the first element's `id` is the latest run.
 
 ---
 
@@ -132,20 +135,24 @@ curl -sk -b /tmp/sck "$URL/api/runs" | python3 -c "
 import json, sys
 runs = json.load(sys.stdin)
 for r in runs[:3]:
-    print(f'Run #{r[\"id\"]}: {r.get(\"status\")} — {len(r.get(\"test_configs\", []))} tests')
+    print(f'Run #{r[\"id\"]}: {r.get(\"status\")} — goal={r.get(\"goal\")}, {r.get(\"test_duration\")}s, {r.get(\"max_gpus\")} GPUs — {r.get(\"model\")}')
 "
 ```
 
+Note: `/api/runs` rows carry run metadata only (id, model, status, goal, test_duration, max_gpus, …) — there is no `test_configs` array. Per-run test results live behind `/api/runs/<id>/charts` (summary + best_configs) and `/api/runs/<id>/measurements`.
+
 ---
 
-## GLM-5.3 Quick Reference (Balanced goal)
+## GLM-5.3 Quick Reference (Full coverage)
 
 ```json
-{"goal": "balanced", "model": "zai-org/GLM-5.3",
+{"goal": "full_coverage", "model": "zai-org/GLM-5.3",
  "isl": 7000, "osl": 500, "users": 30, "max_gpus": 16}
 ```
 
-## GLM-5.3 Quick Reference (PD-only, 1M context, HiSparse)
+(`"balanced"` is accepted as a legacy alias and mapped to `full_coverage`.)
+
+## GLM-5.3 Quick Reference (Prefill-Decode Disaggregation only, 1M context, HiSparse)
 
 See `SKILL.md` for the full config JSON with advanced_vllm settings.
 
@@ -154,10 +161,10 @@ See `SKILL.md` for the full config JSON with advanced_vllm settings.
 ```bash
 cat > /tmp/soak-payload.json << 'EOF'
 {
-  "model_name": "RedHatAI/gemma-4-31B-it-FP8-dynamic",
+  "model": "RedHatAI/gemma-4-31B-it-FP8-dynamic",
   "namespace": "<instance-namespace>",
-  "isl": 6000, "osl": 500, "qps": 6, "rate_type": "concurrent",
-  "total_gpus": 8, "test_duration": 300, "stop_mode": "duration",
+  "isl": 6000, "osl": 500, "users": 6, "rate_type": "concurrent",
+  "max_gpus": 8, "test_duration": 300, "stop_mode": "duration",
   "prefix_tokens": 4800, "prefix_cache_hit_pct": 50,
   "prefix_cache_mode": "multi_group", "prefix_cache_groups": 20,
   "workload_mode": "synthetic", "use_corpus": true,
@@ -182,6 +189,8 @@ EOF
 curl -sk -b /tmp/sck -X POST "$URL/api/start_optimization" \
   -H 'Content-Type: application/json' -d @/tmp/soak-payload.json
 ```
+
+Payload keys follow the REST contract, not recipe YAML: `model` (not `model_name`), `max_gpus` (not `total_gpus`), `test_duration` (or the wizard key `duration`), and `users` for the load when `rate_type` is `concurrent` (`qps` is read only for `rate_type: constant`). Omitted fields fall back to the saved UI wizard state.
 
 Flags `advanced_vllm_custom_enabled` / `epp_custom_enabled` are pinned deliberately — omitted payload fields fall back to the last-saved UI wizard state, which silently flipped both in past runs (broken speculative config, default EPP routing). Expect ~13-17 min per cycle (two-pass profiling). Resume with `POST /api/resume_optimization {"run_id": N}` — completed cycles are skipped and pods are reused.
 
