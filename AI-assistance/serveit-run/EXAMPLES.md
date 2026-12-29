@@ -16,7 +16,7 @@ curl -sk -c /tmp/sck -X POST "$URL/login" \
   -d "username=admin&password=serveit123" -L -o /dev/null
 ```
 
-Option B — launcher API key (copy from launcher → 🔑 Copy API Key button). Note the scope: the button issues a `configiq`-scoped credential, which authorizes only a subset of the wizard REST API — GET `/api/version`, `/api/status`, `/api/config`, `/api/runs`, `/api/logs`, `/api/runs/<id>/measurements`, `/api/runs/<id>/charts`, plus POST `/api/scan`, `/api/resume_optimization`, `/api/stop_optimization`. It does **not** authorize the write steps below (`/api/config`, `/api/config/lock`, `/api/setup_storage`, `/api/start_optimization`) — those require cookie auth (Option A). An `operate`-scoped credential (`POST /api/instances/<id>/api-key` with `{"scope": "operate"}`) authorizes everything under `/api/`, but is broader than needed.
+Option B — launcher API key (copy from launcher → 🔑 Copy API Key button). Note the scope: the button issues a `jobs`-scoped credential, which authorizes only a subset of the wizard REST API — GET `/api/version`, `/api/status`, `/api/config`, `/api/runs`, `/api/logs`, `/api/runs/<id>/measurements`, `/api/runs/<id>/charts`, plus POST `/api/scan`, `/api/resume_optimization`, `/api/stop_optimization`. It does **not** authorize the write steps below (`/api/config`, `/api/config/lock`, `/api/setup_storage`, `/api/start_optimization`) — those require cookie auth (Option A). An `operate`-scoped credential (`POST /api/instances/<id>/api-key` with `{"scope": "operate"}`) authorizes everything under `/api/`, but is broader than needed.
 ```bash
 TOKEN="<paste token from launcher>"
 curl -sk -H "Authorization: Bearer $TOKEN" "$URL/api/version"
@@ -196,8 +196,7 @@ Flags `advanced_vllm_custom_enabled` / `epp_custom_enabled` are pinned deliberat
 
 ---
 
-## Why curl instead of run.py?
+## One-shot runs
 
-`run.py` is useful for **end-to-end automation** (scan → download → config → run → wait → results).
 For **one-shot runs** where storage is already set up, the curl sequence above is simpler:
 steps 1 → 3 → 5 → 6 is all you need.

@@ -11,7 +11,7 @@ URL=https://<instance-route>
 KEY=<instance API key — launcher → Instances → your instance → Copy API Key>
 ```
 
-The default instance key carries the `configiq` scope (scan + recipe/apply +
+The default instance key carries the `jobs` scope (scan + recipe/apply +
 benchmark jobs + reads). A `read`-scope key returns
 `{"error":"invalid_or_insufficient_credential"}` on `POST /api/scan` and
 `apply_recipe` by design.
@@ -169,8 +169,8 @@ The CLI ships in the repo as `cli/inftune.py` (inside the pod:
 `PATH` by default:
 
 ```bash
-python3 cli/inftune.py apply recipe.yaml --dry-run
-python3 cli/inftune.py apply recipe.yaml --output results.json
+python3 -m cli.inftune apply recipe.yaml --dry-run
+python3 -m cli.inftune apply recipe.yaml --output results.json
 ```
 
 ---

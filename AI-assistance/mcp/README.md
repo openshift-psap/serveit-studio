@@ -19,7 +19,7 @@ workloads already owned by this instance are included in the in-use count.
 The server starts automatically with each ServeIt instance and is reachable at
 `https://<instance-route>/mcp` using MCP streamable HTTP. Authenticate each
 request with `Authorization: Bearer <instance API key>`. Launcher-issued keys
-default to the `configiq` scope (scan, recipe apply/resume/stop, benchmark
+default to the `jobs` scope (scan, recipe apply/resume/stop, benchmark
 jobs and reads) and live for the requesting user's credential lifetime — one
 day by default, configurable per request with `ttl_seconds` (minimum one day,
 or `unlimited`) or per user in their settings; they do not expire within the

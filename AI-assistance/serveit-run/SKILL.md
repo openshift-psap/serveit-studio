@@ -797,7 +797,7 @@ Then set:
   - `architecture_aware` (default) — best config per architecture, plus the overall recommendations
   - `all_recommendations` — just the 4 recommendation configs (Best Balanced, Lowest TTFT, Highest Throughput, Most Efficient)
   - `all` — every tested config (many more tests, substantially longer run)
-  (Legacy: `concurrency_sweep_all_configs: true` maps to `all`; `concurrency_sweep_max_configs` is ignored.)
+  (Legacy: `concurrency_sweep_all_configs: true` maps to `all`.)
 - `concurrency_sweep_use_epp_tuned: true`
 
 If the user wants to customize:
@@ -1281,11 +1281,7 @@ Long-run mechanics to know when reading consoles and reports:
    {"name": "W3-burst", "prefix_tokens": 150, "isl": 4500, "isl_min": 3000, "isl_max": 6000, "osl": 100, "concurrency": 5}
  ]}
 
-// run.py equivalent — why is run.py needed?
 // The control plane is plain REST; Socket.IO is only used for live console streaming.
-// run.py handles:
-//   1. Session cookie auth  2. Scan/download wait  3. Config save
-//   4. Optimization start  5. Progress polling
 // For one-shot runs where storage is already set up, you can use just curl:
 //
 //   URL="https://serveit-admin-kermit-kermit-ui-inftune.apps.ocp4.intlab.redhat.com"
@@ -1295,20 +1291,6 @@ Long-run mechanics to know when reading consoles and reports:
 //   curl -sb /tmp/sck -X POST "$URL/api/config" -H 'Content-Type: application/json' -d '{...}'
 //   # 3. Start optimization
 //   curl -sb /tmp/sck -X POST "$URL/api/start_optimization"
-//
-// run.py automates all of this end-to-end including waiting for results.
-// (Socket.IO is only used for live console streaming; the control plane is plain REST.)
-
-// run.py full command for this workload — note run.py supports a minimal flag
-// set (no --turns / --first-prompt-tokens / agentic-workload flags), so for
-// agentic workloads prefer the REST config payload shown above.
-// (run.py lives at .claude/skills/serveit-run/run.py in this checkout — it is
-// not tracked in the public repo, so a fresh clone needs the skill installer.)
-// python3 .claude/skills/serveit-run/run.py \
-//   --url <instance-url> --model zai-org/GLM-5.3 --objective pd_only --gpus 32 \
-//   --isl 7000 --isl-stdev 3000 --osl 500 --osl-stdev 500 --users 30 \
-//   --prefix-cache-pct 60 --prefix-cache-mode multi_group --prefix-cache-groups 10 \
-//   --storage-class serveit-local
 
 // Agentic workload — Nemotron-3-Ultra-550B (replicates llm-d guide)
 // Multi-turn with 160K dynamic system prompt, tool call delays, CPU KV offload
