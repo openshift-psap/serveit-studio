@@ -289,7 +289,10 @@ def api_setup_storage():
     from gevent import spawn as gspawn
     from web.realtime import handle_setup_storage
     gspawn(handle_setup_storage, data)
-    socketio.emit('status_update', {'running': True, 'message': 'Storage setup started'})
+    # No optimistic status_update here: nothing is running yet — the handler's
+    # guards may still reject the request, and the browser would be stuck on
+    # Stop with nothing in flight. The real running=true is emitted when the
+    # optimization actually launches (or recovered from via reset paths).
     return jsonify({'success': True, 'message': 'Storage setup started. Poll GET /api/logs and GET /api/status to track progress.'})
 
 

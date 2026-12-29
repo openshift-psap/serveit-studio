@@ -4,19 +4,19 @@ ServeIt Studio CLI — run LLM inference optimization from the command line.
 
 Usage:
     # Register clusters
-    serveit cluster add --name local
-    serveit cluster add --name prod --kubeconfig ~/.kube/prod.yaml
-    serveit cluster list
-    serveit cluster scan prod
-    serveit cluster remove prod
+    python3 -m cli.inftune cluster add --name local
+    python3 -m cli.inftune cluster add --name prod --kubeconfig ~/.kube/prod.yaml
+    python3 -m cli.inftune cluster list
+    python3 -m cli.inftune cluster scan prod
+    python3 -m cli.inftune cluster remove prod
 
     # Run optimization
-    serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local
-    serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster prod \\
+    python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local
+    python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster prod \\
         --isl 9000 --osl 50 --users 100 --gpus 16 --objective ttft
 
     # Resume a previous run
-    serveit run --resume 7 --cluster prod
+    python3 -m cli.inftune run --resume 7 --cluster prod
 """
 
 import argparse
@@ -66,7 +66,7 @@ def _resolve_cluster(name):
             (owner_id, name)
         ).fetchone()
     if not row:
-        print(f"Error: cluster '{name}' not found. Run 'serveit cluster list' to see registered clusters.")
+        print(f"Error: cluster '{name}' not found. Run 'python3 -m cli.inftune cluster list' to see registered clusters.")
         sys.exit(1)
     return dict(row)
 
@@ -112,7 +112,7 @@ def cmd_cluster_list(args):
     clusters = instance_manager.list_clusters(owner_id)
 
     if not clusters:
-        print("No clusters registered. Use 'serveit cluster add' to register one.")
+        print("No clusters registered. Use 'python3 -m cli.inftune cluster add' to register one.")
         return 0
 
     fmt = '{:<4} {:<20} {:<30} {:<15} {:<20}'
@@ -275,7 +275,7 @@ def _resolve_cluster_ref(ref):
             row = conn.execute('SELECT * FROM clusters WHERE owner_id = ? AND name = ?',
                                (owner_id, ref)).fetchone()
     if not row:
-        print(f"Error: cluster {ref!r} not found. Run 'serveit cluster list' to see registered clusters.")
+        print(f"Error: cluster {ref!r} not found. Run 'python3 -m cli.inftune cluster list' to see registered clusters.")
         return None
     return dict(row)
 
@@ -497,7 +497,6 @@ def cmd_run(args):
         'concurrency_sweep_count': args.concurrency_sweep_count,
         'concurrency_sweep_step_pct': args.concurrency_sweep_step_pct,
         'concurrency_sweep_all_configs': args.concurrency_sweep_all_configs,
-        'concurrency_sweep_max_configs': args.concurrency_sweep_max_configs,
         'concurrency_sweep_use_epp_tuned': args.concurrency_sweep_use_epp_tuned,
         'cache_sweep_enabled': args.cache_sweep,
         'kubeconfig': kubeconfig_path,
@@ -800,7 +799,7 @@ def run_optimization(config_params, run_id, db_path, quiet, resume=False,
         return 0
 
     except KeyboardInterrupt:
-        print(f"\nInterrupted. Run #{run_id} can be resumed with: serveit run --resume {run_id}")
+        print(f"\nInterrupted. Run #{run_id} can be resumed with: python3 -m cli.inftune run --resume {run_id}")
         db = DatabaseManager(db_path=db_path)
         with db.get_connection() as conn:
             conn.execute("UPDATE optimization_runs SET status = 'stopped' WHERE id = ?", (run_id,))
@@ -967,7 +966,7 @@ def build_run_parser(parser):
     parser.add_argument('--model', type=str,
                         help='Model name or HuggingFace path (e.g., RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic)')
     parser.add_argument('--cluster', type=str, metavar='NAME',
-                        help='Run against a registered cluster (see: serveit cluster list)')
+                        help='Run against a registered cluster (see: python3 -m cli.inftune cluster list)')
 
     wl = parser.add_argument_group('Workload')
     wl.add_argument('--isl', type=int, default=2000, help='Input sequence length (default: 2000)')
@@ -1065,8 +1064,6 @@ def build_run_parser(parser):
                     help='Spacing between levels as %% of calibrated concurrency (default: 20)')
     pl.add_argument('--concurrency-sweep-all-configs', action='store_true', default=True,
                     help='Include all 4 recommendation configs in sweep (default: on)')
-    pl.add_argument('--concurrency-sweep-max-configs', type=int, default=0,
-                    help='Extra configs beyond recommendations to include (default: 0)')
     pl.add_argument('--concurrency-sweep-use-epp-tuned', action='store_true', default=True,
                     help='Re-run sweep with EPP-tuned weights if available (default: on)')
     pl.add_argument('--cache-sweep', action='store_true',
@@ -1168,7 +1165,7 @@ def build_run_parser(parser):
 
 def main():
     top = argparse.ArgumentParser(
-        prog='serveit',
+        prog='python3 -m cli.inftune',
         description='ServeIt Studio — LLM inference optimization CLI',
     )
     sub = top.add_subparsers(dest='command')

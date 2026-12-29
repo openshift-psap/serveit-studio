@@ -15,11 +15,11 @@ are the code paths listed first; this page indexes them.
 | **Launcher** MCP | `https://<launcher-route>/mcp` | `Authorization: Bearer <session-cookie>` | launcher session + ownership |
 
 Issuing/rotating instance keys: launcher → Instances → your instance →
-**API Key** (mints the `configiq` default; pass `{"scope": "read"}` for a
+**API Key** (mints the `jobs` default; pass `{"scope": "read"}` for a
 read-only inventory key). Rotating the instance's MCP signing key revokes all
 issued keys.
 
-## Instance key scopes (read → benchmark → configiq → operate)
+## Instance key scopes (read → benchmark → jobs → operate)
 
 The default scope is a superset of `benchmark`, which is a superset of
 `read`. `operate` is the full surface — nothing outside the lists below without it.
@@ -28,7 +28,7 @@ The default scope is a superset of `benchmark`, which is a superset of
 |---|---|---|
 | `read` | GET `/api/version`, `/api/status`, `/api/config`, `/api/runs`, `/api/logs`, `/api/recipes`, `/api/engine-options`, `/api/runs/{id}/measurements`, `/api/runs/{id}/charts`, `/api/benchmark-jobs/{id}/measurements` | `status`, `version`, `get_config`, `list_runs`, `get_logs`, `get_measurements`, `get_report`, `list_recipes`, `get_benchmark_job`, `get_benchmark_job_measurements`, `list_engine_options` |
 | `benchmark` | everything in `read` + POST/DELETE `/api/benchmark-jobs`, `/api/benchmark-jobs/validate`, `/api/benchmark-jobs/{id}[/start]` | everything in `read` + `validate_benchmark_job`, `prepare_benchmark_job`, `start_benchmark_job`, `delete_benchmark_job` |
-| `configiq` (default) | everything in `benchmark` + `POST /api/scan`, `POST /api/recipe/apply` (with `?dry_run=1` for report-only), `POST /api/resume_optimization`, `POST /api/stop_optimization` | everything in `benchmark` + `scan_cluster`, `apply_recipe`, `resume_optimization`, `stop_optimization` |
+| `jobs` (default) | everything in `benchmark` + `POST /api/scan`, `POST /api/recipe/apply` (with `?dry_run=1` for report-only), `POST /api/resume_optimization`, `POST /api/stop_optimization` | everything in `benchmark` + `scan_cluster`, `apply_recipe`, `resume_optimization`, `stop_optimization` |
 | `operate` | all `/api/*` | all tools (`configure`, `generate_test_plan`, `prepare_storage`, `start_optimization`, `list_clusters`, `list_instances`, `get_cluster_inventory`, …) |
 
 ## Live discovery (always up to date)
@@ -63,7 +63,7 @@ The default scope is a superset of `benchmark`, which is a superset of
 - `POST /api/benchmark-jobs/{id}/start` — start it (asynchronous)
 - `DELETE /api/benchmark-jobs/{id}` — cancel/remove it
 
-**`configiq` and above:**
+**`jobs` and above:**
 - `POST /api/scan?format=yaml` — trigger a live cluster scan, full
   `serveit.cluster-scan` v1 YAML in the reply (`format=json` default,
   cross-check via `docs/cluster-scan.md`)
@@ -89,7 +89,7 @@ The default scope is a superset of `benchmark`, which is a superset of
 `benchmark` adds: `validate_benchmark_job`, `prepare_benchmark_job`,
 `start_benchmark_job`, `delete_benchmark_job`
 
-`configiq` adds: `scan_cluster` (JSON or `format='yaml'`),
+`jobs` adds: `scan_cluster` (JSON or `format='yaml'`),
 `apply_recipe` (inline `serveit.recipe-request` YAML/JSON document,
 `dry_run=true` for report-only), `resume_optimization`, `stop_optimization`
 
@@ -116,7 +116,7 @@ curl -s -X POST "$BASE/mcp" -H "Authorization: Bearer $KEY" \
 - `GET /api/clusters/{id}/apply-recipe/{request_id}` — job status (`running`/`completed`/`failed`)
 - `GET /api/clusters/{id}/apply-recipe/{run_id}/measurements` — result bundle
 - `POST /api/clusters/{id}/reconnect`, `GET /api/clusters/{id}/permissions`, `POST /api/clusters/discover-namespaces` — connection management
-- `POST /api/instances/{id}/api-key` — issue/rotate an instance key (`scope` field selects `read`/`benchmark`/`configiq`/`operate`)
+- `POST /api/instances/{id}/api-key` — issue/rotate an instance key (`scope` field selects `read`/`benchmark`/`jobs`/`operate`)
 
 ## Launcher MCP — every tool (all require the launcher session)
 

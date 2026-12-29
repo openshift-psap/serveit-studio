@@ -9,7 +9,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 SALT = 'serveit-instance-mcp-v1'
 MIN_TTL = 86400
 DEFAULT_TTL = MIN_TTL
-SCOPES = {'read', 'benchmark', 'operate', 'configiq'}
+SCOPES = {'read', 'benchmark', 'operate', 'jobs'}
 
 
 def issue_mcp_credential(key, scope='read', ttl=DEFAULT_TTL, now=None):
@@ -55,11 +55,11 @@ def _benchmark_write_allowed(method, path):
 def api_allowed(scope, method, path):
     if scope == 'operate':
         return path.startswith('/api/')
-    if scope in ('read', 'benchmark', 'configiq') and method == 'GET':
+    if scope in ('read', 'benchmark', 'jobs') and method == 'GET':
         return _read_get_allowed(path)
     if scope == 'benchmark':
         return _benchmark_write_allowed(method, path)
-    if scope == 'configiq':
+    if scope == 'jobs':
         if method == 'POST':
             return path in ('/api/scan', '/api/recipe/apply',
                             '/api/resume_optimization', '/api/stop_optimization') \
@@ -77,9 +77,9 @@ def mcp_tool_allowed(scope, tool):
     benchmark = {'validate_benchmark_job', 'prepare_benchmark_job', 'start_benchmark_job', 'delete_benchmark_job'}
     if scope == 'operate':
         return True
-    if scope in ('read', 'benchmark', 'configiq') and tool in read:
+    if scope in ('read', 'benchmark', 'jobs') and tool in read:
         return True
-    if scope in ('benchmark', 'configiq') and tool in benchmark:
+    if scope in ('benchmark', 'jobs') and tool in benchmark:
         return True
-    return scope == 'configiq' and tool in {'scan_cluster', 'apply_recipe',
+    return scope == 'jobs' and tool in {'scan_cluster', 'apply_recipe',
                                             'resume_optimization', 'stop_optimization'}

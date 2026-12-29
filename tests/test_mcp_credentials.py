@@ -39,33 +39,33 @@ def test_read_and_benchmark_scopes_block_other_operations():
 
 def test_default_scope_allows_scan_recipe_apply_and_jobs():
     # allowed: exactly what a sizing/benchmarking caller needs
-    assert api_allowed('configiq', 'POST', '/api/scan')
-    assert api_allowed('configiq', 'POST', '/api/recipe/apply')
-    assert api_allowed('configiq', 'POST', '/api/resume_optimization')
-    assert api_allowed('configiq', 'POST', '/api/stop_optimization')
-    assert api_allowed('configiq', 'POST', '/api/benchmark-jobs/validate')
-    assert api_allowed('configiq', 'POST', '/api/benchmark-jobs/abc123/start')
-    assert api_allowed('configiq', 'DELETE', '/api/benchmark-jobs/abc123')
-    assert api_allowed('configiq', 'GET', '/api/runs/7/measurements')
-    assert api_allowed('configiq', 'GET', '/api/status')
-    assert api_allowed('configiq', 'GET', '/api/benchmark-jobs/abc123/measurements')
+    assert api_allowed('jobs', 'POST', '/api/scan')
+    assert api_allowed('jobs', 'POST', '/api/recipe/apply')
+    assert api_allowed('jobs', 'POST', '/api/resume_optimization')
+    assert api_allowed('jobs', 'POST', '/api/stop_optimization')
+    assert api_allowed('jobs', 'POST', '/api/benchmark-jobs/validate')
+    assert api_allowed('jobs', 'POST', '/api/benchmark-jobs/abc123/start')
+    assert api_allowed('jobs', 'DELETE', '/api/benchmark-jobs/abc123')
+    assert api_allowed('jobs', 'GET', '/api/runs/7/measurements')
+    assert api_allowed('jobs', 'GET', '/api/status')
+    assert api_allowed('jobs', 'GET', '/api/benchmark-jobs/abc123/measurements')
     # MCP tools
-    assert mcp_tool_allowed('configiq', 'scan_cluster')
-    assert mcp_tool_allowed('configiq', 'apply_recipe')
-    assert mcp_tool_allowed('configiq', 'resume_optimization')
-    assert mcp_tool_allowed('configiq', 'stop_optimization')
-    assert mcp_tool_allowed('configiq', 'start_benchmark_job')
-    assert mcp_tool_allowed('configiq', 'status')
+    assert mcp_tool_allowed('jobs', 'scan_cluster')
+    assert mcp_tool_allowed('jobs', 'apply_recipe')
+    assert mcp_tool_allowed('jobs', 'resume_optimization')
+    assert mcp_tool_allowed('jobs', 'stop_optimization')
+    assert mcp_tool_allowed('jobs', 'start_benchmark_job')
+    assert mcp_tool_allowed('jobs', 'status')
     # denied: everything else
-    assert not api_allowed('configiq', 'POST', '/api/config')
-    assert not api_allowed('configiq', 'POST', '/api/set_state')
-    assert not api_allowed('configiq', 'POST', '/api/cleanup')
-    assert not api_allowed('configiq', 'DELETE', '/api/runs/7')
-    assert not api_allowed('configiq', 'GET', '/api/backup/database')
-    assert not api_allowed('configiq', 'POST', '/api/recipes/apply/serveit')
-    assert not api_allowed('configiq', 'POST', '/api/start_optimization')
-    assert not mcp_tool_allowed('configiq', 'start_optimization')
-    assert not mcp_tool_allowed('configiq', 'configure')
+    assert not api_allowed('jobs', 'POST', '/api/config')
+    assert not api_allowed('jobs', 'POST', '/api/set_state')
+    assert not api_allowed('jobs', 'POST', '/api/cleanup')
+    assert not api_allowed('jobs', 'DELETE', '/api/runs/7')
+    assert not api_allowed('jobs', 'GET', '/api/backup/database')
+    assert not api_allowed('jobs', 'POST', '/api/recipes/apply/serveit')
+    assert not api_allowed('jobs', 'POST', '/api/start_optimization')
+    assert not mcp_tool_allowed('jobs', 'start_optimization')
+    assert not mcp_tool_allowed('jobs', 'configure')
     # read scope must remain inventory-only
     assert not api_allowed('read', 'POST', '/api/scan')
     assert not mcp_tool_allowed('read', 'scan_cluster')
@@ -74,6 +74,6 @@ def test_default_scope_allows_scan_recipe_apply_and_jobs():
 
 def test_default_scope_credentials_issue_and_verify():
     now = int(time.time())
-    token = issue_mcp_credential('default-key', 'configiq', 86400, now=now)
-    assert verify_mcp_credential('default-key', token, now=now + 86399) == 'configiq'
+    token = issue_mcp_credential('default-key', 'jobs', 86400, now=now)
+    assert verify_mcp_credential('default-key', token, now=now + 86399) == 'jobs'
     assert verify_mcp_credential('default-key', token, now=now + 86400) is None

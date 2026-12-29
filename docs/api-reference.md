@@ -942,7 +942,7 @@ sio.emit('start_optimization', {
     'osl': 100,
     'num_users': 100,
     'optimization_metric': 'ttft',
-    'max_test_duration': 300,
+    'test_duration': 300,
     'stop_mode': 'duration',
     'hf_token': 'hf_xxx',
     'max_gpus': 16,
@@ -972,6 +972,10 @@ sio.emit('start_optimization', {
     'scheduler_image': 'ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0',
 })
 ```
+
+`test_duration` is the only duration key the handler reads; when omitted, the
+last-saved `duration` is used. (`max_test_duration` was an undocumented alias
+with the same semantics and has been removed.)
 
 **Response events:**
 - `status_update {running: true, message}` — broadcast
@@ -1065,42 +1069,39 @@ The CLI runs inside the optimizer pod at `/mnt/storage/app/cli/inftune.py`.
 ```bash
 # From inside the pod
 cd /mnt/storage/app
-python3 cli/inftune.py <command>
-
-# Or with the serveit alias (if configured)
-serveit <command>
+python3 -m cli.inftune <command>
 ```
 
 ### Cluster Commands
 
 ```bash
 # Register the current kubectl context
-serveit cluster add --name local
+python3 -m cli.inftune cluster add --name local
 
 # Register a remote cluster
-serveit cluster add --name prod \
+python3 -m cli.inftune cluster add --name prod \
     --kubeconfig ~/.kube/prod.yaml \
     --namespace my-namespace \
     --storage-class hostpath-nvme
 
 # List clusters
-serveit cluster list
+python3 -m cli.inftune cluster list
 
 # Scan cluster resources
-serveit cluster scan prod
+python3 -m cli.inftune cluster scan prod
 
 # Remove a cluster
-serveit cluster remove prod
+python3 -m cli.inftune cluster remove prod
 ```
 
 ### Run Command
 
 ```bash
 # Minimal run
-serveit run --model google/gemma-4-26B-A4B --cluster local
+python3 -m cli.inftune run --model google/gemma-4-26B-A4B --cluster local
 
 # Full production run
-serveit run \
+python3 -m cli.inftune run \
     --model google/gemma-4-26B-A4B \
     --cluster prod \
     --isl 2000 --isl-stdev 1000 \
@@ -1123,10 +1124,10 @@ serveit run \
     --description "Production baseline"
 
 # Resume a run
-serveit run --resume 42 --cluster prod
+python3 -m cli.inftune run --resume 42 --cluster prod
 
 # Quick single test
-serveit run \
+python3 -m cli.inftune run \
     --model google/gemma-4-26B-A4B \
     --cluster local \
     --objective single_test \
@@ -1318,7 +1319,7 @@ sio.emit('start_optimization', {
     'model': 'google/gemma-4-26B-A4B',
     'isl': 2000, 'osl': 100, 'num_users': 100,
     'optimization_metric': 'ttft',
-    'max_test_duration': 300,
+    'test_duration': 300,
     'stop_mode': 'duration',
     'max_gpus': 16,
     'hf_token': 'hf_xxx',
@@ -1393,13 +1394,13 @@ kubectl exec -it -n inftune deploy/serveit-optimizer -- bash
 cd /mnt/storage/app
 
 # Register cluster
-python3 cli/inftune.py cluster add --name janus
+python3 -m cli.inftune cluster add --name janus
 
 # Scan resources
-python3 cli/inftune.py cluster scan janus
+python3 -m cli.inftune cluster scan janus
 
 # Run optimization
-python3 cli/inftune.py run \
+python3 -m cli.inftune run \
     --model google/gemma-4-26B-A4B \
     --cluster janus \
     --isl 2000 --osl 100 \
@@ -1413,7 +1414,7 @@ python3 cli/inftune.py run \
     --html-report /mnt/storage/report.html
 
 # Resume if interrupted
-python3 cli/inftune.py run --resume 42 --cluster janus
+python3 -m cli.inftune run --resume 42 --cluster janus
 ```
 
 #### `POST /api/config/lock`
@@ -1451,7 +1452,7 @@ other clusters use the launcher API. See
 #### Instance MCP/REST scopes
 
 Launcher-issued instance MCP credentials carry a scope (`read`, `benchmark`,
-`configiq`, `operate`). The default scope permits `GET` inventory endpoints,
+`jobs`, `operate`). The default scope permits `GET` inventory endpoints,
 `POST /api/scan` (including `?format=yaml`), `POST /api/recipe/apply`,
 `POST /api/resume_optimization`, `POST /api/stop_optimization`,
 and the benchmark-jobs endpoints — the same rules for the hosted MCP endpoint

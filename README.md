@@ -537,7 +537,7 @@ launcher/                          # Multi-user launcher dashboard
 └── static/js/cluster-viz.js       #   Cluster visualization
 
 cli/
-└── inftune.py                     #   CLI interface (serveit run, cluster add/scan)
+└── inftune.py                     #   CLI interface (inftune.py run, cluster add/scan)
 
 deployment/
 ├── deploy.py                      #   Deploy, sync, port-forward CLI
@@ -556,7 +556,7 @@ docker/
 └── entrypoint.sh                  #   Container entrypoint
 
 AI-assistance/                     #   AI coding assistant skills
-└── serveit-run/                   #     Unified skill (SKILL.md + EXAMPLES.md; run.py ships in the private overlay, not this repo)
+└── serveit-run/                   #     Unified skill (SKILL.md + EXAMPLES.md)
 
 tests/
 ├── test_imports.py                #   Import validation for all 66 modules

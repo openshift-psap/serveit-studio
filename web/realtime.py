@@ -1028,7 +1028,7 @@ def handle_resume_optimization(data):
             'turns': run.get('turns', 1),
             'num_users': run['num_users'],
             'optimization_metric': run.get('goal') or 'ttft',
-            'max_test_duration': run.get('test_duration') or 300,
+            'test_duration': run.get('test_duration') or 300,
             'stop_mode': run.get('stop_mode', 'duration'),
             'max_requests': run.get('max_requests'),
             'hf_token': data.get('hf_token'),
@@ -3679,7 +3679,7 @@ def _launch_optimization_from_config(data, saved, model, hf_token):
         'turns': data.get('turns') or saved.get('turns', 1),
         'num_users': data.get('num_users') or saved.get('users', 100),
         'optimization_metric': data.get('optimization_goal') or saved.get('goal', 'ttft'),
-        'max_test_duration': data.get('duration') or saved.get('duration', 300),
+        'test_duration': data.get('duration') or saved.get('duration', 300),
         'stop_mode': data.get('stop_mode') or saved.get('stop_mode', 'duration'),
         'max_requests': data.get('max_requests') or saved.get('max_requests'),
         'hf_token': hf_token,
@@ -3791,7 +3791,7 @@ def handle_setup_storage(data):
                      'prefix_cache_hit_pct', 'prefix_cache_mode', 'prefix_cache_groups',
                      'tp_pair_top_n', 'pd_search_mode', 'calibrated_load_enabled',
                      'inferencex_sweep_enabled', 'concurrency_sweep_count',
-                     'concurrency_sweep_all_configs', 'concurrency_sweep_max_configs',
+                     'concurrency_sweep_all_configs',
                      'concurrency_sweep_step_pct', 'concurrency_sweep_use_epp_tuned',
                      'max_requests']
         _opt_data = {k: data[k] for k in _opt_keys if k in data and data[k] is not None}

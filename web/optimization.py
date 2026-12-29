@@ -540,7 +540,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     "optimization_metric": test_plan.optimization_goal
                     if test_plan
                     else saved_config.get("goal", "ttft"),
-                    "max_test_duration": saved_config.get("duration", 300),
+                    "test_duration": saved_config.get("duration", 300),
                     "stop_mode": saved_config.get("stop_mode", "duration"),
                     "max_requests": saved_config.get("max_requests"),
                     "hf_token": hf_token or os.environ.get("HF_TOKEN"),
@@ -571,7 +571,6 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     "concurrency_sweep_step_pct": saved_config.get("concurrency_sweep_step_pct", 20),
                     "concurrency_sweep_all_configs": saved_config.get("concurrency_sweep_all_configs", False),
                     "concurrency_sweep_use_epp_tuned": saved_config.get("concurrency_sweep_use_epp_tuned", False),
-                    "concurrency_sweep_max_configs": saved_config.get("concurrency_sweep_max_configs", None),
                     "cache_sweep_enabled": saved_config.get("cache_sweep_enabled", False),
                     "enable_pprof": saved_config.get("enable_pprof", False),
                     "enable_epp_profile": saved_config.get("enable_epp_profile", True),
@@ -582,7 +581,6 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     "cache_sweep_step_pct": saved_config.get("cache_sweep_step_pct", 10),
                     "cache_sweep_groups": saved_config.get("cache_sweep_groups", 5),
                     "cache_sweep_all_configs": saved_config.get("cache_sweep_all_configs", False),
-                    "cache_sweep_max_configs": saved_config.get("cache_sweep_max_configs", None),
                     "run_description": saved_config.get("run_description", ""),
                     "advanced_vllm_custom_enabled": saved_config.get("advanced_vllm_custom_enabled", True),
                     "epp_custom_enabled": saved_config.get("epp_custom_enabled", True),
@@ -790,14 +788,10 @@ def run_optimization_background(data):
         if optimization_goal == "balanced":
             optimization_goal = "full_coverage"  # legacy rename
         stop_mode = _get("stop_mode", "duration")
-        # Payloads carry `test_duration`; the legacy UI key is `max_test_duration`
-        # (saved as `duration`). Reading only the legacy key silently pinned
-        # every API payload to the saved 300 s — trace replays requested 1800 s
-        # and got 300 s.
-        _td = data.get("test_duration")
-        if _td is None:
-            _td = _get("max_test_duration", 300, ui_key="duration")
-        test_duration = int(_td)
+        # Payloads carry `test_duration` (saved as `duration`). There is no
+        # legacy alias — earlier builds that read `max_test_duration` silently
+        # pinned API payloads to the saved 300 s.
+        test_duration = int(_get("test_duration", 300, ui_key="duration"))
         max_requests = _get("max_requests")
         # BLIS simulates everything — Prometheus is irrelevant (and Thanos
         # would only mislead). Skip the whole auto-detect path for sims.
@@ -913,11 +907,6 @@ def run_optimization_background(data):
         concurrency_sweep_step_pct = int(_get("concurrency_sweep_step_pct", 20))
         concurrency_sweep_all_configs = _get("concurrency_sweep_all_configs", False)
         concurrency_sweep_use_epp_tuned = _get("concurrency_sweep_use_epp_tuned", False)
-        concurrency_sweep_max_configs = _get("concurrency_sweep_max_configs", None)
-        if concurrency_sweep_max_configs is not None:
-            concurrency_sweep_max_configs = (
-                int(concurrency_sweep_max_configs) if concurrency_sweep_max_configs else None
-            )
         cache_sweep_enabled = _get("cache_sweep_enabled", False)
         enable_pprof = _get("enable_pprof", False)
         enable_epp_profile = _get("enable_epp_profile", True)
@@ -934,9 +923,6 @@ def run_optimization_background(data):
         cache_sweep_step_pct = int(_get("cache_sweep_step_pct", 10))
         cache_sweep_groups = int(_get("cache_sweep_groups", 5))
         cache_sweep_all_configs = _get("cache_sweep_all_configs", False)
-        cache_sweep_max_configs = _get("cache_sweep_max_configs", None)
-        if cache_sweep_max_configs is not None:
-            cache_sweep_max_configs = int(cache_sweep_max_configs) if cache_sweep_max_configs else None
         run_description = _get("run_description", "")
         advanced_vllm_custom_enabled = _get("advanced_vllm_custom_enabled", True)
         epp_custom_enabled = _get("epp_custom_enabled", True)
@@ -1382,7 +1368,6 @@ data:
                 concurrency_sweep_step_pct=concurrency_sweep_step_pct,
                 concurrency_sweep_all_configs=concurrency_sweep_all_configs,
                 concurrency_sweep_use_epp_tuned=concurrency_sweep_use_epp_tuned,
-                concurrency_sweep_max_configs=concurrency_sweep_max_configs,
                 cache_sweep_enabled=cache_sweep_enabled,
                 enable_pprof=enable_pprof,
                 enable_epp_profile=enable_epp_profile,
@@ -1393,7 +1378,6 @@ data:
                 cache_sweep_step_pct=cache_sweep_step_pct,
                 cache_sweep_groups=cache_sweep_groups,
                 cache_sweep_all_configs=cache_sweep_all_configs,
-                cache_sweep_max_configs=cache_sweep_max_configs,
                 latency_constraint_enabled=latency_constraint_enabled,
                 latency_constraint_ms=latency_constraint_ms,
                 latency_constraint_percentile=latency_constraint_percentile,

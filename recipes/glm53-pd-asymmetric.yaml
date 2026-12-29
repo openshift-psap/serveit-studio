@@ -159,7 +159,6 @@ config:
   cache_sweep_enabled: false
   cache_sweep_groups: 5
   cache_sweep_levels: null
-  cache_sweep_max_configs: null
   cache_sweep_mode: identical
   cache_sweep_selection_mode: architecture_aware
   cache_sweep_step_pct: 10
@@ -593,7 +592,6 @@ config:
   concurrency_sweep_all_configs: false
   concurrency_sweep_count: 5
   concurrency_sweep_levels: null
-  concurrency_sweep_max_configs: null
   concurrency_sweep_mode: architecture_aware
   concurrency_sweep_step_pct: 20
   concurrency_sweep_use_epp_tuned: false
@@ -642,7 +640,7 @@ config:
   max_model_len: 993012
   max_pd_splits: 0
   max_requests: null
-  max_test_duration: 300
+  duration: 300
   memory_per_pod: null
   memory_reserve_pct: 0
   model: zai-org/GLM-5.3

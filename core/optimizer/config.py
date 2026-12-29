@@ -81,7 +81,6 @@ class RecipeOptimizerConfig:
     concurrency_sweep_count: Optional[int] = None  # Number of levels to generate
     concurrency_sweep_step_pct: int = 20  # Step as % of calibrated load
     concurrency_sweep_all_configs: bool = False  # Legacy — mapped to sweep_mode='all'
-    concurrency_sweep_max_configs: Optional[int] = None  # Legacy — ignored
     concurrency_sweep_mode: str = "architecture_aware"  # 'architecture_aware' | 'all_recommendations' | 'all'
     concurrency_sweep_use_epp_tuned: bool = False  # Re-run sweep with EPP-tuned weights if Step 9 improved
 
@@ -99,7 +98,6 @@ class RecipeOptimizerConfig:
     # --enable-pprof to vLLM pods and captures their profiles
     enable_epp_profile: bool = True
     enable_pprof: bool = False
-    cache_sweep_max_configs: Optional[int] = None  # Legacy — ignored
     cache_sweep_selection_mode: str = "architecture_aware"  # 'architecture_aware' | 'all_recommendations' | 'all'
 
     # EPP configuration

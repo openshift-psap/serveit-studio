@@ -12,20 +12,20 @@ kubectl exec -it -n serveit deploy/serveit-launcher -- bash
 cd /mnt/storage/app
 
 # Register the current cluster
-serveit cluster add --name local
+python3 -m cli.inftune cluster add --name local
 
 # Minimal run — only --model and --cluster are required
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local
 ```
 
 ## Commands
 
 ```
-serveit cluster add       Register a cluster
-serveit cluster list      List registered clusters
-serveit cluster remove    Remove a registered cluster
-serveit cluster scan      Scan cluster resources (GPUs, nodes, RDMA)
-serveit run               Run or resume an optimization
+python3 -m cli.inftune cluster add       Register a cluster
+python3 -m cli.inftune cluster list      List registered clusters
+python3 -m cli.inftune cluster remove    Remove a registered cluster
+python3 -m cli.inftune cluster scan      Scan cluster resources (GPUs, nodes, RDMA)
+python3 -m cli.inftune run               Run or resume an optimization
 ```
 
 ---
@@ -36,13 +36,13 @@ serveit run               Run or resume an optimization
 
 ```bash
 # Register the current kubectl context as a local cluster
-serveit cluster add --name local
+python3 -m cli.inftune cluster add --name local
 
 # Register a remote cluster with a kubeconfig file
-serveit cluster add --name prod --kubeconfig ~/.kube/prod.yaml
+python3 -m cli.inftune cluster add --name prod --kubeconfig ~/.kube/prod.yaml
 
 # With custom namespace and storage class
-serveit cluster add --name staging \
+python3 -m cli.inftune cluster add --name staging \
     --kubeconfig ~/.kube/staging.yaml \
     --namespace my-namespace \
     --storage-class gp3
@@ -52,14 +52,14 @@ serveit cluster add --name staging \
 
 ```bash
 # List all registered clusters
-serveit cluster list
+python3 -m cli.inftune cluster list
 
 # Scan a cluster's resources
-serveit cluster scan prod
+python3 -m cli.inftune cluster scan prod
 # Output: GPU model, count, RDMA, nodes, cloud provider
 
 # Remove a cluster
-serveit cluster remove staging
+python3 -m cli.inftune cluster remove staging
 ```
 
 ---
@@ -70,14 +70,14 @@ serveit cluster remove staging
 
 ```bash
 # Optimize with default settings (16 GPUs, ISL=2000, OSL=2000, 100 users)
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local
 
 # Specify workload parameters
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster prod \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster prod \
     --isl 9000 --osl 50 --users 100 --gpus 16
 
 # With ISL/OSL standard deviation (realistic variable-length prompts)
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --isl 9000 --isl-stdev 4000 --osl 50 --osl-stdev 20 --users 100
 ```
 
@@ -85,34 +85,34 @@ serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster loc
 
 ```bash
 # Minimize response time (TTFT) — default
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local --objective ttft
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local --objective ttft
 
 # Maximize throughput
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local --objective throughput
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local --objective throughput
 
 # Balanced — test PD, EP, and Aggregated architectures
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local --objective balanced
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local --objective balanced
 
 # Only test aggregated (no PD disaggregation)
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local --objective aggregated_only
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local --objective aggregated_only
 
 # Only test PD disaggregation
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local --objective pd_only
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local --objective pd_only
 ```
 
 ### Latency SLA
 
 ```bash
 # Find max throughput under 2000ms TTFT at P99
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --latency-sla 2000 --latency-percentile p99
 
 # Strict SLA: 500ms at P95
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --latency-sla 500 --latency-percentile p95
 
 # Auto-scale concurrency to sustainable level
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --use-achievable-qps
 ```
 
@@ -120,19 +120,19 @@ serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster loc
 
 ```bash
 # Use cache-optimized EPP preset
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --epp-preset cache_optimized
 
 # Benchmark EPP strategies to find optimal routing
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --epp-benchmark
 
 # Custom EPP weights (cache:kv:queue)
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --epp-weights 5:1:1
 
 # Override EPP auto-calculated parameters
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --epp-max-prefix-blocks 512 \
     --epp-lru-capacity 50000 \
     --epp-non-cached-tokens 32
@@ -142,15 +142,15 @@ serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster loc
 
 ```bash
 # 80% identical prompts (FAQ/popular query pattern)
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --prefix-cache-pct 80 --prefix-cache-mode identical
 
 # Shared prefix — all prompts share 80% common prefix (system prompt pattern)
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --prefix-cache-pct 80 --prefix-cache-mode shared_prefix
 
 # Multi-group — 10 distinct tenant groups with 80% cache hit rate
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --prefix-cache-pct 80 --prefix-cache-mode multi_group --prefix-cache-groups 10
 ```
 
@@ -158,23 +158,23 @@ serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster loc
 
 ```bash
 # Fast search — 1 TP pair, smart PD splits
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --tp-pair-depth 1 --pd-search smart
 
 # Thorough search — all TP pairs, exhaustive PD splits
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --tp-pair-depth 4 --pd-search exhaustive
 
 # Specific TP values only
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --tp-options 1,2,4
 
 # Short test duration (quick validation)
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --duration 120
 
 # Stop after N requests instead of duration
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --stop-mode max_requests --max-requests 1000
 ```
 
@@ -182,15 +182,15 @@ serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster loc
 
 ```bash
 # Concurrent users (default)
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --users 100 --rate-type concurrent
 
 # Constant requests per second
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --users 50 --rate-type constant
 
 # Poisson-distributed arrivals
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --users 50 --rate-type poisson
 ```
 
@@ -198,13 +198,13 @@ serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster loc
 
 ```bash
 # HuggingFace dataset
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --workload-mode dataset \
     --dataset openai/gsm8k \
     --dataset-column question
 
 # Local JSONL file
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --workload-mode dataset \
     --dataset /mnt/storage/my-prompts.jsonl \
     --dataset-column prompt \
@@ -215,7 +215,7 @@ serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster loc
 
 ```bash
 # 3-turn conversation simulation
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --turns 3 --isl 2000 --osl 200
 ```
 
@@ -223,30 +223,30 @@ serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster loc
 
 ```bash
 # Custom vLLM image
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --image ghcr.io/llm-d/llm-d-cuda:v0.8.0
 
 # Different namespace and PVC
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --namespace my-namespace --pvc my-model-cache
 
 # Pin to specific nodes
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --nodes worker-gpu-01,worker-gpu-02
 
 # Gated model with HuggingFace token
-serveit run --model meta-llama/Llama-3.1-70B-Instruct --cluster local \
+python3 -m cli.inftune run --model meta-llama/Llama-3.1-70B-Instruct --cluster local \
     --hf-token hf_xxxxxxxxxxxxx
 # Or set HF_TOKEN environment variable
 export HF_TOKEN=hf_xxxxxxxxxxxxx
-serveit run --model meta-llama/Llama-3.1-70B-Instruct --cluster local
+python3 -m cli.inftune run --model meta-llama/Llama-3.1-70B-Instruct --cluster local
 ```
 
 ### Advanced vLLM Settings
 
 ```bash
 # Override engine parameters
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --max-model-len 16384 \
     --gpu-mem-util 0.92 \
     --block-size 256 \
@@ -254,15 +254,15 @@ serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster loc
     --kv-cache-dtype fp8
 
 # Enable debug logs for troubleshooting
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --vllm-debug-logs --nccl-debug-logs
 
 # Disable prefix caching
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --no-prefix-caching
 
 # Tool calling support
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --tool-call-parser hermes --enable-auto-tool-choice
 ```
 
@@ -270,28 +270,28 @@ serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster loc
 
 ```bash
 # Resume a stopped/failed run
-serveit run --resume 7 --cluster local
+python3 -m cli.inftune run --resume 7 --cluster local
 
 # Generate HTML report after optimization
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --html-report results.html
 
 # Generate report from an existing completed run
-serveit run --resume 7 --cluster local --html-report run7-report.html
+python3 -m cli.inftune run --resume 7 --cluster local --html-report run7-report.html
 
 # Run with description
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local \
     --description "Production baseline test with 80% cache hit"
 
 # Quiet mode (no progress output)
-serveit run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local --quiet
+python3 -m cli.inftune run --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic --cluster local --quiet
 ```
 
 ### Full Production Example
 
 ```bash
 # Complete production optimization run
-serveit run \
+python3 -m cli.inftune run \
     --model RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic \
     --cluster prod \
     --isl 9000 --isl-stdev 4000 \
@@ -318,11 +318,11 @@ serveit run \
 
 | Command | Description |
 |---------|-------------|
-| `serveit cluster add --name NAME` | Register current kubectl context |
-| `serveit cluster add --name NAME --kubeconfig PATH` | Register remote cluster |
-| `serveit cluster list` | List registered clusters |
-| `serveit cluster remove NAME` | Remove a cluster |
-| `serveit cluster scan NAME` | Scan cluster resources |
+| `python3 -m cli.inftune cluster add --name NAME` | Register current kubectl context |
+| `python3 -m cli.inftune cluster add --name NAME --kubeconfig PATH` | Register remote cluster |
+| `python3 -m cli.inftune cluster list` | List registered clusters |
+| `python3 -m cli.inftune cluster remove NAME` | Remove a cluster |
+| `python3 -m cli.inftune cluster scan NAME` | Scan cluster resources |
 
 ### Run Options
 

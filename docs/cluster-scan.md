@@ -107,7 +107,7 @@ python -m core.system_scanner --format yaml --output cluster.yaml
 ### Launcher CLI — registered cluster (preferred; no kubeconfig handling)
 
 ```bash
-serveit cluster scan fire-athena --format yaml --output cluster.yaml
+python3 -m cli.inftune cluster scan fire-athena --format yaml --output cluster.yaml
 ```
 
 The registered cluster must be reachable with its stored scan credentials.
@@ -132,7 +132,7 @@ POST /api/scan?format=yaml       # or body {"format": "yaml"}
 ```
 
 Returns `application/yaml`. JSON behavior is unchanged. The launcher's default
-instance key (`configiq` scope) permits this call; a `read`-scope key does
+instance key (`jobs` scope) permits this call; a `read`-scope key does
 not.
 
 ### MCP — `scan_cluster`

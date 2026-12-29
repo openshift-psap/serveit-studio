@@ -555,7 +555,7 @@ def get_default_config():
         'prefill_decode_ratios': os.environ.get('PREFILL_DECODE_RATIOS', '1:1,1:2,1:4,2:1'),
         'tp_values': os.environ.get('TP_VALUES', '1,2,4,8'),
         'optimization_metric': os.environ.get('OPTIMIZATION_METRIC', 'full_coverage'),
-        'max_test_duration': int(os.environ.get('MAX_TEST_DURATION', '300')),
+        'duration': int(os.environ.get('MAX_TEST_DURATION', '300')),
     }
 
 

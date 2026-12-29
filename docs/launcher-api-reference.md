@@ -133,7 +133,7 @@ for explicitly assessed aggregate and P/D subsets.
 | POST | `/api/instances/{id}/api-key` | Issue an owner-only scoped MCP credential |
 | POST | `/api/instances/{id}/backup` | Back up an instance (administrator) |
 
-MCP credentials default to `configiq` scope and use the issuing user's configured
+MCP credentials default to `jobs` scope and use the issuing user's configured
 lifetime (one day by default). Each user can update it in Settings or via
 `GET`/`POST /api/user/settings` with `{"credential_lifetime":"unlimited"}` or
 an integer number of seconds of at least 86400. The setting also applies to new
@@ -141,7 +141,7 @@ launcher and instance sessions; saving it updates the current launcher session.
 Issue a different scope or lifetime with, for example,
 `{"scope":"benchmark","ttl_seconds":604800}`; `"ttl_seconds":"unlimited"`
 creates a key with no expiry. Scopes are `read`, `benchmark`, `operate`, and
-`configiq`. Existing static instance MCP keys remain disabled by default. Keys
+`jobs`. Existing static instance MCP keys remain disabled by default. Keys
 are signed with the instance credential: rotating that signing key revokes all
 issued keys.
 
@@ -151,10 +151,10 @@ Scope summary:
 |---|---|---|
 | `read` | GET `/api/version`, `/api/status`, `/api/config`, `/api/runs`, `/api/logs`, `/api/recipes`, `/api/runs/{id}/measurements|charts`, `/api/benchmark-jobs/{id}/measurements` | `version`, `status`, `get_config`, `list_runs`, `get_logs`, `get_measurements`, `get_report`, `list_recipes`, `get_benchmark_job`, `get_benchmark_job_measurements` |
 | `benchmark` | everything in `read` plus POST/DELETE `/api/benchmark-jobs[/{id}[/start]]` and `/api/benchmark-jobs/validate` | everything in `read` plus `validate_benchmark_job`, `prepare_benchmark_job`, `start_benchmark_job`, `delete_benchmark_job` |
-| `configiq` (default) | everything in `benchmark` plus `POST /api/scan`, `POST /api/recipe/apply`, `POST /api/resume_optimization`, `POST /api/stop_optimization` | everything in `benchmark` plus `scan_cluster`, `apply_recipe`, `resume_optimization`, `stop_optimization` |
+| `jobs` (default) | everything in `benchmark` plus `POST /api/scan`, `POST /api/recipe/apply`, `POST /api/resume_optimization`, `POST /api/stop_optimization` | everything in `benchmark` plus `scan_cluster`, `apply_recipe`, `resume_optimization`, `stop_optimization` |
 | `operate` | all `/api/*` | all tools |
 
-The `configiq` scope is the launcher's default instance key: it serves
+The `jobs` scope is the launcher's default instance key: it serves
 integration callers — scan a cluster, execute recipe requests, and drive
 benchmark jobs — without delete rights outside benchmark jobs, and without
 config, cleanup, backup, or admin access. Pass `{"scope": "read"}` when you

@@ -1,8 +1,8 @@
 mcp==1.26.0
 requests==2.32.5
 itsdangerous==2.2.0
-# Imported directly by the servers; otherwise pulled in transitively by mcp.
-# Unpinned on purpose — mcp's own constraints govern their resolution.
-starlette
-uvicorn
-anyio
+# mcp's transitive deps, imported directly by the servers — pinned to the set
+# the mcp==1.26.0 runtime is tested with.
+starlette==1.0.0
+uvicorn==0.46.0
+anyio==4.12.1
