@@ -153,13 +153,14 @@ def _ep_grid(valid_tp, *, total_gpus, num_experts, allow_asymmetric):
 def _pp_variants(tp_options, *, total_gpus, resources, model_config, allow_intra_node=False):
     """PP variants for supported architectures.
 
-    Two tiers:
-    - multi-node PP (default, only without RDMA): each stage sits on its own
-      node with node-local TP — the eth0-friendly scaling path.
+    Two tiers, mutually exclusive:
     - same-node PP (opt-in via allow_intra_node): the whole PP pod footprint
       (tp × pp GPUs) fits a single node — valid even with RDMA, e.g.
-      TP4×PP2 on an 8-GPU node. vLLM cannot combine PP with speculative
-      decoding; the executor strips speculative settings for PP configs.
+      TP4×PP2 on an 8-GPU node. Replaces the multi-node tier entirely.
+      vLLM cannot combine PP with speculative decoding; the executor strips
+      speculative settings for PP configs.
+    - multi-node PP (default, only without RDMA): each stage sits on its own
+      node with node-local TP — the eth0-friendly scaling path.
     """
     items = []
     node_count = getattr(resources, 'gpu_node_count', 1) or 1
@@ -184,18 +185,18 @@ def _pp_variants(tp_options, *, total_gpus, resources, model_config, allow_intra
         items.append({'label': f'pp{pp} · TP{tp} · {replicas}×TP{tp} · {gpus} GPU{suffix}',
                       'tp': tp, 'pp': pp, 'replicas': replicas, 'gpus': gpus})
 
-    if node_count >= 2 and not has_rdma:
-        for tp in tp_options:
-            if tp > gpus_per_node:
-                continue
-            for pp in range(2, min(node_count, total_gpus // tp) + 1):
-                _add(tp, pp, None)
     if allow_intra_node:
         for tp in tp_options:
             if tp > gpus_per_node:
                 continue
             for pp in range(2, gpus_per_node // tp + 1):
                 _add(tp, pp, 'same-node')
+    elif node_count >= 2 and not has_rdma:
+        for tp in tp_options:
+            if tp > gpus_per_node:
+                continue
+            for pp in range(2, min(node_count, total_gpus // tp) + 1):
+                _add(tp, pp, None)
     return items
 
 
@@ -408,7 +409,9 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
             gpus = tp * replicas
             agg_items.append({'label': f'agg-tp{tp} · {replicas}×TP{tp} · {gpus} GPU',
                               'tp': tp, 'replicas': replicas, 'gpus': gpus})
-        # PP variants (multi-node without RDMA; same-node with the opt-in) — unless disabled
+        # PP variants — unless disabled. Same-node opt-in replaces the
+        # multi-node tier entirely (even without RDMA): the candidates are the
+        # whole-pod-fits-one-node TP×PP configurations (e.g. TP4×PP2).
         if not bool(getattr(cfg, 'skip_pp', False)):
             for item in _pp_variants(tp_options, total_gpus=total_gpus,
                                      resources=resources, model_config=model_config,

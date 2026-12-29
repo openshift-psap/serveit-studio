@@ -162,7 +162,7 @@ rates; internal `_*` keys dropped) and then applied on top of engine defaults.
 | `pd_search_mode` | string | `smart` | `smart` \| `exhaustive` |
 | `max_pd_splits` | int | 0 | 0 = full coverage |
 | `skip_tp16` | bool | true | skip TP16 (spans 2+ nodes on 8-GPU nodes) |
-| `allow_intra_node_pp` | bool | false | add same-node TP×PP candidates (whole pod fits one node, e.g. TP4×PP2) even with RDMA; PP test configs get speculative decoding stripped (vLLM cannot combine PP with speculative decoding) |
+| `allow_intra_node_pp` | bool | false | same-node TP×PP candidates (whole pod fits one node, e.g. TP4×PP2) with or without RDMA; replaces the multi-node PP tier. PP test configs get speculative decoding stripped (vLLM cannot combine PP with speculative decoding) |
 | `allow_asymmetric_tp` | bool | false | PD asymmetric TP (MLA builds only) |
 | `asymmetric_allow_decode_gt_prefill` / `asymmetric_allow_prefill_gt_decode` | bool | true |
 | `speculative_preset` | string | — | e.g. `glm53` (MTP) |

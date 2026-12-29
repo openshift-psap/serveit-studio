@@ -88,17 +88,14 @@
         if (!cb || !sw || !row) return;
         var ppBtn = document.querySelector('.arch-pick[data-arch="pp"]');
         var ppEnabled = config.skip_pp !== true && !(ppBtn && ppBtn.disabled);
+        // Only visible once Pipeline Parallelism is enabled (available + not skipped)
+        row.style.display = ppEnabled ? 'flex' : 'none';
         var on = !!config.allow_intra_node_pp;
         cb.checked = on;
         sw.style.background = on ? '#2563eb' : '#ccc';
         var knob = sw.querySelector('span');
         if (knob) knob.style.transform = on ? 'translateX(18px)' : 'translateX(0)';
         row.dataset.disabled = ppEnabled ? 'false' : 'true';
-        row.style.opacity = ppEnabled ? '1' : '0.55';
-        row.style.cursor = ppEnabled ? 'pointer' : 'not-allowed';
-        row.title = ppEnabled
-            ? 'Add same-node TP×PP candidates even with RDMA'
-            : 'Enable the Pipeline Parallelism card above to allow same-node PP';
     };
 
     function _setNextEnabled(on) {

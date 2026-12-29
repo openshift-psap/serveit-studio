@@ -333,13 +333,24 @@ def test_intra_node_pp_respects_skip_pp():
     assert not any(it['label'].startswith('pp') for it in agg['items'])
 
 
-def test_intra_node_pp_dedupes_against_multi_node():
-    # No RDMA + opt-in: same-node combos must not appear twice
+def test_intra_node_pp_replaces_multi_node_without_rdma():
+    # No RDMA + opt-in ON: the same-node tier replaces multi-node entirely —
+    # no PP pod may span nodes, and cross-node-only candidates must be gone.
     res = FakeResources(has_rdma=False)
     preview = test_plan_preview.build_preview(
         cfg=_cfg(allow_intra_node_pp=True), resources=res,
         model_config=_moe_config(architectures=['LlamaForCausalLM']),
         model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
     agg = next(s for s in preview['stages'] if s['kind'] == 'aggregated')
-    keys = [(it['tp'], it['pp']) for it in agg['items'] if it['label'].startswith('pp')]
-    assert len(keys) == len(set(keys))
+    pp_items = [it for it in agg['items'] if it['label'].startswith('pp')]
+    assert pp_items
+    assert all(it['tp'] * it['pp'] <= res.max_gpus_per_node for it in pp_items)
+    assert (8, 2) not in [(it['tp'], it['pp']) for it in pp_items]  # spans 2 nodes
+    # Without the opt-in, the multi-node tier still runs (incl. cross-node TP8xPP2)
+    preview_off = test_plan_preview.build_preview(
+        cfg=_cfg(), resources=res,
+        model_config=_moe_config(architectures=['LlamaForCausalLM']),
+        model_size_gb=65, model_dtype='bf16', is_moe=True, num_experts=128)
+    agg_off = next(s for s in preview_off['stages'] if s['kind'] == 'aggregated')
+    off_keys = {(it['tp'], it['pp']) for it in agg_off['items'] if it['label'].startswith('pp')}
+    assert (8, 2) in off_keys

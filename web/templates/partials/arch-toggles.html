@@ -43,11 +43,11 @@
             <span class="arch-pick-knob" aria-hidden="true"></span>
         </button>
     </div>
-    <div id="intra-node-pp-row" role="group" aria-label="Same-node Pipeline Parallelism (opt-in)" style="margin-top:12px;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;cursor:pointer;"
-         onclick="window.toggleIntraNodePp && window.toggleIntraNodePp()" title="Add same-node TP×PP candidates even with RDMA">
+    <div id="intra-node-pp-row" role="group" aria-label="Same-node Pipeline Parallelism (opt-in)" style="margin-top:12px;display:none;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;cursor:pointer;"
+         onclick="window.toggleIntraNodePp && window.toggleIntraNodePp()" title="PP candidates whose whole pod fits one node">
         <div>
             <div style="font-weight:700;color:#1e40af;font-size:0.9em;">Same-node PP <span style="display:inline-block;background:#dbeafe;color:#1d4ed8;border-radius:8px;padding:1px 8px;font-size:0.78em;margin-left:4px;vertical-align:baseline;">opt-in</span></div>
-            <div style="font-size:0.8em;color:#334155;margin-top:2px;">Adds <strong>same-node</strong> TP×PP candidates whose whole pod fits one node (e.g. TP4×PP2) — even with RDMA. Multi-node PP over RDMA is not included.</div>
+            <div style="font-size:0.8em;color:#334155;margin-top:2px;">PP candidates whose whole pod fits one node (e.g. TP4×PP2) — valid with or without RDMA. Replaces the multi-node PP tier.</div>
             <div style="font-size:0.78em;color:#b45309;margin-top:4px;">⚠ Enabling pipeline parallelism disables speculative decoding in PP tests — vLLM cannot combine PP with speculative decoding.</div>
         </div>
         <input type="checkbox" id="intra-node-pp" style="display:none;" tabindex="0">

@@ -169,11 +169,10 @@ class RecipeOptimizerConfig:
     skip_ep: bool = False
     skip_dpep: bool = False
     skip_pp: bool = False
-    # Same-node PP opt-in (default off): add PP candidates whose whole pod
-    # footprint (TP × PP) fits a single node — e.g. TP4×PP2 — even when the
-    # cluster has RDMA (or is a single node). Without this opt-in, PP only
-    # ever runs on multi-node clusters without RDMA. Enabling PP always
-    # disables speculative decoding in the affected test configs — vLLM
+    # Same-node PP opt-in (default off): PP candidates whose whole pod
+    # footprint (TP × PP) fits a single node — e.g. TP4×PP2 — valid with or
+    # without RDMA. Replaces the multi-node PP tier entirely when enabled.
+    # PP test configurations always get speculative decoding stripped — vLLM
     # cannot combine PP with speculative decoding.
     allow_intra_node_pp: bool = False
 

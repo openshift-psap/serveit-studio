@@ -592,9 +592,11 @@ class PDSearchMixin:
         # node-local TP; PP capped at node_count. Applies to all objectives.
         # With RDMA, PP only runs when the user opts in to same-node PP
         # (allow_intra_node_pp): the whole PP pod footprint (tp×pp GPUs) must
-        # fit one node — e.g. TP4×PP2. PP cannot be combined with speculative
-        # decoding; _create_aggregated_config strips speculative settings for
-        # PP configs. Single-node clusters get only the same-node tier.
+        # fit one node — e.g. TP4×PP2. The same-node tier REPLACES the
+        # multi-node tier when enabled (never both). PP cannot be combined
+        # with speculative decoding; _create_aggregated_config strips
+        # speculative settings for PP configs. Single-node clusters get only
+        # the same-node tier.
         gpu_node_count = self.cluster_resources.gpu_node_count if self.cluster_resources else 1
         has_rdma = self.cluster_resources.has_rdma if self.cluster_resources else False
         gpus_per_node = self.cluster_resources.max_gpus_per_node if self.cluster_resources else 8
@@ -609,21 +611,21 @@ class PDSearchMixin:
                 self.log("⚠️  Skipping PP tests — model does not support Pipeline Parallelism", 'warning')
                 self.log(f"    Use Tensor Parallelism (TP) for {gpu_node_count}-node scaling", 'info')
             else:
-                if pp_multi_node:
-                    self.log(f"Testing aggregated PP variants (no RDMA, {gpu_node_count} nodes):", 'info')
-                else:
+                if allow_intra_node:
+                    # Same-node opt-in REPLACES the multi-node tier: the whole
+                    # PP pod footprint must stay within one node's GPUs
                     self.log("Testing same-node PP variants (user opt-in; PP pod fits a single node):", 'info')
+                else:
+                    self.log(f"Testing aggregated PP variants (no RDMA, {gpu_node_count} nodes):", 'info')
                 for tp in valid_tp:
                     if self._should_stop():
                         break
                     if tp > gpus_per_node:
                         continue  # PP uses node-local TP; multi-node TP already covered above
-                    if pp_multi_node:
-                        pp_upper = min(gpu_node_count, total_gpus // tp)
-                    else:
-                        # Same-node opt-in (with RDMA, or single node): the whole
-                        # PP pod must stay within one node's GPUs
+                    if allow_intra_node:
                         pp_upper = gpus_per_node // tp
+                    else:
+                        pp_upper = min(gpu_node_count, total_gpus // tp)
                     for pp in range(2, pp_upper + 1):
                         replicas = total_gpus // (tp * pp)
                         if replicas < 1:
