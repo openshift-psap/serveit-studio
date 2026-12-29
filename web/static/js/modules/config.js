@@ -857,10 +857,6 @@ function restoreClusterResources() {
     const data = config.cluster_resources;
     if (!data) return;
 
-    logToConsole('📋 Showing your last cluster scan' +
-        (data.scanned_at ? ' from ' + new Date(data.scanned_at).toLocaleString() : '') +
-        ' — click Re-scan Hardware to refresh', 'info');
-
     // Launcher allocation can change between refreshes (GPU re-allocation,
     // node pinning) — refresh it in the background; the cached display
     // renders from what we have. Never auto-re-scans.
@@ -1829,11 +1825,8 @@ socket.on('image_tags_result', function(data) {
             opt.textContent = tag;
             selectEl.appendChild(opt);
         });
-        selectEl.style.display = 'block';
-        // Show the tag filter with the live count (e.g. "Filter 2143 tags…")
-        var filterEl = document.getElementById(
-            (selectMap[target] || 'image-tag-select').replace('-select', '-filter'));
-        if (window.SelectSearch) window.SelectSearch.refresh(filterEl, selectEl, 'tags');
+        // Reveal the combo; its search placeholder advertises the live count
+        if (window.SelectSearch) window.SelectSearch.refresh(selectEl, 'tags');
         selectEl.onchange = function() {
             var v = this.value;
             if (v && inputEl) {

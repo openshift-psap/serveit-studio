@@ -1,9 +1,10 @@
-"""renderClusterResources logs the live-scan banner only for live scans.
+"""renderClusterResources keeps the live-scan banner gated and never echoes
+hardware details to the console.
 
-Cached restores (page load, presets refresh) re-render the stored scan but
-must not print '✅ Cluster scan complete!' — it reads as a hardware re-scan
-that never happened. The banner is gated behind {live: true}, which only the
-cluster_scan_result socket handler passes.
+Hardware details (Total GPUs / GPU Type / RDMA / …) render on the
+Infrastructure & Deployment page — they are not console output. The only
+console signal is '✅ Cluster scan complete!', gated behind {live: true},
+which only the cluster_scan_result socket handler passes.
 """
 
 import subprocess
@@ -59,20 +60,24 @@ const data = {
   gateway_class: 'egw',
 };
 
-// Cached render (page restore): banner must NOT be logged
+// Cached render (page restore): banner must NOT be logged, hardware dump must NOT be logged
 sandbox.renderClusterResources(data);
 assert(!logged.some(l => l.msg.includes('Cluster scan complete!')), 'cached render printed the live-scan banner');
-assert(logged.some(l => l.msg.includes('Total GPUs: 16')), 'cached render should still print the GPU totals');
+assert(!logged.some(l => l.msg.includes('Total GPUs')), 'cached render printed hardware details');
+assert(logged.length === 0, 'cached render logged anything at all: ' + JSON.stringify(logged));
 
 // Explicit non-live flag behaves the same
 logged.length = 0;
 sandbox.renderClusterResources(data, { live: false });
 assert(!logged.some(l => l.msg.includes('Cluster scan complete!')), '{live:false} printed the live-scan banner');
+assert(!logged.some(l => l.msg.includes('Total GPUs')), '{live:false} printed hardware details');
 
-// Live scan (cluster_scan_result handler): banner IS logged
+// Live scan (cluster_scan_result handler): banner IS logged, hardware dump is NOT
 logged.length = 0;
 sandbox.renderClusterResources(data, { live: true });
 assert(logged.some(l => l.msg.includes('Cluster scan complete!')), 'live scan did not print the banner');
+assert(!logged.some(l => l.msg.includes('Total GPUs')), 'live scan printed hardware details');
+assert(logged.length === 1, 'live scan logged more than the banner: ' + JSON.stringify(logged));
 
 // And the socket handler passes the live flag through
 const handlerStart = src.indexOf("socket.on('cluster_scan_result'");

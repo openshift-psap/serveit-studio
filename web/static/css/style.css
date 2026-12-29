@@ -2445,3 +2445,57 @@
 .arch-pick-knob::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;background:#ffffff;border-radius:50%;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
 .arch-pick.active .arch-pick-knob{background:#2A7B88}
 .arch-pick.active .arch-pick-knob::after{transform:translateX(18px)}
+
+/* === Searchable combobox (select-search.js) ===
+   Panel is position:fixed and re-anchored on scroll/resize, so ancestors
+   with overflow:hidden (cards, modals) never clip it. */
+.select-combo { display: block; width: 100%; }
+.select-combo-toggle {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: 100%; box-sizing: border-box;
+    padding: 10px 14px; border: 2px solid #d1d5db; border-radius: 8px;
+    background: #ffffff; font-size: 14px; color: #1e293b;
+    cursor: pointer; text-align: left; font-family: inherit;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+.select-combo-toggle:hover:not(:disabled) { border-color: #2A7B88; }
+.select-combo-toggle:focus,
+.select-combo-toggle[aria-expanded="true"] {
+    outline: none; border-color: #2A7B88; box-shadow: 0 0 0 3px rgba(42, 123, 136, 0.1);
+}
+.select-combo-toggle:disabled { background: #f9fafb; color: #9ca3af; cursor: not-allowed; }
+.select-combo-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-combo-caret { color: #6b7280; flex-shrink: 0; }
+.select-combo-mono .select-combo-toggle,
+.select-combo-mono .select-combo-label,
+.select-combo-mono .select-combo-search,
+.select-combo-mono .select-combo-option { font-family: monospace; }
+
+.select-combo-panel {
+    position: fixed; z-index: 10000;
+    background: #ffffff; border: 2px solid #d1d5db; border-radius: 8px;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+    overflow: hidden;
+    display: flex; flex-direction: column; max-height: 300px;
+}
+.select-combo-search-wrap {
+    padding: 8px; border-bottom: 1px solid #e5e7eb; background: #ffffff; flex-shrink: 0;
+}
+.select-combo-search {
+    width: 100%; box-sizing: border-box;
+    padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px;
+    font-size: 13px; color: #1e293b; outline: none;
+}
+.select-combo-search:focus {
+    border-color: #2A7B88; box-shadow: 0 0 0 3px rgba(42, 123, 136, 0.12);
+}
+.select-combo-list { overflow-y: auto; max-height: 220px; }
+.select-combo-option {
+    padding: 8px 12px; font-size: 14px; color: #1e293b; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.select-combo-option:hover,
+.select-combo-option.active { background: #f0fdfa; }
+.select-combo-option.placeholder { color: #6b7280; font-style: italic; }
+.select-combo-option.disabled { color: #9ca3af; cursor: not-allowed; }
+.select-combo-empty { padding: 12px; font-size: 13px; color: #6b7280; text-align: center; }

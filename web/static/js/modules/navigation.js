@@ -362,46 +362,9 @@ window.renderClusterResources = function(data, opts) {
     // "Scan complete" only follows a live hardware scan — cached restore
     // renders (page load / presets refresh) must not print it again.
     if (opts && opts.live === true) logToConsole('✅ Cluster scan complete!', 'success');
-    logToConsole(`   Total GPUs: ${data.total_gpus}`, 'info');
-
-    // Show GPU vendor and model if available
-    let gpuInfo = data.gpu_type;
-    if (data.gpu_vendor && data.gpu_vendor !== 'unknown') {
-        gpuInfo = data.gpu_vendor;
-        if (data.gpu_model && data.gpu_model !== 'unknown') {
-            gpuInfo += ` ${data.gpu_model}`;
-        }
-    }
-    logToConsole(`   GPU Type: ${gpuInfo}`, 'info');
-    logToConsole(`   GPU Nodes: ${data.gpu_node_count}`, 'info');
-    logToConsole(`   GPU Memory: ${data.total_gpu_memory_gb} GB total`, 'info');
-    logToConsole(`   CPU Cores: ${data.total_cpu_cores}`, 'info');
-    logToConsole(`   System RAM: ${data.total_memory_gb} GB`, 'info');
-    logToConsole(`   RDMA Support: ${data.has_rdma ? 'Yes' : 'No'}`, 'info');
-
-    // Log network interfaces with type and vendor
-    if (data.total_network_interfaces > 0) {
-        let nicLog = `   Network Interfaces: ${data.total_network_interfaces} total`;
-        const nicDetails = [];
-        if (data.network_interfaces_by_type && Object.keys(data.network_interfaces_by_type).length > 0) {
-            const typesSummary = Object.entries(data.network_interfaces_by_type)
-                .map(([type, count]) => `${count}× ${type}`)
-                .join(', ');
-            nicDetails.push(`Type: ${typesSummary}`);
-        }
-        if (data.network_interfaces_by_vendor && Object.keys(data.network_interfaces_by_vendor).length > 0) {
-            const vendorsSummary = Object.entries(data.network_interfaces_by_vendor)
-                .map(([vendor, count]) => `${count}× ${vendor}`)
-                .join(', ');
-            nicDetails.push(`Vendor: ${vendorsSummary}`);
-        }
-        if (nicDetails.length > 0) {
-            nicLog += ` (${nicDetails.join(', ')})`;
-        }
-        logToConsole(nicLog, 'info');
-    }
-
-    logToConsole(`   Storage Classes: ${data.storage_classes.length}`, 'info');
+    // Hardware details are deliberately not echoed to the console — the
+    // Infrastructure & Deployment page renders the same scan (and a live
+    // re-scan button lives there).
 
     // Build network interfaces display
     let nicDisplay = 'None';
@@ -836,7 +799,7 @@ window.renderClusterResources = function(data, opts) {
             select.appendChild(option);
         });
         if (window.SelectSearch) {
-            window.SelectSearch.refresh(document.getElementById('storage-class-filter'), select, 'storage classes');
+            window.SelectSearch.refresh(select, 'storage classes');
         }
         if (config.storage_class) {
             select.value = config.storage_class;
@@ -1162,12 +1125,12 @@ socket.on('pvc_list_result', function(data) {
             select.value = config.existing_pvc_name;
         }
         if (window.SelectSearch) {
-            window.SelectSearch.refresh(document.getElementById('existing-pvc-filter'), select, 'PVCs');
+            window.SelectSearch.refresh(select, 'PVCs');
         }
     } else {
         logToConsole('⚠️  No PVCs found in namespace', 'warning');
         select.innerHTML = '<option value="">-- No PVCs found --</option>';
-        if (window.SelectSearch) window.SelectSearch.hide(document.getElementById('existing-pvc-filter'));
+        if (window.SelectSearch) window.SelectSearch.hide(select, 'No PVCs found');
     }
 });
 

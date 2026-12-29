@@ -27,7 +27,6 @@
                                         <button type="button" onclick="fetchImageTags('engine')" style="padding:4px 10px;font-size:11px;background:#ecfdf5;border:1px solid #6ee7b7;border-radius:4px;cursor:pointer;color:#047857;">Fetch llm-d Tags</button>
                                         <button type="button" onclick="fetchImageTags('vllm')" style="padding:4px 10px;font-size:11px;background:#fef3c7;border:1px solid #fcd34d;border-radius:4px;cursor:pointer;color:#92400e;">Fetch vLLM Tags</button>
                                     </div>
-                                    <input type="text" id="image-tag-filter" autocomplete="off" spellcheck="false" aria-label="Filter image tags" placeholder="🔍 Filter tags…" style="display:none;width:100%;padding:10px 14px;border:2px solid #d1d5db;border-radius:8px;font-size:14px;font-family:monospace;margin-top:8px;">
                                     <select id="image-tag-select" style="display:none;width:100%;padding:10px 14px;border:2px solid #d1d5db;border-radius:8px;font-size:14px;font-family:monospace;background:white;margin-top:8px;" onchange="var v=this.value;if(v){var repo=this.dataset.repo||'ghcr.io/llm-d/llm-d-cuda';document.getElementById('image-repo-input').value=repo+':'+v;config.image=repo+':'+v;saveConfig();}">
                                     </select>
                                     <div id="image-tag-status" style="margin-top:6px;font-size:0.8em;color:#64748b;"></div>
@@ -41,7 +40,6 @@
                                         <button type="button" onclick="fetchImageTags('scheduler')" style="padding:10px 16px;background:#0ea5e9;color:white;border:none;border-radius:8px;font-weight:600;font-size:0.85em;cursor:pointer;white-space:nowrap;">Fetch Tags</button>
                                     </div>
                                     <div style="margin-top:6px;font-size:0.8em;color:#64748b;">Routes requests to inference pods. Uses llm-d EPP (Endpoint Picker).</div>
-                                    <input type="text" id="scheduler-tag-filter" autocomplete="off" spellcheck="false" aria-label="Filter EPP router tags" placeholder="🔍 Filter tags…" style="display:none;width:100%;padding:10px 14px;border:2px solid #d1d5db;border-radius:8px;font-size:14px;font-family:monospace;margin-top:8px;">
                                     <select id="scheduler-tag-select" style="display:none;width:100%;padding:10px 14px;border:2px solid #d1d5db;border-radius:8px;font-size:14px;font-family:monospace;background:white;margin-top:8px;" onchange="var v=this.value;if(v){document.getElementById('scheduler-image-input').value='ghcr.io/llm-d/llm-d-router-endpoint-picker:'+v;config.scheduler_image='ghcr.io/llm-d/llm-d-router-endpoint-picker:'+v;saveConfig();}">
                                     </select>
                                     <div id="scheduler-tag-status" style="margin-top:6px;font-size:0.8em;color:#64748b;"></div>
@@ -55,7 +53,6 @@
                                         <button type="button" onclick="fetchImageTags('sidecar')" style="padding:10px 16px;background:#0ea5e9;color:white;border:none;border-radius:8px;font-weight:600;font-size:0.85em;cursor:pointer;white-space:nowrap;">Fetch Tags</button>
                                     </div>
                                     <div style="margin-top:6px;font-size:0.8em;color:#64748b;">Disaggregation routing sidecar for prefill/decode split deployments.</div>
-                                    <input type="text" id="sidecar-tag-filter" autocomplete="off" spellcheck="false" aria-label="Filter sidecar tags" placeholder="🔍 Filter tags…" style="display:none;width:100%;padding:10px 14px;border:2px solid #d1d5db;border-radius:8px;font-size:14px;font-family:monospace;margin-top:8px;">
                                     <select id="sidecar-tag-select" style="display:none;width:100%;padding:10px 14px;border:2px solid #d1d5db;border-radius:8px;font-size:14px;font-family:monospace;background:white;margin-top:8px;" onchange="var v=this.value;if(v){document.getElementById('sidecar-image-input').value='ghcr.io/llm-d/llm-d-router-disagg-sidecar:'+v;config.sidecar_image='ghcr.io/llm-d/llm-d-router-disagg-sidecar:'+v;saveConfig();}">
                                     </select>
                                     <div id="sidecar-tag-status" style="margin-top:6px;font-size:0.8em;color:#64748b;"></div>
@@ -175,7 +172,6 @@
                                         <label style="display: block; font-weight: 600; margin-bottom: 8px; color: #374151;">
                                             📦 Existing PVC Name
                                         </label>
-                                        <input type="text" id="existing-pvc-filter" autocomplete="off" spellcheck="false" aria-label="Filter PVCs" placeholder="🔍 Filter PVCs…" style="display:none;width:100%;padding:12px 16px;border:2px solid #d1d5db;border-radius:8px;font-size:15px;margin-bottom:8px;">
                                         <select id="existing-pvc-select" style="width: 100%; padding: 12px 16px; border: 2px solid #d1d5db; border-radius: 8px; font-size: 15px; background: white; cursor: pointer; transition: border-color 0.2s;">
                                             <option value="">-- Loading PVCs... --</option>
                                         </select>
@@ -190,7 +186,6 @@
                                             <label style="display: block; font-weight: 600; margin-bottom: 8px; color: #374151;">
                                                 🗄️ Storage Class
                                             </label>
-                                            <input type="text" id="storage-class-filter" autocomplete="off" spellcheck="false" aria-label="Filter storage classes" placeholder="🔍 Filter storage classes…" style="display:none;width:100%;padding:12px 16px;border:2px solid #d1d5db;border-radius:8px;font-size:15px;margin-bottom:8px;">
                                             <select id="storage-class-select" onchange="config.storage_class=this.value;var sel=this.options[this.selectedIndex];config.storage_access_mode=sel.dataset.accessMode||'ReadWriteOnce';window.handleStorageClassChange&&window.handleStorageClassChange(sel);saveConfig();" style="width: 100%; padding: 12px 16px; border: 2px solid #d1d5db; border-radius: 8px; font-size: 15px; background: white; cursor: pointer; transition: border-color 0.2s;">
                                                 <option value="">-- Select a Storage Class --</option>
                                             </select>
