@@ -1906,15 +1906,31 @@ socket.on('image_tags_result', function(data) {
 var WORKLOAD_PRESETS = {
     // -- Chat & copilots: interactive, latency-sensitive, high volume ------
     chat: {
-        isl: 1500, osl: 300, isl_stdev: 700, osl_stdev: 150,
-        users: 50, turns: null, turn_delay: null, turn_delay_stdev: null,
+        // Quick Chat as it actually behaves: short FAQ-style exchanges in
+        // a session, full conversation history rides along each turn.
+        // ISL is the per-turn user message — ~300 mean (BurstGPT P50 ≈
+        // 218, Azure conversation median ≈ 1020 full context), heavy tail
+        // (stdev ≥ mean, bounds to 2500 per the real-trace P95 band);
+        // the 500-token system prompt stays constant.
+        isl: 300, osl: 250, isl_stdev: 250, osl_stdev: 200,
+        isl_min: 30, isl_max: 2500, osl_min: 20, osl_max: 1200,
+        users: 50, turns: 5,
+        turn_delay: null, turn_delay_stdev: null,
+        turn_delay_min: null, turn_delay_max: null,
         first_prompt_tokens: null, first_prompt_tokens_stdev: null,
         prefix_tokens: 500, prefix_count: 1,
         prefix_cache_hit_pct: 0, prefix_cache_mode: 'identical',
     },
     support: {
-        isl: 2500, osl: 400, isl_stdev: 1200, osl_stdev: 200,
-        users: 60, turns: null, turn_delay: null, turn_delay_stdev: null,
+        // Support tickets: customer describes the problem over several
+        // exchanges, pasting logs/errors — messages grow into the low
+        // thousands of tokens. History + 1.2K company prompt rides along
+        // each turn; context peaks ~5.5K at turn 6.
+        isl: 300, osl: 400, isl_stdev: 250, osl_stdev: 200,
+        isl_min: 15, isl_max: 2000, osl_min: 50, osl_max: 1200,
+        users: 60, turns: 6,
+        turn_delay: null, turn_delay_stdev: null,
+        turn_delay_min: null, turn_delay_max: null,
         first_prompt_tokens: null, first_prompt_tokens_stdev: null,
         prefix_tokens: 1200, prefix_count: 1,
         prefix_cache_hit_pct: 30, prefix_cache_mode: 'identical',
@@ -2398,8 +2414,8 @@ function applyWorkloadPreset(name) {
     // Show description
     var descriptions = {
         // Chat & copilots
-        chat: '💬 <strong>Quick Chat</strong> — FAQ bot, support, short Q&A. 1.5K prompts, 300 replies, 50% system prompt cached, 50 concurrent users.',
-        support: '👥 <strong>Customer Support</strong> — Troubleshooting with conversation history and a 1.2K company prompt. 2.5K in / 400 out, 60 users.',
+        chat: '💬 <strong>Quick Chat</strong> — FAQ bot, short multi-turn exchanges. 5 replies/session: ~300-token questions (real-trace median band), ~250-token answers, 500-token system prompt (context peaks ~4K), 50 concurrent sessions.',
+        support: '👥 <strong>Customer Support</strong> — Troubleshooting with history and a 1.2K company prompt. 6 replies/session: ~300-token messages (pasted logs), ~400-token replies (context peaks ~5.5K), 60 concurrent sessions.',
         voice: '🎙️ <strong>Voice Assistant</strong> — Mic assistant with sub-second SLO. 300 in / 120 out, 100 concurrent users.',
         code_complete: '⌨️ <strong>Code Completion</strong> — Fill-in-the-middle at high rate. 2.5K repo-context tokens in, ~150 out, 150 users, 60% shared-prefix cache hit.',
         moderation: '🛡️ <strong>Safety / Moderation</strong> — Content filtering. 2K in, ~10 out, 300 concurrent requests. SLO: throughput.',
