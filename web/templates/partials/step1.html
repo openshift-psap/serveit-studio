@@ -25,13 +25,7 @@
                                     <span class="route-title">Full configuration sweep</span>
                                 </span>
                                 <span class="route-sub">Every supported architecture gets deployed and benchmarked end to end, for this exact model on this exact cluster — <strong>Aggregated</strong>, <strong>PD</strong> disaggregation with split search, and <strong>EP</strong> for MoE.</span>
-                                <span class="route-chips">
-                                    <span class="route-chip">Aggregated</span>
-                                    <span class="route-chip">PD + split search</span>
-                                    <span class="route-chip">Expert Parallel</span>
-                                    <span class="route-chip">EPP tuning</span>
-                                    <span class="route-chip">Concurrency calibration</span>
-                                </span>
+                                <span class="route-options"><span class="route-options-label">Includes</span>Aggregated · PD disaggregation + split search · Pipeline Parallelism · Expert Parallel &amp; DP+EP for MoE · TP-split &amp; concurrency calibration · EPP routing sweep &amp; affinity calibration · Cache-hit sweep · LoRA sweep · Latency-bounded search</span>
                             </button>
 
                             <button type="button" class="route-card route-sim goal-pressable" id="goal-blis-card" aria-pressed="false">
@@ -48,11 +42,7 @@
                                     <span class="route-title">Simulation (BLIS)</span>
                                 </span>
                                 <span class="route-sub">Model the same architectures, TP values and routing decisions on paper — against your scanned cluster, or one you describe — and get the results matrix without deploying anything.</span>
-                                <span class="route-chips">
-                                    <span class="route-chip">Zero GPU time</span>
-                                    <span class="route-chip">Same TP matrix</span>
-                                    <span class="route-chip">Fabric-aware</span>
-                                </span>
+                                <span class="route-options"><span class="route-options-label">Includes</span>Aggregated · PD disaggregation + split search · Expert Parallel &amp; DP+EP for MoE · TP-split &amp; concurrency calibration · EPP routing sweep &amp; affinity calibration · Cache-hit sweep · LoRA sweep · Latency-bounded search — <em>the same matrix, minus Pipeline Parallelism, which the simulator cannot map</em></span>
                             </button>
                         </div>
 

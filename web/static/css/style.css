@@ -2639,15 +2639,20 @@
 }
 #step1-section .route-sim .route-sub { color: #33566b; }
 
-#step1-section .route-chips { display: flex; flex-wrap: wrap; gap: 7px; }
-#step1-section .route-chip {
-    font-size: 0.78rem; font-weight: 600; color: #e8e8ec;
-    background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: 999px; padding: 6px 13px; white-space: nowrap;
+#step1-section .route-options {
+    display: block; font-size: 0.82rem; line-height: 1.65;
+    color: rgba(255, 255, 255, 0.78); margin-top: 2px;
 }
-#step1-section .route-sim .route-chip {
-    color: #075985; background: #f0f9ff; border-color: #bae6fd;
+#step1-section .route-options-label {
+    display: inline-block; margin-right: 8px;
+    font-family: var(--font-mono); font-size: 0.62rem; font-weight: 700;
+    letter-spacing: 0.16em; text-transform: uppercase; color: rgba(255, 255, 255, 0.55);
+    vertical-align: 1px;
 }
+#step1-section .route-options em { color: rgba(255, 255, 255, 0.6); font-style: italic; }
+#step1-section .route-sim .route-options { color: #33566b; }
+#step1-section .route-sim .route-options-label { color: #5b8299; }
+#step1-section .route-sim .route-options em { color: #4a7086; }
 
 /* Selected check badge */
 #step1-section .route-check {
