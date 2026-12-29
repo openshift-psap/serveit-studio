@@ -2561,9 +2561,8 @@
     color: #f2f2f2;
     background-image:
         radial-gradient(circle at 88% 8%, rgba(91, 184, 199, 0.25), transparent 46%),
-        radial-gradient(rgba(255, 255, 255, 0.075) 1px, transparent 1.4px),
         linear-gradient(160deg, #4e4e55 0%, #3f3f46 100%);
-    background-size: auto, 22px 22px, auto;
+    background-size: auto, auto;
     box-shadow: 0 18px 44px rgba(10, 10, 14, 0.4);
 }
 #step1-section .route-primary:hover { transform: translateY(-4px); box-shadow: 0 26px 58px rgba(10, 10, 14, 0.55); }
@@ -2580,9 +2579,8 @@
     color: #0c3f54;
     background-image:
         radial-gradient(circle at 12% 12%, rgba(14, 165, 233, 0.16), transparent 50%),
-        radial-gradient(rgba(2, 132, 199, 0.12) 1px, transparent 1.4px),
         linear-gradient(165deg, #eef8ff 0%, #ffffff 78%);
-    background-size: auto, 22px 22px, auto;
+    background-size: auto, auto;
     box-shadow: 0 12px 30px rgba(2, 132, 199, 0.10);
 }
 #step1-section .route-sim:hover { transform: translateY(-4px); box-shadow: 0 18px 40px rgba(2, 132, 199, 0.18); }
@@ -2837,8 +2835,7 @@
 .panel,
 .panel-content { background: #F2F5F7; }
 .panel-content {
-    background-image: radial-gradient(rgba(42, 123, 136, 0.06) 1px, transparent 1.2px);
-    background-size: 20px 20px;
+    background-image: none;
 }
 .panel-content::-webkit-scrollbar { width: 10px; }
 .panel-content::-webkit-scrollbar-track { background: transparent; }
