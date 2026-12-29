@@ -589,6 +589,7 @@ function updateUIFromConfig() {
         var _wtNote = document.getElementById('wekatrace-native-note');
         if (_wtNote) _wtNote.style.display = (corpusSelect.value === 'wekatrace') ? 'block' : 'none';
     }
+    if (typeof updateAgentxPanelMode === 'function') updateAgentxPanelMode();
 
     if (config.epp_preset && document.querySelector('[data-epp]')) {
         document.querySelectorAll('[data-epp]').forEach(function(el) {
@@ -2356,6 +2357,7 @@ function applyWorkloadPreset(name) {
             if (workloadAdvanced) workloadAdvanced.open = true;
         }
     }
+    if (typeof updateAgentxPanelMode === 'function') updateAgentxPanelMode();
 
     // Open/close collapsible sections — handle both continuous and MT variants
     function setToggle(switchId, bodyId, open) {
@@ -2467,6 +2469,45 @@ function applyWorkloadPreset(name) {
     if (typeof applyModelMaxClamps === 'function') applyModelMaxClamps(true);
     saveConfig();
     logToConsole('Applied workload preset: ' + name, 'success');
+}
+
+// AgentX (WekaTrace) replay replaces the synthetic workload card entirely:
+// the trace carries conversation shape, turn order, session timing and
+// hash-block cache sharing, so every synthetic control would be dead weight —
+// and misleading. Applies to both BLIS and real-GPU paths (shared wizard).
+function updateAgentxPanelMode() {
+    var trace = !!(config.use_corpus && (config.dataset_source_mode || 'corpus') === 'wekatrace');
+    var syn = document.getElementById('synthetic-workload-panel');
+    var ax = document.getElementById('agentx-trace-panel');
+    if (syn) syn.style.display = trace ? 'none' : 'block';
+    if (ax) ax.style.display = trace ? 'block' : 'none';
+    var summary = document.querySelector('#workload-advanced > summary');
+    if (summary) {
+        summary.innerHTML = trace
+            ? '🪃 Advanced settings — <strong>AgentX trace replay is active</strong> (synthetic workload settings are ignored)'
+            : '⚙️ Advanced settings — fine-tune ISL/OSL, workload type, variation, corpus &amp; prefix cache';
+    }
+}
+
+// "← Switch back to Synthetic Workload" on the AgentX panel: unchecks
+// Use Real Text Corpus exactly as the toggle would. dataset_source_mode
+// is left on 'wekatrace' so re-enabling corpus returns to AgentX.
+function switchFromAgentxToSynthetic() {
+    config.use_corpus = false;
+    ['use-corpus-enabled', 'use-corpus-enabled-mt'].forEach(function (id) {
+        var cb = document.getElementById(id); if (cb) cb.checked = false;
+    });
+    ['use-corpus-switch', 'use-corpus-switch-mt'].forEach(function (id) {
+        var sw = document.getElementById(id);
+        if (sw) { sw.style.background = '#ccc'; var k = sw.querySelector('span'); if (k) k.style.transform = 'translateX(0)'; }
+    });
+    ['structured-prefix-wrapper', 'structured-prefix-wrapper-mt'].forEach(function (id) {
+        var el = document.getElementById(id); if (el) el.style.display = 'flex';
+    });
+    var cs = document.getElementById('corpus-source-section'); if (cs) cs.style.display = 'none';
+    var wtNote = document.getElementById('wekatrace-native-note'); if (wtNote) wtNote.style.display = 'none';
+    updateAgentxPanelMode();
+    saveConfig();
 }
 
 // Load models from API
