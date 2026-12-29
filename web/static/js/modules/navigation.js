@@ -161,8 +161,12 @@ function goToStep(step, skipSave) {
     // Re-sync the model gate whenever the user lands on Step 3 — a Step-2
     // storage change invalidates the verified cache, and the banner must
     // not keep claiming the model is staged.
-    if (step === 3 && typeof window.onModelSelectionChanged === 'function') {
-        window.onModelSelectionChanged();
+    if (step === 3) {
+        // Always release a stale model-download lock on arrival — the server
+        // re-locks only when a download is genuinely in flight (see
+        // model-cache.js releaseModelLockIfIdle). Then re-derive the gate.
+        if (typeof window.releaseModelLockIfIdle === 'function') window.releaseModelLockIfIdle();
+        if (typeof window.onModelSelectionChanged === 'function') window.onModelSelectionChanged();
     }
 
     // Update breadcrumb

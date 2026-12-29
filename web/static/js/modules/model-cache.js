@@ -203,6 +203,45 @@
         if (opts && opts.popup) _openDownloadPopup(model);
     };
 
+    // ── Stale-lock release ───────────────────────────────────────────────
+    // Landing on Step 3 must never strand the user on a lock acquired from a
+    // page/server/tab that no longer holds it. After a server restart, the
+    // in-memory in-flight flag, a 'blocked'/'downloading' state and the
+    // resume record can all outlive the download that created them. The
+    // server is the only authority on whether a download is really in
+    // flight — ask it; if idle, release every client-side trace (un-dim the
+    // cards, re-enable the inputs, drop the watchdog + resume record). If
+    // the server says a download IS running, the lock stays. The Next gate
+    // re-derives honestly — an unverified model still blocks Next until a
+    // download completes or the cache verifies, which is by design.
+    window.releaseModelLockIfIdle = function () {
+        var release = function () {
+            clearTimeout(window._modelDownloadWatchdog);
+            try { localStorage.removeItem('serveit-model-download'); } catch (e) { /* storage may be unavailable */ }
+            _downloading = false;
+            window._downloadingModel = null;
+            window._modelDownloadState = 'idle';
+            _setModelStepLocked(false);
+            var model = (config.model || '').trim();
+            if (model && !config.use_blis && typeof window.onModelSelectionChanged === 'function') {
+                window.onModelSelectionChanged();
+            } else {
+                _setNextEnabled(true);
+            }
+        };
+        try {
+            fetch('/api/status')
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (st) {
+                    if (st && st.model_download_in_flight === true) return; // real download — keep the lock
+                    release();
+                })
+                .catch(function () { release(); }); // server arbitrates regardless — unlock rather than strand
+        } catch (e) {
+            release();
+        }
+    };
+
     // One watchdog for both 'downloading' (owning tab) and 'blocked' (other
     // tab is downloading) — fires only if the state is still the expected one.
     function _armDownloadWatchdog(expectedState, onFire) {
