@@ -928,6 +928,12 @@ class SingleTestStrategy(OptimizationStrategy):
         cfg = self.opt.config
         arch = cfg.single_test_architecture or 'aggregated'
 
+        # Respect the "what gets tested" unticks for the exact arch requested.
+        skip_flag = {'aggregated': 'skip_aggregated', 'pd': 'skip_pd', 'ep': 'skip_ep'}.get(arch)
+        if skip_flag and getattr(cfg, skip_flag, False):
+            self.opt.log(f"SINGLE TEST: SKIPPED — {arch.upper()} disabled by user", 'decision')
+            return
+
         # Without RDMA, PD and EP are not valid (KV transfer / expert routing
         # fall back to slow eth0) — only aggregated configs are tested.
         has_rdma = bool(self.opt.cluster_resources and self.opt.cluster_resources.has_rdma)
@@ -1079,6 +1085,10 @@ class AggregatedOnlyStrategy(OptimizationStrategy):
     """
 
     def execute(self):
+        if getattr(self.opt.config, 'skip_aggregated', False):
+            self.opt.log("Aggregated Only — SKIPPED (architecture disabled by user)", 'decision')
+            self.opt.aggregated_search_results = []
+            return
         self.opt.log("STEP 6: Aggregated Configuration Search", 'decision')
         self.opt.log("-" * 80, 'info')
         self.opt._search_aggregated_configs()
@@ -1111,6 +1121,10 @@ class PDOnlyStrategy(OptimizationStrategy):
     """
 
     def execute(self):
+        if getattr(self.opt.config, 'skip_pd', False):
+            self.opt.log("PD Only — SKIPPED (architecture disabled by user)", 'decision')
+            self.opt.pareto_results = []
+            return
         self.opt._select_tp_pairs()
 
         self.opt.log("STEPS 4-5: Resource Sizing & Feasible Splits", 'decision')
@@ -1157,6 +1171,11 @@ class EPOnlyStrategy(OptimizationStrategy):
     """
 
     def execute(self):
+        if getattr(self.opt.config, 'skip_ep', False):
+            self.opt.log("EP Only — SKIPPED (architecture disabled by user)", 'decision')
+            self.opt.ep_configs = []
+            self.opt.ep_results = []
+            return
         ep_strategy = ThroughputStrategy(self.opt)
 
         self.opt.log("STEPS 4-5: EP Configuration Space", 'decision')
@@ -1208,6 +1227,9 @@ class DPEPOnlyStrategy(OptimizationStrategy):
     """
 
     def execute(self):
+        if getattr(self.opt.config, 'skip_dpep', False):
+            self.opt.log("DPEP Only — SKIPPED (D-EP disabled by user)", 'decision')
+            return
         self.opt.log("STEPS 4-5: DPEP Configuration Space", 'decision')
         self.opt.log("-" * 80, 'info')
         self.opt._calculate_dpep_configs()

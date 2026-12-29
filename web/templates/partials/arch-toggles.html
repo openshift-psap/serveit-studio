@@ -22,21 +22,27 @@
             </span>
             <span class="arch-pick-knob" aria-hidden="true"></span>
         </button>
-        <button type="button" class="arch-pick active" data-arch="dpep" role="switch" aria-checked="true"
-                onclick="toggleArch('dpep', this.getAttribute('aria-checked')!=='true')"
-                title="Run data+expert-parallel configurations (DeepSeek-class MoE only)">
-            <span class="arch-pick-body">
-                <span class="arch-pick-name">D-EP</span>
-                <span class="arch-pick-desc">DP workers + distributed experts · DeepSeek-class MoE only</span>
-            </span>
-            <span class="arch-pick-knob" aria-hidden="true"></span>
-        </button>
         <button type="button" class="arch-pick active" data-arch="ep" role="switch" aria-checked="true"
                 onclick="toggleArch('ep', this.getAttribute('aria-checked')!=='true')"
                 title="Run expert-parallel MoE configurations">
             <span class="arch-pick-body">
                 <span class="arch-pick-name">EP</span>
                 <span class="arch-pick-desc">Expert parallelism · TP-sharded across GPUs</span>
+                <span class="arch-pick-na" hidden>Not available — this model has no experts to shard</span>
+            </span>
+            <span class="arch-pick-knob" aria-hidden="true"></span>
+        </button>
+    </div>
+    <div class="arch-pick-axis" role="group" aria-label="D-EP — data parallel with distributed experts">
+        <div class="arch-pick-axis-label">Separate axis — composes with either path</div>
+        <button type="button" class="arch-pick arch-pick-dpep active" data-arch="dpep" role="switch" aria-checked="true"
+                onclick="toggleArch('dpep', this.getAttribute('aria-checked')!=='true')"
+                title="Run data+expert-parallel configurations (DeepSeek-class MoE only)">
+            <span class="arch-pick-body">
+                <span class="arch-pick-name">D-EP</span>
+                <span class="arch-pick-desc">DP workers + distributed experts · DeepSeek-class MoE only</span>
+                <span class="arch-pick-desc arch-pick-axis-note">Can back either path — Aggregated/EP or PD (or both) — so it is tracked separately, not a third architecture</span>
+                <span class="arch-pick-na" hidden>Not available — DeepSeek-class MoE only</span>
             </span>
             <span class="arch-pick-knob" aria-hidden="true"></span>
         </button>

@@ -1234,7 +1234,19 @@ def get_model_info():
         text = cfg.get('text_config') if isinstance(cfg.get('text_config'), dict) else cfg
         archs = text.get('architectures') or cfg.get('architectures') or []
         arch = archs[0] if archs else None
-        # Mirror the pipeline's MTP detection (core/optimizer/pipeline.py)
+        # Mirror the pipeline's capability detection (core/optimizer/pipeline.py
+        # and core/optimizer/dpep_search.py) so the wizard can gate the test
+        # plan on the same ground truth the run enforces.
+        num_experts = (text.get('num_local_experts') or text.get('n_routed_experts')
+                       or text.get('num_experts') or cfg.get('num_local_experts')
+                       or cfg.get('n_routed_experts') or cfg.get('num_experts') or 0)
+        try:
+            num_experts = int(num_experts or 0)
+        except (TypeError, ValueError):
+            num_experts = 0
+        from core.optimizer.dpep_search import DPEPSearchMixin
+        deepep_supported = bool(archs) and any(
+            a in DPEPSearchMixin._DEEPEP_SUPPORTED_ARCHS for a in archs)
         mtp_layers = (cfg.get('num_nextn_predict_layers')
                       or cfg.get('mtp_num_hidden_layers')
                       or (text.get('num_nextn_predict_layers') if isinstance(text, dict) else None)
@@ -1242,6 +1254,7 @@ def get_model_info():
         mtp_archs = ('Glm4ForCausalLM', 'DeepseekV3ForCausalLM', 'Qwen3ForCausalLM',
                      'Qwen3NextForCausalLM', 'Qwen3_5ForConditionalGeneration', 'Qwen3_5ForCausalLM')
         supports_mtp = bool(mtp_layers) or any(a in (arch or '') for a in mtp_archs)
+        is_moe = num_experts > 1
         result = {
             'known': True,
             'model': model,
@@ -1250,6 +1263,11 @@ def get_model_info():
             'max_position_embeddings': text.get('max_position_embeddings'),
             'num_nextn_predict_layers': mtp_layers,
             'supports_mtp': supports_mtp,
+            'is_moe': is_moe,
+            'num_experts': num_experts,
+            # EP requires experts to sharded; dense models can't use it.
+            'ep_supported': is_moe,
+            'deepep_supported': deepep_supported,
         }
     except Exception as e:
         # Unknown config.json / gated model / network hiccup → wizard continues unclamped.

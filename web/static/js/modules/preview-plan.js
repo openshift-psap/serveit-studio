@@ -8,11 +8,47 @@
 
     var ARCH_KEY = { aggregated: 'skip_aggregated', pd: 'skip_pd', ep: 'skip_ep', dpep: 'skip_dpep' };
 
+    // Blank out an architecture the selected model cannot run. Disables the
+    // card (no clicks, no knob), shows a short inline reason, and flips
+    // aria-disabled. Pass reason=null to restore the card to available.
+    // Called by model-info.js once the capability verdict is known.
+    window._setArchUnavailable = function (arch, reason) {
+        var reasonText = {
+            ep: 'Not available — this model has no experts to shard',
+            dpep: 'Not available — DeepSeek-class MoE only',
+        };
+        document.querySelectorAll('.arch-pick[data-arch="' + arch + '"]').forEach(function (el) {
+            var off = !!reason;
+            el.disabled = off;
+            el.classList.toggle('arch-pick-unavailable', off);
+            el.setAttribute('aria-disabled', off ? 'true' : 'false');
+            if (off) el.setAttribute('aria-checked', 'false');
+            var tag = el.querySelector('.arch-pick-na');
+            if (tag) {
+                if (off) {
+                    tag.textContent = reasonText[arch] || String(reason);
+                    tag.hidden = false;
+                } else {
+                    tag.hidden = true;
+                }
+            }
+        });
+    };
+
 
     window._testPlanComputing = true;
 
     window.toggleArch = function (arch, on) {
+        // Unavailable architectures (capability detection) are not clickable —
+        // the button is disabled, and this guard also catches programmatic calls.
+        var btn = document.querySelector('.arch-pick[data-arch="' + arch + '"]');
+        if (btn && btn.disabled) return;
         config[ARCH_KEY[arch]] = !on;
+        if (arch === 'dpep' || arch === 'ep') {
+            // The user took over — this model's EP / D-EP state is now manual.
+            // Never re-untick a deliberate choice on the next refresh.
+            config[arch + '_auto_disabled_for'] = (config.model || null);
+        }
         saveConfig();
         window.refreshTestPlanPreview();
         window.syncArchToggles();

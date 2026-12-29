@@ -259,6 +259,10 @@
                 if (typeof saveConfig === 'function') saveConfig();
                 if (typeof updateStartStepVisibility === 'function') updateStartStepVisibility();
             }
+            if (typeof window._setArchUnavailable === 'function') {
+                window._setArchUnavailable('ep', null);
+                window._setArchUnavailable('dpep', null);
+            }
             if (typeof window.applyModelMaxClamps === 'function') window.applyModelMaxClamps(true);
             renderDetected();
             return;
@@ -318,6 +322,60 @@
                     config.supports_mtp = !!info.supports_mtp;
                     if (typeof saveConfig === 'function') saveConfig();
                     if (typeof updateStartStepVisibility === 'function') updateStartStepVisibility();
+                }
+                // EP and D-EP are MoE-only. Leverage the same config.json
+                // capability detection the run-time pipeline applies — once the
+                // model is known (selection or the post-download refresh),
+                // untick the knob, once per model, when the model can't run the
+                // path, and blank the card out entirely (disabled, grayed,
+                // reason shown). Applies to BLIS simulations too (same flags).
+                var modelId = (config.model || '').trim();
+                if (info.known && modelId) {
+                    var archLabel = { ep: 'EP', dpep: 'D-EP' };
+                    var skipKeyFor = function (a) { return 'skip_' + a; };
+                    [['ep', info.ep_supported !== false], ['dpep', info.deepep_supported !== false]].forEach(function (pair) {
+                        var arch = pair[0], ok = pair[1];
+                        var skipKey = skipKeyFor(arch), markerKey = arch + '_auto_disabled_for';
+                        if (!ok) {
+                            if (config[skipKey] !== true && config[markerKey] !== modelId) {
+                                config[skipKey] = true;
+                                config[markerKey] = modelId;
+                                if (typeof saveConfig === 'function') saveConfig();
+                                if (typeof window.syncArchToggles === 'function') window.syncArchToggles();
+                                if (typeof updateStartStepVisibility === 'function') updateStartStepVisibility();
+                                if (typeof logToConsole === 'function') {
+                                    logToConsole('ℹ️ ' + archLabel[arch] + ' disabled — detected architecture (' +
+                                        (info.architecture || 'unknown') + ')' +
+                                        (arch === 'ep' ? ' is not a MoE model; there are no experts to shard.'
+                                                       : ' is not a DeepSeek-class MoE; the DeepEP all-to-all path would not run.'),
+                                        'info');
+                                }
+                            }
+                            if (typeof window._setArchUnavailable === 'function') window._setArchUnavailable(arch, true);
+                        } else {
+                            // Supported again — restore a card WE blanked for an
+                            // incapable model. A marker equal to this modelId
+                            // means the user chose the untick themselves; keep it.
+                            if (config[skipKey] === true && config[markerKey] && config[markerKey] !== modelId) {
+                                config[skipKey] = false;
+                                config[markerKey] = null;
+                                if (typeof saveConfig === 'function') saveConfig();
+                                if (typeof window.syncArchToggles === 'function') window.syncArchToggles();
+                                if (typeof updateStartStepVisibility === 'function') updateStartStepVisibility();
+                                if (typeof logToConsole === 'function') {
+                                    logToConsole('ℹ️ ' + archLabel[arch] + ' re-enabled — ' + (info.architecture || 'this model') +
+                                        ' supports it; it was only unticked for the previous model.', 'info');
+                                }
+                            }
+                            if (typeof window._setArchUnavailable === 'function') window._setArchUnavailable(arch, null);
+                        }
+                    });
+                } else {
+                    // Capability unknown (fetch failed) — leave both cards usable.
+                    if (typeof window._setArchUnavailable === 'function') {
+                        window._setArchUnavailable('ep', null);
+                        window._setArchUnavailable('dpep', null);
+                    }
                 }
                 var mm = (info && info.known) ? (info.max_position_embeddings || null) : null;
                 if (mm) {
