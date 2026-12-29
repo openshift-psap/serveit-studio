@@ -680,10 +680,16 @@ def ensure_model_ready(config, log_fn):
         return False
 
     try:
+        # Pin the download job to the namespace uid-range start (+ the export
+        # tree's gid as supplemental group) — otherwise the SCC's random
+        # per-pod uid cannot write the NFS export (see model_staging pin).
+        from core.k8s_utils import KubectlRunner as _KC
+        from core.model_staging import download_job_pin
+        _pin = download_job_pin(_KC(namespace=namespace))
         job_yaml = tmgr.render_template('prereq/model-download-job.yaml.j2',
             job_name=job_name, namespace=namespace,
             test_id=f'cli-download-{ts}', model_name=model,
-            pvc_name=pvc_name, hf_token_secret=_secret)
+            pvc_name=pvc_name, hf_token_secret=_secret, **_pin)
     except Exception as e:
         delete_user_token_secret(namespace, _secret)
         log_fn(f'Error: could not render the download job: {e}', 'error')

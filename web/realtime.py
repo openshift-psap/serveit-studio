@@ -1770,6 +1770,21 @@ def _render_download_job(tm, namespace, test_id, model_name, job_name, hf_token,
     secret_name, tok_err = stage_user_token_secret(namespace, job_name, hf_token)
     if tok_err:
         return None, None, tok_err
+    # NFS download jobs run as the namespace uid-range start with the export
+    # tree's gid as a supplemental group — the same pin the recipe-run staging
+    # path uses (docs/nfs-model-cache-ownership.md). Local-disk jobs render
+    # privileged uid 0 and are never pinned.
+    if 'local_disk_path' not in render_kwargs and render_kwargs.get('run_as_uid') is None:
+        try:
+            from core.model_staging import download_job_pin
+            pin = download_job_pin(KubectlRunner(namespace=namespace))
+            if pin:
+                render_kwargs = dict(render_kwargs, **pin)
+                log_to_ui(f'🔒 Download job {job_name} pinned to uid {pin["run_as_uid"]} (namespace uid-range start)', 'info')
+            else:
+                log_to_ui(f'⚠️ Could not read the namespace uid-range annotation — download job {job_name} will run as a random uid (NFS exports must then be world-writable)', 'info')
+        except Exception:
+            logger.warning('could not compute the download-job uid pin', exc_info=True)
     try:
         job_yaml = tm.render_template(
             'prereq/model-download-job.yaml.j2',
@@ -3205,9 +3220,19 @@ def _ensure_node_cache_pvcs(saved_cfg, namespace):
     size = _normalize_pvc_size(saved_cfg.get('pvc_size'))
     for entry in entries:
         name, suffix, storage_class = entry['pvc_name'], entry['suffix'], entry['sc']
-        r = kc.run(['get', 'pvc', name, '-o', 'name'], check=False, timeout=10)
+        r = kc.run(['get', 'pvc', name, '-o', 'jsonpath={.status.phase},{.spec.storageClassName}'],
+                   check=False, timeout=10)
         if r.returncode == 0 and r.stdout.strip():
-            continue
+            phase, _, cur_sc = r.stdout.strip().partition(',')
+            if phase == 'Bound':
+                continue
+            # A stale PVC (Pending/Terminating, often on a class that never
+            # existed) must fail fast with the WHY — otherwise the wait loop
+            # burns 2 minutes and reports an opaque timeout.
+            log_to_ui(f'❌ PVC {name} exists but is {phase or "Unknown"} (class: {cur_sc or "unknown"}) — '
+                      f'it must be deleted before Step 2/Save can create a healthy one '
+                      f'(or fix it to bind on an RWX class, e.g. nfs-rwx)', 'error')
+            return False
         pvc_yaml = tm.render_template(
             'prereq/model-cache-pvc.yaml.j2',
             pvc_name=name, namespace=namespace,

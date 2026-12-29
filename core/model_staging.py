@@ -141,6 +141,29 @@ def _namespace_uid_range_start(kc: KubectlRunner) -> Optional[int]:
         return None
 
 
+def download_job_pin(kc: KubectlRunner) -> Dict[str, Any]:
+    """Render-kwarg pin for NFS download jobs: fix the pod to the namespace's
+    uid-range start and grant the export tree's gid as a supplemental group.
+
+    Without this, the SCC assigns a random per-pod uid and the NFS export is
+    not writable by it (the huggingface_hub .locks mkdir dies with EACCES).
+    Callers rendering local-disk (privileged uid-0 hostPath) jobs must NOT
+    pin — they pass local_disk_path and no run_as_uid.
+
+    Returns {} when the namespace uid range cannot be read — the job then
+    renders without a pod securityContext (pre-pin behavior, caller should
+    warn)."""
+    pin: Dict[str, Any] = {}
+    uid = _namespace_uid_range_start(kc)
+    if not uid:
+        return pin
+    pin['run_as_uid'] = uid
+    supp = _supplemental_groups()
+    if supp:
+        pin['run_as_supplemental_groups'] = supp
+    return pin
+
+
 RWX_PROVISIONERS = ('cephfs', 'nfs', 'efs', 'azurefile', 'filestore')
 _NODE_LOCAL_PROVISIONERS = ('topolvm.io', 'rancher.io/local-path',
                             'kubernetes.io/no-provisioner',
@@ -503,16 +526,13 @@ def ensure_model_staged(*, config, log: Callable[[str], None] = logger.info,
     # The local-disk jobs run as uid 0 (privileged SA, hostPath) — no pin.
     pin: Dict[str, Any] = {}
     if not local_disk_path:
-        run_as_uid = _namespace_uid_range_start(kc)
-        supp = _supplemental_groups()
-        if run_as_uid:
-            log(f'🔒 Pinning the download job(s) to uid {run_as_uid} (namespace uid-range start) — '
+        pin = download_job_pin(kc)
+        if pin:
+            log(f'🔒 Pinning the download job(s) to uid {pin["run_as_uid"]} (namespace uid-range start) — '
                 f'the NFS export must be chowned to this uid once (docs/nfs-model-cache-ownership.md)')
-            pin = {'run_as_uid': run_as_uid}
-            if supp:
-                log(f'🔐 Adding supplemental group(s) {supp} — the export tree is group-writable server-side; '
+            if pin.get('run_as_supplemental_groups'):
+                log(f'🔐 Adding supplemental group(s) {pin["run_as_supplemental_groups"]} — the export tree is group-writable server-side; '
                     f'the pinned uid is not in that group otherwise (huggingface_hub dies on .locks mkdir)')
-                pin['run_as_supplemental_groups'] = supp
         else:
             log('⚠️ Could not read the namespace uid-range annotation — the job renders '
                 'without a pod uid (OCP assigns a random one; the NFS export must then be world-writable)')

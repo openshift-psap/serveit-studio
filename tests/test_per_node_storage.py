@@ -451,3 +451,63 @@ def test_engine_options_nfs_pvcs_preserves_sc_name():
     assert entries[0]['sc_name'] == 'nfs-rwx'
     assert entries[0]['storage_class'] == 'nfs-rwx'
     assert entries[0]['pvc_name'] == 'model-cache-66lrw'
+
+
+# ── Step-2/Save stale-PVC fail-fast (per-node path) ──────────────────────────
+
+def test_ensure_node_cache_pvcs_fails_fast_on_stale_pvc(monkeypatch):
+    import web.realtime as rt
+
+    monkeypatch.setattr(rt, 'KubectlRunner',
+                        lambda namespace=None, **kw: FakeKubectl(lambda a, i=None: _stale_handler(a)))
+    messages = []
+    monkeypatch.setattr(rt, 'log_to_ui', lambda msg, kind='info', **kw: messages.append((kind, msg)))
+
+    saved_cfg = {'node_nfs_pvcs': [
+        {'suffix': '66lrw', 'pvc_name': 'model-cache-66lrw', 'sc_name': 'nfs-rwx'}],
+        'pvc_size': '200Gi'}
+    ok = rt._ensure_node_cache_pvcs(saved_cfg, 'ns')
+    assert ok is False
+    assert any('model-cache-66lrw' in m and 'Pending' in m for _, m in messages)
+
+
+def _stale_handler(args):
+    if args[:2] == ['get', 'sc'] and 'json' in args:
+        return FakeResult(0, _sc_json('nfs-rwx'))
+    if args[:2] == ['get', 'sc']:
+        sc = args[2]
+        if 'jsonpath={.provisioner}' in args:
+            return FakeResult(0, 'example.com/nfs')
+        return FakeResult(0, 'storageclass.storage.k8s.io/nfs-rwx')
+    if args[:2] == ['get', 'pvc']:
+        return FakeResult(0, stdout='Pending,nfs-rwx')
+    raise AssertionError(f'unexpected call: {args}')
+
+
+def test_render_download_job_pins_uid(monkeypatch, tmp_path):
+    import web.realtime as rt
+
+    monkeypatch.setattr(rt, 'KubectlRunner',
+                        lambda namespace=None, **kw: FakeKubectl(lambda a, i=None: FakeResult(0, '1001230000/10000')))
+    import core.model_staging as staging
+    monkeypatch.setattr(staging, '_namespace_uid_range_start', lambda kc: 1001230000)
+    monkeypatch.setattr(staging, '_supplemental_groups', lambda: [1001020000])
+    monkeypatch.setattr(rt, 'log_to_ui', lambda *a, **kw: None)
+    monkeypatch.setattr(rt, 'stage_user_token_secret', lambda ns, name, tok: ('secret-x', None), raising=False)
+
+    captured = {}
+
+    class FakeTM:
+        def render_template(self, template, **kwargs):
+            captured.update(kwargs)
+            return 'job-yaml'
+
+    import core as core_module
+    monkeypatch.setattr(core_module, 'TemplateManager', FakeTM, raising=False)
+    monkeypatch.setattr(rt, 'TemplateManager', FakeTM, raising=False)
+
+    out = rt._render_download_job(FakeTM(), 'ns', 'tid', 'org/model', 'job-x', None,
+                                  pvc_name='model-cache-66lrw')
+    assert out[2] is None
+    assert captured['run_as_uid'] == 1001230000
+    assert captured['run_as_supplemental_groups'] == [1001020000]
