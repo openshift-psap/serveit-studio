@@ -6,9 +6,12 @@ Covers the fix for a live optimization run being marked stopped:
   stale while the actual work greenlet keeps executing (a second spawn
   overwriting it, or an in-memory state reset), which flipped the UI to the
   green Start button mid-run and stopped persisting results.
-- _run_greenlet_alive() now also accepts recent console_logs activity as
+- _run_greenlet_alive() accepts recent run-phase console_logs activity as
   proof of life, and both state paths report running=True when work is
   provably alive even if the flag/run row says stopped.
+- Logs tagged with job_name (model download / staging streams) are NOT run
+  activity — refreshing the page mid-download must not resurrect a dead run
+  as "running" (Step 8 + Stop Optimization with nothing executing).
 """
 
 import os
@@ -58,12 +61,12 @@ def clean_state(app):
     state['_optimization_greenlet'] = None
 
 
-def _add_log(timestamp):
+def _add_log(timestamp, job_name=None):
     from web.database import get_db
     with get_db() as conn:
         conn.execute(
-            'INSERT INTO console_logs (timestamp, log_type, message) VALUES (?, ?, ?)',
-            (timestamp, 'info', 'test log line'))
+            'INSERT INTO console_logs (timestamp, log_type, message, job_name) VALUES (?, ?, ?, ?)',
+            (timestamp, 'info', 'test log line', job_name))
 
 
 def _add_run(status):
@@ -152,5 +155,40 @@ def test_stopped_run_with_recent_logs_is_alive(app, clean_state):
 def test_running_run_with_recent_logs_is_alive(app, clean_state):
     from web.realtime import _run_greenlet_alive
     _add_run('running')
+    _add_log(datetime.now().isoformat())
+    assert _run_greenlet_alive() is True
+
+
+def test_dead_greenlet_with_recent_download_logs_only_is_dead(app, clean_state):
+    """Model-download / staging stream logs (job_name set) are not run activity —
+    a refresh mid-download must not resurrect the run as 'running'."""
+    from web.realtime import _run_greenlet_alive
+    _add_log(datetime.now().isoformat(), job_name='serveit-model-download-20261229-1020')
+    assert _run_greenlet_alive() is False
+
+
+def test_stopped_run_with_recent_download_logs_is_dead(app, clean_state):
+    """The exact reported case: stopped run + browser refresh right after a
+    model download completed (completion lines still fresh) must not show Stop."""
+    from web.realtime import _run_greenlet_alive
+    _add_run('stopped')
+    _add_log(datetime.now().isoformat(), job_name='serveit-model-download-20261229-1020')
+    assert _run_greenlet_alive() is False
+
+
+def test_running_run_with_only_download_logs_is_dead(app, clean_state):
+    """A 'running' row whose greenlet vanished and which shows only download
+    stream lines within the window is not provably alive."""
+    from web.realtime import _run_greenlet_alive
+    _add_run('running')
+    _add_log(datetime.now().isoformat(), job_name='serveit-model-download-20261229-1020')
+    assert _run_greenlet_alive() is False
+
+
+def test_run_log_after_download_log_still_counts(app, clean_state):
+    """Mixed case: a run-phase line newer than staging lines is proof of life."""
+    from web.realtime import _run_greenlet_alive
+    _add_log((datetime.now() - timedelta(minutes=1)).isoformat(),
+             job_name='serveit-model-download-20261229-1020')
     _add_log(datetime.now().isoformat())
     assert _run_greenlet_alive() is True

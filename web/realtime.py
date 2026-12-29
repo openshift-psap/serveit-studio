@@ -140,6 +140,12 @@ def _run_greenlet_alive():
     console_logs — an actively working run writes logs at least every ~35s
     (pod waits, load polls, benchmark monitor).
 
+    Only run-phase logs count. Model downloads / staging stream through the
+    same console_logs table but tag every line with job_name (stream_job_logs);
+    treating those as run activity resurrected dead runs as "running" after a
+    browser refresh mid-download (Step 8 + Stop Optimization with nothing
+    executing). Optimization phases log without job_name.
+
     The recency window scales with the latest run's status: a 'running' run
     can go quiet for minutes during cold model loads, image pulls and
     CUDA-graph capture, so it gets 10 minutes; anything else (stopped/empty)
@@ -160,8 +166,10 @@ def _run_greenlet_alive():
             window_minutes = 10 if (run_row and run_row['status'] == 'running') else 2
             if run_row and run_row['status'] == 'completed':
                 return False
+            # Only run-phase logs prove a run is alive — staging/download
+            # streaming tags every line with job_name.
             row = conn.execute(
-                'SELECT timestamp FROM console_logs ORDER BY id DESC LIMIT 1'
+                'SELECT timestamp FROM console_logs WHERE job_name IS NULL ORDER BY id DESC LIMIT 1'
             ).fetchone()
         if row and row['timestamp']:
             from datetime import datetime, timedelta
