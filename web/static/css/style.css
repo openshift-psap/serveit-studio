@@ -2443,7 +2443,7 @@
 .arch-pick:hover{border-color:#94a3b8}
 .arch-pick.active{border-color:#2A7B88;background:#f0fdfa;box-shadow:0 1px 4px rgba(42,123,136,.18)}
 .arch-pick-body{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
-.arch-pick-name{font-weight:800;color:#1e293b;font-size:1em}
+.arch-pick-name{font-weight:800;color:#1e293b;font-size:1em;line-height:1.3}
 .arch-pick-desc{font-size:0.78em;color:#64748b;line-height:1.25}
 .arch-pick-knob{width:42px;height:24px;background:#cbd5e1;border-radius:12px;position:relative;transition:background-color .2s;flex-shrink:0}
 .arch-pick-knob::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;background:#ffffff;border-radius:50%;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
