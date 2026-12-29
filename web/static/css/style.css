@@ -2946,3 +2946,6 @@
     transform: none !important;
 }
 
+
+/* ── Step 1 advanced bar: same fedora radii as the route cards ── */
+#step1-section .goal-advanced { border-radius: 18px 46px 18px 46px !important; }
