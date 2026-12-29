@@ -262,6 +262,7 @@
             if (typeof window._setArchUnavailable === 'function') {
                 window._setArchUnavailable('ep', null);
                 window._setArchUnavailable('dpep', null);
+                window._setArchUnavailable('pp', null);
             }
             if (typeof window.applyModelMaxClamps === 'function') window.applyModelMaxClamps(true);
             renderDetected();

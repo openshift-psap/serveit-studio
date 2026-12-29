@@ -410,18 +410,20 @@ def handle_config():
                 state['current_config'] = data
             save_state()
 
-        # Also persist to DB so the config survives restarts and isn't overwritten by UI
-        try:
-            with get_db() as conn:
-                row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
-                existing = json.loads(row['config_json']) if row and row['config_json'] else {}
-                existing.update(data)
-                existing = redact_config(existing)
-                conn.execute(
-                    'UPDATE ui_session_state SET config_json = ?, updated_at = ? WHERE id = 1',
-                    (json.dumps(existing), datetime.now().isoformat()))
-        except Exception as e:
-            print(f"Warning: Could not persist config to DB: {e}")
+            # Persist to DB so the config survives restarts and isn't overwritten by UI.
+            # Same lock as the in-memory merge so concurrent POSTs can't lose updates
+            # (deferred sqlite transactions would otherwise interleave read/write).
+            try:
+                with get_db() as conn:
+                    row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
+                    existing = json.loads(row['config_json']) if row and row['config_json'] else {}
+                    existing.update(data)
+                    existing = redact_config(existing)
+                    conn.execute(
+                        'UPDATE ui_session_state SET config_json = ?, updated_at = ? WHERE id = 1',
+                        (json.dumps(existing), datetime.now().isoformat()))
+            except Exception as e:
+                print(f"Warning: Could not persist config to DB: {e}")
 
         return jsonify({'success': True, 'config': redact_config(state['current_config'])})
     else:
@@ -665,6 +667,10 @@ def api_recipe_apply():
                                   "or set target.kubeconfig to a path readable in this pod"}), 400
 
     kubeconfig_path = recipe.target.get('kubeconfig')
+    from flask import g
+    if kubeconfig_path and getattr(g, 'mcp_scope', None):
+        return jsonify({'error': 'target.kubeconfig is not available to API-scoped credentials; '
+                                  "omit target.kubeconfig to run against this instance's cluster"}), 403
 
     if recipe.dry_run:
         report = recipe_executor._dry_run_report(recipe, kubeconfig_path)
@@ -675,8 +681,14 @@ def api_recipe_apply():
             return jsonify({'error': 'a run is already in progress on this instance'}), 409
         state['optimization_running'] = True
 
-    prepared = prepare_recipe_request(recipe, db_path=DB_PATH, kubeconfig=kubeconfig_path,
-                                      log=lambda message: None)
+    try:
+        prepared = prepare_recipe_request(recipe, db_path=DB_PATH, kubeconfig=kubeconfig_path,
+                                          log=lambda message: None)
+    except Exception as exc:
+        # Never wedge the instance: a failure here leaves the flag set forever.
+        with state_lock:
+            state['optimization_running'] = False
+        return jsonify({'error': f'failed to prepare recipe request: {exc}'}), 500
     if prepared.get('status') != 'prepared':
         with state_lock:
             state['optimization_running'] = False
@@ -1121,7 +1133,8 @@ def get_run_report(run_id):
         rec = data.get('recommendation') or {}
         model = rec.get('model', 'report') or 'report'
         model_short = model.split('/')[-1] if '/' in model else model
-        filename = f'serveit-report-run{run_id}-{model_short}.html'
+        from web.app_context import safe_download_filename
+        filename = safe_download_filename(f'serveit-report-run{run_id}-{model_short}.html', 'serveit-report.html')
 
         return Response(html, mimetype='text/html',
                         headers={'Content-Disposition': f'attachment; filename="{filename}"'})

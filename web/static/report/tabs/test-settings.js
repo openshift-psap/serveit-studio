@@ -1,6 +1,11 @@
 // tabs/test-settings.js — Test Settings report tab (run configuration).
 // One implementation for live + offline reports. Pure tables — no charts.
 (function() {
+    // HTML-escape user-controlled values before they reach innerHTML.
+    // Intentional markup in this file is always written as literals, so
+    // escaping at the source keeps those intact.
+    function _esc(t) { return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
     // Config label tagger (ported from charts.js _tagLabel)
     function _tagLabel(name, arch) {
         if (!name || name.indexOf('(') >= 0) return name || '';
@@ -17,7 +22,7 @@
 const rc = data.run_config;
 const na = 'N/A';
 const adv = rc.advanced_vllm || {};
-const advVal = (key, fallback) => { const s = adv[key]; return s && s.mode === 'custom' && s.value != null ? s.value : (fallback != null ? fallback : 'auto'); };
+const advVal = (key, fallback) => { const s = adv[key]; return s && s.mode === 'custom' && s.value != null ? _esc(s.value) : (fallback != null ? fallback : 'auto'); };
 const advToggle = (key, fallback) => { const s = adv[key]; return s ? (s.mode === 'on' ? 'On' : s.mode === 'off' ? 'Off' : fallback) : fallback; };
 
 // BLIS runs: dedicated section with the simulator command line AND the
@@ -167,32 +172,32 @@ var oslRange = rc.osl_min || rc.osl_max ? ' [' + (rc.osl_min || '?') + '–' + (
 // Build unified settings sections
 var settingsSections = [
     { title: 'Workload', color: '#059669', rows: [
-        ['Model', rc.model_name || na],
+        ['Model', _esc(rc.model_name || na)],
         ['Prompt Length (ISL)', islDisplay + islRange],
         ['Output Length (OSL)', oslDisplay + oslRange],
         rc.first_prompt_tokens ? ['First Prompt Tokens', rc.first_prompt_tokens.toLocaleString() + (rc.first_prompt_tokens_stdev ? ' &sigma;=' + rc.first_prompt_tokens_stdev.toLocaleString() : '') + (rc.first_prompt_tokens_min || rc.first_prompt_tokens_max ? ' [' + (rc.first_prompt_tokens_min || '?') + '–' + (rc.first_prompt_tokens_max || '?') + ']' : '')] : null,
         rc.prefix_tokens ? ['Shared Prefix', rc.prefix_tokens.toLocaleString() + ' tokens &times; ' + (rc.prefix_count || 1) + ' prefix(es)'] : null,
         ['Concurrent Users', rc.qps != null ? Math.round(rc.qps) : na],
-        ['Rate Type', rc.rate_type || 'concurrent'],
+        ['Rate Type', _esc(rc.rate_type || 'concurrent')],
         rc.turns > 1 ? ['Turns per Conversation', rc.turns] : null,
         rc.turns > 1 && rc.turn_delay ? ['Inter-Turn Delay', rc.turn_delay + 's' + (rc.turn_delay_stdev ? ' &sigma;=' + rc.turn_delay_stdev + 's' : '') + (rc.turn_delay_min || rc.turn_delay_max ? ' [' + (rc.turn_delay_min || '?') + '–' + (rc.turn_delay_max || '?') + 's]' : '')] : null,
-        ['Test Duration', (rc.test_duration || 300) + 's'],
-        ['Stop Mode', rc.stop_mode || 'duration'],
+        ['Test Duration', _esc((rc.test_duration || 300) + 's')],
+        ['Stop Mode', _esc(rc.stop_mode || 'duration')],
         rc.max_requests ? ['Max Requests', rc.max_requests] : null,
         ['Workload Mode', (function() {
             if (rc.workload_mode === 'dataset')
-                return 'Dataset file' + (rc.dataset_source ? ' (' + rc.dataset_source + ')' : '');
+                return 'Dataset file' + (rc.dataset_source ? ' (' + _esc(rc.dataset_source) + ')' : '');
             if (rc.use_corpus)
                 return 'Real corpus (wikitext-103) — native multi-turn generator';
             return 'Synthetic text';
         })()],
-        rc.dataset_source ? ['Dataset', '<span style="word-break:break-all;font-size:0.9em;">' + rc.dataset_source + '</span>'] : null,
-        rc.prefix_cache_hit_pct > 0 ? ['Prefix Cache Hit', rc.prefix_cache_hit_pct + '% (' + (rc.prefix_cache_mode || 'identical') + (rc.prefix_cache_groups > 1 ? ', ' + rc.prefix_cache_groups + ' groups' : '') + ')'] : null,
+        rc.dataset_source ? ['Dataset', '<span style="word-break:break-all;font-size:0.9em;">' + _esc(rc.dataset_source) + '</span>'] : null,
+        rc.prefix_cache_hit_pct > 0 ? ['Prefix Cache Hit', rc.prefix_cache_hit_pct + '% (' + _esc(rc.prefix_cache_mode || 'identical') + (rc.prefix_cache_groups > 1 ? ', ' + rc.prefix_cache_groups + ' groups' : '') + ')'] : null,
     ]},
     { title: 'Search Strategy', color: '#4f46e5', rows: [
-        ['Optimization Goal', (rc.objective || 'ttft').toUpperCase()],
-        ['Total GPUs', rc.total_gpus || na],
-        ['TP Options', (rc.tp_options || []).join(', ') || na],
+        ['Optimization Goal', _esc((rc.objective || 'ttft').toUpperCase())],
+        ['Total GPUs', _esc(rc.total_gpus || na)],
+        ['TP Options', _esc((rc.tp_options || []).join(', ') || na)],
         ['TP Pair Breadth', 'Top-' + (rc.tp_pair_top_n || 4)],
         ['P/D Ratio Search', rc.pd_search_mode === 'exhaustive' ? 'Exhaustive' : 'Adaptive'],
         ['Asymmetric TP', rc.allow_asymmetric_tp ? 'Yes' : 'No'],
@@ -203,67 +208,67 @@ var settingsSections = [
         ['D-EP Tests', rc.skip_dpep ? 'Disabled' : 'Enabled'],
         ['PP Tests', rc.skip_pp ? 'Disabled' : 'Enabled'],
         ['LoRA Serving', rc.lora_enabled ? 'Enabled' : 'Disabled'],
-        ['LoRA Adapters', rc.lora_enabled ? (rc.lora_num_adapters || 20) + ' (agent-01…agent-' + String(rc.lora_num_adapters || 20).padStart(2, '0') + ')' : '—'],
+        ['LoRA Adapters', rc.lora_enabled ? _esc((rc.lora_num_adapters || 20) + ' (agent-01…agent-' + String(rc.lora_num_adapters || 20).padStart(2, '0') + ')') : '—'],
         ['LoRA Benchmark Mode', rc.lora_enabled ? ({'round_robin': 'All adapters (round-robin per request)', 'session_pinned': 'Session-pinned (one adapter per conversation)', 'base_only': 'Base model only (no adapter traffic)'}[rc.lora_benchmark_mode] || 'All adapters (round-robin per request)') : '—'],
-        ['LoRA Sweep', rc.lora_sweep_enabled ? 'Enabled — levels [' + (rc.lora_sweep_levels || []).join(', ') + ']' : 'Disabled'],
+        ['LoRA Sweep', rc.lora_sweep_enabled ? _esc('Enabled — levels [' + (rc.lora_sweep_levels || []).join(', ') + ']') : 'Disabled'],
         ['Auto-Scale Concurrency', rc.use_achievable_qps ? 'Yes' : 'No'],
         ['Headroom', (rc.headroom || 1.3) + 'x'],
-        ['Latency SLA', rc.latency_constraint_enabled ? rc.latency_constraint_ms + 'ms @ ' + rc.latency_constraint_percentile : 'Disabled'],
+        ['Latency SLA', rc.latency_constraint_enabled ? _esc(rc.latency_constraint_ms + 'ms @ ' + rc.latency_constraint_percentile) : 'Disabled'],
         ['Calibrated Load', rc.calibrated_load_enabled ? 'Enabled' : 'Disabled'],
-        ['Concurrency Sweep', rc.inferencex_sweep_enabled ? 'Enabled — ' + ({'architecture_aware':'Architecture-Aware','all_recommendations':'All Recommendations','all':'All Configs'}[rc.concurrency_sweep_mode] || 'Architecture-Aware') + (rc.concurrency_sweep_count ? ' (' + rc.concurrency_sweep_count + ' levels)' : '') + (rc.concurrency_sweep_levels ? ' [' + rc.concurrency_sweep_levels.join(', ') + ']' : '') : 'Disabled'],
+        ['Concurrency Sweep', rc.inferencex_sweep_enabled ? 'Enabled — ' + _esc(({'architecture_aware':'Architecture-Aware','all_recommendations':'All Recommendations','all':'All Configs'}[rc.concurrency_sweep_mode] || 'Architecture-Aware') + (rc.concurrency_sweep_count ? ' (' + rc.concurrency_sweep_count + ' levels)' : '') + (rc.concurrency_sweep_levels ? ' [' + rc.concurrency_sweep_levels.join(', ') + ']' : '')) : 'Disabled'],
         ['Cache Sweep', rc.cache_sweep_enabled ? 'Enabled' : 'Disabled'],
     ]},
     { title: 'vLLM Engine', color: '#0891b2', rows: [
         ['Max Model Length', advVal('max_model_len', 'auto')],
-        ['Block Size', adv.block_size ? (adv.block_size.mode === 'default' ? 'vLLM Default' : adv.block_size.mode === 'custom' ? adv.block_size.value : 'Auto') : 'Auto'],
+        ['Block Size', adv.block_size ? (adv.block_size.mode === 'default' ? 'vLLM Default' : adv.block_size.mode === 'custom' ? _esc(adv.block_size.value) : 'Auto') : 'Auto'],
         ['KV Cache Dtype', advVal('kv_cache_dtype', 'auto')],
         ['GPU Memory Utilization', advVal('gpu_memory_utilization', 'auto')],
         ['Prefix Caching', advToggle('enable_prefix_caching', 'Auto')],
         ['Expert Parallel', advToggle('enable_expert_parallel', 'Off')],
         ['Auto Tool Choice', advToggle('enable_auto_tool_choice', 'Off')],
-        adv.tool_call_parser && adv.tool_call_parser.mode === 'custom' ? ['Tool Call Parser', adv.tool_call_parser.value] : null,
-        adv.reasoning_parser && adv.reasoning_parser.mode === 'custom' ? ['Reasoning Parser', adv.reasoning_parser.value] : null,
+        adv.tool_call_parser && adv.tool_call_parser.mode === 'custom' ? ['Tool Call Parser', _esc(adv.tool_call_parser.value)] : null,
+        adv.reasoning_parser && adv.reasoning_parser.mode === 'custom' ? ['Reasoning Parser', _esc(adv.reasoning_parser.value)] : null,
         ['Bidirectional KV', advToggle('enable_bidirectional_kv', 'Off')],
         ['Skip Asymmetric MLA TP', advToggle('skip_asymmetric_mla_tp', 'Off')],
-        adv.cpu_offload_gb && adv.cpu_offload_gb.mode === 'custom' ? ['CPU KV Offload', adv.cpu_offload_gb.value + ' GB'] : null,
-        adv.prefix_cache_retention && adv.prefix_cache_retention.mode === 'custom' ? ['Prefix Cache Retention', adv.prefix_cache_retention.value] : null,
-        adv.ssm_conv_state_layout && adv.ssm_conv_state_layout.mode === 'custom' ? ['SSM Conv State Layout', adv.ssm_conv_state_layout.value] : null,
-        adv.http_timeout_keep_alive && adv.http_timeout_keep_alive.mode === 'custom' ? ['HTTP Keep-Alive Timeout', adv.http_timeout_keep_alive.value + 's'] : null,
-        adv.model_loader_extra_config && adv.model_loader_extra_config.mode === 'custom' ? ['Model Loader Config', '<span style="font-size:0.85em;">' + adv.model_loader_extra_config.value + '</span>'] : null,
+        adv.cpu_offload_gb && adv.cpu_offload_gb.mode === 'custom' ? ['CPU KV Offload', _esc(adv.cpu_offload_gb.value) + ' GB'] : null,
+        adv.prefix_cache_retention && adv.prefix_cache_retention.mode === 'custom' ? ['Prefix Cache Retention', _esc(adv.prefix_cache_retention.value)] : null,
+        adv.ssm_conv_state_layout && adv.ssm_conv_state_layout.mode === 'custom' ? ['SSM Conv State Layout', _esc(adv.ssm_conv_state_layout.value)] : null,
+        adv.http_timeout_keep_alive && adv.http_timeout_keep_alive.mode === 'custom' ? ['HTTP Keep-Alive Timeout', _esc(adv.http_timeout_keep_alive.value) + 's'] : null,
+        adv.model_loader_extra_config && adv.model_loader_extra_config.mode === 'custom' ? ['Model Loader Config', '<span style="font-size:0.85em;">' + _esc(adv.model_loader_extra_config.value) + '</span>'] : null,
         advToggle('enable_dbo', null) !== null ? ['Dual Batch Overlap', advToggle('enable_dbo', 'Off')] : null,
         advToggle('enable_eplb', null) !== null ? ['Expert Load Balancing', advToggle('enable_eplb', 'Off')] : null,
-        adv.speculative_method ? ['Speculative Method', adv.speculative_method] : null,
-        adv.num_speculative_tokens && adv.num_speculative_tokens.mode === 'custom' ? ['Speculative Tokens', adv.num_speculative_tokens.value] : null,
-        adv.speculative_model && adv.speculative_model.mode === 'custom' && adv.speculative_model.value ? ['Speculative Model', adv.speculative_model.value] : null,
+        adv.speculative_method ? ['Speculative Method', _esc(adv.speculative_method)] : null,
+        adv.num_speculative_tokens && adv.num_speculative_tokens.mode === 'custom' ? ['Speculative Tokens', _esc(adv.num_speculative_tokens.value)] : null,
+        adv.speculative_model && adv.speculative_model.mode === 'custom' && adv.speculative_model.value ? ['Speculative Model', _esc(adv.speculative_model.value)] : null,
     ]},
     { title: 'Infrastructure', color: '#d97706', rows: [
-        ['Inference Image', '<span style="word-break:break-all;font-size:0.9em;">' + (rc.image || na) + '</span>'],
-        ['Scheduler Image', '<span style="word-break:break-all;font-size:0.9em;">' + (rc.scheduler_image || na) + '</span>'],
-        ['Namespace', rc.namespace || na],
-        ['Storage Class', rc.storage_class || na],
-        rc.local_disk_path ? ['Local Disk Path', rc.local_disk_path] : null,
+        ['Inference Image', '<span style="word-break:break-all;font-size:0.9em;">' + _esc(rc.image || na) + '</span>'],
+        ['Scheduler Image', '<span style="word-break:break-all;font-size:0.9em;">' + _esc(rc.scheduler_image || na) + '</span>'],
+        ['Namespace', _esc(rc.namespace || na)],
+        ['Storage Class', _esc(rc.storage_class || na)],
+        rc.local_disk_path ? ['Local Disk Path', _esc(rc.local_disk_path)] : null,
         rc.per_node_storage ? ['Per-Node Storage', 'Yes'] : null,
-        ['PVC', rc.pvc_name || na],
-        ['Network Type', rc.network_type || na],
-        rc.selected_shared_device ? ['Shared Device', rc.selected_shared_device] : null,
-        rc.gateway_class ? ['Gateway Class', rc.gateway_class] : null,
-        ['NCCL IB HCA', rc.nccl_ib_hca || na],
-        rc.rdma_nics_per_node ? ['RDMA NICs/Node', rc.rdma_nics_per_node] : null,
+        ['PVC', _esc(rc.pvc_name || na)],
+        ['Network Type', _esc(rc.network_type || na)],
+        rc.selected_shared_device ? ['Shared Device', _esc(rc.selected_shared_device)] : null,
+        rc.gateway_class ? ['Gateway Class', _esc(rc.gateway_class)] : null,
+        ['NCCL IB HCA', _esc(rc.nccl_ib_hca || na)],
+        rc.rdma_nics_per_node ? ['RDMA NICs/Node', _esc(rc.rdma_nics_per_node)] : null,
     ]},
     { title: 'EPP Configuration', color: '#6d28d9', rows: (function() {
         var rows = [
-            ['Scoring Preset', (rc.epp_custom_enabled !== false) ? (eppPresetLabels[rc.epp_preset] || rc.epp_preset || 'Balanced') : 'llm-d upstream'],
+            ['Scoring Preset', (rc.epp_custom_enabled !== false) ? _esc(eppPresetLabels[rc.epp_preset] || rc.epp_preset || 'Balanced') : 'llm-d upstream'],
             ['EPP Tuning', rc.epp_benchmark ? 'Enabled' : 'Disabled'],
         ];
         var ec = rc.epp_config || {};
         var plugins = ['prefix_cache', 'kv_cache', 'queue', 'slo', 'active_request', 'token_load', 'no_hit_lru', 'session_aware', 'precise_prefix_cache'];
-        var enabledPlugins = plugins.filter(function(p) { return ec[p] && ec[p].enabled; }).map(function(p) { return p.replace(/_/g, '-') + '(' + ec[p].weight + ')'; });
+        var enabledPlugins = plugins.filter(function(p) { return ec[p] && ec[p].enabled; }).map(function(p) { return p.replace(/_/g, '-') + '(' + _esc(ec[p].weight) + ')'; });
         if (enabledPlugins.length) rows.push(['Scoring Plugins', enabledPlugins.join(', ')]);
         if (ec.prefixCacheAffinityEnabled) rows.push(['Prefix Cache Affinity', 'Enabled']);
-        if (ec.peakPrefillThroughput) rows.push(['Peak Prefill Throughput', ec.peakPrefillThroughput]);
-        if (ec.lruCapacityPerServer) rows.push(['LRU Capacity/Server', ec.lruCapacityPerServer.toLocaleString()]);
-        if (ec.maxPrefixBlocksToMatch) rows.push(['Max Prefix Blocks', ec.maxPrefixBlocksToMatch]);
-        if (ec.nonCachedTokens) rows.push(['Non-Cached Tokens', ec.nonCachedTokens]);
+        if (ec.peakPrefillThroughput) rows.push(['Peak Prefill Throughput', _esc(ec.peakPrefillThroughput)]);
+        if (ec.lruCapacityPerServer) rows.push(['LRU Capacity/Server', _esc(typeof ec.lruCapacityPerServer === 'number' ? ec.lruCapacityPerServer.toLocaleString() : ec.lruCapacityPerServer)]);
+        if (ec.maxPrefixBlocksToMatch) rows.push(['Max Prefix Blocks', _esc(ec.maxPrefixBlocksToMatch)]);
+        if (ec.nonCachedTokens) rows.push(['Non-Cached Tokens', _esc(ec.nonCachedTokens)]);
         if (ec.prefixCacheAutoTune != null) rows.push(['Prefix Cache Auto-Tune', ec.prefixCacheAutoTune ? 'On' : 'Off']);
         if (ec.usePrefixBasedDecider != null) rows.push(['Prefix-Based Decider', ec.usePrefixBasedDecider ? 'On' : 'Off']);
         return rows;
@@ -281,7 +286,7 @@ if (data.infra_versions && Object.keys(data.infra_versions).length > 0) {
         nfd: 'NFD', lws: 'LWS'
     };
     var vRows = [];
-    Object.keys(iv).forEach(function(k) { if (iv[k]) vRows.push([versionLabels[k] || k, iv[k]]); });
+    Object.keys(iv).forEach(function(k) { if (iv[k]) vRows.push([_esc(versionLabels[k] || k), _esc(iv[k])]); });
     settingsSections.push({ title: 'Component Versions', color: '#059669', rows: vRows });
 }
 
@@ -403,7 +408,7 @@ function getVal(tc, key) { return tc[key] != null ? String(tc[key]) : null; }
     html += '<tr><th style="text-align:center;min-width:180px;position:sticky;left:0;background:#1e293b;z-index:1;">Parameter</th><th style="text-align:center;min-width:70px;">Default</th>';
     for (const cfg of allConfigs) {
         const color = archColors2[cfg.arch] || '#64748b';
-        html += `<th style="color:${color};text-align:center;min-width:90px;font-size:0.85em;white-space:nowrap;">${cfg.label}</th>`;
+        html += `<th style="color:${color};text-align:center;min-width:90px;font-size:0.85em;white-space:nowrap;">${_esc(cfg.label)}</th>`;
     }
     html += '</tr>';
 
@@ -421,7 +426,7 @@ function getVal(tc, key) { return tc[key] != null ? String(tc[key]) : null; }
                 const display = (val === null || val === 'null' || val === undefined) ? 'off' : (val || param.def);
                 const changed = val && val !== param.def && val !== 'null' && val !== undefined;
                 const style = changed ? 'font-weight:700;color:#059669;' : '';
-                html += `<td style="text-align:center;${style}">${display}</td>`;
+                html += `<td style="text-align:center;${style}">${_esc(display)}</td>`;
             }
             html += '</tr>';
         }

@@ -4,7 +4,7 @@ import os
 import hmac
 import sqlite3
 from datetime import datetime, timedelta
-from flask import render_template, request, redirect, url_for, session, jsonify
+from flask import render_template, request, redirect, url_for, session, jsonify, g
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from web.app_context import app, DB_PATH
@@ -40,6 +40,8 @@ def instance_session_valid():
 # existing per-instance token during the transition to dedicated credentials.
 _BACKUP_ENDPOINTS = frozenset({
     'backup_database', 'backup_artifacts', 'restore_artifacts', 'upload_database',
+    # Full unscrubbed SQLite / artifact downloads — same token gate as backup.
+    'download_database', 'download_raw_data',
 })
 
 
@@ -192,6 +194,9 @@ def register_auth_routes():
                 from core.mcp_credentials import api_allowed, verify_mcp_credential
                 scope = verify_mcp_credential(expected, auth.token)
                 if scope and api_allowed(scope, request.method, request.path):
+                    # Stash the verified scope so routes can distinguish a
+                    # scoped MCP credential from a session/proxy caller.
+                    g.mcp_scope = scope
                     return
                 # Existing standalone integrations can explicitly retain their
                 # configured static key; launcher-managed instances fail closed.

@@ -20,7 +20,6 @@ async function downloadHTMLReport(runId, data) {
         '/static/report/tabs/tp-calibration.js',
         '/static/report/tabs/comparison.js',
         '/static/report/tabs/latency-search.js',
-        '/static/report/tabs/calibrated-load.js',
         '/static/report/tabs/cache-sweep.js',
         '/static/report/tabs/concurrency-sweep.js',
         '/static/report/tabs/lora.js',

@@ -516,8 +516,19 @@ function switchReportTab(tabId) {
 function closeReportTab(tabId) {
     const idx = reportTabs.findIndex(t => t.id === tabId);
     if (idx === -1) return;
+    const closedTab = reportTabs[idx];
     reportTabs.splice(idx, 1);
     delete tabDataCache[tabId];
+
+    // Drop this run's namespaced _recConfigs entries ('r<runId>-…') so the
+    // store doesn't grow forever across open/close cycles. Entries from
+    // other open tabs are untouched.
+    if (closedTab && closedTab.runId != null && window._recConfigs) {
+        const prefix = 'r' + closedTab.runId + '-';
+        Object.keys(window._recConfigs).forEach(function (k) {
+            if (k.indexOf(prefix) === 0) delete window._recConfigs[k];
+        });
+    }
 
     const panel = document.getElementById('panel-' + tabId);
     if (panel) panel.remove();

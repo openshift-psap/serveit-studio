@@ -67,10 +67,14 @@ def log_to_ui(message: str, log_type: str = "info", run_id: int = None, job_name
 
 
 def reset_optimization_state(reason: str = ""):
-    """Reset optimization running state, unlock config, and notify the UI."""
+    """Reset optimization running state and notify the UI.
+
+    Deliberately does NOT clear config_locked: the lock is an independent
+    guard set explicitly (REST /api/config/lock, MCP flows) so a failure
+    path must not clobber it.
+    """
     with state_lock:
         state["optimization_running"] = False
-        state["config_locked"] = False
         save_state()
     try:
         with get_db() as conn:
@@ -1083,7 +1087,10 @@ data:
                 if proc.returncode == 0:
                     log_to_ui("✅ HuggingFace token secret created/updated", "success")
                 else:
-                    log_to_ui(f"⚠️  Warning: Failed to create secret: {proc.stderr.decode()}", "warning")
+                    # Never echo kubectl stderr here: with a secret payload it can
+                    # quote the offending field (i.e. the base64'd HF_TOKEN) back
+                    # into the log stream. Log only the exit code.
+                    log_to_ui(f"⚠️  Warning: Failed to create the HuggingFace token secret (kubectl apply exit {proc.returncode})", "warning")
             except Exception as e:
                 log_to_ui(f"⚠️  Warning: Failed to create HF token secret: {str(e)}", "warning")
 

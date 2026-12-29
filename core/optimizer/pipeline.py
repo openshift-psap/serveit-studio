@@ -846,6 +846,10 @@ class RecipeOptimizer(
             import json as _json
             body = _json.dumps(doc, indent=2)
         indented = "\n".join("    " + ln for ln in body.rstrip().splitlines())
+        from core.k8s_utils import require_k8s_name
+        # Namespace and architecture are interpolated into raw YAML below.
+        require_k8s_name(namespace, 'namespace')
+        require_k8s_name(architecture or 'aggregated', 'architecture')
         name = {"pd": "gaie-pd-epp", "ep": "gaie-ep-epp"}.get(
             (architecture or "aggregated").lower(), "gaie-aggregated-epp")
         return (
@@ -3611,11 +3615,13 @@ class RecipeOptimizer(
     def _ensure_workload_pvc(self):
         """Ensure the workload PVC (serveit-cache) exists, create if missing."""
         pvc_name = "serveit-cache"
+        from core.k8s_utils import require_k8s_name
+        require_k8s_name(self.config.namespace, 'namespace')
         r = self.scanner.kubectl.run(["get", "pvc", pvc_name, "-n", self.config.namespace], check=False)
         if r.returncode == 0:
             return
         self.log(f"📦 Creating workload PVC {pvc_name}...", "info")
-        sc = self.config.storage_class or "gp2"
+        sc = require_k8s_name(self.config.storage_class or "gp2", 'storage class', subdomain=True)
         pvc_yaml = f"""apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

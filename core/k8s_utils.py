@@ -254,3 +254,30 @@ def bounded_name(name, limit=63):
         return name
     digest = hashlib.sha1(name.encode()).hexdigest()[:8]
     return f'{name[:limit - 9]}-{digest}'
+
+import re as _re
+
+_K8S_LABEL_RE = _re.compile(r'^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$')
+_K8S_SUBDOMAIN_RE = _re.compile(r'^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$')
+
+
+def is_valid_k8s_label(value):
+    """True for RFC 1123 DNS labels (namespaces, most resource kinds)."""
+    return isinstance(value, str) and bool(_K8S_LABEL_RE.match(value))
+
+
+def is_valid_k8s_subdomain(value):
+    """True for RFC 1123 DNS subdomains (PVCs, storage classes, secrets)."""
+    return isinstance(value, str) and len(value) <= 253 and bool(_K8S_SUBDOMAIN_RE.match(value))
+
+
+def require_k8s_name(value, kind='name', subdomain=False):
+    """Return value if it is a safe k8s name for manifest interpolation; else raise.
+
+    Names are interpolated into raw YAML manifests in several places — never
+    trust caller-supplied strings (config API, MCP credentials) without this.
+    """
+    ok = is_valid_k8s_subdomain(value) if subdomain else is_valid_k8s_label(value)
+    if not ok:
+        raise ValueError(f'invalid Kubernetes {kind}: {value!r}')
+    return value

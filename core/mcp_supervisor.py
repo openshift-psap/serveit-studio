@@ -39,7 +39,7 @@ def ensure_mcp_runtime(python=None, storage_dir=None, requirements=None):
         subprocess.run([sys.executable, '-m', 'venv', str(venv)], check=True, timeout=120)
     subprocess.run([str(executable), '-m', 'pip', 'install', '--disable-pip-version-check',
                     '--no-cache-dir', '-r', str(requirements)], check=True, timeout=300)
-    subprocess.run([str(executable), '-c', 'import mcp.server.fastmcp, requests'], check=True, timeout=30)
+    subprocess.run([str(executable), '-c', 'import mcp.server.fastmcp, requests, starlette, anyio, uvicorn'], check=True, timeout=30)
     marker.write_text(digest + '\n')
     return str(executable)
 

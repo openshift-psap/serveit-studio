@@ -244,3 +244,15 @@ def get_db():
         raise
     finally:
         conn.close()
+
+import re as _re
+
+def safe_download_filename(name, fallback='download'):
+    """Sanitize a value for use inside a quoted Content-Disposition filename.
+
+    Strips anything outside [A-Za-z0-9._-] (quotes, percent-encoding, non-ASCII,
+    control chars) and leading dots, so the parameter cannot break out of the
+    quoted-string or carry traversal segments.
+    """
+    cleaned = _re.sub(r'[^A-Za-z0-9._-]', '_', str(name)).strip('.')
+    return (cleaned[:128] or fallback)

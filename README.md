@@ -556,7 +556,7 @@ docker/
 └── entrypoint.sh                  #   Container entrypoint
 
 AI-assistance/                     #   AI coding assistant skills
-└── serveit-run/                   #     Unified skill (SKILL.md + run.py)
+└── serveit-run/                   #     Unified skill (SKILL.md + EXAMPLES.md; run.py ships in the private overlay, not this repo)
 
 tests/
 ├── test_imports.py                #   Import validation for all 66 modules

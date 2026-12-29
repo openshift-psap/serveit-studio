@@ -60,88 +60,6 @@ function _renderChartsImpl(data, runId, content) {
     const _allResLookup = {};
     (data.all_results || []).forEach(function(r) { _allResLookup[r.test_id || r.config_name] = r; });
 
-    // Shared recommendation card builder
-    function _buildRecCard(opts) {
-        // opts: label, icon, desc, color, archKey, deploy, tput, gpus, conc,
-        //       ttft_p90, ttft_p95, ttft_p99, itl_p90, itl_p95, itl_p99,
-        //       recId, testId, manifests, runId, extraBadges (array of {text, bg, color}),
-        //       extraInfo
-        var archColors = { pd: '#2563eb', aggregated: '#059669', ep: '#7c3aed' };
-        var aColor = archColors[opts.archKey] || '#64748b';
-        var archLabel = (opts.archKey || 'aggregated').toUpperCase();
-
-        var h = '';
-        h += '<div style="background:white;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.08);border:2px solid #cbd5e1;">';
-
-        // Header
-        h += '<div style="background:linear-gradient(135deg,' + opts.color + ',' + opts.color + 'cc);padding:10px 14px;color:white;">';
-        h += '<div style="display:flex;align-items:center;justify-content:space-between;">';
-        h += '<div>';
-        h += '<div style="font-weight:700;font-size:0.85em;">' + (opts.icon || '') + ' ' + opts.label + '</div>';
-        h += '<div style="display:flex;gap:4px;margin-top:2px;">';
-        h += '<div style="font-size:0.65em;background:' + aColor + ';padding:2px 6px;border-radius:10px;font-weight:600;">' + archLabel + '</div>';
-        if (opts.extraBadges) {
-            opts.extraBadges.forEach(function(b) {
-                h += '<div style="font-size:0.65em;background:' + (b.bg || 'rgba(255,255,255,0.2)') + ';color:' + (b.color || 'white') + ';padding:2px 6px;border-radius:10px;font-weight:600;">' + b.text + '</div>';
-            });
-        }
-        h += '</div>';
-        h += '</div></div>';
-        if (opts.desc) h += '<div style="font-size:0.7em;opacity:0.9;margin-top:1px;">' + opts.desc + '</div>';
-        h += '</div>';
-
-        // Body
-        h += '<div style="padding:12px 14px;">';
-        h += '<div style="font-size:1.1em;font-weight:800;color:#0f172a;margin-bottom:8px;">' + (opts.deploy || '') + '</div>';
-
-        // Metrics line
-        h += '<div style="display:flex;gap:12px;font-size:0.85em;color:#475569;margin-bottom:4px;flex-wrap:wrap;">';
-        if (opts.tput != null) h += '<span>Throughput: <strong>' + (typeof opts.tput === 'number' ? opts.tput.toFixed(2) + ' req/s' : opts.tput) + '</strong></span>';
-        if (opts.gpus) h += '<span>GPUs: <strong>' + opts.gpus + '</strong></span>';
-        if (opts.conc) h += '<span style="color:#0ea5e9;font-weight:600;">' + opts.conc + '</span>';
-        h += '</div>';
-        if (opts.vllm_tps != null) {
-            h += '<div style="font-size:0.8em;color:#475569;margin-bottom:4px;">';
-            h += '<span>vLLM: <strong style="color:#3b82f6;">' + Math.round(opts.vllm_tps).toLocaleString() + ' tok/s</strong> <span style="font-size:0.85em;color:#94a3b8;">(server total)</span></span>';
-            h += '</div>';
-        }
-
-        // Extra info line (for EPP weights etc)
-        if (opts.extraInfo) h += '<div style="font-size:0.8em;color:#7c3aed;margin-top:2px;">' + opts.extraInfo + '</div>';
-
-        // Percentile table
-        var _fmtE2e = function(v) { return v != null ? (v >= 1000 ? (v/1000).toFixed(1) + ' s' : Math.round(v) + ' ms') : '-'; };
-        h += '<table style="width:100%;font-size:0.8em;border-collapse:collapse;margin-top:6px;">';
-        h += '<tr style="color:#94a3b8;font-weight:600;"><td></td><td>TTFT</td><td>E2E</td><td>ITL</td></tr>';
-        if (opts.ttft_p50 != null) h += '<tr><td style="font-weight:600;color:#94a3b8;">P50</td><td style="color:#64748b;">' + Math.round(opts.ttft_p50).toLocaleString() + ' ms</td><td style="color:#64748b;">' + _fmtE2e(opts.e2e_p50) + '</td><td style="color:#64748b;">' + (opts.itl_p50 ? parseFloat(opts.itl_p50).toFixed(2) + ' ms' : '-') + '</td></tr>';
-        h += '<tr><td style="font-weight:600;color:#475569;">P90</td><td style="font-weight:700;color:#1e293b;">' + (opts.ttft_p90 != null ? Math.round(opts.ttft_p90).toLocaleString() + ' ms' : '-') + '</td><td>' + _fmtE2e(opts.e2e_p90) + '</td><td>' + (opts.itl_p90 ? parseFloat(opts.itl_p90).toFixed(2) + ' ms' : '-') + '</td></tr>';
-        if (opts.ttft_p95) h += '<tr><td style="font-weight:600;color:#475569;">P95</td><td style="color:#64748b;">' + Math.round(opts.ttft_p95).toLocaleString() + ' ms</td><td style="color:#64748b;">' + _fmtE2e(opts.e2e_p95) + '</td><td>' + (opts.itl_p95 ? parseFloat(opts.itl_p95).toFixed(2) + ' ms' : '-') + '</td></tr>';
-        if (opts.ttft_p99) h += '<tr><td style="font-weight:600;color:#475569;">P99</td><td style="color:#64748b;">' + Math.round(opts.ttft_p99).toLocaleString() + ' ms</td><td style="color:#64748b;">' + _fmtE2e(opts.e2e_p99) + '</td><td>' + (opts.itl_p99 ? parseFloat(opts.itl_p99).toFixed(2) + ' ms' : '-') + '</td></tr>';
-        h += '</table>';
-
-        // Action buttons
-        if (opts.recId || (opts.manifests && opts.manifests.length)) {
-            h += '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #f1f5f9;">';
-            if (opts.recId) {
-                h += '<button onclick="applyReportConfig(\'' + opts.recId + '\')" style="width:100%;background:' + opts.color + '0a;border:1.5px solid ' + opts.color + '40;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:600;color:' + opts.color + ';cursor:pointer;margin-bottom:4px;" onmouseover="this.style.background=\'' + opts.color + '15\'" onmouseout="this.style.background=\'' + opts.color + '0a\'">&#128260; Reuse</button>';
-                h += '<button onclick="showSingleTestModal(\'' + opts.recId + '\')" style="width:100%;background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:600;color:#475569;cursor:pointer;margin-bottom:4px;" onmouseover="this.style.background=\'#f1f5f9\'" onmouseout="this.style.background=\'#f8fafc\'">&#129514; Test</button>';
-            }
-            if (opts.manifests && opts.manifests.length && opts.runId && opts.testId) {
-                var _ml = { lws: 'LWS', prefill: 'Prefill LWS', decode: 'Decode LWS', 'epp-configmap': 'EPP Config' };
-                h += '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">';
-                opts.manifests.forEach(function(t) {
-                    if (t.includes('service')) return;
-                    h += '<a href="/api/run/' + opts.runId + '/config/' + opts.testId + '/manifest/' + t + '" target="_blank" style="color:#0ea5e9;font-size:10px;padding:2px 6px;background:#f0f9ff;border-radius:4px;border:1px solid #bae6fd;font-weight:500;text-decoration:none;">' + (_ml[t] || t) + ' &#8595;</a>';
-                });
-                h += '</div>';
-            }
-            h += '</div>';
-        }
-
-        h += '</div></div>';
-        return h;
-    }
-
     function _tagLabel(name, arch) {
         if (!name || name.indexOf('(') >= 0) return name || '';
         var a = (arch || '').toUpperCase();
@@ -209,9 +127,8 @@ function _renderChartsImpl(data, runId, content) {
         html += '</div></div>';
     }
 
-    // ============================================================
-    // Store recommendation configs for single test re-run
-    window._recConfigs = {};
+    // Note: window._recConfigs is namespaced per run ('r<runId>-…') and
+    // refreshed inside recommendation.js; this render never clears it.
 
 
     // --- Charts with descriptions ---

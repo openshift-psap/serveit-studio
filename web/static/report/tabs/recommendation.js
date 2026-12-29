@@ -11,6 +11,9 @@
         var best = summary.best_configs || {};
         var allRes = data.all_results || [];
         var runId = ctx.runId;
+        // Per-run namespace for _recConfigs keys so multiple open report
+        // tabs never clobber each other's entries.
+        var _runPrefix = 'r' + runId + '-';
         var _sfx = '';
         if (ctx.mode === 'live' && typeof _chartSuffix !== 'undefined') _sfx = _chartSuffix;
         var s = '';
@@ -166,8 +169,20 @@
     }
 
     // ============================================================
-    // Store recommendation configs for single test re-run
-    window._recConfigs = {};
+    // Store recommendation configs for single test re-run. Keys are
+    // namespaced per run ('r<runId>-…') so entries from other open report
+    // tabs survive; only this run's stale entries are dropped. The
+    // run-level recipe config (skip_ep/dpep/pp/…) is stashed inside each
+    // entry (run_config) — that is the only source applyReportConfig reads.
+    window._recConfigs = window._recConfigs || {};
+    Object.keys(window._recConfigs).forEach(function (k) { if (k.indexOf(_runPrefix) === 0) delete window._recConfigs[k]; });
+
+    // Fallbacks for Reuse entries built from calibrated/cache-sweep winners,
+    // whose dicts carry no workload settings of their own: reuse THIS run's
+    // recommendation-config test_settings/epp_config (same run, same image).
+    const _fallbackRecCfg = ((rec.recommendations && (rec.recommendations.response_time || rec.recommendations.throughput)) || {}).config || {};
+    const fallbackTs = _fallbackRecCfg.test_settings;
+    const fallbackEpp = _fallbackRecCfg.epp_config;
 
     // RECOMMENDATION — the bottom line
     // ============================================================
@@ -186,7 +201,6 @@
             { key: 'highest_tput', label: 'Highest Throughput', desc: 'Maximum requests per second', color: '#f59e0b', icon: '&#9889;' },
             { key: 'most_efficient', label: 'Most Efficient', desc: 'Best throughput per GPU — cost optimized', color: '#8b5cf6', icon: '&#128176;' },
         ];
-        const fallbackTs = (rec.recommendations.response_time || rec.recommendations.throughput || {}).config?.test_settings;
         const archColors = { pd: '#2563eb', aggregated: '#059669', ep: '#7c3aed' };
 
         // Find global best per category across all architectures
@@ -244,8 +258,8 @@
                     deploy = cfg.config_name;
                 }
 
-                const recId = 'rec-' + archKey + '-' + sel.key;
-                window._recConfigs[recId] = { ...cfg, architecture: archKey, model: rec.model, image: (data.run_config || {}).image, test_settings: cfg.test_settings || fallbackTs, epp_config: cfg.epp_config };
+                const recId = _runPrefix + 'rec-' + archKey + '-' + sel.key;
+                window._recConfigs[recId] = { ...cfg, architecture: archKey, model: rec.model, image: (data.run_config || {}).image, test_settings: cfg.test_settings || fallbackTs, epp_config: cfg.epp_config || fallbackEpp, run_config: data.run_config || {} };
 
                 const gpus = cfg.gpus || cfg.total_gpus;
                 const tputMean = cfg.throughput_mean || cfg.throughput || cfg.throughput_p90 || '-';
@@ -368,8 +382,8 @@
             const concStr = cfg.concurrency ? `c=${cfg.concurrency}` : '';
             const tput = cfg.throughput_mean || cfg.throughput_p90 || '-';
 
-            const calRecId = 'cal-' + archKey + '-' + sel.key;
-            window._recConfigs[calRecId] = { ...cfg, architecture: archKey, model: rec ? rec.model : '', image: (data.run_config || {}).image, test_settings: cfg.test_settings };
+            const calRecId = _runPrefix + 'cal-' + archKey + '-' + sel.key;
+            window._recConfigs[calRecId] = { ...cfg, architecture: archKey, model: rec ? rec.model : '', image: (data.run_config || {}).image, test_settings: cfg.test_settings || fallbackTs, epp_config: cfg.epp_config || fallbackEpp, run_config: data.run_config || {} };
 
             const calTestId = cfg.test_id || testIdLookup[cfg.config_name] || cfg.config_name;
             const calManifests = manifestLookup[calTestId] || cfg.manifest_types || [];
@@ -444,8 +458,8 @@
             const tput = cfg.throughput_mean || cfg.throughput_p90 || '-';
             const cacheStr = cfg.cache_hit_pct != null ? cfg.cache_hit_pct + '% cache hit' : '';
 
-            const cacheRecId = 'cache-' + archKey + '-' + sel.key;
-            window._recConfigs[cacheRecId] = { ...cfg, architecture: archKey, model: rec ? rec.model : '', image: (data.run_config || {}).image };
+            const cacheRecId = _runPrefix + 'cache-' + archKey + '-' + sel.key;
+            window._recConfigs[cacheRecId] = { ...cfg, architecture: archKey, model: rec ? rec.model : '', image: (data.run_config || {}).image, test_settings: cfg.test_settings || fallbackTs, epp_config: cfg.epp_config || fallbackEpp, run_config: data.run_config || {} };
 
             const cacheTestId = cfg.test_id || cfg.config_name;
             const cacheManifests = manifestLookup[cacheTestId] || [];

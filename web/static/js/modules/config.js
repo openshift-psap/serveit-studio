@@ -1635,12 +1635,32 @@ function applyReportConfig(recId) {
     config.pd_search_mode = ts.pd_search_mode || 'smart';
     config.use_achievable_qps = !!ts.use_achievable_qps;
     config.allow_asymmetric_tp = !!ts.allow_asymmetric_tp;
-    config.skip_tp16 = ts.skip_tp16 != null ? !!ts.skip_tp16 : true;
-    config.skip_aggregated = !!ts.skip_aggregated;
-    config.skip_pd = !!ts.skip_pd;
-    config.skip_ep = !!ts.skip_ep;
-    config.skip_dpep = !!ts.skip_dpep;
-    config.skip_pp = !!ts.skip_pp;
+    // Architecture opt-outs (skip_*) are run-level: they live in the saved
+    // recipe config, stashed inside each rec entry (rc.run_config) by the
+    // report tabs — NOT in the nested test_settings (ts). Read the per-entry
+    // run config first, then rc itself, then ts for payloads that nest them.
+    var runCfg = (rc && rc.run_config) || {};
+    var pickRunFlag = function (k) {
+        return runCfg[k] != null ? runCfg[k] : (rc[k] != null ? rc[k] : ts[k]);
+    };
+    // Only override the user's current choice when the applied run actually
+    // recorded one — legacy payloads without skip keys leave it untouched.
+    var restoredSkip = {};
+    var asBool = function (v) { return v === true || v === 'true' || v === 1; };
+    ['skip_aggregated', 'skip_pd', 'skip_ep', 'skip_dpep', 'skip_pp', 'skip_tp16'].forEach(function (k) {
+        var v = pickRunFlag(k);
+        if (v != null) { config[k] = asBool(v); restoredSkip[k] = true; }
+    });
+    // Treat the report-applied opt-outs as a deliberate choice, like a manual
+    // toggle: sticky against the capability pass (which would otherwise
+    // reverse a stale auto marker on the next refreshModelInfo) and clear the
+    // marker so it can never hijack an applied setting. Only for arches the
+    // payload actually spoke to, so hand-set sticky state is never nuked.
+    [['ep', 'skip_ep'], ['dpep', 'skip_dpep'], ['pp', 'skip_pp']].forEach(function (pair) {
+        if (!restoredSkip[pair[1]]) return;
+        config[pair[0] + '_user_disabled'] = !!config[pair[1]];
+        config[pair[0] + '_auto_disabled_for'] = null;
+    });
     config.lora_enabled = !!ts.lora_enabled;
     config.lora_num_adapters = ts.lora_num_adapters || 20;
     config.cache_sweep_enabled = !!ts.cache_sweep_enabled;

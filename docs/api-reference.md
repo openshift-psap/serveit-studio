@@ -455,9 +455,19 @@ curl -s "$BASE_URL/api/logs?since=2026-08-09T12:00:00&limit=1000"
 
 ### Data Management
 
+> **Backup endpoints** (`/api/backup/*`, `/api/restore/*`, `/api/upload_database`,
+> `/api/download_database`, `/api/download_raw_data`, and the `compress_database` /
+> `compress_raw_data` Socket.IO events) require either a logged-in instance session
+> (`user` in the session) or an `Authorization: Bearer` token matching
+> `SERVEIT_BACKUP_TOKEN` (falling back to `AUTO_LOGIN_TOKEN`). Unauthenticated calls
+> receive `401 authentication_required`.
+>
+> Database exports are **scrubbed snapshots** — a consistent `sqlite3 .backup` with
+> credential columns nulled — never the raw live file.
+
 #### `GET /api/backup/database`
 
-Download the SQLite database (gzip compressed).
+Download the SQLite database (scrubbed snapshot, gzip compressed).
 
 ```bash
 curl -s $BASE_URL/api/backup/database -o serveit.db.gz
@@ -491,7 +501,7 @@ curl -s -X POST $BASE_URL/api/upload-dataset \
   -F "file=@my-prompts.jsonl"
 ```
 
-**Response:** `{"success": true, "path": "/mnt/storage/datasets/my-prompts.jsonl", "filename": "my-prompts.jsonl"}`
+**Response:** `{"success": true, "path": "...", "filename": "my-prompts.jsonl"}` — errors return 4xx/5xx with `{"success": false, "error": "..."}`. 256 MB cap.
 
 #### `POST /api/upload_database`
 
@@ -504,13 +514,19 @@ curl -s -X POST $BASE_URL/api/upload_database \
 
 **Response:** `{"success": true, "imported_runs": 5, "imported_tests": 42, "skipped_runs": 2}`
 
+Upload limit: 256 MB (compressed size). Decompressed payloads are capped at 1 GiB
+(gzip-bomb guard) and columns with non-identifier names are rejected.
+
 #### `GET /api/download_database`
 
-Download compressed database (alternative to backup endpoint).
+Download the compressed database produced by `compress_database` (alternative to the
+backup endpoint). Same auth gate as `/api/backup/*`; content is the same scrubbed
+snapshot, produced on demand by the compression step.
 
 #### `GET /api/download_raw_data`
 
-Download raw test data archive.
+Download raw test data archive produced by `compress_raw_data`. Same auth gate as
+`/api/backup/*`.
 
 ---
 
@@ -836,7 +852,7 @@ sio.emit('setup_storage', {
 
 **Progress events:** `console_log {type, message}` — streamed download progress
 
-**Completion event:** `storage_download_complete {success, job_name}`
+**Completion event:** `storage_download_complete` — success: `{success: true, job_name}`; failure: `{success: false, job_name, mode, pvcs, jobs, model, ...}` (see `streamer_failure_payload` in `web/optimization.py`; failure payloads carry the cluster-side context needed to diagnose the download).
 
 #### `list_pvcs`
 
@@ -1019,7 +1035,9 @@ sio.emit('reset_database', {})
 
 #### `compress_database`
 
-Compress database for download.
+Compress database for download. Same auth gate as `/api/backup/*`
+(`authentication_required` otherwise); the archive contains a scrubbed snapshot,
+never the raw live file.
 
 ```python
 sio.emit('compress_database')
@@ -1030,7 +1048,7 @@ sio.emit('compress_database')
 
 #### `compress_raw_data`
 
-Compress test artifacts for download.
+Compress test artifacts for download. Same auth gate as `/api/backup/*`.
 
 ```python
 sio.emit('compress_raw_data')

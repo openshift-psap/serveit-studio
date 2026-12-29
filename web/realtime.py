@@ -55,6 +55,30 @@ from web.database import save_state, save_deployment_template, get_resumable_run
 
 logger = logging.getLogger(__name__)
 
+def _backup_socket_allowed(operation='backup_socket'):
+    """Socket.IO counterpart of web.auth._require_backup_auth.
+
+    The /api/backup_* and /api/download_* HTTP routes are token-gated in the
+    Flask before_request hook, but Socket.IO handlers never pass through it —
+    so the compression entry points check the same predicate here.
+    """
+    import hmac
+    expected = os.environ.get('SERVEIT_BACKUP_TOKEN') or os.environ.get('AUTO_LOGIN_TOKEN', '')
+    auth = request.authorization if request else None
+    if (expected and auth and auth.type.lower() == 'bearer' and auth.token
+            and hmac.compare_digest(auth.token.encode(), expected.encode())):
+        return True
+    from web.auth import instance_session_valid
+    allowed = 'user' in session and instance_session_valid()
+    try:
+        from core.security_audit import audit
+        audit('instance.backup_access', actor=session.get('user') or 'service',
+              outcome='success' if allowed else 'denied', operation=operation)
+    except Exception:
+        pass
+    return allowed
+
+
 # --- SocketIO Events ---
 
 from core.lru_ttl_cache import TtlCache, token_fingerprint as _token_fp
@@ -177,7 +201,10 @@ def _run_greenlet_alive():
             if (datetime.now() - ts) < timedelta(minutes=window_minutes):
                 return True
     except Exception:
-        pass
+        # DB unreadable — do NOT report "not alive": callers force-stop the
+        # run and rewrite its DB row on a False verdict, and a transient DB
+        # error must never kill a healthy run. Fail toward non-destructive.
+        return True
     return False
 
 
@@ -215,7 +242,7 @@ def _replay_state_to_client():
 
     emit('status_update', {
         'running': optimization_running,
-        'config': state['current_config']
+        'config': redact_config(state['current_config'] or {})
     })
 
     try:
@@ -1570,6 +1597,13 @@ def read_config_from_pvc(pvc_name: str, model_name: str, namespace: Optional[str
             log_to_ui(msg, level)
     if namespace is None:
         namespace = TARGET_NAMESPACE
+    from core.k8s_utils import require_k8s_name
+    try:
+        require_k8s_name(namespace, 'namespace')
+        require_k8s_name(pvc_name, 'pvc', subdomain=True)
+    except ValueError as exc:
+        _log(f'❌ {exc}', 'error')
+        return None
     import json
 
     kubectl = KubectlRunner(namespace=namespace)
@@ -2643,7 +2677,22 @@ def handle_preview_test_plan(data):
         # Fallback to the instance token trusts the instance to read anything
         # it can reach — fine for a single-admin instance.
         hf_token = (payload.get('hf_token') or '').strip() or os.environ.get('HF_TOKEN') or None
-        cache_key = json.dumps({k: payload.get(k) for k in (
+        def _norm_cache_val(v):
+            # Light normalization so semantically identical payloads hash the
+            # same: strip strings, collapse integral floats to ints, recurse
+            # into lists. Enum case/whitespace differences from hand-crafted
+            # callers still fragment the cache — harmless (misses, never
+            # wrong hits).
+            if isinstance(v, str):
+                return v.strip()
+            if isinstance(v, float) and v.is_integer():
+                return int(v)
+            if isinstance(v, list):
+                return [_norm_cache_val(x) for x in v]
+            if isinstance(v, dict):
+                return {str(k2).strip(): _norm_cache_val(v2) for k2, v2 in sorted(v.items())}
+            return v
+        cache_key = json.dumps({k: _norm_cache_val(payload.get(k)) for k in (
             'model', 'isl', 'osl', 'isl_stdev', 'osl_stdev', 'isl_min', 'isl_max',
             'osl_min', 'osl_max', 'turns', 'users', 'num_users', 'duration',
             'workload_mode', 'goal', 'max_gpus', 'tp_pair_top_n', 'pd_search_mode',
@@ -4582,32 +4631,54 @@ def get_latency_search_trials(run_id):
 @socketio.on('compress_database')
 def handle_compress_database():
     """Compress the database file and emit progress events."""
+    if not _backup_socket_allowed('compress_database'):
+        emit('compression_error', {'error': 'authentication_required'})
+        return
     try:
         import gzip as gzip_mod
+        import sqlite3
+        import tempfile
 
         if not os.path.exists(DB_PATH):
             emit('compression_error', {'error': 'Database file not found'})
             return
 
-        total_size = os.path.getsize(DB_PATH)
         compressed_path = '/tmp/serveit-optimizer.db.gz'
 
-        emit('compression_progress', {'percent': 0, 'status': 'Compressing...',
-             'original_size': total_size})
+        # Export a scrubbed snapshot — never the raw live file. Mirrors
+        # /api/backup/database: consistent backup + credential scrub.
+        with tempfile.TemporaryDirectory(prefix='serveit-db-export-') as tmpdir:
+            snapshot = os.path.join(tmpdir, 'serveit.db')
+            with sqlite3.connect(f'file:{DB_PATH}?mode=ro', uri=True) as source:
+                with sqlite3.connect(snapshot) as dest:
+                    source.backup(dest)
+                    from core.credential_scrub import scrub_config_snapshots
+                    scrubbed = scrub_config_snapshots(dest)
+                    if dest.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mlflow_config'").fetchone():
+                        dest.execute('PRAGMA secure_delete = ON')
+                        dest.execute('UPDATE mlflow_config SET password = NULL')
+                        scrubbed += 1
+                    if scrubbed:
+                        dest.commit()
+                        dest.execute('VACUUM')
 
-        chunk_size = 256 * 1024
-        bytes_read = 0
+            total_size = os.path.getsize(snapshot)
+            emit('compression_progress', {'percent': 0, 'status': 'Compressing...',
+                 'original_size': total_size})
 
-        with open(DB_PATH, 'rb') as f_in, gzip_mod.open(compressed_path, 'wb', compresslevel=6) as f_out:
-            while True:
-                chunk = f_in.read(chunk_size)
-                if not chunk:
-                    break
-                f_out.write(chunk)
-                bytes_read += len(chunk)
-                percent = min(int((bytes_read / total_size) * 100), 99)
-                emit('compression_progress', {'percent': percent, 'status': 'Compressing...'})
-                socketio.sleep(0)
+            chunk_size = 256 * 1024
+            bytes_read = 0
+
+            with open(snapshot, 'rb') as f_in, gzip_mod.open(compressed_path, 'wb', compresslevel=6) as f_out:
+                while True:
+                    chunk = f_in.read(chunk_size)
+                    if not chunk:
+                        break
+                    f_out.write(chunk)
+                    bytes_read += len(chunk)
+                    percent = min(int((bytes_read / total_size) * 100), 99)
+                    emit('compression_progress', {'percent': percent, 'status': 'Compressing...'})
+                    socketio.sleep(0)
 
         compressed_size = os.path.getsize(compressed_path)
         ratio = ((total_size - compressed_size) / total_size) * 100
@@ -4665,6 +4736,9 @@ def download_database():
 @socketio.on('compress_raw_data')
 def handle_compress_raw_data():
     """Compress test artifacts and results into a tar.gz archive."""
+    if not _backup_socket_allowed('compress_raw_data'):
+        emit('raw_compression_error', {'error': 'authentication_required'})
+        return
     try:
         import tarfile
 
@@ -4758,23 +4832,26 @@ def download_raw_data():
 def upload_dataset():
     """Upload a custom dataset file for benchmarking."""
     try:
+        if (request.content_length or 0) > 256 * 1024 * 1024:
+            return jsonify({'success': False, 'error': 'Dataset file exceeds 256MB'}), 413
         if 'file' not in request.files:
-            return jsonify({'success': False, 'error': 'No file provided'})
+            return jsonify({'success': False, 'error': 'No file provided'}), 400
         f = request.files['file']
         if not f.filename:
-            return jsonify({'success': False, 'error': 'Empty filename'})
+            return jsonify({'success': False, 'error': 'Empty filename'}), 400
         allowed = {'.csv', '.json', '.jsonl', '.txt'}
         ext = os.path.splitext(f.filename)[1].lower()
         if ext not in allowed:
-            return jsonify({'success': False, 'error': f'Unsupported file type: {ext}'})
+            return jsonify({'success': False, 'error': f'Unsupported file type: {ext}'}), 400
         dataset_dir = os.path.join(APP_PATH, 'data', 'datasets')
         os.makedirs(dataset_dir, exist_ok=True)
-        safe_name = f.filename.replace('/', '_').replace('\\', '_')
+        safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', os.path.basename(f.filename))
         dest = os.path.join(dataset_dir, safe_name)
         f.save(dest)
         return jsonify({'success': True, 'path': dest, 'filename': safe_name})
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)})
+        logger.exception('dataset upload failed')
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 
 @app.route('/api/upload_database', methods=['POST'])
@@ -4784,6 +4861,8 @@ def upload_database():
     try:
         if 'database' not in request.files:
             return jsonify({'success': False, 'error': 'No database file provided'}), 400
+        if (request.content_length or 0) > 256 * 1024 * 1024:
+            return jsonify({'success': False, 'error': 'Database file exceeds 256MB'}), 413
 
         file = request.files['database']
         if not file.filename:
@@ -4798,11 +4877,16 @@ def upload_database():
             import gzip as gzip_mod
             decompressed_path = tmp_path + '.decompressed.db'
             try:
+                decompressed = 0
+                DECOMPRESSED_CAP = 1024 * 1024 * 1024  # 1 GiB — gzip-bomb guard
                 with gzip_mod.open(tmp_path, 'rb') as gz_in, open(decompressed_path, 'wb') as db_out:
                     while True:
                         chunk = gz_in.read(256 * 1024)
                         if not chunk:
                             break
+                        decompressed += len(chunk)
+                        if decompressed > DECOMPRESSED_CAP:
+                            raise ValueError('Decompressed database exceeds 1 GiB')
                         db_out.write(chunk)
                 os.remove(tmp_path)
                 tmp_path = decompressed_path
@@ -4844,6 +4928,15 @@ def upload_database():
                 dst_test_cols = [r[1] for r in dst_conn.execute('PRAGMA table_info(test_configurations)').fetchall()]
                 src_test_cols = [r['name'] for r in src_conn.execute('PRAGMA table_info(test_configurations)').fetchall()]
                 common_test_cols = [c for c in src_test_cols if c in dst_test_cols and c not in ('id', 'run_id')]
+
+                # Column names from an uploaded database are interpolated into
+                # INSERT statements below — reject anything that isn't a plain identifier.
+                import re as _re
+                _ident = _re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+                if (any(not _ident.match(c) for c in common_run_cols)
+                        or any(not _ident.match(c) for c in common_test_cols)):
+                    src_conn.close()
+                    return jsonify({'success': False, 'error': 'Unsafe column name in uploaded database'}), 400
 
                 for src_run in src_runs:
                     src_run_dict = dict(src_run)
@@ -4889,7 +4982,6 @@ def upload_database():
                         imported_tests += 1
 
                     if has_history:
-                        import re as _re
                         _ident = _re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 
                         def _quote_ident(name: str) -> str:
@@ -4981,7 +5073,8 @@ def download_manifest(run_id, config_name, manifest_type):
             }), 404
 
         yaml_content = manifests[manifest_type]
-        filename = f"{config_name}-{manifest_type}.yaml"
+        from web.app_context import safe_download_filename
+        filename = safe_download_filename(f"{config_name}-{manifest_type}.yaml", 'manifest.yaml')
 
         return Response(
             yaml_content,
@@ -5026,7 +5119,8 @@ def download_profile(run_id, config_name, profile_name):
             }), 404
 
         data = base64.b64decode(profiles[profile_name])
-        filename = f"{config_name}-{profile_name}"
+        from web.app_context import safe_download_filename
+        filename = safe_download_filename(f"{config_name}-{profile_name}", 'profile.bin')
 
         return Response(
             data,

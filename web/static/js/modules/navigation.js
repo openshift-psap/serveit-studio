@@ -1,5 +1,12 @@
 // navigation.js — Wizard step navigation, optimization start/stop
 
+// JS-string-literal escape for values embedded inside inline handlers
+// (onchange="fn('<here>')"), then HTML-attribute escape. k8s names can't
+// contain quotes anyway; this is defense-in-depth.
+function _jsArg(value) {
+    return escapeHtml(String(value == null ? '' : value).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+}
+
 function selectNetwork(netId) {
     document.getElementById('selected-network-type').value = netId;
     config.network_type = netId;
@@ -503,8 +510,8 @@ window.renderClusterResources = function(data, opts) {
                 var isChecked = savedNadNames.length > 0 ? savedNadNames.indexOf(nad.name) !== -1 : nad.name === 'multi-nic-inference';
                 nadHtml += '<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;margin-bottom:4px;background:white;border:1px solid #bae6fd;border-radius:6px;cursor:pointer;">';
                 nadHtml += '<input type="checkbox" ' + (isChecked ? 'checked' : '') +
-                    ' onchange="toggleNad(\'' + nad.name + '\',\'' + nad.namespace + '\',this.checked)" style="width:16px;height:16px;">';
-                nadHtml += '<span style="font-size:0.9em;font-weight:600;color:#1e293b;">' + nad.name + '</span>';
+                    ' onchange="toggleNad(\'' + _jsArg(nad.name) + '\',\'' + _jsArg(nad.namespace) + '\',this.checked)" style="width:16px;height:16px;">';
+                nadHtml += '<span style="font-size:0.9em;font-weight:600;color:#1e293b;">' + escapeHtml(nad.name) + '</span>';
                 nadHtml += '</label>';
             });
             // Subnet mode toggle for NAD
@@ -551,12 +558,12 @@ window.renderClusterResources = function(data, opts) {
                 var vendorInfo = p.vendor === '15b3' ? 'Mellanox' : (p.vendor || 'unknown');
                 srHtml += '<label style="display:flex;align-items:flex-start;gap:8px;padding:8px 10px;margin-bottom:4px;background:white;border:1px solid #e9d5ff;border-radius:6px;cursor:pointer;">';
                 srHtml += '<input type="checkbox" ' + (isChecked ? 'checked' : '') +
-                    ' onchange="toggleSriovPolicy(\'' + p.resourceName + '\',this.checked)" style="width:16px;height:16px;margin-top:2px;">';
+                    ' onchange="toggleSriovPolicy(\'' + _jsArg(p.resourceName) + '\',this.checked)" style="width:16px;height:16px;margin-top:2px;">';
                 srHtml += '<div>';
-                srHtml += '<div style="font-weight:600;font-size:0.9em;color:#1e293b;">' + p.name + rdmaBadge + '</div>';
-                srHtml += '<div style="font-size:0.8em;color:#64748b;">' + vendorInfo +
-                    (p.deviceID ? ' (' + p.deviceID + ')' : '') +
-                    ' · ' + p.numVfs + ' VFs · MTU ' + p.mtu + '</div>';
+                srHtml += '<div style="font-weight:600;font-size:0.9em;color:#1e293b;">' + escapeHtml(p.name) + rdmaBadge + '</div>';
+                srHtml += '<div style="font-size:0.8em;color:#64748b;">' + escapeHtml(vendorInfo) +
+                    (p.deviceID ? ' (' + escapeHtml(p.deviceID) + ')' : '') +
+                    ' · ' + escapeHtml(p.numVfs) + ' VFs · MTU ' + escapeHtml(p.mtu) + '</div>';
                 srHtml += '</div></label>';
             });
             // Subnet mode toggle
@@ -606,7 +613,7 @@ window.renderClusterResources = function(data, opts) {
             shHtml += '<select id="shared-device-select" onchange="selectSharedDevice(this.value);" style="width:100%;padding:8px 12px;border:1.5px solid #fde68a;border-radius:6px;font-size:0.9em;">';
             var savedShared = config.selected_shared_device || sharedResources[0];
             sharedResources.forEach(function(r) {
-                shHtml += '<option value="' + r + '"' + (r === savedShared ? ' selected' : '') + '>' + r + '</option>';
+                shHtml += '<option value="' + escapeHtml(r) + '"' + (r === savedShared ? ' selected' : '') + '>' + escapeHtml(r) + '</option>';
             });
             shHtml += '</select></div>';
 
@@ -665,10 +672,10 @@ window.renderClusterResources = function(data, opts) {
                 draHtml += '<label style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;margin-bottom:6px;background:' + bg + ';border:' + border + ';border-radius:6px;cursor:pointer;">';
                 var extRes = cls.extendedResourceName || '';
                 draHtml += '<input type="checkbox" ' + (isChecked ? 'checked' : '') +
-                    ' onchange="toggleDraDeviceClass(\'' + name + '\',this.checked,\'' + extRes + '\')" style="width:16px;height:16px;margin-top:2px;flex-shrink:0;">';
+                    ' onchange="toggleDraDeviceClass(\'' + _jsArg(name) + '\',this.checked,\'' + _jsArg(extRes) + '\')" style="width:16px;height:16px;margin-top:2px;flex-shrink:0;">';
                 draHtml += '<div style="min-width:0;">';
                 draHtml += '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">';
-                draHtml += '<span style="font-size:0.88em;font-weight:700;color:#1e293b;">' + name + '</span>';
+                draHtml += '<span style="font-size:0.88em;font-weight:700;color:#1e293b;">' + escapeHtml(name) + '</span>';
                 draHtml += '<span style="font-size:0.88em;color:#64748b;font-weight:400;">— ' + meta.label + '</span>' + badge;
                 draHtml += '</div>';
                 draHtml += '<div style="font-size:0.78em;color:#475569;margin-top:2px;line-height:1.4;">' + meta.desc + '</div>';
