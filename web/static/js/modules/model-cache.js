@@ -113,8 +113,8 @@
     // ── Full-page download progress overlay ─────────────────────────────
     // Blocking overlay on the model step, live from the moment the user
     // confirms "Start Download" until the result broadcast arrives. It parses
-    // the job's "Downloaded: N/M files (P%)" console lines for a determinate
-    // bar. It is not user-dismissable while downloading: overlays have no
+    // the job's "Downloaded: N/M files" console lines for a determinate
+    // files-based bar. It is not user-dismissable while downloading: overlays have no
     // backdrop/Escape dismissal and no close control is rendered, so the
     // model page stays blocked until the download reaches a terminal state.
     function _fmtDlElapsed(totalSeconds) {
@@ -691,19 +691,20 @@
         });
 
         // Drive the blocking progress overlay from the job's console lines.
-        // The download job prints "📥 Downloaded: N/M files (P%)" once per
-        // file; the info-type timestamp prefix is tolerated by the regexes.
+        // The download job prints "📥 Downloaded: N/M files" once per blob
+        // completion (a trailing legacy "(P%)" is tolerated); the info-type
+        // timestamp prefix is tolerated by the regex.
         socket.on('console_log', function (data) {
             if (window._modelDownloadState !== 'downloading') return;
             var msg = (data && data.message) || '';
-            var dl = /Downloaded:\s*(\d+)\s*\/\s*(\d+)\s*files[^%]*?(\d+)%/.exec(msg);
+            var dl = /Downloaded:\s*(\d+)\s*\/\s*(\d+)\s*files/.exec(msg);
             var bar = _dlEl('model-download-progress-bar');
             var statusEl = _dlEl('model-download-progress-status');
             var detail = _dlEl('model-download-progress-detail');
             if (dl) {
                 var count = parseInt(dl[1], 10);
                 var total = parseInt(dl[2], 10);
-                var pct = parseInt(dl[3], 10);
+                var pct = total > 0 ? Math.round(100 * count / total) : 0;
                 if (bar) bar.style.width = pct + '%';
                 if (detail) detail.textContent = count + ' / ' + total + ' files';
                 if (statusEl) statusEl.textContent = 'Downloading model files…';
