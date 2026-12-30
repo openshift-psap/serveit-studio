@@ -677,7 +677,7 @@ function toggleEppApplyTuned(enabled) {
 }
 
 function setEppDefaultVersion(ver) {
-    if (ver === 'auto' || !ver) ver = '3.6';
+    if (ver === 'auto' || !ver) ver = '3.5';
     config.epp_default_version = ver;
     // Update card visuals — selected gets purple border + highlight
     document.querySelectorAll('[data-epp-default]').forEach(function(el) {
@@ -695,7 +695,7 @@ function setEppDefaultVersion(ver) {
 
 function restoreEppDefaultVersion() {
     var v = config.epp_default_version;
-    if (!v || v === 'auto') v = '3.6';
+    if (!v || v === 'auto') v = '3.5';
     setEppDefaultVersion(v);
 }
 // Fallback delegates in case inline onclick is blocked (CSP/proxy overlay)

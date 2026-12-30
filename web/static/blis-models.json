@@ -312,13 +312,13 @@
     "category": "Large MoE (100B+)"
   },
   {
-    "id": "MiniMaxAI/MiniMax-M3.1-Flash",
+    "id": "minimax-m3.1-flash",
     "name": "minimax-m3.1-flash",
     "description": "MiniMaxM3Sparse architecture, ~230B params (MoE)",
     "category": "Large MoE (100B+)"
   },
   {
-    "id": "MiniMaxAI/MiniMax-M3.1-Flash",
+    "id": "minimax-m3.1-flash-dspark",
     "name": "minimax-m3.1-flash-dspark",
     "description": "DSparkMiniMaxDraftModel architecture, ~230B params (MoE)",
     "category": "Large MoE (100B+)"

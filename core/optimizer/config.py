@@ -103,7 +103,7 @@ class RecipeOptimizerConfig:
     # EPP configuration
     epp_custom_enabled: bool = True  # False = use llm-d default EPP config
     epp_preset: str = "balanced"  # 'auto', 'balanced', 'cache_optimized', 'queue_balanced', 'latency_aware', 'custom'
-    epp_default_version: str = "3.6"  # upstream default era when preset is default: 3.5, 3.6 (auto→3.6 legacy)
+    epp_default_version: str = "3.5"  # upstream default era when preset is default: 3.5, 3.6 (auto→3.5)
     epp_calibrate_affinity: bool = True  # measure peakPrefillThroughput + set workload-aware maxTTFTPenaltyMs (recommended ON)
     epp_benchmark: bool = False  # Benchmark multiple EPP strategies
     epp_config: Optional[Dict] = None  # Custom plugin weights and parameters

@@ -1414,7 +1414,7 @@ data:
                 advanced_vllm_custom_enabled=advanced_vllm_custom_enabled,
                 epp_custom_enabled=epp_custom_enabled,
                 epp_preset=epp_preset,
-                epp_default_version=_get("epp_default_version", "3.6") or "3.6",
+                epp_default_version=_get("epp_default_version", "3.5") or "3.5",
                 epp_benchmark=epp_benchmark,
                 epp_calibrate_affinity=bool(_get("epp_calibrate_affinity", True)),
                 dataset_source_mode=_get("dataset_source_mode", "synthetic") or "synthetic",

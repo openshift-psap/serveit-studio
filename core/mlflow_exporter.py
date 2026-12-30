@@ -222,9 +222,9 @@ def _describe_run(run_dict, run_config, tests):
     kind = "BLIS" if blis else "Real"
     trace = (cfg.get("dataset_source_mode") or "").lower() == "wekatrace"
     lora = bool(cfg.get("lora_enabled"))
-    epp = cfg.get("epp_default_version") or "3.6"
+    epp = cfg.get("epp_default_version") or "3.5"
     if epp == "auto":
-        epp = "3.6"
+        epp = "3.5"
     alpha = None
     ecfg = cfg.get("epp_config")
     if isinstance(ecfg, dict):
