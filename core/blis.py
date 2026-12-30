@@ -966,10 +966,18 @@ pools:
         """Return a server-readable path for the traces file.
 
         The traces bundle lives on shared storage (/mnt/storage/blis/traces).
-        Returns the path as-is when readable, otherwise None.
+        Returns the path as-is when readable, otherwise tries known fallbacks.
         """
-        if os.path.isfile(traces_path):
-            return traces_path
+        candidates = [traces_path]
+        # Fallback locations for the 1.8G Weka bundle (historical paths)
+        for cand in ("/mnt/storage/blis/traces/cc-traces-weka.jsonl",
+                     "/mnt/storage/tmp/cc-traces-weka.jsonl",
+                     "/app/traces/cc-traces-weka.jsonl"):
+            if cand not in candidates:
+                candidates.append(cand)
+        for cand in candidates:
+            if cand and os.path.isfile(cand):
+                return cand
         return None
 
     @staticmethod

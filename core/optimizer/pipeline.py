@@ -2528,6 +2528,9 @@ class RecipeOptimizer(
             else:
                 self.log("   BLIS: WekaTrace conversion failed — falling back "
                          "to the synthetic workload shape", "warn")
+                # Allow synthetic fallback even when use_trace was true but trace
+                # files were missing/unreadable — don't fail the test outright.
+                use_trace = False
         if sim is None and not use_trace:
             _instances = int(getattr(test_config, "replicas", None)
                              or getattr(test_config, "num_pods", 1) or 1)
