@@ -72,7 +72,7 @@ function restoreModelSelection() {
     var toggle = document.getElementById('custom-model-enabled');
     var inCatalog = catalog ? catalog.some(function (m) { return m.id === config.model; }) : false;
 
-    if (catalog && (inCatalog || config.use_blis)) {
+    if (catalog && inCatalog) {
         // Default OFF — nothing custom about a catalogued model. Never leave a
         // stale knob ON (it dead-ends the gallery).
         if (toggle && toggle.checked) {
@@ -86,6 +86,23 @@ function restoreModelSelection() {
         var od = document.getElementById('model-or-divider');
         if (gs) { gs.style.opacity = '1'; gs.style.pointerEvents = 'auto'; }
         if (od) { od.style.opacity = '1'; }
+        return;
+    }
+    if (catalog && !inCatalog && config.use_blis) {
+        // BLIS mode: model not in simulator catalog — knob must stay OFF
+        // (custom is hidden), but the model is invalid. Keep gallery enabled;
+        // wizard.js will clear config.model and block Step 3.
+        if (toggle && toggle.checked) {
+            toggle.checked = false;
+            var body2 = document.getElementById('custom-model-body');
+            if (body2) body2.style.display = 'none';
+            var sw2 = document.getElementById('custom-model-switch');
+            if (sw2) { sw2.style.background = '#ccc'; sw2.querySelector('span').style.transform = 'translateX(0)'; }
+        }
+        var gs3 = document.getElementById('model-gallery-section');
+        var od3 = document.getElementById('model-or-divider');
+        if (gs3) { gs3.style.opacity = '1'; gs3.style.pointerEvents = 'auto'; }
+        if (od3) { od3.style.opacity = '1'; }
         return;
     }
     if (catalog && !inCatalog && !config.use_blis) {

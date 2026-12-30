@@ -970,6 +970,12 @@ document.getElementById('next-step3').addEventListener('click', () => {
         logToConsole('❌ Please select a model', 'error');
         return;
     }
+    // BLIS gate: model must be in the simulator catalog — stale server
+    // state can still carry a non-catalogue id after the gallery cleared it
+    if (config.use_blis && typeof allModels !== 'undefined' && allModels.length && !allModels.some(function(m){ return m.id === config.model; })) {
+        logToConsole('❌ This model is not in the BLIS catalog — pick a catalogued model from the gallery', 'error');
+        return;
+    }
     logToConsole(`\n📋 Step 3 Complete: Model = ${config.model}`, 'success');
     if (config.hf_token) {
         logToConsole(`   HuggingFace token provided`, 'info');

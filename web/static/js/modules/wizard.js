@@ -125,8 +125,18 @@ function loadModelGallery() {
             if (config.use_blis && config.model &&
                 !models.some(m => m.id === config.model)) {
                 document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
+                // Clear stale verified state that would otherwise leak back via
+                // save_config race and let Step 3 complete with an invalid model.
                 config.model = null;
+                config.model_cache_verified = false;
+                config.model_cache_verified_for = null;
+                config.model_cache_verified_dest = null;
+                config.model_cache_ready = false;
+                try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
                 saveConfig();
+                // Force-disable Next until a catalogued model is picked
+                var _next3 = document.getElementById('next-step3');
+                if (_next3) { _next3.disabled = true; _next3.style.opacity = '0.5'; _next3.style.cursor = 'not-allowed'; }
                 if (typeof logToConsole === 'function') {
                     logToConsole('🔬 BLIS enabled: previously selected model is not in the BLIS catalog — selection cleared. Pick a catalogued model.', 'warning');
                 }
