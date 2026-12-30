@@ -1,326 +1,716 @@
 [
   {
-    "id": "Qwen/Qwen2.5-0.5B-Instruct",
-    "name": "qwen2.5-0.5b-instruct",
-    "description": "Qwen2 architecture, ~0.5B params",
+    "id": "ibm-granite/granite-vision-5.0-4b",
+    "name": "granite-vision-5.0-4b",
+    "description": "Granite4VisionForConditionalGeneration architecture, ~4B params",
     "category": "Small (<8B)"
   },
   {
-    "id": "Qwen/Qwen2.5-0.5B-Instruct",
-    "name": "qwen2.5-0.5b-instruct",
-    "description": "Qwen2 architecture, ~0.5B params \u2014 on model cache (local overlay)",
+    "id": "poolside/Laguna-S-2.1-NVFP4",
+    "name": "laguna-s-2.1-nvfp4",
+    "description": "LagunaForCausalLM architecture, ~2B params (MoE)",
+    "category": "Small (<8B)"
+  },
+  {
+    "id": "poolside/Laguna-XS-2.1-NVFP4",
+    "name": "laguna-xs-2.1-nvfp4",
+    "description": "LagunaForCausalLM architecture, ~2B params (MoE)",
     "category": "Small (<8B)"
   },
   {
     "id": "meta-llama/Llama-2-7b-hf",
     "name": "llama-2-7b-hf",
-    "description": "Llama architecture, ~7B params",
+    "description": "LlamaForCausalLM architecture, ~7B params",
     "category": "Small (<8B)"
   },
   {
     "id": "mistralai/Mixtral-8x7B-v0.1",
     "name": "mixtral-8x7b-v0.1",
-    "description": "Mixtral architecture, ~7B params",
+    "description": "MixtralForCausalLM architecture, ~7B params (MoE)",
+    "category": "Small (<8B)"
+  },
+  {
+    "id": "facebook/opt-350m",
+    "name": "opt-350m",
+    "description": "OPTForCausalLM architecture, ~0.4B params",
+    "category": "Small (<8B)"
+  },
+  {
+    "id": "Qwen/Qwen2.5-0.5B-Instruct",
+    "name": "qwen2.5-0.5b-instruct",
+    "description": "Qwen2ForCausalLM architecture, ~0.5B params",
     "category": "Small (<8B)"
   },
   {
     "id": "Qwen/Qwen2.5-7B-Instruct",
     "name": "qwen2.5-7b-instruct",
-    "description": "Qwen2 architecture, ~7B params",
+    "description": "Qwen2ForCausalLM architecture, ~7B params",
     "category": "Small (<8B)"
-  },
-  {
-    "id": "meta-llama/Llama-3.1-8B-Instruct",
-    "name": "llama-3.1-8b-instruct",
-    "description": "Llama architecture, ~8B params",
-    "category": "Medium (8-30B)"
-  },
-  {
-    "id": "mistralai/Mistral-Nemo-Instruct-2407",
-    "name": "mistral-nemo-instruct-2407",
-    "description": "Mistral architecture, ~12B params",
-    "category": "Medium (8-30B)"
-  },
-  {
-    "id": "Qwen/Qwen3-14B",
-    "name": "qwen3-14b",
-    "description": "Qwen3 architecture, ~14B params",
-    "category": "Medium (8-30B)"
   },
   {
     "id": "deepseek-ai/DeepSeek-V2-Lite",
     "name": "deepseek-v2-lite",
-    "description": "DeepseekV2 architecture, ~16B params",
+    "description": "DeepseekV2ForCausalLM architecture, ~16B params (MoE)",
     "category": "Medium (8-30B)"
   },
   {
-    "id": "RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic",
-    "name": "llama-4-scout-17b-16e-instruct-fp8-dynamic",
-    "description": "Llama4 architecture, ~17B params",
+    "id": "RedHatAI/gemma-4-26B-A4B-it",
+    "name": "gemma-4-26b-a4b-it",
+    "description": "Gemma4ForConditionalGeneration architecture, ~26B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "RedHatAI/gemma-4-26B-A4B-it-FP8-dynamic",
+    "name": "gemma-4-26b-a4b-it-fp8-dynamic",
+    "description": "Gemma4ForConditionalGeneration architecture, ~26B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "openai/gpt-oss-20b",
+    "name": "gpt-oss-20b",
+    "description": "GptOssForCausalLM architecture, ~20B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "ibm-granite/granite-guardian-4.1-8b",
+    "name": "granite-guardian-4.1-8b",
+    "description": "GraniteForCausalLM architecture, ~8B params",
     "category": "Medium (8-30B)"
   },
   {
     "id": "thinkingmachines/Inkling",
     "name": "inkling",
-    "description": "Inkling architecture, ~20B params",
+    "description": "InklingForConditionalGeneration architecture, ~20B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "thinkingmachines/Inkling-2-Small",
+    "name": "inkling-2-small",
+    "description": "Inkling2ForConditionalGeneration architecture, ~20B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "thinkingmachines/Inkling-2-Small-MXFP8",
+    "name": "inkling-2-small-mxfp8",
+    "description": "Inkling2ForConditionalGeneration architecture, ~20B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "thinkingmachines/Inkling-NVFP4",
+    "name": "inkling-nvfp4",
+    "description": "InklingForConditionalGeneration architecture, ~20B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "meta-llama/Llama-3.1-8B-Instruct",
+    "name": "llama-3.1-8b-instruct",
+    "description": "LlamaForCausalLM architecture, ~8B params",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    "name": "llama-4-maverick-17b-128e-instruct",
+    "description": "Llama4ForConditionalGeneration architecture, ~17B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic",
+    "name": "llama-4-scout-17b-16e-instruct-fp8-dynamic",
+    "description": "Llama4ForConditionalGeneration architecture, ~17B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "meituan-longcat/LongCat-Flash-Lite-FP8",
+    "name": "longcat-flash-lite-fp8",
+    "description": "LongcatFlashNgramForCausalLM architecture, ~27B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+    "name": "mimo-v2-flash",
+    "description": "MiMoV2ForCausalLM architecture, ~20B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "XiaomiMiMo/MiMo-V2.5",
+    "name": "mimo-v2.5",
+    "description": "MiMoV2ForCausalLM architecture, ~20B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "mistralai/Mistral-Nemo-Instruct-2407",
+    "name": "mistral-nemo-instruct-2407",
+    "description": "MistralForCausalLM architecture, ~12B params",
     "category": "Medium (8-30B)"
   },
   {
     "id": "mistralai/Mixtral-8x22B-v0.1",
     "name": "mixtral-8x22b-v0.1",
-    "description": "Mixtral architecture, ~22B params",
+    "description": "MixtralForCausalLM architecture, ~22B params (MoE)",
     "category": "Medium (8-30B)"
   },
   {
-    "id": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
-    "name": "nemotron-3.5-lightning-30b-a3b-bf16",
-    "description": "NemotronH architecture, ~30B params (MoE)",
-    "category": "Large (30B+)"
+    "id": "Qwen/Qwen3-14B",
+    "name": "qwen3-14b",
+    "description": "Qwen3ForCausalLM architecture, ~14B params",
+    "category": "Medium (8-30B)"
   },
   {
-    "id": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4",
-    "name": "nemotron-3.5-lightning-30b-a3b-nvfp4",
-    "description": "NemotronH architecture, ~30B params (MoE)",
-    "category": "Large (30B+)"
+    "id": "Qwen/Qwen3.8-27B",
+    "name": "qwen3.8-27b",
+    "description": "Qwen3_5ForConditionalGeneration architecture, ~27B params",
+    "category": "Medium (8-30B)"
   },
   {
-    "id": "Qwen/Qwen3-30B-A3B",
-    "name": "qwen3-30b-a3b",
-    "description": "Qwen3Moe architecture, ~30B params (MoE)",
-    "category": "Large (30B+)"
+    "id": "RedHatAI/Qwen3.8-27B-INT4",
+    "name": "qwen3.8-27b-int4",
+    "description": "Qwen3_5ForConditionalGeneration architecture, ~27B params",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "Qwen/Qwen3.8-Flash-Next",
+    "name": "qwen3.8-flash-next",
+    "description": "Qwen4ExpForConditionalGeneration architecture, ~27B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "Qwen/Qwen3.8-Flash-Next-FP8",
+    "name": "qwen3.8-flash-next-fp8",
+    "description": "Qwen4ExpForConditionalGeneration architecture, ~27B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "nvidia/Qwen3.8-Flash-Next-NVFP4",
+    "name": "qwen3.8-flash-next-nvfp4",
+    "description": "Qwen4ExpForConditionalGeneration architecture, ~27B params (MoE)",
+    "category": "Medium (8-30B)"
+  },
+  {
+    "id": "RadixArk/Qwen3.8-Flash-Next-NVFP4",
+    "name": "qwen3.8-flash-next-nvfp4-radixark",
+    "description": "Qwen4ExpForConditionalGeneration architecture, ~27B params (MoE)",
+    "category": "Medium (8-30B)"
   },
   {
     "id": "codellama/CodeLlama-34b-Instruct-hf",
     "name": "codellama-34b-instruct-hf",
-    "description": "Llama architecture, ~34B params",
+    "description": "LlamaForCausalLM architecture, ~34B params",
     "category": "Large (30B+)"
   },
   {
-    "id": "01-ai/Yi-34B",
-    "name": "yi-34b",
-    "description": "Llama architecture, ~34B params",
+    "id": "google/gemma-4-31B-it",
+    "name": "gemma-4-31b-it",
+    "description": "Gemma4ForConditionalGeneration architecture, ~31B params",
     "category": "Large (30B+)"
   },
   {
-    "id": "Qwen/Qwen3.6-35B-A3B",
-    "name": "qwen3.6-35b-a3b",
-    "description": "Qwen3_5Moe architecture, ~35B params (MoE)",
+    "id": "RedHatAI/gemma-4-31B-it-FP8-dynamic",
+    "name": "gemma-4-31b-it-fp8-dynamic",
+    "description": "Gemma4ForConditionalGeneration architecture, ~31B params",
+    "category": "Large (30B+)"
+  },
+  {
+    "id": "ibm-granite/granite-4.2-30b",
+    "name": "granite-4.2-30b",
+    "description": "GraniteForCausalLM architecture, ~30B params",
+    "category": "Large (30B+)"
+  },
+  {
+    "id": "tencent/Hy3-FP8",
+    "name": "hy3-fp8",
+    "description": "HYV3ForCausalLM architecture, ~30B params (MoE)",
+    "category": "Large (30B+)"
+  },
+  {
+    "id": "tencent/Hy4-flash",
+    "name": "hy4-flash",
+    "description": "HYV4FlashForConditionalGeneration architecture, ~30B params (MoE)",
     "category": "Large (30B+)"
   },
   {
     "id": "meta-llama/Llama-2-70b-hf",
     "name": "llama-2-70b-hf",
-    "description": "Llama architecture, ~70B params",
+    "description": "LlamaForCausalLM architecture, ~70B params",
     "category": "Large (30B+)"
   },
   {
     "id": "meta-llama/Llama-3.1-70B-Instruct",
     "name": "llama-3.1-70b-instruct",
-    "description": "Llama architecture, ~70B params",
+    "description": "LlamaForCausalLM architecture, ~70B params",
     "category": "Large (30B+)"
+  },
+  {
+    "id": "nvidia/Llama-3.3-70B-Instruct-FP4",
+    "name": "llama-3.3-70b-instruct-fp4",
+    "description": "LlamaForCausalLM architecture, ~70B params",
+    "category": "Large (30B+)"
+  },
+  {
+    "id": "nvidia/Llama-3.3-70B-Instruct-FP8",
+    "name": "llama-3.3-70b-instruct-fp8",
+    "description": "LlamaForCausalLM architecture, ~70B params",
+    "category": "Large (30B+)"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+    "name": "nemotron-3.5-lightning-30b-a3b-bf16",
+    "description": "NemotronHForCausalLM architecture, ~30B params (MoE)",
+    "category": "Large (30B+)"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4",
+    "name": "nemotron-3.5-lightning-30b-a3b-nvfp4",
+    "description": "NemotronHForCausalLM architecture, ~30B params (MoE)",
+    "category": "Large (30B+)"
+  },
+  {
+    "id": "Qwen/Qwen3-30B-A3B",
+    "name": "qwen3-30b-a3b",
+    "description": "Qwen3MoeForCausalLM architecture, ~30B params (MoE)",
+    "category": "Large (30B+)"
+  },
+  {
+    "id": "Qwen/Qwen3-VL-32B-Instruct",
+    "name": "qwen3-vl-32b-instruct",
+    "description": "Qwen3VLForConditionalGeneration architecture, ~32B params",
+    "category": "Large (30B+)"
+  },
+  {
+    "id": "Qwen/Qwen3.6-35B-A3B",
+    "name": "qwen3.6-35b-a3b",
+    "description": "Qwen3_5MoeForConditionalGeneration architecture, ~35B params (MoE)",
+    "category": "Large (30B+)"
+  },
+  {
+    "id": "01-ai/Yi-34B",
+    "name": "yi-34b",
+    "description": "LlamaForCausalLM architecture, ~34B params",
+    "category": "Large (30B+)"
+  },
+  {
+    "id": "lmsys/EAGLE3-gpt-oss-120b-bf16",
+    "name": "eagle3-gpt-oss-120b-bf16",
+    "description": "LlamaForCausalLMEagle3 architecture, ~120B params",
+    "category": "Large MoE (100B+)"
   },
   {
     "id": "openai/gpt-oss-120b",
     "name": "gpt-oss-120b",
-    "description": "GptOss architecture, ~120B params (MoE)",
+    "description": "GptOssForCausalLM architecture, ~120B params (MoE)",
     "category": "Large MoE (100B+)"
   },
   {
     "id": "MiniMaxAI/MiniMax-M2.5",
     "name": "minimax-m2.5",
-    "description": "MiniMaxM2 architecture, ~230B params (MoE)",
+    "description": "MiniMaxM2ForCausalLM architecture, ~230B params (MoE)",
+    "category": "Large MoE (100B+)"
+  },
+  {
+    "id": "nvidia/MiniMax-M2.5-NVFP4",
+    "name": "minimax-m2.5-nvfp4",
+    "description": "MiniMaxM2ForCausalLM architecture, ~230B params (MoE)",
     "category": "Large MoE (100B+)"
   },
   {
     "id": "MiniMaxAI/MiniMax-M2.7",
     "name": "minimax-m2.7",
-    "description": "MiniMaxM2 architecture, ~230B params (MoE)",
+    "description": "MiniMaxM2ForCausalLM architecture, ~230B params (MoE)",
     "category": "Large MoE (100B+)"
   },
   {
     "id": "MiniMaxAI/MiniMax-M3",
     "name": "minimax-m3",
-    "description": "MiniMaxM3Sparse architecture, ~230B params (MoE)",
-    "category": "Large MoE (100B+)"
-  },
-  {
-    "id": "zai-org/GLM-5-FP8",
-    "name": "glm-5",
-    "description": "GlmMoeDsa architecture, ~355B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "zai-org/GLM-5.2",
-    "name": "glm-5.2",
-    "description": "GlmMoeDsa architecture, ~355B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "zai-org/GLM-5.2-FP8",
-    "name": "glm-5.2-fp8",
-    "description": "GlmMoeDsa architecture, ~355B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "zai-org/GLM-5.3",
-    "name": "glm-5.3",
-    "description": "GlmMoeDsa architecture, ~355B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "zai-org/GLM-5.3-Flash",
-    "name": "glm-5.3-flash",
-    "description": "Glm5Next architecture, ~355B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "Qwen/Qwen3.5-397B-A17B",
-    "name": "qwen3.5-397b-a17b",
-    "description": "Qwen3_5Moe architecture, ~397B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "Qwen/Qwen3.5-397B-A17B-FP8",
-    "name": "qwen3.5-397b-a17b-fp8",
-    "description": "Qwen3_5Moe architecture, ~397B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
-    "name": "nemotron-3-ultra-550b-a55b-bf16",
-    "description": "NemotronH architecture, ~550B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4",
-    "name": "nemotron-3-ultra-550b-a55b-nvfp4",
-    "description": "NemotronH architecture, ~550B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "deepseek-ai/DeepSeek-R1-0528",
-    "name": "deepseek-r1-0528",
-    "description": "DeepseekV3 architecture, ~671B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "deepseek-ai/DeepSeek-V3",
-    "name": "deepseek-v3",
-    "description": "DeepseekV3 architecture, ~671B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "deepseek-ai/DeepSeek-V4-Pro",
-    "name": "deepseek-v4-pro",
-    "description": "DeepseekV4 architecture, ~671B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "deepseek-ai/DeepSeek-V4-Pro-0813",
-    "name": "deepseek-v4-pro-0813",
-    "description": "DeepseekV4 architecture, ~671B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "nvidia/DeepSeek-V4-Pro-NVFP4",
-    "name": "deepseek-v4-pro-nvfp4",
-    "description": "DeepseekV4 architecture, ~671B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "deepseek-ai/DeepSeek-V4.1-Flash",
-    "name": "deepseek-v4.1-flash",
-    "description": "DeepseekV41 architecture, ~671B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "Inferact/Muse-Spark-Open-DSpark",
-    "name": "muse-spark-open-dspark",
-    "description": "MuseSparkDSparkModel architecture, ~816B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "moonshotai/Kimi-K2.5",
-    "name": "kimi-k2.5",
-    "description": "KimiK25 architecture, ~1000B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "moonshotai/Kimi-K2.6",
-    "name": "kimi-k2.6",
-    "description": "KimiK25 architecture, ~1000B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "moonshotai/Kimi-K3",
-    "name": "kimi-k3",
-    "description": "KimiK3 architecture, ~1000B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "moonshotai/Kimi-K3.1-Pro",
-    "name": "kimi-k3.1",
-    "description": "KimiK31 architecture, ~1000B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "nvidia/Kimi-K2.5-NVFP4",
-    "name": "kimi-k2.5-nvfp4",
-    "description": "KimiK25 architecture, ~1000B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "Inferact/Kimi-K3-DSpark",
-    "name": "kimi-k3-dspark",
-    "description": "K3DSparkModel architecture, ~1000B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "Inferact/Kimi-K3.1-Pro-DSpark-preview",
-    "name": "kimi-k3.1-dspark",
-    "description": "K3DSparkModel architecture, ~1000B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "nvidia/MiniMax-M2.5-NVFP4",
-    "name": "minimax-m2.5-nvfp4",
-    "description": "MiniMaxM2 architecture, ~230B params (MoE)",
+    "description": "MiniMaxM3SparseForConditionalGeneration architecture, ~230B params (MoE)",
     "category": "Large MoE (100B+)"
   },
   {
     "id": "Inferact/MiniMax-M3-EAGLE3",
     "name": "minimax-m3-eagle3",
-    "description": "LlamaEagle3 architecture, ~230B params (MoE)",
+    "description": "LlamaForCausalLMEagle3 architecture, ~230B params",
     "category": "Large MoE (100B+)"
   },
   {
     "id": "Inferact/MiniMax-M3-EAGLE3-GQA",
     "name": "minimax-m3-eagle3-gqa",
-    "description": "LlamaEagle3 architecture, ~230B params (MoE)",
+    "description": "LlamaForCausalLMEagle3 architecture, ~230B params",
     "category": "Large MoE (100B+)"
   },
   {
     "id": "MiniMaxAI/MiniMax-M3-MXFP8",
     "name": "minimax-m3-mxfp8",
-    "description": "MiniMaxM3Sparse architecture, ~230B params (MoE)",
+    "description": "MiniMaxM3SparseForConditionalGeneration architecture, ~230B params (MoE)",
     "category": "Large MoE (100B+)"
   },
   {
     "id": "nvidia/MiniMax-M3-NVFP4",
     "name": "minimax-m3-nvfp4",
-    "description": "MiniMaxM3Sparse architecture, ~230B params (MoE)",
+    "description": "MiniMaxM3SparseForConditionalGeneration architecture, ~230B params (MoE)",
     "category": "Large MoE (100B+)"
   },
   {
     "id": "minimax-m3.1-flash",
     "name": "minimax-m3.1-flash",
-    "description": "MiniMaxM3Sparse architecture, ~230B params (MoE)",
+    "description": "MiniMaxM3SparseForConditionalGeneration architecture, ~230B params (MoE)",
     "category": "Large MoE (100B+)"
   },
   {
     "id": "minimax-m3.1-flash-dspark",
     "name": "minimax-m3.1-flash-dspark",
-    "description": "DSparkMiniMaxDraftModel architecture, ~230B params (MoE)",
+    "description": "DSparkMiniMaxDraftModel architecture, ~230B params",
     "category": "Large MoE (100B+)"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
+    "name": "nemotron-3-super-120b-a12b-bf16",
+    "description": "NemotronHForCausalLM architecture, ~120B params (MoE)",
+    "category": "Large MoE (100B+)"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8",
+    "name": "nemotron-3-super-120b-a12b-fp8",
+    "description": "NemotronHForCausalLM architecture, ~120B params (MoE)",
+    "category": "Large MoE (100B+)"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4",
+    "name": "nemotron-3-super-120b-a12b-nvfp4",
+    "description": "NemotronHForCausalLM architecture, ~120B params (MoE)",
+    "category": "Large MoE (100B+)"
+  },
+  {
+    "id": "sarvamai/sarvam-105b",
+    "name": "sarvam-105b",
+    "description": "SarvamMLAForCausalLM architecture, ~105B params (MoE)",
+    "category": "Large MoE (100B+)"
+  },
+  {
+    "id": "reflection/Beam-1.0-501B-A23B",
+    "name": "beam-1.0-501b-a23b",
+    "description": "BeamForCausalLM architecture, ~501B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "reflection/Beam-1.0-501B-A23B-DFlash2",
+    "name": "beam-1.0-501b-a23b-dflash2",
+    "description": "DFlash2BeamDraftModel architecture, ~501B params",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "reflection/Beam-1.0-501B-A23B-FP8",
+    "name": "beam-1.0-501b-a23b-fp8",
+    "description": "BeamForCausalLM architecture, ~501B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "reflection/Beam-1.0-501B-A23B-NVFP4",
+    "name": "beam-1.0-501b-a23b-nvfp4",
+    "description": "BeamForCausalLM architecture, ~501B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-R1-0528",
+    "name": "deepseek-r1-0528",
+    "description": "DeepseekV3ForCausalLM architecture, ~671B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/DeepSeek-R1-0528-FP4-V2",
+    "name": "deepseek-r1-0528-fp4-v2",
+    "description": "DeepseekV3ForCausalLM architecture, ~671B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/DeepSeek-R1-0528-NVFP4-v2",
+    "name": "deepseek-r1-0528-nvfp4-v2",
+    "description": "DeepseekV3ForCausalLM architecture, ~671B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V3",
+    "name": "deepseek-v3",
+    "description": "DeepseekV3ForCausalLM architecture, ~671B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V4-Pro",
+    "name": "deepseek-v4-pro",
+    "description": "DeepseekV4ForCausalLM architecture, ~671B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V4-Pro-0813",
+    "name": "deepseek-v4-pro-0813",
+    "description": "DeepseekV4ForCausalLM architecture, ~671B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/DeepSeek-V4-Pro-NVFP4",
+    "name": "deepseek-v4-pro-nvfp4",
+    "description": "DeepseekV4ForCausalLM architecture, ~671B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "name": "deepseek-v4.1-flash",
+    "description": "DeepseekV41ForCausalLM architecture, ~671B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "name": "deepseek-v4.1-flash-1017",
+    "description": "DeepseekV41ForCausalLM architecture, ~671B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "Amazon-FMR/Ergo",
+    "name": "ergo",
+    "description": "ErgoForCausalLM architecture, ~400B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "Amazon-FMR/Ergo-bf16",
+    "name": "ergo-bf16",
+    "description": "ErgoForCausalLM architecture, ~400B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "Amazon-FMR/Ergo-dspark",
+    "name": "ergo-dspark",
+    "description": "DSparkDraftModel architecture, ~400B params",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "Amazon-FMR/Ergo-mxfp8",
+    "name": "ergo-mxfp8",
+    "description": "ErgoForCausalLM architecture, ~400B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "zai-org/GLM-4.6",
+    "name": "glm-4.6",
+    "description": "Glm4MoeForCausalLM architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "zai-org/GLM-5-FP8",
+    "name": "glm-5",
+    "description": "GlmMoeDsaForCausalLM architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/GLM-5-NVFP4",
+    "name": "glm-5-nvfp4",
+    "description": "GlmMoeDsaForCausalLM architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "zai-org/GLM-5.1-FP8",
+    "name": "glm-5.1-fp8",
+    "description": "GlmMoeDsaForCausalLM architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/GLM-5.1-NVFP4",
+    "name": "glm-5.1-nvfp4",
+    "description": "GlmMoeDsaForCausalLM architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "zai-org/GLM-5.2",
+    "name": "glm-5.2",
+    "description": "GlmMoeDsaForCausalLM architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "zai-org/GLM-5.2-FP8",
+    "name": "glm-5.2-fp8",
+    "description": "GlmMoeDsaForCausalLM architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/GLM-5.2-NVFP4",
+    "name": "glm-5.2-nvfp4",
+    "description": "GlmMoeDsaForCausalLM architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "RedHatAI/GLM-5.2-NVFP4-FP8",
+    "name": "glm-5.2-nvfp4-fp8",
+    "description": "GlmMoeDsaForCausalLM architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "zai-org/GLM-5.3",
+    "name": "glm-5.3",
+    "description": "GlmMoeDsaForCausalLM architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "zai-org/GLM-5.3-Flash",
+    "name": "glm-5.3-flash",
+    "description": "Glm5NextForConditionalGeneration architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/GLM-5.3-Flash-NVFP4",
+    "name": "glm-5.3-flash-nvfp4",
+    "description": "Glm5NextForConditionalGeneration architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "RedHatAI/GLM-5.3-MXFP4",
+    "name": "glm-5.3-mxfp4",
+    "description": "GlmMoeDsaForCausalLM architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/GLM-5.3-NVFP4",
+    "name": "glm-5.3-nvfp4",
+    "description": "GlmMoeDsaForCausalLM architecture, ~355B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "moonshotai/Kimi-K2.5",
+    "name": "kimi-k2.5",
+    "description": "KimiK25ForConditionalGeneration architecture, ~1000B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/Kimi-K2.5-NVFP4",
+    "name": "kimi-k2.5-nvfp4",
+    "description": "KimiK25ForConditionalGeneration architecture, ~1000B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "moonshotai/Kimi-K2.6",
+    "name": "kimi-k2.6",
+    "description": "KimiK25ForConditionalGeneration architecture, ~1000B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/Kimi-K2.6-NVFP4",
+    "name": "kimi-k2.6-nvfp4",
+    "description": "KimiK25ForConditionalGeneration architecture, ~1000B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "moonshotai/Kimi-K3",
+    "name": "kimi-k3",
+    "description": "KimiK3ForConditionalGeneration architecture, ~1000B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "Inferact/Kimi-K3-DSpark",
+    "name": "kimi-k3-dspark",
+    "description": "K3DSparkModel architecture, ~1000B params (draft)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "moonshotai/Kimi-K3.1-Pro",
+    "name": "kimi-k3.1",
+    "description": "KimiK31ForConditionalGeneration architecture, ~1000B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "Inferact/Kimi-K3.1-Pro-DSpark-preview",
+    "name": "kimi-k3.1-dspark",
+    "description": "K3DSparkModel architecture, ~1000B params (draft)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "mistralai/Mistral-Large-3-675B-Instruct-2512",
+    "name": "mistral-large-3-675b-instruct-2512",
+    "description": "MistralLarge3ForCausalLM architecture, ~675B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "mistralai/Mistral-Large-3-675B-Instruct-2512-NVFP4",
+    "name": "mistral-large-3-675b-instruct-2512-nvfp4",
+    "description": "MistralLarge3ForCausalLM architecture, ~675B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "mistralai/Mistral-Large-4-1T-A52B",
+    "name": "mistral-large-4-1t-a52b",
+    "description": "PixtralForConditionalGeneration architecture, ~1000B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "mistralai/Mistral-Large-4-1T-A52B-NVFP4",
+    "name": "mistral-large-4-1t-a52b-nvfp4",
+    "description": "PixtralForConditionalGeneration architecture, ~1000B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "meta-models/Muse-Spark-Open-816B-A42B",
+    "name": "muse-spark-open-816b-a42b",
+    "description": "MuseSparkForConditionalGeneration architecture, ~816B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "meta-models/Muse-Spark-Open-816B-A42B-NVFP4",
+    "name": "muse-spark-open-816b-a42b-nvfp4",
+    "description": "MuseSparkForConditionalGeneration architecture, ~816B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "RadixArk/Muse-Spark-Open-DFlash2",
+    "name": "muse-spark-open-dflash2",
+    "description": "DFlash2DraftModel architecture, ~816B params",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "Inferact/Muse-Spark-Open-DSpark",
+    "name": "muse-spark-open-dspark",
+    "description": "MuseSparkDSparkModel architecture, ~816B params (draft)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+    "name": "nemotron-3-ultra-550b-a55b-bf16",
+    "description": "NemotronHForCausalLM architecture, ~550B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block",
+    "name": "nemotron-3-ultra-550b-a55b-fp8-block",
+    "description": "NemotronHForCausalLM architecture, ~550B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4",
+    "name": "nemotron-3-ultra-550b-a55b-nvfp4",
+    "description": "NemotronHForCausalLM architecture, ~550B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "Qwen/Qwen3-Coder-480B-A35B-Instruct",
+    "name": "qwen3-coder-480b-a35b-instruct",
+    "description": "Qwen3MoeForCausalLM architecture, ~480B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "Qwen/Qwen3.5-397B-A17B",
+    "name": "qwen3.5-397b-a17b",
+    "description": "Qwen3_5MoeForConditionalGeneration architecture, ~397B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "Qwen/Qwen3.5-397B-A17B-FP8",
+    "name": "qwen3.5-397b-a17b-fp8",
+    "description": "Qwen3_5MoeForConditionalGeneration architecture, ~397B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/Qwen3.5-397B-A17B-NVFP4",
+    "name": "qwen3.5-397b-a17b-nvfp4",
+    "description": "Qwen3_5MoeForConditionalGeneration architecture, ~397B params (MoE)",
+    "category": "XL MoE (300B+)"
+  },
+  {
+    "id": "nvidia/Qwen3.5-397B-A17B-NVFP4-V2",
+    "name": "qwen3.5-397b-a17b-nvfp4-v2",
+    "description": "Qwen3_5MoeForConditionalGeneration architecture, ~397B params (MoE)",
+    "category": "XL MoE (300B+)"
   }
 ]

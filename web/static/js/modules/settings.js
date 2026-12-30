@@ -1053,7 +1053,7 @@ document.getElementById('next-step3').addEventListener('click', () => {
             window._blisGateLastWarn = window._blisGateLastWarn || 0;
             if (Date.now() - window._blisGateLastWarn > 4000) {
                 window._blisGateLastWarn = Date.now();
-                var _cnt = (typeof allModels !== 'undefined' && allModels.length) ? allModels.length : 54;
+                var _cnt = (typeof allModels !== 'undefined' && allModels.length) ? allModels.length : 119;
                 logToConsole('🔬 BLIS can\u2019t simulate \u2018' + config.model + '\u2019 — it\u2019s not in the catalog (' + _cnt + ' simulatable models). Pick a model from the gallery above, or switch Step 1 back to Full configuration sweep to run any model on GPUs.', 'error');
             }
             // Highlight the gallery so the user sees where to fix it
