@@ -9,7 +9,7 @@
 
 ---
 
-ServeIt Studio deploys real vLLM instances on your cluster, sweeps configurations across aggregated, prefill/decode disaggregated (PD), and expert parallel (EP) architectures, tunes engine parameters from first principles, and returns the optimal setup — ranked by TTFT, throughput, or both.
+ServeIt Studio deploys real vLLM instances on your cluster, sweeps configurations across aggregated, prefill/decode disaggregated (PD), expert parallel (EP) and DPEP architectures, tunes engine parameters from first principles, and returns the optimal setup — ranked by TTFT, throughput, or both. When GPUs are not available, the **BLIS simulator** runs the same search fully offline, producing deployment-ready manifests and charts.
 
 ### Table of Contents
 
@@ -41,187 +41,170 @@ Manage multiple clusters and optimization instances from a single dashboard. Eac
 
 ### Create a New Instance
 
-Deploy a new optimization instance to any cluster. Select GPU count, storage class, and pin to specific nodes.
+Deploy a new optimization instance to any cluster. Select GPU count, storage class, pin to specific nodes, and optionally attach a kubeconfig for a remote cluster.
 
 ![New Instance](images/new-instance.png)
 
 ### Choose Your Optimization Goal
 
-Select from response time, throughput, balanced, or architecture-specific strategies. Each goal tests different architectures and applies different optimization heuristics.
+Select from response time, throughput, balanced, or architecture-specific strategies. The **Full Configuration Sweep** and **BLIS Simulation** routes share the same light-sky hero — the simulator runs the identical pipeline without consuming GPUs.
 
 ![Optimization Goal](images/optimization-goal.png)
 
 ### Model Gallery
 
-Browse and select from popular open-source LLM models. Filter by size category, architecture (Dense, MoE, Code, Speculative), and quantization format.
+Browse 700+ open-source LLM models, filter by size, architecture (Dense, MoE, Code, Speculative) and quantization, or point at a custom path. A HuggingFace token is only needed for gated models.
 
 ![Model Gallery](images/model-gallery.png)
 
 ### Review & Run
 
-Review your full configuration summary — deployment, workload, and tuning settings — then start the automated optimization pipeline. Live console output shows progress in real time.
+Review the full configuration summary — deployment, workload, and tuning settings — then start the automated pipeline. Live console output shows progress in real time; the Recommendation tab names a winner per criterion after the run.
 
 ![Review and Run](images/review-and-run.png)
 
-### Optimization Report — Throughput vs Latency
+### Optimization Report — Pareto Frontier (Throughput vs Latency)
 
-Interactive scatter plot showing every tested configuration. Bubble size represents GPU count. The ideal configuration is in the top-left corner (low latency + high throughput). Hover over any bubble to see the exact configuration details.
+Interactive Plotly frontiers for every tested configuration. Blue = PD/EP (disaggregated), Red = Aggregated (co-located). Top-right dominates — no other config is better on both latency and throughput.
 
 ![Throughput vs Latency](images/report-throughput-latency.png)
 
 ### PD Configuration Sweep
 
-TTFT, throughput, and inter-token latency (ITL) across all tested prefill/decode splits. The green dot marks the best TTFT, the pink diamond marks the best throughput. Aggregated baseline shown as dashed reference lines.
+All tested prefill/decode splits with TTFT, throughput and ITL. The configuration table highlights the Pareto-optimal set — up to 5 per architecture, one per category (★ = final recommendation). The green dot marks best TTFT, the pink diamond best throughput.
 
 ![PD Configurations](images/report-pd-configurations.png)
 
 ### TP Calibration
 
-Before running full benchmarks, the optimizer sweeps all valid Tensor Parallelism values to find which TP works best for each role. Lower TP means fewer GPUs per pod — allowing more replicas and higher total throughput. Higher TP reduces latency for large models but uses more GPUs per pod. The decode sweep measures tokens/s/GPU efficiency and inter-token latency (ITL), while the prefill sweep measures tokens/s/GPU and time-to-first-token (TTFT). The optimal TP for each role is selected from these results and used for all subsequent tests.
+Before full benchmarks the optimizer sweeps every valid Tensor Parallelism value per role to find the minimum viable TP that fits in GPU memory. Lower TP → fewer GPUs per pod → more replicas. Top charts are decode (tokens/s/GPU + ITL P90), bottom are prefill (tokens/s/GPU + TTFT P90).
 
 ![TP Calibration](images/report-tp-calibration.png)
 
 ### GPU Estimator
 
-Estimate how many GPUs you need for a different workload without re-running tests. Adjust concurrency, ISL/OSL, and set a latency SLA — the estimator scales your tested results and shows which configurations meet the target and how many GPUs each would need.
+Estimate GPUs/replicas for a different SLA without re-running tests. Set target throughput, TTFT/ITL percentiles and headroom — the estimator scales measured results and shows which configurations meet the target.
 
 ![GPU Estimator](images/report-gpu-estimator.png)
 
 ## How It Works
 
-ServeIt Studio supports three inference architectures:
+ServeIt Studio supports these inference architectures:
 
 | Architecture | Description | Optimizes For |
 |---|---|---|
-| **Aggregated** | Single vLLM deployment (baseline) | Simplicity |
-| **Prefill/Decode (PD)** | Separate prefill and decode pods with KV cache transfer via NIXL/RDMA | Response time (TTFT) |
-| **Expert Parallelism (EP)** | PD disaggregation with expert-parallel flags for MoE models | Throughput |
+| **Aggregated** | Single vLLM pool (baseline) | Simplicity |
+| **Prefill/Decode (PD)** | Separate prefill and decode pools with KV transfer via NIXL/RDMA | TTFT |
+| **Expert Parallelism (EP)** | PD with expert-parallel flags for MoE models | Throughput |
+| **DPEP** | Decode + Prefill + Expert Parallel (decode is TP×EP) | MoE throughput |
+| **Pipeline Parallelism (PP)** | Pipeline stages for very large models (see `core/optimizer/pp_supported_models.yaml`) | Model size |
 
-The optimizer selects which architectures to test based on the goal:
-
-- **Response Time** — Aggregated vs PD
-- **Throughput** — Aggregated vs EP
-- **Balanced** — All three
-- **Aggregated Only / PD Only / EP Only** — Test a single architecture
+The optimizer selects which architectures to test from the **goal** (`objective` in `core/optimizer/config.py`):
 
 | Mode | Config Value | Description |
 |---|---|---|
 | Response Time | `ttft` | Optimize for lowest TTFT. Tests Aggregated vs PD. |
 | Throughput | `throughput` | Optimize for max req/s. Tests Aggregated vs EP. |
-| Full Coverage | `balanced` | Test all architectures, find best for both metrics. |
-| Aggregated Only | `aggregated_only` | Only test aggregated configs. |
-| PD Only | `pd_only` | Only test prefill/decode disaggregated configs. |
-| EP Only | `ep_only` | Only test expert parallel configs (MoE models). |
-| Single Test | `single_test` | Run one exact user-specified config (architecture, TP, pods). |
-| Config Generator | `config_gen` | Render every deployable config's YAMLs (aggregated/PD/EP) for download. Runs no tests. |
+| Full Coverage | `full_coverage` (alias `balanced`) | Test all eligible architectures, pick winners per metric. |
+| Aggregated Only | `aggregated_only` | Only aggregated configs. |
+| PD Only | `pd_only` | Only prefill/decode configs. |
+| EP Only | `ep_only` | Only expert-parallel configs (MoE). |
+| DPEP Only | `dpep_only` | Only DPEP configs. |
+| Long Run | `long_run` | Deterministic soak (90 s settle, fixed cycles) for stability. |
+| Single Test | `single_test` | One exact user-specified config (arch, TP, pods). |
+| Config Generator | `config_gen` | Render every deployable YAML (no tests). |
+| Speculative / LoRA | auto or `engine_options` | MTP speculative decoding and LoRA adapter sweep (Step 12/14) |
 
-### The 11-Step Pipeline
+### Pipeline
 
-1. **Prerequisite Infrastructure** — Deploy gateway, EPP, RBAC, RDMA discovery
-2. **Decode TP Sweep** — Deploy aggregated vLLM at each TP (1, 2, 4, 8), measure decode TPSG
-3. **Prefill TP Sweep** — Same for prefill workloads (often different optimal TP)
-4. **Cluster Capacity Analysis** — Calculate GPU cost per request, sustainable throughput
-5. **GPU Sizing & Feasible Splits** — Enumerate valid P/D GPU divisions respecting TP constraints
-6. **Aggregated Configuration Search** — Test all aggregated configs (TP1×16R, TP2×8R, etc.)
-7. **P/D / EP Split Optimization** — Test selected splits, find Pareto front (or best throughput for EP)
-8. **Architecture Comparison** — Compare best PD/EP vs best Aggregated (no new tests)
-9. **EPP Tuning** — Smart EPP weight derivation from Prometheus metrics (optional)
-10. **Latency-Bounded Throughput** — Binary search for max throughput under latency SLA (optional)
-11. **Calibrated Load Validation** — Re-test at sustainable QPS computed via Little's Law (optional)
+```
+Steps 2–3  Combined TP Sweep (decode + prefill, one deploy per TP, capped max_model_len = ISL+OSL+1024)
+Step  4    Cluster Capacity Analysis (GPU cost per request, sustainable throughput)
+Step  5    GPU Sizing & Feasible Splits
+Step  6    Aggregated Configuration Search
+Step  7    PD / EP / DPEP Split Optimization (smart PD search, 1–4 tests per TP pair)
+Step  8    Architecture Comparison (no new tests)
+Step  9    EPP Tuning (Prometheus-derived weights, optional)
+Step 10    Latency-Bounded Throughput (binary search under SLA, optional)
+Step 11    Calibrated Load Validation (Little's Law, optional)
+Step 12    Speculative / MTP comparison (optional)
+Step 14    LoRA adapter sweep (optional)
+  +       Concurrency Sweep, Cache Sweep, Long-Run soak — inside strategies as needed
+```
 
-Steps 2-3 and 6-11 deploy real workloads. Steps 4-5 are pure math.
-
-**Additional steps (after the main pipeline):**
-- **Concurrency Sweep** — Re-test top configs at multiple concurrency levels (e.g., 20, 30, 40, 60, 80) to map the performance curve. Shows exactly where each config starts to degrade.
-- **Cache Hit Sweep** — Test different prefix cache hit ratios on best configs (optional).
-- **EPP Smart Tuning** — Derive optimal routing weights from measured metrics (optional).
+Steps 2–3 and 6–11 deploy real workloads (or BLIS-simulated equivalents). Steps 4–5 are pure math. Strategies in `core/optimization_strategies.py` (`TTFTStrategy`, `ThroughputStrategy`, `BalancedStrategy`, `AggregatedOnlyStrategy`, etc.) orchestrate the flow. BLIS simulation adds verification gates and reuses the same charts. See `core/optimizer/pipeline.py:optimize()` and `docs/reference.md`.
 
 ### Smart Features
 
 #### Model Intelligence
-- **Config from HuggingFace** — Reads `config.json` for model size, dtype, MoE detection, hybrid attention, FP8 compatibility. Handles multimodal nested configs, interleaved MoE layers, and compressed-tensors quantization
-- **Per-role min TP** — Computes minimum TP separately for prefill and decode from model weights + overhead + KV cache, with quantization-aware weight multipliers
-- **TP compatibility filters** — Auto-excludes invalid TP values based on model architecture: attention head divisibility, Mamba SSM group count (`n_groups`), FP8 block quantization shard size, and NVFP4 Marlin kernel alignment
-- **Kernel compatibility** — Detects quantization strategy (per-channel vs per-tensor FP8) and configures compute kernels accordingly
-- **Hybrid attention detection** — Detects hybrid architectures (Mamba-transformer, sliding window) and configures KV cache management for PD mode
-- **Auto-disable flags** — Automatically disables model-specific flags (expert parallelism, tool-call parsers) when the model doesn't support them
+- **Config from HuggingFace** — reads `config.json` for size, dtype, MoE, hybrid attention, FP8 compatibility; handles multimodal nested configs, interleaved MoE, compressed-tensors
+- **Per-role min TP** — minimum TP per role from weights + overhead + KV cache, quantization-aware
+- **TP compatibility filters** — attention head divisibility, Mamba `n_groups`, FP8 block shard size, NVFP4 Marlin alignment
+- **Hybrid attention detection** — Mamba/transformer, sliding window → PD KV cache policy
+- **Auto-disable flags** — expert parallelism, tool-call parsers disabled when unsupported
 
 #### Auto-Computed vLLM Parameters
-- **gpu_memory_utilization** — Profiled from actual VRAM usage after model load, or estimated from model size and GPU capacity. Always computed and passed (even when auto-tune is off) to prevent OOM from template defaults
-- **max_num_seqs** — Multi-factor formula: `min(S_activation, S_kv, S_concurrency, 512)` — adapts per model architecture and quantization
-- **max_num_batched_tokens** — Computed from measured prefill TPSG × target batch latency
-- **block_size** — Auto-tuned from sequence length: `next_power_of_2(sqrt(ISL+OSL))`, min 128 for PD (KV block transfer)
-- **moe_dp_chunk_size** — Smart formula for EP decode: `min(S_seq, S_expert_capacity, S_dispatch, 512)`
-- **kv_cache_memory_bytes** — Profiled decode KV cache budget from calibration memory data
-- **DBO threshold** — Scaled by expert count: 32 for 128+ experts, 48 for 32+, 64 for smaller MoE
+- **gpu_memory_utilization** — profiled from VRAM after load or estimated; always set to prevent OOM
+- **max_num_seqs** — `min(S_activation, S_kv, S_concurrency, 512)` per model/quantization
+- **max_num_batched_tokens** — from measured prefill TPSG × target batch latency
+- **block_size** — `next_power_of_2(sqrt(ISL+OSL))`, min 128 for PD
+- **moe_dp_chunk_size**, **kv_cache_memory_bytes**, **DBO threshold** — MoE/expert-aware
 
 #### Search & Optimization
-- **Adaptive PD Search** — Tests the calibration-based ideal split first, then uses live vLLM metrics (per-pod `num_requests_waiting` ratio) to iteratively rebalance prefill/decode pod counts. Converges in 1-4 tests per TP pair instead of testing 5+ precomputed splits blindly
-- **Smart EPP weights** — Two-pass refinement: start from preset, adjust ±1 based on Prometheus metrics (prefix cache hit rate, queue depth, KV utilization), then refine with A/B guardrail
-- **Pareto front** — Identifies configurations where no other config has both lower TTFT AND higher throughput
-- **Calibrated load** — Per-architecture concurrency computed via Little's Law from measured throughput and response time
-- **Latency-bounded search** — Binary search for maximum throughput under a TTFT SLA constraint
-- **Asymmetric TP** — Prefill and decode can use different TP sizes in both directions (e.g., Prefill TP8 / Decode TP4 or vice versa). Disabled by default to reduce search space; enable via the "Allow Asymmetric TP" toggle
-- **Cache hit sweep** — Tests performance at multiple prefix cache hit ratios (0-100%) on the best configs. Supports Identical, Shared Prefix, and Multi-Group cache modes. Optional calibrated concurrency
+- **Adaptive PD Search** — starts from calibration ideal split, rebalances via live `num_requests_waiting` per pod; converges in 1–4 tests
+- **Smart EPP weights** — two-pass refinement from Prometheus (cache hit, queue depth, KV util) with A/B guardrail
+- **Pareto front** — no other config beats it on both latency and throughput
+- **Calibrated load** — per-architecture concurrency via Little's Law
+- **Latency-bounded search** — binary search for max throughput under TTFT SLA
+- **Asymmetric TP** — prefill and decode may use different TP (e.g., P-TP8/D-TP4); toggle in Advanced vLLM
+- **Cache hit sweep** — Identical / Shared Prefix / Multi-Group at 0–100%
 
-#### KV Cache Management
-- **MultiConnector** — Wraps NixlConnector (P/D KV transfer) + OffloadingConnector (CPU/disk offload) for disaggregated serving with KV cache offloading. Prefill uses `kv_producer`, decode uses `kv_consumer`.
-- **CPU KV cache offload** — Offload KV cache to CPU DRAM via OffloadingConnector with `lazy_offload`. Extends cacheable working set beyond GPU HBM for long agentic sessions.
-- **Disk KV cache offload** — Offload KV cache to local NVMe via TieringOffloadingSpec. Uses hostPath volume when local disk is available.
-- **Bidirectional KV transfer** — Enable bidirectional KV transfer for models that benefit from it (e.g., agentic serving with long context reuse).
-
-#### EPP Routing
-- **Disagg-aware profiles** — Separate prefill and decode scheduling profiles with independent scorer chains. Prefill profile uses `token-load-scorer` + `prefix-cache-affinity-filter`, decode profile uses `active-request-scorer`.
-- **Preset + Custom** — Choose from presets (`balanced`, `cache_optimized`, `queue_balanced`, `latency_aware`) or configure individual plugin weights.
-- **New plugins** — `token-load-scorer`, `prefix-cache-affinity-filter` (with `peakPrefillThroughput`), `inflight-load-producer`, `active-request-scorer`.
+#### KV Cache & EPP
+- **MultiConnector** — NIXL + OffloadingConnector (CPU/disk) for disaggregated KV offload (`kv_producer`/`kv_consumer`, `lazy_offload`, hostPath/NVMe tiering)
+- **Disagg-aware EPP profiles** — separate prefill/decode scorer chains (`token-load-scorer`, `prefix-cache-affinity-filter` with `peakPrefillThroughput`, `active-request-scorer`, etc.); presets or custom weights
 
 #### Infrastructure & Operations
-- **Multi-cluster launcher** — Manage optimization instances across multiple Kubernetes/OpenShift clusters from a single dashboard
-- **Resume** — Resume interrupted runs from the last completed test. Per-architecture resume skips completed architectures, not the entire step
-- **Artifact management** — Download raw test artifacts (guidellm JSON, Prometheus metrics, manifests, configs) per test
-- **Database persistence** — All results, configs, and metrics stored in SQLite with full run history. Resume, compare, and reuse across sessions
-- **GPU Estimator** — Scale tested results to different workloads (ISL, OSL, concurrency, turns) without re-running tests. Shows GPU requirements for SLA targets
-- **Report analytics** — Interactive Plotly charts: Pareto front, PD configuration sweep with ITL subplot, throughput vs latency scatter, GPU efficiency, TP calibration, calibrated load analysis, EPP weight comparison, run comparison
-- **MLflow integration** — Export test results to MLflow with params, metrics, and artifacts. Per-user workspace targeting, descriptive run names, and tags for model, llm-d version, architecture, and cluster
-- **Downloadable reports** — HTML and raw artifact download for offline analysis and sharing
-- **Prefix cache simulation** — Generate multi-group prefix cache datasets with configurable hit rate, group count, and seed for reproducible workloads
-- **Wide-EP support** — Dynamic multi-port targetPorts on InferencePool, data-parallel sidecar and vLLM ports, supervisor port for DP > 1
-- **Pod error detection** — Auto-detects OOM, CUDA errors, and crash loops during tests; KV transfer errors logged as warnings (non-critical). Stops on critical errors, preserves pods for investigation
-- **Guidellm retry** — Retries guidellm up to 3 times on 2-4% error rate while pods are still running, avoiding expensive redeploy cycles. Stops with actionable guidance on >2% overload (503s)
-- **Speculative decoding** — Auto-detects MTP-capable models and compares performance with and without speculative decoding
-- **Stop at any time** — Stop checks at every stage of test execution (before deploy, after deploy, during model load, before benchmark)
-- **Vanilla Kubernetes support** — Prometheus auto-discovery via in-cluster DNS (no OpenShift required). Automatic port-forward fallback for external access.
-- **Container image management** — Direct image inputs for engine, EPP router, and routing sidecar. Fetch tags from any registry. Quick buttons for upstream vLLM versions.
-- **Block size control** — Three modes: Auto (ServeIt computed), Default (vLLM auto-detection), Custom.
-- **Turn dataset generator** — Pre-generates multi-turn conversation datasets using guidellm's SyntheticTextDataset for consistent, reusable workloads across tests.
+- **Multi-cluster launcher** — one dashboard for many clusters, per-instance isolation
+- **BLIS simulation** — full pipeline without GPUs; manual simulated cluster via `gpu_catalog` (H200 143771 MiB, 400 G fabric clamp) and DRA synthesis
+- **Resume** — per-test resume (`completed_tests` map, `_rebuild_state_from_db`)
+- **Artifact management** — guidellm JSON, Prometheus metrics, manifests per test; SQLite history (`/mnt/storage/serveit.db`, launcher `/mnt/storage/launcher.db`)
+- **GPU Estimator** — scale to new ISL/OSL/concurrency/SLA without re-running
+- **Report analytics** — 21 report tabs (Pareto, PD sweep, TP calibration, concurrency, EPP tuning, latency search, traffic, vLLM metrics, pod profiles, LoRA, long-run, recommendation, etc.)
+- **Test Settings YAML** — submitted `serveit.recipe-request` shown in report Test Settings tab (redacted)
+- **Downloadable reports** — offline HTML + `GET /api/runs/<id>/measurements` bundle (`schemas/serving-measurement-v1.schema.json`)
+- **MLflow** — per-user workspaces, tags for model/llm-d version/arch/cluster
+- **Wide-EP, DRA, SR-IOV, NAD** — dynamic multi-port InferencePool, DRANET and `sriov_multinic` via `multi-nic-cni`
+- **Pod error detection, guidellm retry (×3 on 2–4% errors), stop-at-any-time, vanilla K8s + Prometheus auto-discovery, block-size modes, turn-dataset generator, speculative decoding**
 
 ## Workload Configuration
 
 ### Synthetic Workloads
 
-ServeIt Studio supports guidellm's full synthetic workload configuration:
-
 | Parameter | Description |
 |---|---|
-| ISL / OSL | Average input/output sequence length (tokens) |
-| ISL/OSL stdev | Standard deviation for lognormal distribution |
-| ISL/OSL min/max | Hard token count limits |
+| ISL / OSL | Average input/output tokens |
+| ISL/OSL stdev/min/max | Lognormal distribution controls |
 | Turns | Multi-turn conversations (1 = single-turn) |
-| First Prompt Tokens | Override first turn prompt length (e.g., 160K for agentic repo context) |
-| Prefix Tokens | Shared system prompt (cached across conversations) |
-| Prefix Count | Number of unique prefixes (1 = max cache reuse) |
-| Inter-Turn Delay | Tool call latency simulation (mean/stdev/min/max seconds) |
-| Concurrency | Number of concurrent users/sessions |
+| First Prompt Tokens (+ stdev/min/max) | Override first turn length (e.g., 160 K repo context) |
+| Prefix Tokens / Prefix Count | Shared system prompt and unique prefix count (1 = max reuse) |
+| `prefix_cache_hit_pct` | Target prefix cache hit rate 0–100 |
+| Inter-Turn Delay (mean/stdev/min/max) | Tool-call latency simulation |
+| Concurrency | Concurrent users/sessions |
+| `workload_mode` | `synthetic` \| `dataset` (`dataset_source/column/max_output`) \| `corpus` (wikitext-103) \| `wekatrace` (`wekatrace_native`) |
+| `parallel_workloads` | Shaped workloads: `[{isl, osl, concurrency, rate_type}]` per shape |
+| `advanced_vllm` | Per-test vLLM overrides |
 
 ### Multi-Turn Conversations
 
-GuideLLM accumulates conversation history across turns — each turn sends all previous prompts and responses as context. Combined with `first_prompt_tokens` for large initial context and `turn_delay` for tool call pauses, this simulates real agentic workloads:
+GuideLLM accumulates history across turns — each turn sends all prior prompts and responses as context. Combined with `first_prompt_tokens` and `turn_delay`, this simulates agentic workloads:
 
 ```
 Turn 1: [3K prefix] + [160K first_prompt] → heavy prefill
-Turn 2: [3K prefix] + [160K] + [425 response] + [1500 new prompt] → cached context reuse  
+Turn 2: [3K prefix] + [160K] + [425 response] + [1500 new prompt] → cached reuse
 Turn N: accumulated history grows ~1925 tokens/turn
 ```
+
+Multi-turn uses `guidellm synthetic generation` directly (no `generate_turn_dataset`).
 
 ### Agentic Workload Example
 
@@ -237,14 +220,25 @@ Replicating the llm-d Nemotron agentic serving benchmark:
 }
 ```
 
+Shaped (parallel) alternative:
+
+```json
+{
+  "parallel_workloads": [
+    {"isl": 3000, "osl": 300, "concurrency": 32, "rate_type": "throughput"},
+    {"isl": 500, "osl": 100, "concurrency": 8, "rate_type": "concurrency"}
+  ]
+}
+```
+
 ## Prerequisites
 
-- Kubernetes or OpenShift cluster with NVIDIA GPUs
-- [LeaderWorkerSet](https://github.com/kubernetes-sigs/lws) CRD installed
-- Gateway API CRDs + a gateway provider ([Istio](https://istio.io/), Cilium Gateway, or similar)
-- `kubectl` (or `oc`) CLI configured
-- Optional: Prometheus (auto-discovered for vLLM/DCGM metrics collection)
-- Optional: HuggingFace token (for gated models)
+- Kubernetes ≥ 1.31 with DRA feature gate (if using DRA) or OpenShift 4.x + NVIDIA GPUs
+- [LeaderWorkerSet](https://github.com/kubernetes-sigs/lws) CRD
+- Gateway API CRDs + a `GatewayClass` (Istio recommended; optimizer deploys Gateway/EPP/RBAC automatically, prefers `istio`, `data-science-gateway-class`, `openshift-default`; see `core/prereq_manager.py`)
+- RDMA fabric (pick one): DRA DeviceClasses (`dra.llm-d.io/*`, `gpu.nvidia.com`, `composite.dra.io/gpu-nic-pair`), or Multus NADs, or Device Plugin (`rdma/ib`), or SR-IOV + `multi-nic-cni`
+- `kubectl` (or `oc`) CLI
+- Optional: Prometheus/Thanos (auto-discovered; see `launcher/thanos_check.py`), HuggingFace token for gated models
 
 ## Deployment
 
@@ -254,33 +248,30 @@ Replicating the llm-d Nemotron agentic serving benchmark:
 # 1. Create the namespace
 kubectl create namespace serveit
 
-# 2. Deploy ServeIt Studio (launcher mode)
+# 2. Deploy ServeIt Studio (launcher mode — default is local)
 python3 deployment/deploy.py --mode launcher --storage-class <your-class> -n serveit
 
 # 3. Access the UI
 python3 deployment/deploy.py --port-forward -n serveit
-# Opens http://localhost:8080
+# → http://localhost:8080
 ```
 
-On OpenShift, a Route is created automatically:
+On OpenShift a Route is created automatically:
 
 ```bash
 oc get route -n serveit
 ```
 
-Each organization deploys and administers ServeIt in its own environment, with
-its own users and cluster credentials. Before exposing a deployment publicly,
-follow [public deployment security](docs/security/public-deployment.md) and
-[scoped OpenShift permissions](docs/security/least-privilege.md). The current
-GPU and hardware-discovery workloads use privileged host access, so their
-namespace alone does not isolate them from other workloads on the same node.
+Each organization deploys ServeIt in its own environment with its own users and cluster credentials. Before exposing publicly, follow `docs/cluster-setup/README.md` (public deployment security + scoped OpenShift permissions). The current GPU and hardware-discovery workloads use privileged host access — the namespace alone does not isolate them from other tenants on the same node.
 
 ### Deployment Modes
 
 | Mode | Command | Description |
 |---|---|---|
-| **Launcher** (default) | `--mode launcher` | Multi-user dashboard. Create instances per cluster, each with its own optimization environment |
-| **Standalone** | `--mode local` | Single-instance deployment. Direct access to the optimization wizard |
+| **Launcher** | `--mode launcher` | Multi-user dashboard; instances per cluster, each with its own optimization environment |
+| **Standalone** | `--mode local` (default) | Single-instance deployment; direct wizard access |
+
+Default in `deployment/deploy.py` is `--mode local`; launcher must be explicit.
 
 ### Common Commands
 
@@ -291,36 +282,46 @@ python3 deployment/deploy.py --pvc-name my-existing-pvc -n serveit
 # Sync code to all running pods (after git pull)
 python3 deployment/deploy.py --sync-all -n serveit
 
-# Sync an existing launcher or instance Deployment to a branch (one-shot:
-# clears any GIT_COMMIT pin, so restarts track the branch tip — nothing sticky).
-# New deployments inherit --branch as well.
+# One-shot sync of one pod to a branch (clears any GIT_COMMIT pin):
 python3 deployment/deploy.py --sync -n serveit --pod <pod-name> --branch <branch-name>
+
+# Sync + pin to a commit (sticky across restarts), or use --dev for local image:
+python3 deployment/deploy.py --sync --commit <sha> -n serveit --pod <pod-name>
+python3 deployment/deploy.py --dev --storage-class <sc> -n serveit
 
 # Restart the server process
 python3 deployment/deploy.py --restart-server -n serveit
 
-# Generate YAML without deploying (for review or GitOps)
+# Generate YAML without deploying (for GitOps)
 python3 deployment/deploy.py --just-yaml --storage-class <your-class> -n serveit
+
+# Additional flags: --trusted-ca-configmap, --allow-local-provisioning,
+# --egress-tcp-ports/cidrs, --launcher-session-url, --force-nad,
+# --local-port, --stop-port-forward
 ```
+
+Deploy discipline (required): pre-flight `oc get jobs` empty + `oc whoami` has `edit` in target namespace → `commit → push → python3 deployment/deploy.py --sync --pod <pod> -n <ns>` → verify pod at `HEAD` + `curl localhost:5000/healthz` → 200 (route `5000` is edge/Redirect; `localhost:5000` 403 is expected).
 
 ### Remote Clusters
 
-The launcher supports optimizing models on remote clusters. When creating a new instance, upload a kubeconfig for the target cluster. ServeIt Studio will:
+The launcher can optimize on remote clusters. When creating a new instance, upload a kubeconfig for the target cluster. ServeIt Studio will:
 
 1. Validate connectivity to the remote cluster
 2. Store the kubeconfig as a Kubernetes Secret
-3. Deploy workload pods (vLLM, guidellm, EPP) on the remote cluster
-4. Collect results back to the launcher's database
+3. Deploy workload pods (vLLM, guidellm, EPP) on the remote cluster via the launcher proxy (`launcher/instance_proxy.py`)
+4. Probe Thanos/Prometheus reachability (`launcher/thanos_check.py`; HTTPS proxy and API-server IP override supported) — registration is refused until the probe passes
+5. Collect results back to the launcher's database
 
-The wizard pod runs on the launcher cluster; only the inference workload runs remotely.
+Only workload pods run remotely; the wizard pod stays on the launcher cluster. Each instance's route is `https://<instance-name>-<cluster>-ui-<launcher-ns>.apps.<domain>` and is reached either directly (with instance login) or via the launcher proxy at `https://<launcher-route>/instances/<id>/` (injects `X-ServeIt-Proxy-Auth`).
 
 ## AI-Assisted Deployment
 
-ServeIt Studio includes skills for **Claude Code** and **Cursor** that automate the entire deployment and optimization flow through a guided conversation. The AI assistant walks you through cluster setup, model selection, workload configuration, and monitors the optimization — no need to memorize CLI flags or API calls.
+ServeIt Studio includes a unified skill for **Claude Code** and **Cursor** that automates deployment and optimization through a guided conversation.
 
 ### Setup
 
 **Claude Code:**
+
 ```bash
 # Copy the skill to your Claude Code skills directory
 cp -r AI-assistance/serveit-run ~/.claude/skills/serveit-run
@@ -329,253 +330,164 @@ cp -r AI-assistance/serveit-run ~/.claude/skills/serveit-run
 /serveit-run
 ```
 
-### What the skill does
+MCP runtime lives in `core/mcp/` (`server.py`, `launcher_server.py`, `credentials.py`, `supervisor.py` — shimmed via `core/mcp_credentials.py` / `core/mcp_supervisor.py`). See `core/mcp/README.md`.
 
-The AI assistant guides you through:
+### What the Skill Does
 
-1. **Deployment mode** — choose between local (single instance) or launcher (multi-tenant with backup/restore, resource limits, multi-cluster)
-2. **Cluster scanning** — auto-detects GPUs, RDMA, storage classes, networking, and installed infrastructure
-3. **Model selection** — helps choose from the 700+ model gallery based on your use case, or validates a specific model
-4. **Workload configuration** — explains ISL/OSL in plain language with real-world examples, prefix caching modes, and concurrency
-5. **Advanced tuning** — search depth, latency SLAs, production load analysis, EPP routing, vLLM engine settings
-6. **Infrastructure** — auto-detects networking (DRA, SR-IOV, NAD), storage (hostpath-nvme, NFS, block), container images
-7. **Execution** — saves config, locks UI, starts optimization via REST API, monitors progress
-8. **Results** — fetches best configs, presents summary, offers manifest downloads
+The assistant guides you through:
 
-All operations use the REST API (`docs/api-reference.md`) — no Socket.IO dependency for the AI-driven flow.
+1. **Deployment mode** — local vs launcher (multi-tenant, backup/restore, resource limits, multi-cluster)
+2. **Cluster scanning** — auto-detects GPUs, RDMA, storage classes, networking, installed infrastructure
+3. **Model selection** — 700+ model gallery or custom path, with validation
+4. **Workload configuration** — ISL/OSL, prefix caching, concurrency, agentic turns/delays, shaped workloads, `workload_mode`
+5. **Advanced tuning** — search depth, latency SLAs, EPP routing, vLLM engine settings (67 options)
+6. **Infrastructure** — networking (DRA, SR-IOV via `sriov_multinic`/`multi-nic-cni`, NAD, shared device plugin), storage (hostpath-nvme, NFS, block), container images
+7. **Execution** — saves config, locks UI, starts optimization via REST API, monitors progress (real GPU or BLIS)
+8. **Results** — fetches best configs, presents summary, offers manifest downloads and recipe YAML
+
+All operations use the REST API — no Socket.IO dependency for the AI-driven flow. Hosted MCP endpoints are `https://<instance-route>/mcp` and `https://<launcher-route>/mcp` (Bearer session cookie, scopes `read|benchmark|operate|jobs` via `core/mcp/credentials.py`).
 
 ### API Reference
 
-Full REST API documentation is available at [`docs/api-reference.md`](docs/api-reference.md), covering:
-- Cluster scanning, storage setup, optimization lifecycle
-- Config lock/unlock for API-driven workflows
-- Run management, chart data, manifest downloads
-- MLflow export, database backup/restore
+Canonical docs (consolidated from 8 prior files):
+
+- **[Reference — Instance & Launcher REST, MCP, engine options, CLI](docs/reference.md)** (2023 lines) — two surfaces, auth & scopes, live discovery, 67 engine options, Socket.IO events, CLI, end-to-end examples
+- **[Integration Contracts](docs/contracts.md)** — `serveit.recipe-request` v1, `serveit.cluster-scan` v1, `serveit.benchmark-job` draft v1, `serving-measurement` v1; `schemas/serving-measurement-v1.schema.json`
+- **[Cluster Setup — public deployment security & scoped RBAC](docs/cluster-setup/README.md)** — ingress hardening, RBAC/SCC examples (`serveit-scoped-rbac-example.yaml`), rotating kubeconfig tokens
+
+Examples: `docs/examples/recipe/*.yaml`. The wizard's Test Settings tab shows the submitted `serveit.recipe-request` YAML (redacted).
 
 ## Network Types & Prerequisites
 
-ServeIt Studio supports five network types for GPU-to-GPU communication. The wizard auto-detects available types and lets you choose. Each type has different cluster prerequisites:
+Five network types for GPU-to-GPU communication. The wizard auto-detects available types.
 
 ### Pod Network (TCP)
-Standard Kubernetes pod networking. No RDMA — uses TCP for all GPU communication. Works everywhere but significantly slower for multi-node inference.
+Standard pod networking. No RDMA — TCP for all GPU communication. Works everywhere, slower for multi-node.
 
 **Prerequisites:** None. Always available.
 
 ### NAD (Multus CNI)
-Network Attachment Definitions via [Multus CNI](https://github.com/k8snetworkplumbingwg/multus-cni). Supports host-device, macvlan, and SR-IOV plugins for RDMA.
+Network Attachment Definitions via [Multus CNI](https://github.com/k8snetworkplumbingwg/multus-cni). Supports host-device, macvlan, SR-IOV plugins.
 
 **Prerequisites:**
-- Multus CNI installed (`k8s.cni.cncf.io` API group available)
-- NetworkAttachmentDefinition CRs created in the workload namespace
-- For SR-IOV: [SR-IOV Network Operator](https://github.com/k8snetworkplumbingwg/sriov-network-operator) installed with:
-  - `SriovNetworkNodePolicy` configured by admin (VFs on physical NICs)
-  - `SriovNetwork` CR targeting the workload namespace (ServeIt Studio can create this)
+- Multus CNI installed (`k8s.cni.cncf.io` available)
+- `NetworkAttachmentDefinition` CRs in the workload namespace
+- For SR-IOV: SR-IOV Network Operator + `SriovNetworkNodePolicy` (admin) + `SriovNetwork` per namespace
 
 ### DRA (DRANET)
-[Dynamic Resource Allocation](https://kubernetes.io/docs/concepts/scheduling-eviction/dynamic-resource-allocation/) with GPU+NIC PCIe affinity. Automatically pairs each GPU with its closest network interface.
+[Dynamic Resource Allocation](https://kubernetes.io/docs/concepts/scheduling-eviction/dynamic-resource-allocation/) with GPU+NIC PCIe affinity. Pairs each GPU with its closest NIC.
 
 **Prerequisites:**
-- Kubernetes 1.31+ with DRA feature gate enabled
-- [DRANET](https://github.com/kubernetes-sigs/dranet) device classes deployed
-- `dra.llm-d.io/gpu-nic-pair` or `gpu.nvidia.com` device classes available
+- Kubernetes 1.31+ with DRA feature gate
+- DRANET device classes: `dra.llm-d.io/gpu-nic-pair`, `gpu.nvidia.com`, or `composite.dra.io/gpu-nic-pair` (via `core/optimizer/pipeline.py:_detect_dra_device_classes`)
 
 ### Shared Device Plugin
-RDMA via [NVIDIA Network Operator](https://docs.nvidia.com/networking/display/cokan10/network+operator) device plugin. Pods request RDMA resources directly in `limits` — no Multus annotations or CRDs needed.
+RDMA via [NVIDIA Network Operator](https://docs.nvidia.com/networking/display/cokan10/network+operator) Device Plugin. Pods request RDMA resources directly.
 
 **Prerequisites:**
-- NVIDIA Network Operator (NNO) installed
-- NicClusterPolicy configured with `rdmaSharedDevicePlugin`
-- RDMA resources visible in node allocatable (e.g., `rdma/roce_gdr`, `nvidia.com/roce`, `rdma/ib`)
-- MOFED drivers loaded on GPU nodes
+- NVIDIA Network Operator with `rdmaSharedDevicePlugin` (NicClusterPolicy)
+- RDMA resources in node allocatable: `rdma/ib`, `rdma/ib-1`, etc. (discovered via `core/networking/__init__.py:detect_rdma_device_resources`)
+- MOFED drivers on GPU nodes
 
-### SR-IOV
-RoCE RDMA via SR-IOV Virtual Functions. Each pod gets dedicated network interfaces for GPU-aware RDMA routing. Supports both [multi-nic-cni](https://github.com/foundation-model-stack/multi-nic-cni) (auto-creates NADs per namespace) and manual SR-IOV operator setup.
+### SR-IOV via multi-nic-cni (`sriov_multinic`)
+RoCE RDMA via SR-IOV Virtual Functions. Each pod gets dedicated interfaces.
 
 **Prerequisites:**
-- [SR-IOV Network Operator](https://github.com/k8snetworkplumbingwg/sriov-network-operator) installed
-- `SriovNetworkNodePolicy` configured by admin (creates VFs on physical NICs)
+- SR-IOV Network Operator + `SriovNetworkNodePolicy` (admin)
 - One of:
-  - **multi-nic-cni operator** installed → auto-creates `multi-nic-inference` / `multi-nic-compute` NADs in every namespace
-  - **Manual setup** → `SriovNetwork` CR created per NIC targeting the workload namespace (ServeIt Studio can create these via the wizard)
-- `rdma/roce_gdr` or similar RDMA resources in node allocatable
+  - **multi-nic-cni operator** → auto-creates `multi-nic-inference` / `multi-nic-compute` NADs (`network_type='sriov_multinic'` via `multi-nic-cni`, see `core/networking/__init__.py:compute_network_values`)
+  - **Manual** → `SriovNetwork` CR per NIC in the workload namespace (wizard can create)
 
 ### Network Selection in the Wizard
 
-The wizard scans the cluster and shows available network types as cards. When SR-IOV or NAD is selected:
-- **NAD dropdown** — pick which NetworkAttachmentDefinition to attach to pods
-- **SR-IOV policy checkboxes** — select which NICs to use (each creates a separate interface)
-
-When Shared Device Plugin is selected:
-- **RDMA resource dropdown** — pick which device plugin resource to request (e.g., `rdma/roce_gdr` vs `nvidia.com/roce`)
-
-HTTPS proxy is supported for clusters behind corporate firewalls — configure it when adding the cluster in the launcher.
+- **NAD** — dropdown of available `NetworkAttachmentDefinition`s
+- **SR-IOV** — policy checkboxes (each creates a separate interface)
+- **Shared Device Plugin** — RDMA resource dropdown (e.g., `rdma/roce_gdr` vs `rdma/ib`)
+- HTTPS proxy is supported for clusters behind corporate firewalls — configure it when adding the cluster in the launcher (see `core/proxy_identity.py`).
 
 ## Metrics
 
 **Client-side** (via [guidellm](https://github.com/vllm-project/guidellm)):
-- TTFT (p50, p90, p95, p99)
-- Inter-token latency (ITL)
-- Throughput (requests/sec)
-- TPOT (time per output token)
+- TTFT (p50/p90/p95/p99), ITL, throughput (req/s), TPOT, success rate
 
-**Server-side** (via Prometheus/Thanos):
-- vLLM TTFT, ITL, E2E latency percentiles
-- Token throughput, request queue depth, KV cache utilization
-- Prefix cache hit rate, preemption rate, request success rate
+**Server-side** (via Prometheus/Thanos — auto-discovered via in-cluster DNS, `launcher/thanos_check.py`):
+- vLLM TTFT/ITL/E2E percentiles, token throughput, queue depth, KV cache util, prefix cache hit rate, preemption rate
+- Per-pod GPU util/memory/throughput, deploy timing, traffic, LRU, pprof/torch traces, pod error logs, WekaTrace stats
 
-Results are stored in SQLite at `/mnt/storage/serveit.db`.
+Results are stored in SQLite at `/mnt/storage/serveit.db` (instance) and `/mnt/storage/launcher.db` (launcher) — full run history, resume, compare, export via `GET /api/runs/<id>/measurements` and downloadable offline HTML (`web/offline_report.py`).
 
 ## Project Structure
 
 ```
-core/                              # Optimization engine
-├── recipe_optimizer.py            #   Re-export shim (backward compat)
-├── optimization_strategies.py     #   Goal strategies: TTFT, Throughput, Balanced, EP-only
+core/                              # Optimization engine (47 top-level modules)
+├── mcp/                           #   Canonical MCP servers: server.py, launcher_server.py,
+│                                  #   credentials.py, supervisor.py (shimmed via mcp_credentials.py)
+│                                  #   See core/mcp/README.md + EXAMPLES.md
 ├── optimizer/                     #   Pipeline steps
-│   ├── pipeline.py                #     Main orchestrator, resume, network/RDMA detection
+│   ├── pipeline.py                #     Main orchestrator, resume, network/RDMA detection, BLIS DRA synthesis
 │   ├── config_builder.py          #     Auto-tune vLLM params (gmu, max_num_seqs, EP memory)
-│   ├── config.py                  #     RecipeOptimizerConfig dataclass
-│   ├── tp_calibration.py          #     Steps 2-3: TP sweep
-│   ├── pd_search.py               #     Steps 4-7: Smart PD split search, Pareto front
-│   ├── epp_tuning.py              #     Step 9: Smart EPP weight derivation
-│   ├── latency_search.py          #     Step 10: Binary search under latency SLA
-│   ├── cache_sweep.py             #     Step 11: Prefix cache % sweep
-│   ├── speculative.py             #     Step 12: MTP/speculative decoding comparison
-│   └── dataset.py                 #     Prefix cache dataset generation
-├── orchestrator/                  #   Test execution
-│   ├── runner.py                  #     Deploy → wait → benchmark → collect → cleanup
-│   ├── guidellm.py                #     guidellm CLI wrapper
-│   ├── parser.py                  #     Parse guidellm JSON + Prometheus metrics
-│   └── result.py                  #     TestResult dataclass
-├── templates/                     #   Jinja2 K8s manifests
-│   ├── aggregated/                #     Single-pool LWS + service
-│   ├── pd/                        #     Prefill + Decode LWS + services
-│   ├── prereq/                    #     Gateway, EPP, model download, RBAC, SCC
-│   └── benchmark/                 #     guidellm job + pod
-├── networking/                    #   Network type detection + template value computation
-│   ├── base.py                    #     Base class + eth0
-│   ├── dra.py                     #     DRA (Dynamic Resource Allocation)
-│   ├── nad.py                     #     Network Attachment Definitions (Multus)
-│   ├── shared_device.py           #     RDMA shared device plugin
-│   └── sriov.py                   #     SR-IOV network
-├── providers/                     #   Cloud provider adapters
-│   ├── aws/                       #     AWS (EKS)
-│   ├── azure/                     #     Azure (AKS)
-│   ├── baremetal/                  #     Bare metal / on-prem
-│   ├── coreweave/                 #     CoreWeave
-│   ├── gcp/                       #     GCP (GKE)
-│   └── ibm_cloud/                 #     IBM Cloud (RHOAI)
-├── system_scanner.py              #   Cluster scan: GPUs, RDMA, nodes, storage, DRA
-├── config_generator.py            #   TestConfig dataclass + config generation
-├── template_manager.py            #   Render templates with network/role-aware vars
-├── database_manager.py            #   SQLite persistence for runs and test results
-├── report_analysis.py             #   Build report data from DB (recommendations, charts)
-├── report_data.py                 #   Report data model + SQL queries
-├── report_generator.py            #   HTML report generation
-├── report_renderer.py             #   Plotly chart rendering for reports
-├── metrics_collector.py           #   Prometheus/Thanos metric collection
-├── metrics_analyzer.py            #   Post-collection metric analysis
-├── prereq_manager.py              #   EPP configmap + gateway + model download
-├── resource_calculator.py         #   GPU memory + resource estimation
-├── progress_tracker.py            #   Progress bar + formatting utilities
-├── cleanup_manager.py             #   Resource cleanup (LWS, services, pods)
-├── mlflow_exporter.py             #   Export results to MLflow
-├── deployment_manager.py          #   LWS apply/delete/wait
-├── pod_error_scanner.py           #   Detect OOM, CUDA errors, crash loops in pod logs
-├── cloud_constraints.py           #   Cloud-specific TP/PD constraints
-├── user_defined_tuning.py         #   User-defined vLLM parameter overrides
-├── version_scanner.py             #   Detect llm-d / vLLM image versions
-├── web_deployer.py                #   Network integrator for web UI
-├── utils.py                       #   Shared utilities (Architecture enum, math helpers)
-└── k8s_utils.py                   #   KubectlRunner, cloud detection
+│   ├── config.py                  #     RecipeOptimizerConfig (objective: full_coverage|ttft|throughput|…)
+│   ├── tp_calibration.py          #     Steps 2–3: TP sweep
+│   ├── pd_search.py               #     Steps 4–7: smart PD split search, Pareto front
+│   ├── dpep_search.py             #     DPEP optimization
+│   ├── epp_search.py / epp_tuning.py #   EPP search & tuning (Step 9)
+│   ├── latency_search.py          #     Step 10: latency-bounded throughput
+│   ├── cache_sweep.py             #     Cache-hit sweep
+│   ├── lora_sweep.py              #     Step 14: LoRA adapter sweep
+│   ├── speculative.py             #     Step 12: MTP/speculative decoding
+│   ├── tp_options.py / tp_calibration.py
+│   ├── dataset.py                 #     Prefix-cache dataset generation
+│   └── pp_supported_models.yaml   #     Pipeline-parallel model allowlist
+├── orchestrator/runner.py         #   Test execution: deploy → wait → benchmark → collect → cleanup
+├── templates/{aggregated,pd,benchmark,prereq}/
+│                                  #   Jinja2 K8s manifests; prereq/ has 27 manifests (gateway, EPP, RBAC, SCC, RDMA discovery)
+├── networking/{base,dra,nad,shared_device,sriov}/
+│                                  #   Network type detection; factory in __init__.py (sriov_multinic via multi-nic-cni)
+├── providers/{aws,azure,baremetal,coreweave,gcp,ibm_cloud}+factory.py
+├── blis.py / blis_cluster.py / blis-overlay/
+├── gpu_catalog.py / gpu_availability.py / epp_calibration.py
+├── cluster_scan_service.py / cluster_scan_yaml.py / system_scanner.py
+├── recipe_executor.py / recipe_manager.py / recipe_request.py / test_orchestrator.py
+├── report_analysis.py / report_data.py / report_generator.py / report_renderer.py
+├── benchmark_contract.py / engine_options.py (67 options) / model_config.py / model_estimate.py
+├── deployment_manager.py / prereq_manager.py / template_manager.py / cleanup_manager.py
+├── database_manager.py / metrics_collector.py / metrics_analyzer.py / resource_calculator.py
+└── …                             #   30+ additional modules (auth, security, profiling, traces, etc.)
 
-web/                               # Flask + SocketIO web UI (wizard)
-├── server.py                      #   App factory + startup
-├── app_context.py                 #   Flask app + SocketIO initialization
-├── optimization.py                #   Background optimization runner + UI logging
-├── routes_api.py                  #   REST API (runs, configs, manifests, reports)
-├── realtime.py                    #   SocketIO event handlers (scan, config, storage)
-├── database.py                    #   Web UI SQLite (config, state)
-├── auth.py                        #   Web UI authentication
-├── data/models.json               #   Model gallery catalog
-├── static/js/
-│   ├── app.js                     #   Main app entry point
-│   ├── report-download.js         #   Report download handler
-│   └── modules/                   #   Frontend JS modules
-│       ├── charts.js              #     Plotly chart rendering (all report tabs)
-│       ├── config.js              #     Config save/load, wizard state
-│       ├── report.js              #     Report page orchestration
-│       ├── settings.js            #     Advanced vLLM + EPP settings UI
-│       ├── wizard.js              #     Step navigation, model gallery
-│       ├── mlflow.js              #     MLflow export dialog
-│       ├── socket.js              #     SocketIO client + API control takeover
-│       ├── cluster.js             #     Cluster scan results display
-│       ├── console.js             #     Live log console
-│       ├── resume.js              #     Run resume logic
-│       ├── navigation.js          #     Page navigation
-│       └── ui-helpers.js          #     Shared UI utilities
-├── templates/
-│   ├── index.html                 #   Main wizard page
-│   ├── login.html                 #   Login page
-│   ├── setup.html                 #   Initial setup page
-│   └── partials/                  #   Wizard step fragments
-│       ├── step1-step7.html       #     Wizard steps
-│       ├── console.html           #     Log console panel
-│       ├── modals.html            #     Dialog modals
-│       └── overlays.html          #     Loading overlays
-└── static/css/style.css           #   Main stylesheet
+web/                               # Flask + SocketIO wizard + report
+├── server.py / app_context.py / auth.py / database.py / routes_api.py
+├── benchmark_jobs.py / exact_benchmark.py / offline_report.py / optimization.py
+├── data/models.json (700+ models, 4171 lines) / static/blis-models.json
+├── static/js/modules/ (19 modules: wizard, config, navigation, charts, console, …)
+│   └── report/tabs/ (21 tabs: pareto, concurrency-sweep, tp-calibration, estimator, …)
+│       + report/core/{context,helpers,registry}.js + charts.js
+├── static/css/style.css           #   Sky UI: body #f2faff + radial/linear gradients, transparent sidebar/breadcrumb/console
+├── static/img/serveit-logo*.png   #   Transparent flood-filled logos
+└── templates/
+    ├── index.html + login.html + setup.html
+    └── partials/{step1…step8,arch-toggles,console,modals,overlays}.html
 
-launcher/                          # Multi-user launcher dashboard
-├── app.py                         #   Flask API + dashboard routes
-├── instance_manager.py            #   Instance CRUD, cluster CRUD, proxy, kubeconfig
-├── cluster_scanner.py             #   Scan remote clusters via kubeconfig
-├── database.py                    #   Launcher SQLite (users, clusters, instances)
-├── auth.py                        #   Authentication + session management
-├── templates/
-│   ├── dashboard.html             #   Launcher single-page dashboard
-│   └── login.html                 #   Launcher login page
-└── static/js/cluster-viz.js       #   Cluster visualization
+launcher/                          # Multi-cluster control plane
+├── app.py / auth.py / database.py / instance_manager.py / instance_proxy.py
+├── cluster_scanner.py / cluster_permissions.py / credential_rotation.py / thanos_check.py
+└── templates/{dashboard,login}.html + static/
 
-cli/
-└── inftune.py                     #   CLI interface (inftune.py run, cluster add/scan)
+cli/inftune.py                     # CLI: cluster add/list/scan/remove; run --model --cluster; recipe apply
 
 deployment/
-├── deploy.py                      #   Deploy, sync, port-forward CLI
-└── templates/                     #   Helm-style templates
-    ├── deployment.yaml.j2         #     Local mode deployment
-    ├── instance-deployment.yaml.j2 #    Launcher instance deployment
-    ├── pvc.yaml.j2                #     PersistentVolumeClaim
-    ├── service.yaml.j2            #     Service
-    ├── rbac.yaml.j2               #     Local mode RBAC (Role + ClusterRole)
-    └── rbac-launcher.yaml.j2      #     Launcher mode RBAC
+├── deploy.py                      # Deploy, sync, port-forward CLI (--mode local|launcher, --sync/--sync-all, --commit, --dev, …)
+└── templates/ (9 files: deployment.yaml.j2, instance-deployment.yaml.j2, pvc.yaml.j2,
+                service.yaml.j2, rbac*.j2, management-egress-policy.yaml.j2, …)
 
-docker/
-├── Dockerfile.server              #   Server image (web UI + optimizer)
-├── Dockerfile.workload            #   Workload image (guidellm benchmarks)
-├── Dockerfile                     #   Base/dev Dockerfile
-└── entrypoint.sh                  #   Container entrypoint
-
-AI-assistance/                     #   AI coding assistant skills
-└── serveit-run/                   #     Unified skill (SKILL.md + EXAMPLES.md)
-
-tests/
-├── test_imports.py                #   Import validation for all 66 modules
-└── __init__.py
-
-docs/
-├── api-reference.md               #   instance REST API reference (detail)
-├── launcher-api-reference.md      #   launcher REST API reference (detail)
-├── api-and-mcp-reference.md       #   cross-surface index: scopes, routes, MCP tools
-├── recipe-request.md              #   serveit.recipe-request contract (any caller)
-├── engine-options.md              #   engine option catalog (generated)
-├── cluster-scan.md                #   cluster-scan YAML contract
-├── benchmark-job-contract.md      #   benchmark-job handoff contract
-├── measurement-export.md          #   measurement bundle schema (draft v1)
-├── examples/recipe/               #   runnable recipe-request examples
-└── security/                      #   scoped RBAC, SCC examples, public-deploy notes
-
-.github/workflows/ci.yml           # CI: ruff lint + pytest on push/PR
-ruff.toml                          # Ruff linter configuration
+docker/{Dockerfile,Dockerfile.server,Dockerfile.workload,entrypoint.sh,guidellm-main.zip,scripts/}
+AI-assistance/serveit-run/{SKILL.md,EXAMPLES.md}  # Unified skill; MCP runtime in core/mcp/
+docs/{reference.md (2023 lines), contracts.md (730 lines), cluster-setup/README.md + RBAC/SCC YAMLs, examples/recipe/*.yaml}
+schemas/serving-measurement-v1.schema.json
+scripts/{backfill_*.py, verify_mlflow_export.py, run_catalog.json}
+.github/workflows/ci.yml           # ruff check + pytest (setup-python 3.11, setup-node 20)
+ruff.toml                          # py311, line-length 120
+images/{launcher-dashboard,new-instance,optimization-goal,model-gallery,review-and-run,
+        report-throughput-latency,report-pd-configurations,report-tp-calibration,report-gpu-estimator}.png
 ```
 
 ## License
