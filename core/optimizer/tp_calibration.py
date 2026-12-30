@@ -278,8 +278,14 @@ class TPCalibrationMixin:
                             if self._is_memory_failure(decode_result):
                                 self.log(f"    ⚠️  Decode TP={tp} OOM — skipping prefill too", 'warning')
                                 continue
-                            # Retry once after restarting infra (gateway/EPP cert rotation)
                             err = getattr(decode_result, 'error_message', '') or ''
+                            # BLIS (CPU simulation) — no infra to restart, and a missing
+                            # cost-model rule will never pass on retry. Skip this TP and
+                            # continue the sweep so one bad TP doesn't abort the run.
+                            if getattr(self.config, 'use_blis', False):
+                                self.log(f"    ⏭️  Decode TP={tp} BLIS simulation failed ({err[:120]}) — skipping TP", 'warning')
+                                continue
+                            # Retry once after restarting infra (gateway/EPP cert rotation)
                             self.log(f"    ⚠️  Decode TP={tp} failed ({err[:80]}) — restarting infra and retrying", 'warning')
                             decode_result = self._execute_test(
                                 decode_config,
@@ -400,6 +406,9 @@ class TPCalibrationMixin:
                         if not prefill_result or not prefill_result.guidellm_success:
                             if self._is_memory_failure(prefill_result):
                                 self.log(f"    ⚠️  Prefill TP={tp} OOM — skipping", 'warning')
+                            elif getattr(self.config, 'use_blis', False):
+                                err = getattr(prefill_result, 'error_message', '') or ''
+                                self.log(f"    ⏭️  Prefill TP={tp} BLIS simulation failed ({err[:120]}) — skipping TP", 'warning')
                             else:
                                 err = getattr(prefill_result, 'error_message', '') or ''
                                 self.log(f"    ⚠️  Prefill TP={tp} failed ({err[:80]}) — restarting infra and retrying", 'warning')
@@ -443,7 +452,8 @@ class TPCalibrationMixin:
         # metrics were unusable, and evidence-dropped resume rows. (Hard
         # failures already raised RuntimeError inside the loop.) User-stopped
         # runs are exempt — stopping is a deliberate abort.
-        if not self._should_stop() and not getattr(self.config, 'allow_partial_sweep', False):
+        if not self._should_stop() and not getattr(self.config, 'allow_partial_sweep', False) \
+                and not getattr(self.config, 'use_blis', False):
             d_have = {c[0] for c in decode_candidates}
             p_have = {c[0] for c in prefill_candidates}
             missing = [f"decode tp{tp}" for tp in sorted(decode_tps) if tp not in d_have]
@@ -455,6 +465,17 @@ class TPCalibrationMixin:
                     "with partial calibration data. Set allow_partial_sweep=true in the "
                     "run config to proceed anyway."
                 )
+        elif not self._should_stop() and getattr(self.config, 'use_blis', False):
+            # BLIS: log partial sweep as info, don't hard-fail — one bad TP (missing
+            # cost-model rule) shouldn't abort the whole simulation. Downstream
+            # selection will still require at least one viable TP (enforced in
+            # _select_best_tp).
+            d_have = {c[0] for c in decode_candidates}
+            p_have = {c[0] for c in prefill_candidates}
+            missing = [f"decode tp{tp}" for tp in sorted(decode_tps) if tp not in d_have]
+            missing += [f"prefill tp{tp}" for tp in sorted(prefill_tps) if tp not in p_have]
+            if missing:
+                self.log(f"  ℹ️  BLIS sweep partial — no result for: {', '.join(missing)} (continuing with {len(decode_candidates)} decode / {len(prefill_candidates)} prefill candidates)", 'info')
 
         # ── Select optimal TPs ──────────────────────────────────────────
         self.optimal_decode_tp = self._select_best_tp(decode_candidates, 'Decode', use_ttft)
