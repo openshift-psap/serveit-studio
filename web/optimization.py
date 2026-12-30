@@ -1416,7 +1416,7 @@ data:
                 epp_preset=epp_preset,
                 epp_default_version=_get("epp_default_version", "auto") or "auto",
                 epp_benchmark=epp_benchmark,
-                epp_calibrate_affinity=bool(_get("epp_calibrate_affinity", False)),
+                epp_calibrate_affinity=bool(_get("epp_calibrate_affinity", True)),
                 dataset_source_mode=_get("dataset_source_mode", "synthetic") or "synthetic",
                 wekatrace_source=_get("wekatrace_source", "/mnt/storage/tmp/cc-traces-weka.jsonl"),
                 wekatrace_max_traces=int(_get("wekatrace_max_traces", 0) or 0),

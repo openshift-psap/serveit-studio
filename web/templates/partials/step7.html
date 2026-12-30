@@ -40,8 +40,9 @@
                         <div class="vllm-toggle testing-only" id="epp-calibrate-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');document.getElementById('epp-calibrate-enabled').checked=on;config.epp_calibrate_affinity=on;saveConfig();" style="margin-bottom:20px;">
                             <div style="font-size:1.5em;flex-shrink:0;">📐</div>
                             <div>
-                                <div style="font-weight:600;color:#1e293b;font-size:0.95em;">Calibrate Affinity Filter</div>
+                                <div style="font-weight:600;color:#1e293b;font-size:0.95em;">Calibrate Affinity Filter <span style="margin-left:8px;background:#fef3c7;color:#92400e;font-size:0.7em;font-weight:700;padding:2px 6px;border-radius:4px;border:1px solid #fcd34d;vertical-align:middle;">Recommended: ON</span></div>
                                 <div id="epp-calibrate-desc" style="color:#64748b;font-size:0.82em;margin-top:2px;">Measure peak prefill throughput (~90s, once per model/GPU/TP) and set workload-aware stickiness parameters on the prefix-cache-affinity-filter. Without this, the filter uses defaults calibrated for Qwen-32B on 2&times;H100.</div>
+                                <div style="color:#92400e;font-size:0.75em;margin-top:6px;font-weight:600;">Recommended to keep enabled for accurate routing — disabling may under/over-estimate TTFT.</div>
                             </div>
                             <input type="checkbox" id="epp-calibrate-enabled">
                             <div class="tgl-sw"></div>

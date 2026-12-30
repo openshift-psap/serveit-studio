@@ -191,6 +191,7 @@ var config = {
     advanced_vllm_custom_enabled: false,
     epp_custom_enabled: false,
     epp_default_version: 'auto',
+    epp_calibrate_affinity: true,
     epp_preset: 'balanced',
     epp_benchmark: false,
     epp_config: null,

@@ -1099,7 +1099,7 @@ def handle_resume_optimization(data):
                 saved_epp_custom_enabled = saved_cfg.get('epp_custom_enabled', True)
                 saved_epp_preset = saved_cfg.get('epp_preset', 'balanced')
                 saved_epp_benchmark = saved_cfg.get('epp_benchmark', False)
-                saved_epp_calibrate = saved_cfg.get('epp_calibrate_affinity', False)
+                saved_epp_calibrate = saved_cfg.get('epp_calibrate_affinity', True)
                 saved_epp_max_evals = saved_cfg.get('epp_max_evals', 12)
                 saved_epp_config = saved_cfg.get('epp_config')
                 saved_prefix_cache_mode = saved_cfg.get('prefix_cache_mode', 'identical')
