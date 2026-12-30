@@ -3034,7 +3034,8 @@
 .sidebar-footer{ font-size:.66rem !important; letter-spacing:.08em !important; padding:10px 14px !important; }
 .reset-indicator .reset-icon, .download-indicator .download-icon, .upload-indicator .upload-icon,
 .report-indicator .report-icon, .resume-indicator .resume-icon, .recipes-indicator .recipes-icon,
-#benchmark-job-indicator .recipes-icon, #rest-control-indicator .resume-icon{ width:32px !important; height:32px !important; border-width:1.5px !important; font-size:1.15em !important; box-shadow:var(--shadow-sm) !important; }
+#benchmark-job-indicator .recipes-icon, #rest-control-indicator .resume-icon,
+#mlflow-indicator .resume-icon{ width:32px !important; height:32px !important; border-width:1.5px !important; font-size:1.15em !important; box-shadow:var(--shadow-sm) !important; }
 .reset-indicator .step-label, .download-indicator .step-label, .upload-indicator .step-label,
 .report-indicator .step-label, .resume-indicator .step-label, .recipes-indicator .step-label,
 #benchmark-job-indicator .step-label, #mlflow-indicator .step-label{ font-size:.82em !important; font-weight:600 !important; }
