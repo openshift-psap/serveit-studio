@@ -658,17 +658,30 @@ function toggleEppCustomMode(enabled) {
 
 function setEppDefaultVersion(ver) {
     config.epp_default_version = ver;
-    document.querySelectorAll('[data-epp-default]').forEach(el => {
+    // Update card visuals — selected gets purple border + highlight
+    document.querySelectorAll('[data-epp-default]').forEach(function(el) {
         var on = el.dataset.eppDefault === ver;
         el.style.borderColor = on ? '#7c3aed' : '#cbd5e1';
         el.style.background = on ? 'linear-gradient(135deg,#faf5ff,#f3e8ff)' : '#fafafa';
+        if (on) el.classList.add('selected'); else el.classList.remove('selected');
     });
+    if (typeof logToConsole === 'function') {
+        var _labels = {auto: 'Auto (match EPP image)', '3.6': 'RHAIIS 3.6', '3.5': 'RHAIIS 3.5'};
+        logToConsole('EPP upstream default: ' + (_labels[ver] || ver), 'info');
+    }
     saveConfig();
 }
 
 function restoreEppDefaultVersion() {
     setEppDefaultVersion(config.epp_default_version || 'auto');
 }
+// Fallback delegate in case inline onclick is blocked (CSP/proxy overlay)
+document.addEventListener('click', function(e) {
+    var card = e.target.closest && e.target.closest('[data-epp-default]');
+    if (card && card.dataset.eppDefault) {
+        setEppDefaultVersion(card.dataset.eppDefault);
+    }
+});
 
 function setEppPreset(preset) {
     config.epp_preset = preset;
