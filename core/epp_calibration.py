@@ -414,7 +414,10 @@ def estimate_peak_prefill(gpu_model: str, tensor_parallelism: int,
 
     # Quantization: FP8 halves weight bytes vs BF16 → ~1.5x prefill for
     # bandwidth-bound models (not 2x — activations stay BF16).
-    quant_mult = 1.5 if "fp8" in (gpu_model or "").lower() else 1.0
+    # P2-E2: quant lives in quantization_config, not GPU model name
+    quant_cfg = model_config.get("quantization_config") or {}
+    quant_str = str(quant_cfg.get("quant_method") or quant_cfg.get("quantization") or model_config.get("quant_type") or "").lower()
+    quant_mult = 1.5 if "fp8" in quant_str else 1.0
 
     # Reference: 15928 tok/s = Qwen-32B (~32B params) on 2x H100 (6.7 GB/s
     # combined BW), BF16, TP2.

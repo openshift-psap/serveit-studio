@@ -803,6 +803,19 @@ def run_optimization_background(data):
         # legacy alias — earlier builds that read `max_test_duration` silently
         # pinned API payloads to the saved 300 s.
         test_duration = int(_get("test_duration", 300, ui_key="duration"))
+        # P2-DF: clamp wizard -> backend values (client can send any int)
+        isl = max(1, min(int(isl), 131072))
+        osl = max(1, min(int(osl), 131072))
+        if isl_stdev is not None:
+            try: isl_stdev = int(isl_stdev)
+            except: isl_stdev = None
+            if isl_stdev == 0: isl_stdev = None
+        if osl_stdev is not None:
+            try: osl_stdev = int(osl_stdev)
+            except: osl_stdev = None
+            if osl_stdev == 0: osl_stdev = None
+        num_users = max(1, min(int(num_users), 10000))
+        test_duration = max(10, min(int(test_duration), 3600))
         max_requests = _get("max_requests")
         # BLIS simulates everything — Prometheus is irrelevant (and Thanos
         # would only mislead). Skip the whole auto-detect path for sims.
