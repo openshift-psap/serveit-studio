@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip('mcp')
 spec = importlib.util.spec_from_file_location('serveit_mcp',
-    Path(__file__).resolve().parent.parent / 'AI-assistance/mcp/server.py')
+    Path(__file__).resolve().parent.parent / 'core/mcp/server.py')
 server = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(server)
 
@@ -144,14 +144,14 @@ def test_hosted_mcp_requires_bearer_and_serves_protocol(monkeypatch):
 
 def test_hosted_scoped_token_rejects_unauthorized_tool_and_batch(monkeypatch):
     from starlette.testclient import TestClient
-    from core.mcp_credentials import issue_mcp_credential
+    from core.mcp.credentials import issue_mcp_credential
     monkeypatch.setenv('SERVEIT_MCP_TOKEN', 'signing-key')
     monkeypatch.delenv('SERVEIT_ALLOW_LEGACY_MCP_TOKEN', raising=False)
     token = issue_mcp_credential('signing-key', 'read')
     headers = {'Accept': 'application/json, text/event-stream', 'Content-Type': 'application/json',
                'Authorization': 'Bearer ' + token}
     fresh_spec = importlib.util.spec_from_file_location('serveit_mcp_scope_test',
-        Path(__file__).resolve().parent.parent / 'AI-assistance/mcp/server.py')
+        Path(__file__).resolve().parent.parent / 'core/mcp/server.py')
     fresh = importlib.util.module_from_spec(fresh_spec)
     fresh_spec.loader.exec_module(fresh)
     with TestClient(fresh.hosted_app(), base_url='http://127.0.0.1:8765') as client:
@@ -165,7 +165,7 @@ def test_hosted_scoped_token_rejects_unauthorized_tool_and_batch(monkeypatch):
 def test_hosted_tool_list_excludes_launcher_tools(monkeypatch):
     monkeypatch.setenv('SERVEIT_MCP_TRANSPORT', 'streamable-http')
     hosted_spec = importlib.util.spec_from_file_location('serveit_mcp_hosted',
-        Path(__file__).resolve().parent.parent / 'AI-assistance/mcp/server.py')
+        Path(__file__).resolve().parent.parent / 'core/mcp/server.py')
     hosted = importlib.util.module_from_spec(hosted_spec)
     hosted_spec.loader.exec_module(hosted)
     import anyio

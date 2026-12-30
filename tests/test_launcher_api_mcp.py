@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip('mcp')
 spec = importlib.util.spec_from_file_location('launcher_mcp_test',
-    Path(__file__).resolve().parent.parent / 'AI-assistance/mcp/launcher_server.py')
+    Path(__file__).resolve().parent.parent / 'core/mcp/launcher_server.py')
 server = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(server)
 

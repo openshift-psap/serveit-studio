@@ -10,10 +10,18 @@ from typing import Any
 from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-_credential_spec = importlib.util.spec_from_file_location(
-    'serveit_mcp_credentials', os.path.join(sys.path[0], 'core', 'mcp_credentials.py'))
-_credential_module = importlib.util.module_from_spec(_credential_spec)
-_credential_spec.loader.exec_module(_credential_module)
+# Credentials live in core/mcp/credentials.py — support both `python -m core.mcp.server`
+# (package import) and `python core/mcp/server.py` (script) invocations.
+try:
+    from core.mcp.credentials import api_allowed as _api_allowed  # noqa: F401
+    from core.mcp.credentials import mcp_tool_allowed as _mcp_tool_allowed  # noqa: F401
+    from core.mcp.credentials import verify_mcp_credential as _verify  # noqa: F401
+    import core.mcp.credentials as _credential_module
+except ImportError:
+    _credential_spec = importlib.util.spec_from_file_location(
+        'serveit_mcp_credentials', os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'core', 'mcp', 'credentials.py'))
+    _credential_module = importlib.util.module_from_spec(_credential_spec)
+    _credential_spec.loader.exec_module(_credential_module)
 
 import requests
 from mcp.server.fastmcp import FastMCP
@@ -284,7 +292,7 @@ def get_measurements(run_id: int, include_simulated: bool = False) -> dict:
 def validate_benchmark_job(document: dict[str, Any]) -> dict:
     """Assess a complete benchmark job handoff without storing it.
 
-    Pass {"document": <job object>}; see docs/benchmark-job-contract.md for
+    Pass {"document": <job object>}; see docs/contracts.md for
     examples. Check ready_to_execute and blockers before prepare/start. This
     assesses one exact benchmark, not an optimizer search.
     """

@@ -3,7 +3,7 @@
 import hashlib
 import time
 
-from core.mcp_credentials import verify_mcp_credential
+from core.mcp.credentials import verify_mcp_credential
 from core.session_lifetime import UserSessionInterface
 from core.token_handoff import consume_handoff
 from launcher import auth, database, instance_manager

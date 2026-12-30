@@ -227,7 +227,7 @@ def test_disconnected_cluster_reconnect_requires_scoped_namespace(monkeypatch, t
 def test_documented_rbac_example_matches_generated_permissions():
     from pathlib import Path
     import yaml
-    example = yaml.safe_load((Path(__file__).resolve().parents[1] / 'docs/security/serveit-scoped-rbac-example.yaml').read_text())
+    example = yaml.safe_load((Path(__file__).resolve().parents[1] / 'docs/cluster-setup/serveit-scoped-rbac-example.yaml').read_text())
     generated = cluster_permissions.scoped_rbac_manifest('alice', 'serveit-alice')
     def normalize(items, kind):
         role = next(x for x in items if x['kind'] == kind)

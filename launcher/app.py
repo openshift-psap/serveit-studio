@@ -690,7 +690,7 @@ def create_app():
     @app.route('/instances/<int:instance_id>/', defaults={'path': ''}, methods=['GET','POST','PUT','PATCH','DELETE'])
     @app.route('/instances/<int:instance_id>/<path:path>', methods=['GET','POST','PUT','PATCH','DELETE'])
     def proxy_instance(instance_id, path):
-        from core.mcp_credentials import verify_mcp_credential, api_allowed
+        from core.mcp.credentials import verify_mcp_credential, api_allowed
         from launcher.instance_proxy import request_instance
         import requests
         upstream_path = '/' + path
@@ -790,7 +790,7 @@ def create_app():
         key = instance_manager._instance_token(instance, 'mcp')
         if not key:
             return jsonify({'error': 'Instance credential unavailable'}), 503
-        from core.mcp_credentials import issue_mcp_credential
+        from core.mcp.credentials import issue_mcp_credential
         data = request.get_json(silent=True) or {}
         if not isinstance(data, dict):
             return jsonify({'error': 'Invalid MCP credential parameters'}), 400
@@ -812,7 +812,7 @@ def create_app():
         key = instance_manager._instance_token(instance, 'mcp')
         if not key:
             return jsonify({'error': 'Instance credential unavailable'}), 503
-        from core.mcp_credentials import issue_mcp_credential
+        from core.mcp.credentials import issue_mcp_credential
         token = issue_mcp_credential(key, 'benchmark')
         if request.content_length is not None and request.content_length > 1024 * 1024:
             return jsonify({'error': 'Job document exceeds 1 MiB'}), 413
@@ -1320,7 +1320,7 @@ def main():
     configure_audit_storage(DB_PATH, 'launcher')
 
     app = create_app()
-    from core.mcp_supervisor import start_mcp_supervisor
+    from core.mcp.supervisor import start_mcp_supervisor
     start_mcp_supervisor('launcher')
     instance_manager._start_deletion_sweeper()
     print("  Deletion sweeper started (default: every 15s for stalled deletions)")

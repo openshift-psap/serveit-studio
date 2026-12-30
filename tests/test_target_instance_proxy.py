@@ -7,7 +7,7 @@ import json
 import pytest
 
 from core.proxy_identity import issue_proxy_identity, verify_proxy_identity
-from core.mcp_credentials import issue_mcp_credential
+from core.mcp.credentials import issue_mcp_credential
 from launcher import auth, database, instance_manager
 from launcher.app import create_app
 

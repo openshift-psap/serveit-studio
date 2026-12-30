@@ -835,7 +835,7 @@ def run_optimization_background(data):
             log_to_ui(
                 "📊 Metrics: no explicit thanos_url — ServeIt will auto-discover thanos-querier/prometheus-k8s "
                 "in the target cluster and port-forward (requires the scoped monitoring grant in "
-                "docs/security/serveit-scoped-rbac-example.yaml; verified at launcher cluster registration).",
+                "docs/cluster-setup/serveit-scoped-rbac-example.yaml; verified at launcher cluster registration).",
                 "info",
             )
         if not _use_blis_eff and not thanos_url and not os.environ.get("KUBECONFIG"):
@@ -880,7 +880,7 @@ def run_optimization_background(data):
                     "⚠️ Prometheus auto-detect found nothing — metrics collection will be DISABLED "
                     "(EPP tuning and the vLLM Metrics tab will be empty). "
                     "Fix: set thanos_url (run config / THANOS_URL env) or grant monitoring RBAC "
-                    "(see docs/security/serveit-scoped-rbac-example.yaml).",
+                    "(see docs/cluster-setup/serveit-scoped-rbac-example.yaml).",
                     "warning",
                 )
         hf_token = _get("hf_token") or os.environ.get("HF_TOKEN")

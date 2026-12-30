@@ -58,7 +58,7 @@ RUN python3.11 -m pip install --no-cache-dir \
 
 # MCP is isolated from the application environment: its ASGI dependency stack
 # can evolve independently from gevent/Flask and the existing image libraries.
-COPY AI-assistance/mcp/requirements.txt /tmp/serveit-mcp-requirements.txt
+COPY core/mcp/requirements.txt /tmp/serveit-mcp-requirements.txt
 RUN python3.11 -m venv /opt/serveit-mcp && \
     /opt/serveit-mcp/bin/pip install --no-cache-dir -r /tmp/serveit-mcp-requirements.txt && \
     rm -f /tmp/serveit-mcp-requirements.txt
@@ -95,7 +95,7 @@ COPY launcher/ /app/launcher/
 COPY deployment/ /app/deployment/
 COPY docker/scripts/ /app/scripts/
 COPY cli/ /app/cli/
-COPY AI-assistance/mcp/ /app/AI-assistance/mcp/
+COPY core/mcp/ /app/core/mcp/
 
 # BLIS simulator from the builder stage (see blis-builder above).
 # Catalog + registry + router reference configs are embedded in the binary.

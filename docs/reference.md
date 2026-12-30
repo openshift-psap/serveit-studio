@@ -15,7 +15,7 @@ Generic examples use `https://<instance-route>` as a placeholder; concrete runna
 
 **Auth summary**
 
-- **Instance REST & MCP:** `Authorization: Bearer <instance-key>` — instance keys are minted via the launcher (see [Authentication & Scopes](#authentication--scopes)). Code paths: `web/auth.py:require_auth`, `core/mcp_credentials.py:api_allowed` (REST) and `core/mcp_credentials.py:mcp_tool_allowed` (MCP).
+- **Instance REST & MCP:** `Authorization: Bearer <instance-key>` — instance keys are minted via the launcher (see [Authentication & Scopes](#authentication--scopes)). Code paths: `web/auth.py:require_auth`, `core/mcp/credentials.py:api_allowed` (REST) and `core/mcp/credentials.py:mcp_tool_allowed` (MCP).
 - **Launcher REST:** session cookie from `POST /api/session` (JSON body with `username`/`password`). Subsequent calls send the `session` cookie. Code path: `launcher/app.py` per-route ownership checks.
 - **Launcher MCP:** `Authorization: Bearer <session-cookie-value>` (the launcher session cookie value as a Bearer token), same ownership checks.
 
@@ -61,12 +61,12 @@ Benchmark job handoff contracts: [Integration Contracts — Benchmark Job](contr
 
 | Surface | Base | Auth | Authorizes via |
 |---------|------|------|----------------|
-| **Instance REST** | `https://<instance-route>/api/` | `Authorization: Bearer <instance key>` | `web/auth.py:require_auth` + `core/mcp_credentials.py:api_allowed` |
-| **Instance MCP** | `https://<instance-route>/mcp` | same Bearer key | hosted MCP; `core/mcp_credentials.py:mcp_tool_allowed` |
+| **Instance REST** | `https://<instance-route>/api/` | `Authorization: Bearer <instance key>` | `web/auth.py:require_auth` + `core/mcp/credentials.py:api_allowed` |
+| **Instance MCP** | `https://<instance-route>/mcp` | same Bearer key | hosted MCP; `core/mcp/credentials.py:mcp_tool_allowed` |
 | **Launcher REST** | `https://<launcher-route>/api/` | session cookie from `POST /api/session` | per-route ownership checks (`launcher/app.py`) |
 | **Launcher MCP** | `https://<launcher-route>/mcp` | `Authorization: Bearer <session-cookie>` | launcher session + ownership |
 
-Issuing/rotating instance keys: Launcher → **Instances** → your instance → **API Key** (mints the `jobs` default; pass `{"scope": "read"}` for a read-only inventory key). Rotating the instance's MCP signing key revokes all issued keys. Code path: `core/mcp_credentials.py`.
+Issuing/rotating instance keys: Launcher → **Instances** → your instance → **API Key** (mints the `jobs` default; pass `{"scope": "read"}` for a read-only inventory key). Rotating the instance's MCP signing key revokes all issued keys. Code path: `core/mcp/credentials.py`.
 
 ---
 
@@ -135,7 +135,7 @@ Scopes are cumulative: `read` ⊂ `benchmark` ⊂ `jobs` ⊂ `operate`. `operate
 
 **Policy notes**
 
-- The launcher-issued instance MCP credential and the instance REST Bearer share the same scope enforcement (`core/mcp_credentials.py:api_allowed` for REST, `core/mcp_credentials.py:mcp_tool_allowed` for MCP). `GET` inventory endpoints plus `POST /api/scan`, `POST /api/recipe/apply`, `POST /api/resume_optimization`, `POST /api/stop_optimization`, and benchmark-jobs endpoints follow the table above for both `/api/*` and `/mcp`.
+- The launcher-issued instance MCP credential and the instance REST Bearer share the same scope enforcement (`core/mcp/credentials.py:api_allowed` for REST, `core/mcp/credentials.py:mcp_tool_allowed` for MCP). `GET` inventory endpoints plus `POST /api/scan`, `POST /api/recipe/apply`, `POST /api/resume_optimization`, `POST /api/stop_optimization`, and benchmark-jobs endpoints follow the table above for both `/api/*` and `/mcp`.
 - `jobs` is the launcher default instance key: scan a cluster, execute recipe requests, and drive benchmark jobs — without delete rights outside benchmark jobs, and without config/cleanup/backup/admin access. Pass `{"scope":"read"}` for a narrower inventory-only key.
 - Backup endpoints have an additional auth gate (see [Data Management](#data-management)).
 
@@ -314,7 +314,7 @@ Additional accepted keys not in the above 67 but handled specially:
 
 ## Instance REST
 
-All Instance REST paths are under `/api/`. Auth: `Authorization: Bearer <instance-key>` (scope-gated per [Authentication & Scopes](#authentication--scopes)) or, for local-session mode, the Flask session cookie from `POST /login`. Code paths: `web/auth.py:require_auth`, `core/mcp_credentials.py:api_allowed`.
+All Instance REST paths are under `/api/`. Auth: `Authorization: Bearer <instance-key>` (scope-gated per [Authentication & Scopes](#authentication--scopes)) or, for local-session mode, the Flask session cookie from `POST /login`. Code paths: `web/auth.py:require_auth`, `core/mcp/credentials.py:api_allowed`.
 
 Where contract docs live: [`contracts.md`](contracts.md) — recipe requests, cluster scan, benchmark jobs, and measurement export. Engine options are inlined in [Engine Options](#engine-options) below.
 
@@ -1160,7 +1160,7 @@ Additional scoped-mode notes:
 
 ## Instance MCP
 
-Instance MCP is served at `https://<instance-route>/mcp` (streamable HTTP). Auth: `Authorization: Bearer <instance-key>` — scope-gated via `core/mcp_credentials.py:mcp_tool_allowed`. Introspect live via `tools/list`.
+Instance MCP is served at `https://<instance-route>/mcp` (streamable HTTP). Auth: `Authorization: Bearer <instance-key>` — scope-gated via `core/mcp/credentials.py:mcp_tool_allowed`. Introspect live via `tools/list`.
 
 ### Every tool and its scope
 
@@ -1237,7 +1237,7 @@ Launcher MCP is served at `https://<launcher-route>/mcp` (streamable HTTP). Auth
 | Recipe handoff | `apply_recipe`, `get_apply_recipe_status`, `get_apply_recipe_measurements` |
 | Benchmark jobs | `validate_benchmark_job`, `prepare_benchmark_job`, `start_benchmark_job`, `delete_benchmark_job`, `get_benchmark_job`, `get_benchmark_job_measurements` |
 
-See [AI-assistance/mcp/README.md](../AI-assistance/mcp/README.md) for AI assistance setup.
+See [core/mcp/README.md](../core/mcp/README.md) for AI assistance setup.
 
 **Example — list clusters then scan as YAML:**
 

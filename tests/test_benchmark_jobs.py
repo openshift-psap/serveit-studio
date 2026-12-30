@@ -462,7 +462,7 @@ def test_launcher_forwards_to_authorized_instance_without_exposing_key(monkeypat
     response = client.post('/api/instances/7/benchmark-jobs', json=document, headers={'Origin': 'http://localhost'})
     assert response.status_code == 201
     assert calls[0][1] == 'http://test-ui.management.svc.cluster.local:5000/api/benchmark-jobs'
-    from core.mcp_credentials import verify_mcp_credential
+    from core.mcp.credentials import verify_mcp_credential
     assert verify_mcp_credential('private-key', calls[0][2]['headers']['Authorization'].removeprefix('Bearer ')) == 'benchmark'
     assert 'private-key' not in response.get_data(as_text=True)
     with client.session_transaction() as session:

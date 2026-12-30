@@ -33,7 +33,7 @@ def main():
         "(nodes/storageclasses/deviceclasses/sriovnetworknodepolicies/customresourcedefinitions get/list only); "
         "secrets/SCCs/persistentvolumes with create/delete removed. "
         "If local provisioning fails, extend ClusterRole or use launcher mode with "
-        "--allow-local-provisioning. See docs/security/serveit-scoped-rbac-example.yaml.",
+        "--allow-local-provisioning. See docs/cluster-setup/serveit-scoped-rbac-example.yaml.",
         file=sys.stderr,
     )
     if args.enable_inference_prereqs:

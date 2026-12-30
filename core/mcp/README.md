@@ -32,7 +32,7 @@ instance route to it. Set `SERVEIT_MCP_ENABLED=false` to disable the process.
 For installations without an `AUTO_LOGIN_TOKEN`, configure a dedicated
 `SERVEIT_MCP_TOKEN` signing key — the hosted endpoint requires it and rejects
 every request without it. Caller credentials are signed with this key (see
-`core/mcp_credentials.py`); the caller's own credential is forwarded to the
+`core/mcp/credentials.py`); the caller's own credential is forwarded to the
 local instance API and re-validated there against the same key.
 `SERVEIT_MCP_USERNAME` / `SERVEIT_MCP_PASSWORD` were removed; the hosted endpoint requires the signing key. The server image installs the MCP dependencies in `/opt/serveit-mcp`. Older
 images without that runtime automatically create an isolated environment on the
@@ -46,7 +46,7 @@ dry-run → apply): [EXAMPLES.md](EXAMPLES.md).**
 `validate_benchmark_job`, `prepare_benchmark_job`, `start_benchmark_job`,
 `get_benchmark_job`, `get_benchmark_job_measurements`, and `delete_benchmark_job`
 support the versioned benchmark job handoff described in
-[`docs/benchmark-job-contract.md`](../../docs/benchmark-job-contract.md#quick-start-mcp),
+[`docs/contracts.md`](../../docs/contracts.md#benchmark-job-serveitbenchmark-job-draft-v1),
 including full example payloads and tool arguments. Validate first, prepare,
 start once, then poll the job and retrieve its correlated measurements. The
 executor supports restricted aggregate and P/D subsets; the assessment lists
@@ -65,7 +65,7 @@ First POST launcher credentials to `/api/session` and retain the returned
 `session` cookie. Configure your MCP client with that cookie value in the
 `Authorization: Bearer <session-cookie-value>` header. The launcher validates
 the session for each MCP request and applies the caller's cluster ownership and
-instance access permissions. See `docs/launcher-api-reference.md`.
+instance access permissions. See `docs/reference.md`.
 
 Launcher tools include `list_clusters`, `scan_cluster`, `get_cluster_inventory`, `discover_workload_namespaces`,
 `create_cluster`, `reconnect_cluster`, `list_instances`, `create_instance`,
@@ -85,7 +85,7 @@ resulting measurement bundle (`get_apply_recipe_measurements`).
 Install dependencies in the Python environment used by your MCP client:
 
 ```bash
-python3 -m pip install -r AI-assistance/mcp/requirements.txt
+python3 -m pip install -r core/mcp/requirements.txt
 ```
 
 Example client configuration (replace paths and URL):
@@ -95,7 +95,7 @@ Example client configuration (replace paths and URL):
   "mcpServers": {
     "serveit": {
       "command": "python3",
-      "args": ["/path/to/serveit-studio/AI-assistance/mcp/server.py"],
+      "args": ["/path/to/serveit-studio/core/mcp/server.py"],
       "env": {
         "SERVEIT_URL": "http://localhost:5000",
         "SERVEIT_TOKEN": "<instance API key>"

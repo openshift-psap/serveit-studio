@@ -47,7 +47,7 @@ def main():
     """Main application entry point."""
     if os.environ.get('HF_TOKEN'):
         print("⚠️  HF_TOKEN set — the instance can resolve gated Hugging Face repos the token can read.")
-        print("    Login on this instance equals read access to those repos (see docs/security/public-deployment.md).")
+        print("    Login on this instance equals read access to those repos (see docs/cluster-setup/README.md).")
     print("=" * 60)
     print("ServeIt Studio llm-d optimizer")
     print("Intelligent Search for Optimal llm-d Inference Configuration")
@@ -61,7 +61,7 @@ def main():
 
     os.makedirs(OPTIMIZATION_OUTPUT_DIR, exist_ok=True)
 
-    from core.mcp_supervisor import start_mcp_supervisor
+    from core.mcp.supervisor import start_mcp_supervisor
     start_mcp_supervisor('instance')
 
     print(f"  Output directory: {OPTIMIZATION_OUTPUT_DIR}")

@@ -4,7 +4,7 @@ import hashlib
 import subprocess
 import sys
 
-from core.mcp_supervisor import ensure_mcp_runtime
+from core.mcp.supervisor import ensure_mcp_runtime
 
 
 def test_bootstrap_reuses_verified_runtime_and_refreshes_changed_requirements(monkeypatch, tmp_path):

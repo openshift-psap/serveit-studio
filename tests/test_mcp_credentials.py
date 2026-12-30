@@ -1,6 +1,6 @@
 import time
 
-from core.mcp_credentials import api_allowed, issue_mcp_credential, mcp_tool_allowed, verify_mcp_credential
+from core.mcp.credentials import api_allowed, issue_mcp_credential, mcp_tool_allowed, verify_mcp_credential
 
 
 def test_scoped_tokens_expire_and_cannot_be_forged():

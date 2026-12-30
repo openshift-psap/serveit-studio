@@ -196,10 +196,10 @@ def check_thanos(kubeconfig_data, proxy=None, workload_namespace=None) -> dict:
 def thanos_fix_hint() -> str:
     """Human-readable remediation, attached to registration/provisioning failures."""
     return ('Monitoring access is required for ServeIt to fill the vLLM Metrics tab and EPP tuning. '
-            'Apply the scoped monitoring grant from docs/security/least-privilege.md '
+            'Apply the scoped monitoring grant from docs/cluster-setup/README.md '
             '(the serveit-monitoring-* Role in openshift-monitoring: get/list services, endpoints, pods, '
             'and create pods/portforward) — or the generated manifest in '
-            'docs/security/serveit-scoped-rbac-example.yaml — then retry.')
+            'docs/cluster-setup/serveit-scoped-rbac-example.yaml — then retry.')
 
 
 def thanos_unreachable_error(probe: dict):

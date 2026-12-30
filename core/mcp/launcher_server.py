@@ -180,7 +180,7 @@ def validate_benchmark_job(instance_id: int, document: dict[str, Any]) -> dict:
     """Assess a complete benchmark job handoff without storing it.
 
     Pass {"instance_id": 17, "document": <job object>}, replacing 17 with an
-    accessible instance ID. See docs/benchmark-job-contract.md for examples.
+    accessible instance ID. See docs/contracts.md for examples.
     Check ready_to_execute and blockers before prepare/start. This assesses one
     exact benchmark, not an optimizer search.
     """

@@ -233,7 +233,7 @@ def register_auth_routes():
             auth = request.authorization
             expected = os.environ.get('SERVEIT_MCP_TOKEN') or os.environ.get('AUTO_LOGIN_TOKEN', '')
             if expected and auth and auth.type.lower() == 'bearer' and auth.token:
-                from core.mcp_credentials import api_allowed, verify_mcp_credential
+                from core.mcp.credentials import api_allowed, verify_mcp_credential
                 scope = verify_mcp_credential(expected, auth.token)
                 if scope and api_allowed(scope, request.method, request.path):
                     # Stash the verified scope so routes can distinguish a
