@@ -65,27 +65,29 @@ Review the full configuration summary — deployment, workload, and tuning setti
 
 ### Optimization Report — Pareto Frontier (Throughput vs Latency)
 
-Interactive Plotly frontiers for every tested configuration. Blue = PD/EP (disaggregated), Red = Aggregated (co-located). Top-right dominates — no other config is better on both latency and throughput.
+Real-GPU run #502 — `Qwen/Qwen3-30B-A3B`, prompt 30,000 (135k chars) / output 3,000 (13.5k chars), 32 users, 21 tests, 19h 47m on 16 GPUs. Pareto frontiers show the best achievable trade-offs; points on the frontier cannot be improved on one axis without sacrificing the other. **Blue = PD/EP** (disaggregated), **Red = Aggregated** (co-located). Top-right dominates.
 
 ![Throughput vs Latency](images/report-throughput-latency.png)
 
-### PD Configuration Sweep
+### Configurations — PD & Aggregated Picks
 
-All tested prefill/decode splits with TTFT, throughput and ITL. The configuration table highlights the Pareto-optimal set — up to 5 per architecture, one per category (★ = final recommendation). The green dot marks best TTFT, the pink diamond best throughput.
+Same run #502 — the **Configurations** tab lists the optimizer's top 5 picks per architecture (one per category: Best Balanced, Best TTFT, Best Throughput, Most Efficient, Best ITL). PD architecture: `4P×TP1+3D×TP4` wins 4 categories at 46.5 s TTFT P90; Aggregated: `8×TP2` (1.45 req/s, 699 ms TTFT P90) and `2×TP8` (600 ms, fastest TTFT). ★ = primary per-criterion recommendation.
 
 ![PD Configurations](images/report-pd-configurations.png)
 
 ### TP Calibration
 
-Before full benchmarks the optimizer sweeps every valid Tensor Parallelism value per role to find the minimum viable TP that fits in GPU memory. Lower TP → fewer GPUs per pod → more replicas. Top charts are decode (tokens/s/GPU + ITL P90), bottom are prefill (tokens/s/GPU + TTFT P90).
+Run #502 — Step 2 **Decode TP Sweep** (tokens/s/GPU bars vs ITL P90 line) and Step 3 **Prefill TP Sweep** (tokens/s/GPU vs TTFT P90). Each TP is tested with a single pod to find the minimum viable TP that fits in HBM — lower TP means fewer GPUs per pod, more replicas. Example: decode TP1 1.2k vs TP4 2.0k tok/s/GPU; prefill TP1 31k vs TP4 20.7k tok/s/GPU.
 
 ![TP Calibration](images/report-tp-calibration.png)
 
-### GPU Estimator
+### Deployment Recommendation
 
-Estimate GPUs/replicas for a different SLA without re-running tests. Set target throughput, TTFT/ITL percentiles and headroom — the estimator scales measured results and shows which configurations meet the target.
+Run #502 — the **Recommendation** tab names a winner per criterion across all architectures. Cards show throughput, GPU count (16), vLLM server tok/s, and P50/P90/P95/P99 for TTFT/E2E/ITL. Pick the deployment that matches your SLA: Best Balanced `8×TP2`, Lowest TTFT `2×TP8`, Lowest ITL `4×TP4`, Highest Throughput `8×TP2`, Most Efficient `8×TP2`.
 
-![GPU Estimator](images/report-gpu-estimator.png)
+![Deployment Recommendation](images/report-gpu-estimator.png)
+
+> Also available: **Estimator** tab (scale tested results to a different ISL/OSL/concurrency/SLA without re-running) — see `images/report-recommendation.png` for the full card set and `docs/reference.md` for the measurement export.
 
 ## How It Works
 
