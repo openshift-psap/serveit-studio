@@ -6,7 +6,7 @@ request_id: example-single-h100
 
 target:
   # Preferred: a cluster registered in the launcher (serveit cluster list).
-  cluster: fire-athena
+  cluster: my-registered-cluster
   # Or a kubeconfig file path readable by the caller:
   # kubeconfig: /path/to/target-cluster.kubeconfig
   namespace: serveit-recipe           # dedicated workload namespace; required for PD/EP

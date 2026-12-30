@@ -724,7 +724,7 @@ sio.emit('load_config')
 #   config: {...},
 #   current_step: 3,
 #   optimization_running: false,
-#   namespace: 'serveit-admin-nemotron-janus'
+#   namespace: 'serveit-recipe'
 # }
 ```
 
@@ -1242,7 +1242,7 @@ import socketio
 import time
 import requests
 
-BASE_URL = 'https://serveit-admin-nemotron-janus-ui-inftune.apps.example.com'
+BASE_URL = 'https://serveit-instance.apps.example.com'
 
 # Login
 session = requests.Session()
@@ -1390,7 +1390,7 @@ Run optimization from inside the pod without the web UI:
 
 ```bash
 # SSH into the pod
-kubectl exec -it -n inftune deploy/serveit-optimizer -- bash
+kubectl exec -it -n serveit deploy/serveit-optimizer -- bash
 cd /mnt/storage/app
 
 # Register cluster

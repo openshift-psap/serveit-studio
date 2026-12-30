@@ -5,7 +5,7 @@ version: 1
 request_id: example-dpep-optimization
 
 target:
-  cluster: fire-athena
+  cluster: my-registered-cluster
   namespace: serveit-recipe
 
 run:
@@ -36,7 +36,7 @@ recipe:
   pd_search_mode: smart
   skip_tp16: false
   allow_asymmetric_tp: true
-  image: quay.io/bbenshab/vllm:llm-d-cuda-asym-mla-v12
+  image: ghcr.io/llm-d/llm-d-cuda:custom-example
   scheduler_image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0
   epp_preset: cache_optimized
   advanced_vllm:

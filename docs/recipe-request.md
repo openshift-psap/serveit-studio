@@ -43,7 +43,7 @@ cluster with its in-cluster credentials.
 contract: serveit.recipe-request
 version: 1
 request_id: my-request-001
-target: {cluster: fire-athena, namespace: serveit-recipe}
+target: {cluster: my-registered-cluster, namespace: serveit-recipe}
 run: {mode: single_test, max_gpus: 8, cleanup: true, dry_run: false}
 requires: {min_gpus: 8, network: [rdma]}
 recipe: {model: zai-org/GLM-5.3, goal: single_test, ...}
@@ -278,9 +278,8 @@ run goes through a model-download stage first:
    NFS download jobs render `securityContext.runAsUser/runAsGroup` pinned to
    the namespace's OpenShift uid-range start, plus a supplemental group for
    the export tree's gid by default (`DOWNLOAD_JOB_SUPPLEMENTAL_GROUPS`,
-   default `1001020000`, `''` disables) so `huggingface_hub`'s `.locks`
-   mkdir succeeds against group-writable exports — no server-side chown
-   required. See `docs/nfs-model-cache-ownership.md`. The job image defaults
+   so `huggingface_hub`'s `.locks` mkdir succeeds against group-writable
+   exports. The job image defaults
    to this repo's workload image (`DOWNLOAD_JOB_IMAGE` overrides).
 3. The same download-job machinery as the Step-3 UI flow stages the model
    (`snapshot_download`; an already-staged model no-ops). A user token on the

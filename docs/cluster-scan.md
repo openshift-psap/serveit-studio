@@ -16,7 +16,7 @@ benchmark. For running workloads, see `docs/recipe-request.md`.
 contract: serveit.cluster-scan
 version: 1
 scanned_at: 2026-12-22T10:15:30+00:00
-target: {cluster: fire-athena, namespace: serveit}
+target: {cluster: my-registered-cluster, namespace: serveit}
 provider: {cloud: coreweave, cpu_model: AMD EPYC, host_model: CoreWeave HGX}
 totals:
   total_gpus: 16
@@ -53,7 +53,7 @@ infra_warnings: [...]                                     # present only when mi
 gpus_in_use: 0                                            # 0 when none allocated; null when unreadable
 gpus_available: 16
 pvcs:                                                   # PVCs in the scanned namespace
-  namespace: serveit-admin-...
+  namespace: serveit-recipe-...
   total: 3
   by_phase: {Bound: 3}
   by_storage_class: {nfs-rwx: 2, lvms-vg-gpu-node: 1}
@@ -99,7 +99,7 @@ Semantics:
 
 ```bash
 # full YAML document to stdout
-python -m core.system_scanner --namespace serveit --kubeconfig ~/.kube/fire-athena --format yaml
+python -m core.system_scanner --namespace serveit --kubeconfig ~/.kube/my-cluster.kubeconfig --format yaml
 # write to file
 python -m core.system_scanner --format yaml --output cluster.yaml
 ```
@@ -107,7 +107,7 @@ python -m core.system_scanner --format yaml --output cluster.yaml
 ### Launcher CLI — registered cluster (preferred; no kubeconfig handling)
 
 ```bash
-python3 -m cli.inftune cluster scan fire-athena --format yaml --output cluster.yaml
+python3 -m cli.inftune cluster scan my-registered-cluster --format yaml --output cluster.yaml
 ```
 
 The registered cluster must be reachable with its stored scan credentials.
