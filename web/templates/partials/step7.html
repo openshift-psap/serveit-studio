@@ -317,15 +317,22 @@
 
 <!-- EPP Affinity Calibration toggle -->
                         <!-- EPP Benchmarking (optional) — hidden in single_test mode -->
-                        <div id="sweep-epp-section" class="testing-only" style="border:2px solid #d97706;border-radius:12px;overflow:hidden;margin-bottom:20px;">
-                            <div style="background:linear-gradient(135deg,#fffbeb,#fef3c7);padding:14px 20px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;" onclick="var cb=document.getElementById('epp-benchmark-enabled');cb.checked=!cb.checked;config.epp_benchmark=cb.checked;var inner=document.getElementById('epp-benchmark-inner');inner.style.opacity=cb.checked?'1':'0.5';saveConfig();">
-                                <div>
-                                    <div style="font-weight:700;color:#92400e;font-size:1.05em;">EPP Routing Search</div>
-                                    <div style="color:#a16207;font-size:0.92em;margin-top:4px;">Search the routing configuration space — plugin composition, picker strategy, affinity filter and scorer weights — instead of only nudging weights. Screening runs are short; winners are re-validated at full duration.</div>
+                        <div id="sweep-epp-section" class="testing-only" style="border:2px solid #d97706;border-radius:12px;overflow:hidden;margin-bottom:20px;background:#fff;">
+                            <div style="background:linear-gradient(135deg,#fffbeb,#fef3c7);padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                                <div style="flex:1;min-width:0;">
+                                    <div style="font-weight:700;color:#92400e;font-size:0.95em;">EPP Routing Search</div>
+                                    <div style="color:#a16207;font-size:0.82em;margin-top:2px;">Search the routing configuration space — plugin composition, picker strategy, affinity filter and scorer weights — instead of only nudging weights. Screening runs are short; winners are re-validated at full duration.</div>
                                 </div>
-                                <input type="checkbox" id="epp-benchmark-enabled" style="width:20px;height:20px;cursor:pointer;" onclick="event.stopPropagation();config.epp_benchmark=this.checked;document.getElementById('epp-benchmark-inner').style.opacity=this.checked?'1':'0.5';saveConfig();">
+                                <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                    <span style="font-size:0.82em;color:#92400e;font-weight:600;">Off</span>
+                                    <div class="vllm-toggle" id="epp-benchmark-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');document.getElementById('epp-benchmark-enabled').checked=on;toggleEppBenchmark(on);" style="margin:0;padding:8px 10px;min-width:64px;justify-content:center;background:#fff;">
+                                        <input type="checkbox" id="epp-benchmark-enabled" style="display:none;">
+                                        <div class="tgl-sw"></div>
+                                    </div>
+                                    <span style="font-size:0.82em;color:#92400e;font-weight:600;">On</span>
+                                </div>
                             </div>
-                            <div id="epp-benchmark-inner" style="padding:12px 20px;opacity:0.5;">
+                            <div id="epp-benchmark-inner" style="padding:12px 20px;display:none;border-top:1px solid #fde68a;">
                                 <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:12px;font-size:0.82em;color:#475569;line-height:1.6;">
                                     Explores three routing philosophies and refines the winner: the llm-d optimized-baseline composition (prefix-cache-affinity-filter + single load scorer), the weighted multi-scorer stack with deterministic or probabilistic picking, and your preset as control. Producers are wired automatically from each scorer's dependencies, and the affinity filter's <code>peakPrefillThroughput</code> is measured from your deployment's prefill throughput.
                                     <br><br>

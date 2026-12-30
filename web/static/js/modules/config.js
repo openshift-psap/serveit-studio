@@ -654,6 +654,8 @@ function updateUIFromConfig() {
     if (document.getElementById('epp-benchmark-enabled')) {
         var eppCb = document.getElementById('epp-benchmark-enabled');
         eppCb.checked = !!config.epp_benchmark;
+        var eppToggle = document.getElementById('epp-benchmark-toggle');
+        if (eppToggle) { if (config.epp_benchmark) eppToggle.classList.add('active'); else eppToggle.classList.remove('active'); }
         var calCb = document.getElementById('epp-calibrate-enabled');
         if (calCb) calCb.checked = config.epp_calibrate_affinity !== false;
         var blisCb = document.getElementById('blis-enabled');
@@ -666,7 +668,7 @@ function updateUIFromConfig() {
         if (calToggle) { if (config.epp_calibrate_affinity !== false) calToggle.classList.add('active'); else calToggle.classList.remove('active'); }
         if (typeof updateCalibrateCopy === 'function') updateCalibrateCopy();
         var eppInner = document.getElementById('epp-benchmark-inner');
-        if (eppInner) eppInner.style.opacity = eppCb.checked ? '1' : '0.5';
+        if (eppInner) { eppInner.style.display = config.epp_benchmark ? 'block' : 'none'; eppInner.style.opacity = config.epp_benchmark ? '1' : '0.5'; }
         var eppBudget = document.getElementById('epp-max-evals');
         if (eppBudget) eppBudget.value = config.epp_max_evals || 12;
         var eppBudgetVal = document.getElementById('epp-max-evals-value');

@@ -656,6 +656,17 @@ function toggleEppCustomMode(enabled) {
     saveConfig();
 }
 
+function toggleEppBenchmark(enabled) {
+    config.epp_benchmark = enabled;
+    var cb = document.getElementById('epp-benchmark-enabled');
+    if (cb) cb.checked = enabled;
+    var toggle = document.getElementById('epp-benchmark-toggle');
+    if (toggle) { if (enabled) toggle.classList.add('active'); else toggle.classList.remove('active'); }
+    var inner = document.getElementById('epp-benchmark-inner');
+    if (inner) { inner.style.display = enabled ? 'block' : 'none'; inner.style.opacity = enabled ? '1' : '0.5'; }
+    saveConfig();
+}
+
 function setEppDefaultVersion(ver) {
     config.epp_default_version = ver;
     // Update card visuals — selected gets purple border + highlight
