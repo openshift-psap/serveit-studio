@@ -3007,10 +3007,10 @@
 }
 
 /* ── Header density: 80 → 56, tighter type ── */
-.breadcrumb-bar,.console-toolbar{ height:56px !important; padding:0 20px !important; }
-.breadcrumb-bar{ font-size:.95em !important; font-weight:600 !important; gap:6px !important; }
-.breadcrumb-bar .breadcrumb-step{ font-size:.88em !important; color:var(--slate-500) !important; }
-.breadcrumb-bar .breadcrumb-current{ font-size:.92em !important; font-weight:700 !important; color:var(--teal-600) !important; }
+.breadcrumb-bar,.console-toolbar{ height:60px !important; padding:0 22px !important; }
+.breadcrumb-bar{ font-size:1.10em !important; font-weight:600 !important; gap:8px !important; }
+.breadcrumb-bar .breadcrumb-step{ font-size:1.00em !important; color:var(--slate-500) !important; }
+.breadcrumb-bar .breadcrumb-current{ font-size:1.06em !important; font-weight:700 !important; color:var(--teal-600) !important; }
 .console-toolbar{ font-size:.92em !important; font-weight:600 !important; gap:10px !important; }
 .console-toolbar button{ padding:6px 14px !important; border-radius:8px !important; font-size:.82em !important; font-weight:600 !important; letter-spacing:0 !important; text-transform:none !important; box-shadow:var(--shadow-sm) !important; }
 .console-toolbar button:active{ transform:translateY(0) !important; }
@@ -3018,27 +3018,27 @@
 .console-toolbar #clear-console{ background:#fff !important; background-image:none !important; color:var(--slate-600) !important; border:1px solid var(--slate-200) !important; }
 
 /* ── Sidebar: quiet, compact ── */
-.sidebar{ width:260px !important; min-width:260px !important; }
-.sidebar-header{ height:64px !important; padding:10px 14px !important; }
-.sidebar-header img{ max-height:46px !important; }
-.sidebar-nav{ padding:10px 8px !important; }
-.sidebar-section-label{ font-size:.62rem !important; letter-spacing:.12em !important; padding:10px 10px 4px !important; color:var(--slate-400) !important; }
-.sidebar-separator{ margin:6px 10px !important; background:var(--slate-200) !important; }
-.step-indicators{ gap:1px !important; }
-.step-indicator{ gap:10px !important; padding:7px 10px !important; border-radius:8px !important; }
+.sidebar{ width:280px !important; min-width:280px !important; }
+.sidebar-header{ height:70px !important; padding:12px 16px !important; }
+.sidebar-header img{ max-height:50px !important; }
+.sidebar-nav{ padding:12px 10px !important; }
+.sidebar-section-label{ font-size:.78rem !important; letter-spacing:.12em !important; padding:12px 12px 6px !important; color:var(--slate-400) !important; }
+.sidebar-separator{ margin:8px 12px !important; background:var(--slate-200) !important; }
+.step-indicators{ gap:2px !important; }
+.step-indicator{ gap:12px !important; padding:10px 14px !important; border-radius:10px !important; }
 .step-indicator:hover{ background:rgba(42,123,136,.06) !important; }
 .step-indicator.active{ background:rgba(42,123,136,.08) !important; box-shadow:inset 3px 0 0 var(--teal-600) !important; }
-.step-number{ width:28px !important; height:28px !important; border-width:2px !important; border-radius:8px !important; font-size:.82em !important; font-weight:700 !important; }
-.step-indicator .step-label{ font-size:.84em !important; font-weight:600 !important; line-height:1.2 !important; }
+.step-number{ width:34px !important; height:34px !important; border-width:2px !important; border-radius:10px !important; font-size:.98em !important; font-weight:700 !important; }
+.step-indicator .step-label{ font-size:1.00em !important; font-weight:600 !important; line-height:1.2 !important; }
 .step-indicator.active .step-label{ font-weight:700 !important; }
-.sidebar-footer{ font-size:.66rem !important; letter-spacing:.08em !important; padding:10px 14px !important; }
+.sidebar-footer{ font-size:.78rem !important; letter-spacing:.08em !important; padding:12px 16px !important; }
 .reset-indicator .reset-icon, .download-indicator .download-icon, .upload-indicator .upload-icon,
 .report-indicator .report-icon, .resume-indicator .resume-icon, .recipes-indicator .recipes-icon,
 #benchmark-job-indicator .recipes-icon, #rest-control-indicator .resume-icon,
-#mlflow-indicator .resume-icon{ width:32px !important; height:32px !important; border-width:1.5px !important; font-size:1.15em !important; box-shadow:var(--shadow-sm) !important; }
+#mlflow-indicator .resume-icon{ width:36px !important; height:36px !important; border-width:1.5px !important; font-size:1.30em !important; box-shadow:var(--shadow-sm) !important; }
 .reset-indicator .step-label, .download-indicator .step-label, .upload-indicator .step-label,
 .report-indicator .step-label, .resume-indicator .step-label, .recipes-indicator .step-label,
-#benchmark-job-indicator .step-label, #mlflow-indicator .step-label{ font-size:.82em !important; font-weight:600 !important; }
+#benchmark-job-indicator .step-label, #mlflow-indicator .step-label{ font-size:.96em !important; font-weight:600 !important; }
 .step-indicator{ border-radius:10px !important; }
 
 /* ── Step hero: tighter, calmer ── */
