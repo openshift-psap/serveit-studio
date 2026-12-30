@@ -256,7 +256,8 @@ class RecipeOptimizer(
         # NIC speed enrichment runs for every run, not just BLIS: the exec-
         # capable deployment kubeconfig reads host sysfs port rates, sibling
         # GPU nodes fill from identical covered siblings.
-        if self.cluster_resources:
+        # For manual BLIS the cluster is synthetic — skip host sysfs probing.
+        if self.cluster_resources and not _blis_manual:
             self.scanner.enrich_rdma_port_rates(
                 self.cluster_resources.nodes, self.orchestrator.deployment_manager.kubectl)
 

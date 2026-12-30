@@ -499,9 +499,12 @@ class SystemScanner:
         netdev (plain Ethernet link speed) is a *fallback* of unknown fabric
         semantics — callers must not apply it to IB-typed NICs."""
         meta = pod['metadata']
-        result = runner.run(['exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
-            'for f in /sys/class/infiniband/*/ports/*/rate; do [ -r "$f" ] && cat "$f"; done'],
-            check=False, timeout=15)
+        try:
+            result = runner.run(['exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
+                'for f in /sys/class/infiniband/*/ports/*/rate; do [ -r "$f" ] && cat "$f"; done'],
+                check=False, timeout=5)
+        except Exception:
+            return [], 'none'
         rates = [float(m.group(1)) for line in result.stdout.splitlines()
                  if (m := re.match(r'\s*(\d+(?:\.\d+)?)\s+Gb/sec\b', line))
                  and float(m.group(1)) > 0]
@@ -510,9 +513,12 @@ class SystemScanner:
         # Fallback for non-IB fabrics (e.g. Ethernet/RoCE on plain netdevs):
         # read host netdev link speeds; keep only rail-class links (>=25G),
         # since container veths are typically 10G and carry no fabric meaning.
-        result = runner.run(['exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
-            'for f in /sys/class/net/*/speed; do [ -r "$f" ] && cat "$f"; done'],
-            check=False, timeout=15)
+        try:
+            result = runner.run(['exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
+                'for f in /sys/class/net/*/speed; do [ -r "$f" ] && cat "$f"; done'],
+                check=False, timeout=5)
+        except Exception:
+            return [], 'none'
         if result.returncode:
             return [], 'none'
         netdev_rates = []
@@ -549,7 +555,10 @@ class SystemScanner:
             # sysfs yields rates (gaie pods etc.) — exec failures are cheap.
             pod_items = pods.get('items', [])
             pod_items.sort(key=lambda p: 0 if (p.get('metadata', {}).get('labels', {}).get('app') == 'serveit-workload') else 1)
+            probed = 0
             for pod in pod_items:
+                if probed >= 3 and rates:
+                    break
                 node = pod.get('spec', {}).get('nodeName')
                 if not node or pod.get('status', {}).get('phase') != 'Running':
                     continue
@@ -558,7 +567,11 @@ class SystemScanner:
                     continue
                 if node in rates:
                     continue
-                values, source = self._read_rdma_port_rates(runner, pod)
+                probed += 1
+                try:
+                    values, source = self._read_rdma_port_rates(runner, pod)
+                except Exception:
+                    continue
                 if values:
                     rates[node] = (values, source)
         except Exception as exc:
