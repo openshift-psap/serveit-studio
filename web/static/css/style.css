@@ -3112,15 +3112,15 @@
 .arch-pick:hover{ border-color:var(--slate-300) !important; }
 .arch-pick.active{ border-color:var(--teal-600) !important; background:var(--sky-50) !important; box-shadow:0 0 0 3px rgba(42,123,136,.10) !important; }
 
-/* ── Workload presets: unified chip — enlarged for readability ── */
-#step5-section .preset-group{ border:1px solid var(--slate-200) !important; border-radius:10px !important; box-shadow:var(--shadow-sm) !important; overflow:hidden !important; margin-bottom:12px !important; }
-#step5-section .preset-group summary{ padding:14px 18px !important; font-size:.95em !important; letter-spacing:.06em !important; background:var(--slate-50) !important; color:var(--slate-600) !important; border-bottom:1px solid var(--slate-200) !important; }
+/* ── Workload presets: unified chip — EPP-matched (+0.14em) ── */
+#step5-section .preset-group{ border:1px solid var(--slate-200) !important; border-radius:10px !important; box-shadow:var(--shadow-sm) !important; overflow:hidden !important; margin-bottom:10px !important; }
+#step5-section .preset-group summary{ padding:12px 16px !important; font-size:.92em !important; letter-spacing:.06em !important; background:var(--slate-50) !important; color:var(--slate-600) !important; border-bottom:1px solid var(--slate-200) !important; }
 #step5-section .preset-group[open] summary{ background:#fff !important; color:var(--teal-700) !important; }
-#step5-section .preset-group > div{ padding:14px 16px !important; gap:10px !important; background:#fff !important; }
+#step5-section .preset-group > div{ padding:12px 14px !important; gap:8px !important; background:#fff !important; }
 #step5-section [onclick*="applyWorkloadPreset"]{
   background:#fff !important; background-image:none !important;
   border:1.5px solid var(--slate-200) !important; color:var(--slate-700) !important;
-  border-radius:10px !important; padding:13px 20px !important; font-size:15px !important; font-weight:700 !important;
+  border-radius:8px !important; padding:10px 16px !important; font-size:14px !important; font-weight:600 !important;
   box-shadow:var(--shadow-sm) !important; transition:all .14s ease !important; letter-spacing:0 !important; text-transform:none !important;
 }
 #step5-section [onclick*="applyWorkloadPreset"]:hover{
