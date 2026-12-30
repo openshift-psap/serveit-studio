@@ -539,7 +539,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     "num_users": saved_config.get("users", 100),
                     "optimization_metric": test_plan.optimization_goal
                     if test_plan
-                    else saved_config.get("goal", "ttft"),
+                    else saved_config.get("goal", "full_coverage"),
                     "test_duration": saved_config.get("duration", 300),
                     "stop_mode": saved_config.get("stop_mode", "duration"),
                     "max_requests": saved_config.get("max_requests"),
@@ -793,7 +793,7 @@ def run_optimization_background(data):
                     num_users = int(float(qps_val))
                 except (ValueError, TypeError):
                     pass
-        optimization_goal = _get("optimization_metric", "ttft", ui_key="goal") or "ttft"
+        optimization_goal = _get("optimization_metric", "full_coverage", ui_key="goal") or "full_coverage"
         if optimization_goal == "balanced":
             optimization_goal = "full_coverage"  # legacy rename
         stop_mode = _get("stop_mode", "duration")
@@ -1532,7 +1532,7 @@ data:
                 log_to_ui(f"✅ Optimal prefill TP: {results['optimal_prefill_tp']}", "success")
 
                 # Goal-specific result summary
-                opt_goal = results.get("optimization_goal", "ttft")
+                opt_goal = results.get("optimization_goal", "full_coverage")
 
                 if results.get("pareto_configurations"):
                     log_to_ui(f"✅ PD Pareto configurations: {results['pareto_front_count']}", "success")

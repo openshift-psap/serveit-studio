@@ -166,7 +166,7 @@ document.getElementById('start-optimization').addEventListener('click', () => {
         osl_stdev: config.osl_stdev || null,
         turns: config.turns || 1,
         num_users: config.users || 100,
-        optimization_goal: config.goal || 'ttft',
+        optimization_goal: config.goal || 'full_coverage',
         duration: config.duration || 300,
         stop_mode: config.stop_mode || 'duration',
         max_requests: config.max_requests || null,
