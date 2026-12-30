@@ -119,17 +119,18 @@ schedulingProfiles:
 
 
 def _quantization_of(model_name: str) -> str:
-    """Map the model repo name to a BLIS engine quantization."""
-    m = (model_name or "").lower()
-    if "nvfp4" in m or "-fp4" in m:
-        # BLIS engine 0.35+ has no plain "nvfp4" — valid methods are
-        # nvfp4_per_token / nvfp4_weight_only / modelopt_fp4 / mxfp4.
-        # Weight-only NVFP4 checkpoints are the common case.
-        return "nvfp4_weight_only"
-    if "fp8" in m:
-        return "fp8"
-    # empty = checkpoint's own dtype (the catalog graph governs) —
-    # the kernel refuses invented values like bf16/fp16
+    """Map the model repo name to a BLIS engine quantization.
+
+    The catalog graph already encodes the checkpoint's stored dtypes and
+    scale formats (e.g. Laguna NVFP4's nvfp4-pack-quantized weights).
+    Emitting a quantization override for those models misprices or fatals
+    (BLIS 0.35+ rejects nvfp4_weight_only as "add it to servedDType").
+    Only return a value when the engine's quantization field is the
+    intended pricing knob (currently none of ServeIt's gallery needs it);
+    otherwise the graph governs and the field is omitted.
+    """
+    # Preserve hook for future engine quantization knobs; for all current
+    # ServeIt models the graph's weight_dtype is authoritative.
     return ""
 
 
@@ -583,7 +584,9 @@ class BlisRunner:
 
         def engine_block(d, indent=6):
             pad = " " * indent
-            lines = [f"{pad}quantization: {quant}"]
+            lines = []
+            if quant:
+                lines.append(f"{pad}quantization: {quant}")
             for k in ("dtype", "kv_cache_dtype", "enable_prefix_caching",
                       "enable_chunked_prefill", "block_size",
                       "max_num_batched_tokens", "max_num_seqs",
