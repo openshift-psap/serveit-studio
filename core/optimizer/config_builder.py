@@ -323,14 +323,13 @@ class ConfigBuilderMixin:
 
         Uses vllm_available_kv_gb from Steps 2-3 calibration. This is the
         actual KV cache memory after model loading and overhead — per GPU.
-        Multiplied by TP to get the total per-pod budget.
+        --kv-cache-memory-bytes is a per-GPU flag, so return per-GPU bytes directly.
         Returns None if no profile data available for this TP.
         """
         for config, result in self.all_test_results:
             if result.vllm_available_kv_gb is not None and getattr(config, "tensor_parallelism", None) == tp:
-                # vllm_available_kv_gb is per-GPU; multiply by TP for per-pod total
-                total_kv_gb = result.vllm_available_kv_gb * tp
-                return int(total_kv_gb * (1024**3))
+                # per-GPU flag — no TP multiplier
+                return int(result.vllm_available_kv_gb * (1024**3))
         return None
 
     def _get_measured_overhead(self, tp: int) -> Optional[float]:
@@ -829,6 +828,9 @@ class ConfigBuilderMixin:
             "decode_gpu_memory_utilization": "decode_gpu_memory_utilization",
             "prefill_max_num_batched_tokens": "prefill_max_num_batched_tokens",
             "decode_max_num_batched_tokens": "decode_max_num_batched_tokens",
+            "prefill_kv_cache_memory_bytes": "prefill_kv_cache_memory_bytes",
+            "decode_compilation_config": "decode_compilation_config",
+            "prefill_kernel_config": "prefill_kernel_config",
         }
         for key, attr in val_fields.items():
             setting = adv.get(key)
@@ -869,6 +871,22 @@ class ConfigBuilderMixin:
                     val = float(val)
                 elif attr == "prefill_kv_cache_memory_bytes":
                     val = int(val)
+                elif attr in ("decode_compilation_config", "prefill_kernel_config",
+                              "override_generation_config", "prefill_attention_config",
+                              "decode_attention_config", "model_loader_extra_config"):
+                    # JSON-valued flags: validate JSON structure, keep as JSON string for templates
+                    if isinstance(val, (dict, list)):
+                        import json as _json
+                        val = _json.dumps(val)
+                    elif isinstance(val, str):
+                        import json as _json
+                        try:
+                            _json.loads(val)
+                        except Exception:
+                            self.log(f"   ⚠️  Invalid JSON for {attr}: {val[:120]!r} — skipping", "warning")
+                            continue
+                    setattr(cfg, attr, val)
+                    continue
                 setattr(cfg, attr, val)
 
         # host_ipc — plain bool from UI (not mode/value dict)
@@ -999,14 +1017,16 @@ class ConfigBuilderMixin:
             "enable_scale_out": "enable_scale_out",
             "prefill_enable_scale_out": "prefill_enable_scale_out",
             "decode_enable_scale_out": "decode_enable_scale_out",
-            "decode_compilation_config": "decode_compilation_config",
-            "prefill_kernel_config": "prefill_kernel_config",
-            "prefill_kv_cache_memory_bytes": "prefill_kv_cache_memory_bytes",
         }
         for key, attr in toggle_fields.items():
             setting = adv.get(key)
             if setting and setting.get("mode") in ("on", "off"):
                 setattr(cfg, attr, setting["mode"] == "on")
+
+        # EPLB requires expert parallel — enforce
+        if getattr(cfg, 'enable_eplb', False) and not getattr(cfg, 'enable_expert_parallel', False):
+            cfg.enable_expert_parallel = True
+            self.log("   ⚠️  EPLB enabled without expert parallel — forcing enable_expert_parallel=True", "warning")
 
         # EP requires TP > 1 and a MoE model (for aggregated configs only).
         # For PD configs, the template_manager handles per-role EP filtering
@@ -1205,6 +1225,9 @@ class ConfigBuilderMixin:
         prefill_lws = max(1, split.prefill_tp // gpus_per_node) if split.prefill_tp > gpus_per_node else 1
         decode_lws = max(1, split.decode_tp // gpus_per_node) if split.decode_tp > gpus_per_node else 1
         pd_lws_size = max(prefill_lws, decode_lws)
+        # Per-role gpus per pod (not shared max) — prefill/decode get independent TP caps
+        prefill_gpus_per_pod = min(split.prefill_tp, gpus_per_node) if prefill_lws > 1 else None
+        decode_gpus_per_pod = min(split.decode_tp, gpus_per_node) if decode_lws > 1 else None
         pd_gpus_per_pod = min(max(split.prefill_tp, split.decode_tp), gpus_per_node) if pd_lws_size > 1 else None
         real_pods = split.prefill_pods * prefill_lws + split.decode_pods * decode_lws
 
@@ -1329,6 +1352,8 @@ class ConfigBuilderMixin:
             prefill_lws_size=prefill_lws,
             decode_lws_size=decode_lws,
             gpus_per_pod=pd_gpus_per_pod,
+            prefill_gpus_per_pod=prefill_gpus_per_pod,
+            decode_gpus_per_pod=decode_gpus_per_pod,
             nnodes=pd_lws_size if pd_lws_size > 1 else None,
         )
         cfg = self._apply_advanced_vllm(cfg)

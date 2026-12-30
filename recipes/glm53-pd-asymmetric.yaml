@@ -627,7 +627,6 @@ config:
   isl_max: 10000
   isl_min: 100
   isl_stdev: 500
-  kubeconfig: null
   kv_offload_preset: 'off'
   latency_constraint_enabled: false
   latency_constraint_ms: 500

@@ -36,7 +36,7 @@ config:
   prefix_count: 1
   users: 30
   turns: 540
-  stop_mode: requests
+  stop_mode: max_requests
   max_requests: 100
   turn_delay: 15
   turn_delay_stdev: 55

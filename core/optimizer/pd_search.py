@@ -122,6 +122,8 @@ class PDSearchMixin:
             return self.config.total_gpus
         gpus_per_node = self.cluster_resources.max_gpus_per_node
         if tp > gpus_per_node:
+            if tp % gpus_per_node != 0:
+                return 0
             nodes_per_pod = tp // gpus_per_node
             usable_node_groups = len(gpu_nodes) // nodes_per_pod
             usable = usable_node_groups * tp

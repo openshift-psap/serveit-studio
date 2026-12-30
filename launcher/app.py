@@ -420,6 +420,18 @@ def create_app():
             if prepared.get('status') == 'blocked':
                 return jsonify(prepared), 409
             return jsonify(prepared), 502
+        # Tag run with cluster ownership for later binding checks (status/measurements)
+        try:
+            from core.database_manager import DatabaseManager
+            _db = DatabaseManager(db_path=_recipe_runs_db_path())
+            with _db.get_connection() as _conn:
+                _row = _conn.execute("SELECT notes FROM optimization_runs WHERE id=?", (prepared['run_id'],)).fetchone()
+                if _row:
+                    _notes = _row[0] or ""
+                    if f"cluster:{cluster_id}" not in _notes:
+                        _conn.execute("UPDATE optimization_runs SET notes=? WHERE id=?", (_notes + f" cluster:{cluster_id}", prepared['run_id']))
+        except Exception:
+            logger.warning("failed to tag run %s with cluster %s", prepared.get('run_id'), cluster_id)
 
         with _apply_jobs_lock:
             _apply_jobs[(cluster_id, recipe.request_id)] = {
@@ -467,9 +479,15 @@ def create_app():
                         "SELECT id, status, notes FROM optimization_runs WHERE notes LIKE ? ORDER BY id DESC LIMIT 1",
                         (f'Recipe request {request_id}%',)).fetchone()
                 if row:
-                    job = {'run_id': row['id'], 'status': row['status'] or 'unknown',
-                           'error': (row['notes'] or '')[:1000] if (row['status'] == 'failed') else None}
-            except Exception:
+                    _notes = row['notes'] or ''
+                    # Bind to owned cluster: if run is tagged with a cluster, enforce match
+                    if 'cluster:' in _notes and f'cluster:{cluster_id}' not in _notes:
+                        job = {}
+                    else:
+                        job = {'run_id': row['id'], 'status': row['status'] or 'unknown',
+                               'error': (_notes[:1000] if (row['status'] == 'failed') else None)}
+            except Exception as e:
+                logger.warning("apply-recipe status DB fallback failed for %s: %s", request_id, e)
                 job = {}
         if not job:
             return jsonify({'error': 'unknown request_id'}), 404
@@ -487,6 +505,12 @@ def create_app():
         from core.measurement_exporter import export_run
         db = DatabaseManager(db_path=_recipe_runs_db_path())
         with db.get_connection() as conn:
+            # Verify run ownership: tagged cluster must match requesting cluster
+            _row = conn.execute("SELECT notes FROM optimization_runs WHERE id=?", (run_id,)).fetchone()
+            if _row:
+                _notes = _row[0] or ''
+                if 'cluster:' in _notes and f'cluster:{cluster_id}' not in _notes:
+                    return jsonify({'error': 'run not found'}), 404
             bundle = export_run(conn, run_id,
                                 include_simulated=request.args.get('include_simulated') == 'true')
         if bundle is None:
@@ -810,8 +834,9 @@ def create_app():
             return jsonify({'error': 'GPU limit must be between 1 and 1024'}), 400
         if storage_size is not None and (type(storage_size) is not int or not 1 <= storage_size <= 500):
             return jsonify({'error': 'Storage size must be between 1 and 500 GiB'}), 400
+        _node_re = __import__('re').compile(r'^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$')
         if preset_nodes is not None and (not isinstance(preset_nodes, list) or len(preset_nodes) > 100
-                or any(not isinstance(node, str) or not node or len(node) > 253 for node in preset_nodes)):
+                or any(not isinstance(node, str) or not node or len(node) > 63 or not _node_re.fullmatch(node) for node in preset_nodes)):
             return jsonify({'error': 'Invalid node selection'}), 400
         if storage_class is not None and (not isinstance(storage_class, str) or len(storage_class) > 253
                 or not __import__('re').fullmatch(r'[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?', storage_class)):

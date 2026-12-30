@@ -423,9 +423,10 @@ def scan_summary(resources) -> Dict[str, Any]:
         }
     gpus_in_use = _res(resources, 'gpus_in_use')  # not on ClusterResources; dict-only
     total_gpus = _res(resources, 'total_gpus', 0) or 0
-    available = None
-    if isinstance(gpus_in_use, int) and gpus_in_use >= 0:
-        available = max(0, total_gpus - gpus_in_use)
+    available = _res(resources, 'gpus_available') if _res(resources, 'gpus_available') is not None else None
+    if available is None:
+        if isinstance(gpus_in_use, int) and gpus_in_use >= 0:
+            available = max(0, total_gpus - gpus_in_use)
     return {
         'total_gpus': total_gpus,
         'gpu_node_count': _res(resources, 'gpu_node_count', 0) or 0,
@@ -442,7 +443,17 @@ def check_feasibility(request: RecipeRequest, resources) -> List[Blocker]:
     hw = scan_summary(resources)
     total_gpus = int(hw.get('total_gpus') or 0)
     available = hw.get('gpus_available')
-    budget = available if isinstance(available, int) else total_gpus
+    requires = request.requires or {}
+    if isinstance(available, int):
+        budget = available
+    else:
+        # fail-closed: unknown availability -> treat as 0 budget
+        budget = 0
+        if (requires.get('min_gpus') or 0) > 0:
+            logger.warning("feasibility: gpus_available unknown (total=%s) — failing closed for min_gpus=%s", total_gpus, requires.get('min_gpus'))
+            blockers.append(Blocker('gpus_available_unknown',
+                                    'target cluster GPU availability unknown — cannot verify requires.min_gpus',
+                                    {'available': available, 'total_gpus': total_gpus, 'required': requires.get('min_gpus')}))
 
     if total_gpus <= 0:
         blockers.append(Blocker('no_gpus',
@@ -454,8 +465,6 @@ def check_feasibility(request: RecipeRequest, resources) -> List[Blocker]:
         blockers.append(Blocker('max_gpus_exceeds_cluster',
                                 f'run.max_gpus={max_gpus} exceeds the cluster total ({total_gpus})',
                                 {'max_gpus': max_gpus, 'total_gpus': total_gpus}))
-
-    requires = request.requires or {}
     min_gpus = requires.get('min_gpus')
     if min_gpus and budget < min_gpus:
         blockers.append(Blocker('insufficient_gpus',

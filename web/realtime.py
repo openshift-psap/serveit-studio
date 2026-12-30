@@ -2918,6 +2918,19 @@ def handle_fetch_image_tags(data):
             emit('image_tags_result', {'error': 'Invalid repo format', 'target': target})
             return
 
+        # Host allowlist + strict charset: block SSRF to arbitrary internal hosts
+        import re as _re2
+        _reg_lc = (registry or '').lower()
+        if not _reg_lc or not _re2.fullmatch(r'[a-z0-9.-]+', _reg_lc):
+            emit('image_tags_result', {'error': 'Invalid registry host', 'target': target})
+            return
+        _allowed = {'quay.io', 'ghcr.io', 'registry.access.redhat.com', 'registry.connect.redhat.com', 'docker.io', 'registry-1.docker.io'}
+        _allowed_suffixes = ('.quay.io', '.ghcr.io', '.docker.io', '.access.redhat.com', '.connect.redhat.com')
+        if _reg_lc not in _allowed and not any(_reg_lc.endswith(s) for s in _allowed_suffixes):
+            # Also allow docker.io library shorthand (no dot) already handled above
+            emit('image_tags_result', {'error': f'Registry {registry!r} not in allowlist', 'target': target})
+            return
+
         # Docker Hub uses library/ prefix for official images
         if registry in ('docker.io', 'registry-1.docker.io') and '/' not in image_path:
             image_path = f'library/{image_path}'
@@ -4569,6 +4582,9 @@ def handle_setup_storage(data):
 @socketio.on('reset_database')
 def handle_reset_database(data):
     """Reset database and all settings."""
+    if not _backup_socket_allowed('reset_database'):
+        emit('reset_complete', {'success': False, 'error': 'authentication_required'})
+        return
     try:
         log_to_ui('🔄 Resetting database...', 'warning')
 

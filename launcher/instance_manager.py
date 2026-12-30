@@ -1154,6 +1154,11 @@ def _create_target_instance(owner_id, username, name, cluster_id, management_nam
         if git_commit and not re.fullmatch(r'[0-9a-f]{40}', git_commit):
             raise ValueError('Invalid pinned Git commit')
         image = os.environ.get('SERVEIT_INSTANCE_IMAGE', image)
+        if preset_nodes:
+            _nr = re.compile(r'^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$')
+            for _n in preset_nodes:
+                if not isinstance(_n, str) or not _n or len(_n) > 63 or not _nr.fullmatch(_n):
+                    raise ValueError(f'Invalid node name: {_n!r}')
         deploy = _render('instance-deployment.yaml.j2', name=deployment, namespace=ns, image=image,
             pvc_name=pvc, workload_namespace=ns, preprovisioned_namespace=not created_namespace,
             launcher_session_url='', instance_id=instance_id, dev_mode='false', force_nad='false',
@@ -1421,6 +1426,11 @@ def create_instance(owner_id: int, username: str, name: str,
         git_commit = os.environ.get('GIT_COMMIT', '')
         if git_commit and not re.fullmatch(r'[0-9a-f]{40}', git_commit):
             raise ValueError('Invalid pinned Git commit')
+        if preset_nodes:
+            _nr2 = re.compile(r'^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$')
+            for _n in preset_nodes:
+                if not isinstance(_n, str) or not _n or len(_n) > 63 or not _nr2.fullmatch(_n):
+                    raise ValueError(f'Invalid node name: {_n!r}')
         deploy_yaml = _render('instance-deployment.yaml.j2',
             name=deployment_name, namespace=namespace, image=image,
             pvc_name=pvc_name, code_pvc_name='',

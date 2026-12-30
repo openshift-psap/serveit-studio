@@ -357,10 +357,17 @@ class ThroughputStrategy(OptimizationStrategy):
         seen = set()
         num_experts = self.opt._num_experts or 0
         allow_asymmetric = getattr(self.opt.config, 'allow_asymmetric_tp', False)
+        allow_decode_gt = getattr(self.opt.config, 'asymmetric_allow_decode_gt_prefill', True)
+        allow_prefill_gt = getattr(self.opt.config, 'asymmetric_allow_prefill_gt_decode', True)
         for prefill_tp in valid_tp:
             for decode_tp in valid_tp:
-                if prefill_tp > decode_tp and not allow_asymmetric:
-                    continue
+                if prefill_tp != decode_tp:
+                    if not allow_asymmetric:
+                        continue
+                    if decode_tp > prefill_tp and not allow_decode_gt:
+                        continue
+                    if prefill_tp > decode_tp and not allow_prefill_gt:
+                        continue
                 max_prefill_pods = total_gpus // prefill_tp
                 for prefill_pods in range(1, max_prefill_pods + 1):
                     prefill_gpus = prefill_tp * prefill_pods

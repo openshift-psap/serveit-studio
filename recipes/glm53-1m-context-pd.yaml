@@ -36,7 +36,8 @@ config:
   prefix_cache_mode: multi_group
   prefix_cache_groups: 10
   use_corpus: true
-  workload_mode: dataset
+  workload_mode: dataset  # WARNING: dataset mode but dataset_source is missing — recipe_executor will log loud warning and fall back to synthetic
+  # dataset_source: null  # ← add HF dataset ID or file path here to actually use dataset mode
   max_gpus: 32
   image: quay.io/llm-d/llm-d-cuda-ubuntu@sha256:38fbb9970ecaaef364a62c2119b96c6b9b135f186f9e64ee9aa9e19bc22de7f5
   advanced_vllm:

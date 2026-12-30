@@ -67,6 +67,63 @@ def _discover_monitoring_services(env):
     return services, warnings
 
 
+def _is_trusted_thanos_host(url: str) -> bool:
+    """Return True only for loopback/in-cluster hosts — blocks SA-token exfil to external hosts.
+
+    Allowlist: 127.0.0.1, localhost, ::1, *.svc, *.svc.cluster.local,
+    thanos-querier*, prometheus* (and any host containing those substrings).
+    Rejects userinfo in URL and non-http(s) schemes.
+    """
+    try:
+        from urllib.parse import urlparse as _up
+        p = _up(url or '')
+        if p.scheme not in ('http', 'https'):
+            return False
+        # Reject userinfo — attacker could smuggle creds in URL
+        if p.username or p.password or '@' in (p.netloc or ''):
+            return False
+        h = (p.hostname or '').lower()
+        if not h:
+            return False
+        if h in ('127.0.0.1', 'localhost', '::1'):
+            return True
+        if h.endswith('.svc') or h.endswith('.svc.cluster.local'):
+            return True
+        if 'thanos-querier' in h or 'prometheus' in h:
+            return True
+        # also allow bare in-cluster short names like thanos-querier, prometheus-k8s
+        if h.startswith('thanos-querier') or h.startswith('prometheus'):
+            return True
+        return False
+    except Exception:
+        return False
+
+
+def _thanos_url_ok(url: str) -> bool:
+    """Validate thanos_url is http/https without userinfo; logs on reject."""
+    try:
+        from urllib.parse import urlparse as _up2
+        p = _up2(url or '')
+        if p.scheme not in ('http', 'https'):
+            logger.warning('thanos_url rejected: scheme must be http/https, got %r', p.scheme)
+            return False
+        if p.username or p.password or '@' in (p.netloc or ''):
+            logger.warning('thanos_url rejected: userinfo not allowed in URL')
+            return False
+        h = (p.hostname or '').lower()
+        if not h:
+            logger.warning('thanos_url rejected: empty host')
+            return False
+        import re as _re
+        if not _re.fullmatch(r'[a-z0-9.-]+', h):
+            logger.warning('thanos_url rejected: host %r failed charset check', h)
+            return False
+        return True
+    except Exception as e:
+        logger.warning('thanos_url validation error: %s', e)
+        return False
+
+
 class TestOrchestrator(ParserMixin, GuidellmMixin):
     """Orchestrates test deployment, benchmarking, and result collection."""
 
@@ -126,11 +183,22 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
 
         self.metrics_collector = None
         if thanos_url:
+            # Cheap SSRF/SA-token guard: validate URL shape before any token handling
+            if not _thanos_url_ok(thanos_url):
+                logger.warning('thanos_url %r failed validation — metrics collection disabled', thanos_url)
+                thanos_url = None
+        if thanos_url:
             logger.info(f"Initializing MetricsCollector with Thanos URL: {thanos_url}")
 
             # Use bearer token from port-forward setup if available, or create one
+            # — but only for loopback/in-cluster hosts; never send SA token to external host
+            _trusted = _is_trusted_thanos_host(thanos_url)
             token = getattr(self, "_prom_bearer", None)
-            if not token and not thanos_url.startswith("http://localhost"):
+            # If we already have a pf bearer but host is untrusted, drop it (defense in depth)
+            if token and not _trusted:
+                logger.warning('thanos_url host %r is not trusted — stripping bearer token to prevent exfil', thanos_url)
+                token = None
+            if not token and _trusted and not thanos_url.startswith("http://localhost"):
                 # Best: create a token for the instance namespace SA (has monitoring RBAC)
                 try:
                     r = subprocess.run(

@@ -59,8 +59,44 @@ class MetricsCollector:
     def __init__(self, config: MetricsConfig):
         self.config = config
         self.session = requests.Session()
-        from urllib.parse import urlparse
-        host = (urlparse(config.thanos_url).hostname or '').lower()
+        from urllib.parse import urlparse, urlunparse
+        import re as _re
+        _parsed = urlparse(config.thanos_url or '')
+        # Validate thanos_url: only http/https, no userinfo, charset on host
+        _host_raw = (_parsed.hostname or '').lower()
+        if _parsed.scheme not in ('http', 'https'):
+            logger.warning('MetricsCollector: thanos_url scheme must be http/https, got %r — clearing token', _parsed.scheme)
+            # keep URL but don't send token (defense in depth)
+            _trusted = False
+        elif _parsed.username or _parsed.password or '@' in (_parsed.netloc or ''):
+            logger.warning('MetricsCollector: thanos_url contains userinfo — stripping and clearing token')
+            # strip userinfo for the actual request URL (prevent credential leak via URL)
+            _netloc = _parsed.hostname or ''
+            if _parsed.port:
+                _netloc += f':{_parsed.port}'
+            _clean = _parsed._replace(netloc=_netloc)
+            try:
+                self.config.thanos_url = urlunparse(_clean)
+            except Exception:
+                pass
+            _trusted = False
+            _host_raw = (_parsed.hostname or '').lower()
+        else:
+            if not _host_raw or not _re.fullmatch(r'[a-z0-9.-]+', _host_raw):
+                logger.warning('MetricsCollector: thanos_url host %r failed validation — clearing token', _host_raw)
+                _trusted = False
+            else:
+                # Trusted in-cluster/loopback hosts — same allowlist as runner.py
+                _trusted = (
+                    _host_raw in ('127.0.0.1', 'localhost', '::1')
+                    or _host_raw.endswith('.svc')
+                    or _host_raw.endswith('.svc.cluster.local')
+                    or 'thanos-querier' in _host_raw
+                    or 'prometheus' in _host_raw
+                )
+                if not _trusted and config.token:
+                    logger.warning('MetricsCollector: thanos_url host %r not in trusted in-cluster allowlist — stripping bearer token to prevent SA exfil', _host_raw)
+        host = _host_raw
         # Loopback port-forward into the target cluster's Thanos — the
         # upstream probe does the same (CERT_NONE in runner.py). The
         # serving cert is signed by the cluster CA, which is not in the
@@ -72,8 +108,12 @@ class MetricsCollector:
         if not self.verify:
             import urllib3
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-        if config.token:
+        # Only attach token if host is trusted; otherwise drop it even if config carried one
+        if config.token and _trusted:
             self.session.headers["Authorization"] = f"Bearer {config.token}"
+        elif config.token and not _trusted:
+            # ensure token not lingering on config for later queries
+            self.config.token = None
 
     def _query_prometheus(self, query: str, start_time: int, end_time: int) -> Dict[str, Any]:
         """

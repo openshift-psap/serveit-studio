@@ -32,6 +32,7 @@ def _resources(**over):
         'total_gpu_memory_gb': 1280, 'gpu_memory_per_gpu_mb': 81920,
         'total_cpu_cores': 192, 'total_memory_gb': 2048,
         'has_rdma': True, 'gpu_model': 'H100-80GB-HBM3', 'gpu_vendor': 'NVIDIA',
+        'gpus_available': over.get('total_gpus', 16),
     }
     res.update(over)
     return res

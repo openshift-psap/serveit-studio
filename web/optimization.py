@@ -1024,20 +1024,43 @@ def run_optimization_background(data):
         per_node_storage = _get("per_node_storage", False)
         node_nfs_pvcs = _get("node_nfs_pvcs") or []
         storage_class = _get("storage_class")
-        local_disk_path = _get("local_disk_path")
+        local_disk_path_raw = _get("local_disk_path")
+        local_disk_path = local_disk_path_raw
+        # Validate local_disk_path is an absolute safe path (charset + leading /)
+        if local_disk_path:
+            import re as _re_path_check
+            if not _re_path_check.fullmatch(r'^/[A-Za-z0-9/._-]+$', str(local_disk_path)):
+                log_to_ui(f'⚠️ local_disk_path {local_disk_path!r} failed charset check — ignoring', 'warning')
+                logger.warning('local_disk_path charset reject: %r', local_disk_path)
+                local_disk_path = None
         pvc_size_raw = _get("pvc_size")
         if pvc_size_raw:
             pvc_size_str = str(pvc_size_raw).replace("Gi", "").replace("G", "").strip()
             pvc_size = f"{int(pvc_size_str)}Gi" if pvc_size_str.isdigit() else str(pvc_size_raw)
         else:
             pvc_size = None
-        vllm_image = _get("image") or "vllm/vllm-openai:v0.31.0"
+        import re as _re_img
+        _img_re = _re_img.compile(r'^[A-Za-z0-9/.:@_-]+$')
+        _path_re = _re_img.compile(r'^/[A-Za-z0-9/._-]+$')
+        vllm_image_raw = _get("image") or "vllm/vllm-openai:v0.31.0"
+        if not _img_re.fullmatch(str(vllm_image_raw)):
+            log_to_ui(f'⚠️ image value {vllm_image_raw!r} failed charset check — using default', 'warning')
+            logger.warning('image charset reject: %r', vllm_image_raw)
+            vllm_image = "vllm/vllm-openai:v0.31.0"
+        else:
+            vllm_image = vllm_image_raw
         # UI wins: the wizard's scheduler/sidecar inputs now adopt their
         # defaults into the config on load, so this fallback only fires for
         # API-driven runs without a UI session. Keep it aligned with the UI
         # default (v0.11.0) — the old digest pin silently deployed an older
         # EPP than the UI displayed.
-        scheduler_image = _get("scheduler_image") or "ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0"
+        scheduler_image_raw = _get("scheduler_image") or "ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0"
+        if scheduler_image_raw and not _img_re.fullmatch(str(scheduler_image_raw)):
+            log_to_ui(f'⚠️ scheduler_image value {scheduler_image_raw!r} failed charset check — using default', 'warning')
+            logger.warning('scheduler_image charset reject: %r', scheduler_image_raw)
+            scheduler_image = "ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0"
+        else:
+            scheduler_image = scheduler_image_raw
         single_test_architecture = _get("single_test_architecture")
         single_test_tp = _get("single_test_tp")
         single_test_replicas = _get("single_test_replicas")

@@ -66,6 +66,21 @@ def _glist(wizard, key):
     return list(value) if isinstance(value, list) else None
 
 
+def _tolerant_int(raw, default, field='value', log=None):
+    """Parse raw to int with warning fallback — no crash on bad recipe strings."""
+    try:
+        return int(raw)
+    except (TypeError, ValueError) as _e:
+        if log:
+            try:
+                log(f'⚠️ invalid integer for {field}: {raw!r} — falling back to {default} ({_e})')
+            except Exception:
+                pass
+        else:
+            logger.warning('invalid integer for %s: %r — falling back to %s (%s)', field, raw, default, _e)
+        return default
+
+
 def build_optimizer_config(request: RecipeRequest,
                            *,
                            namespace: Optional[str] = None,
@@ -351,7 +366,28 @@ def prepare_recipe_request(request: RecipeRequest,
         else:
             log('⚠️ selected_nodes match no scanned GPU-ready nodes — staging will fan out across all GPU nodes')
 
-    num_users = int(wizard.get('num_users') or wizard.get('users') or 100)
+    # Tolerant int parsing — raw int() crashes on bad recipe strings (e.g. "all")
+    try:
+        num_users = int(wizard.get('num_users') or wizard.get('users') or 100)
+    except (TypeError, ValueError) as _e:
+        logger.warning('invalid num_users value %r/%r: %s — falling back to 100',
+                       wizard.get('num_users'), wizard.get('users'), _e)
+        log(f'⚠️ invalid num_users {wizard.get("num_users")!r}/{wizard.get("users")!r} — using 100')
+        num_users = 100
+    # Loud warning when workload_mode=dataset has no dataset_source (would silently fall back to synthetic)
+    if str(wizard.get('workload_mode') or '').lower() == 'dataset' and not wizard.get('dataset_source'):
+        _msg = '⚠️ workload_mode=dataset but dataset_source is missing — will fall back to synthetic/corpus; set dataset_source to an HF dataset ID or file path'
+        logger.warning(_msg)
+        try:
+            log(_msg)
+        except Exception:
+            pass
+        # surface via request warnings so dry_run reports it
+        try:
+            if hasattr(request, 'warnings'):
+                request.warnings.append(_msg)
+        except Exception:
+            pass
 
     from core.database_manager import DatabaseManager
 
@@ -366,12 +402,15 @@ def prepare_recipe_request(request: RecipeRequest,
                                     tp_options=tp_options)
 
     db = DatabaseManager(db_path=db_path)
+    # tolerant isl/osl — raw int() on bad strings would abort the request with no useful message
+    _isl = _tolerant_int(wizard.get('isl', 3000), 3000, field='isl', log=log)
+    _osl = _tolerant_int(wizard.get('osl', 100), 100, field='osl', log=log)
     try:
         run_id = db.create_optimization_run(
             run_name=run_name,
             model=wizard['model'],
-            isl=int(wizard.get('isl', 3000)),
-            osl=int(wizard.get('osl', 100)),
+            isl=_isl,
+            osl=_osl,
             num_users=num_users,
             notes=f'Recipe request {request.request_id}',
             config_dict=config.to_dict(),
@@ -384,8 +423,8 @@ def prepare_recipe_request(request: RecipeRequest,
         run_id = db.create_optimization_run(
             run_name=run_name,
             model=wizard['model'],
-            isl=int(wizard.get('isl', 3000)),
-            osl=int(wizard.get('osl', 100)),
+            isl=_isl,
+            osl=_osl,
             num_users=num_users,
             notes=f'Recipe request {request.request_id}',
             config_dict=config.to_dict(),

@@ -2957,13 +2957,19 @@ class RecipeOptimizer(
                         _cfg_epp = (getattr(self.config, "epp_config", None) or {})
                         _explore_raw = float(_cfg_epp.get("explorationProbability") or 0)
                         _thr = _cfg_epp.get("affinityThreshold")
+                        # Do not overwrite user-explicit latencyPredictor
+                        if "ttftSource" in user_epp_raw and "latencyPredictor" in user_epp_raw:
+                            self.log("   EPP: user explicitly set ttftSource: latencyPredictor — leaving explicit value alone", "warning")
+                            _ttft = None
+                        else:
+                            _ttft = "prefillThroughput"
                         user_epp_raw = inject_affinity_filter_params(
                             user_epp_raw, _peak, _penalty,
                             exploration_probability=_explore_raw,
                             affinity_threshold=(float(_thr) if _thr is not None else None),
-                            ttft_source="prefillThroughput")
-                except Exception:
-                    pass
+                            ttft_source=_ttft)
+                except Exception as _e:
+                    self.log(f"   ⚠️  EPP calibration injection failed: {_e}", "warning")
             _ex = float((getattr(self.config, "epp_config", None) or {})
                         .get("explorationProbability") or 0)
             _cfg_epp2 = (getattr(self.config, "epp_config", None) or {})
@@ -2972,15 +2978,20 @@ class RecipeOptimizer(
                     (_ex > 0 and "explorationProbability" not in user_epp_raw)
                     or "ttftSource" not in user_epp_raw
                     or (_thr2 is not None and "affinityThreshold" not in user_epp_raw)):
-                try:
-                    from core.epp_calibration import inject_affinity_filter_params
-                    user_epp_raw = inject_affinity_filter_params(
-                        user_epp_raw, None, None,
-                        exploration_probability=_ex,
-                        affinity_threshold=(float(_thr2) if _thr2 is not None else None),
-                        ttft_source="prefillThroughput")
-                except Exception:
-                    pass
+                # Respect explicit latencyPredictor — do not rewrite to prefillThroughput
+                _has_lat = "latencyPredictor" in user_epp_raw and "ttftSource" in user_epp_raw
+                if _has_lat:
+                    self.log("   EPP: user explicitly set ttftSource: latencyPredictor — leaving explicit value alone (skip affinity inject)", "warning")
+                else:
+                    try:
+                        from core.epp_calibration import inject_affinity_filter_params
+                        user_epp_raw = inject_affinity_filter_params(
+                            user_epp_raw, None, None,
+                            exploration_probability=_ex,
+                            affinity_threshold=(float(_thr2) if _thr2 is not None else None),
+                            ttft_source="prefillThroughput")
+                    except Exception as _e2:
+                        self.log(f"   ⚠️  EPP affinity inject failed: {_e2}", "warning")
             return {"preset": "custom", "raw_yaml": user_epp_raw}
         _user_epp_cfg = self.config.epp_config or {}
         _explore_cfg = float(_user_epp_cfg.get("explorationProbability") or 0)

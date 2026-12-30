@@ -221,4 +221,7 @@ def compute_valid_tp_options(*, resources, model_size_gb, model_config, model_dt
                 if len(tp_options) < before:
                     note(f'MoE Triton alignment filter (moe_intermediate={moe_inter}) — valid TP: {tp_options}')
 
-    return tp_options or list(fallback_tp_options), notes
+    if not tp_options:
+        note('No valid TP options after filtering — returning empty (not falling back to raw options)')
+        return [], notes
+    return tp_options, notes

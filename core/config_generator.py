@@ -227,6 +227,8 @@ class TestConfig:
     prefill_lws_size: Optional[int] = None  # per-role LWS group size (prefill); falls back to lws_size
     decode_lws_size: Optional[int] = None  # per-role LWS group size (decode); falls back to lws_size
     gpus_per_pod: Optional[int] = None  # GPU count per pod (when != TP, e.g. multi-node)
+    prefill_gpus_per_pod: Optional[int] = None  # per-role GPU count per pod (prefill)
+    decode_gpus_per_pod: Optional[int] = None  # per-role GPU count per pod (decode)
 
     # Decode KV cache memory control
     kv_cache_memory_bytes: Optional[str] = None  # e.g. '10GiB' — explicit KV cache budget for decode

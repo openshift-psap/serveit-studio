@@ -1441,7 +1441,7 @@ def get_console_logs():
         run_id = request.args.get('run_id', type=int)
         job_name = request.args.get('job_name')
         since = request.args.get('since')
-        limit = min(request.args.get('limit', default=100, type=int), 100000)
+        limit = min(request.args.get('limit', default=100, type=int), 1000)
 
         # Build query
         query = 'SELECT id, timestamp, log_type, message, run_id, job_name FROM console_logs WHERE 1=1'
@@ -1783,14 +1783,28 @@ def restore_artifacts():
         if not file.filename:
             return jsonify({'success': False, 'error': 'Empty filename'}), 400
 
+        # Caps: 500 MB Content-Length, 1 GB aggregate extracted (zip-bomb guard)
+        if request.content_length and request.content_length > 500 * 1024 * 1024:
+            return jsonify({'success': False, 'error': 'Archive too large (max 500 MB)'}), 413
+        # Also enforce via on-disk size after save (content_length may be None)
         with tempfile.NamedTemporaryFile(suffix='.tar.gz', delete=False) as tmp:
             tmp_path = tmp.name
             file.save(tmp_path)
+        # second check: actual file size may exceed header
+        try:
+            if os.path.getsize(tmp_path) > 500 * 1024 * 1024:
+                return jsonify({'success': False, 'error': 'Archive too large (max 500 MB)'}), 413
+        except Exception:
+            pass
 
         try:
             with tarfile.open(tmp_path, 'r:gz') as tar:
                 members = tar.getmembers()
                 allowed_roots = {'test-artifacts', 'results'}
+                # aggregate extracted bytes cap — 1 GB
+                total_bytes = sum(getattr(m, 'size', 0) or 0 for m in members)
+                if total_bytes > 1024 * 1024 * 1024:
+                    return jsonify({'success': False, 'error': 'Archive extracts to >1 GB — rejected'}), 413
                 for member in members:
                     parts = Path(member.name).parts
                     if (not parts or parts[0] not in allowed_roots or '..' in parts

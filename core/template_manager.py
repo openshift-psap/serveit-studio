@@ -441,10 +441,12 @@ class TemplateManager:
                 memory if config.exact_backend_version else memory or config.gpu_memory_utilization
             )
 
-        # Resolve GPU count per role
+        # Resolve GPU count per role — per-role override preferred over shared
         gpus_override = getattr(config, 'gpus_per_pod', None)
-        vars_dict['prefill_gpu_count'] = gpus_override or vars_dict['prefill_tp']
-        vars_dict['decode_gpu_count'] = gpus_override or vars_dict['decode_tp']
+        prefill_gpus_override = getattr(config, 'prefill_gpus_per_pod', None) or gpus_override
+        decode_gpus_override = getattr(config, 'decode_gpus_per_pod', None) or gpus_override
+        vars_dict['prefill_gpu_count'] = prefill_gpus_override or vars_dict['prefill_tp']
+        vars_dict['decode_gpu_count'] = decode_gpus_override or vars_dict['decode_tp']
         vars_dict['gpu_count'] = gpus_override or config.tensor_parallelism
 
         # CPU limit defaults to request
@@ -606,6 +608,10 @@ class TemplateManager:
 
         vars_dict.update(network_vals)
 
+        # EPLB requires expert parallel — enforce or warn
+        if getattr(config, 'enable_eplb', False) and not getattr(config, 'enable_expert_parallel', False):
+            logger.warning("EPLB enabled without expert parallel — forcing enable_expert_parallel=True for templates")
+            config.enable_expert_parallel = True
         # Per-role EP flags: enable on roles with EP ranks > 1.
         # EP ranks = TP x DP — DPEP pods run TP=1 with DP>1, so the DP
         # dimension counts too (production wide-EP sets these at TP=1).
@@ -745,6 +751,9 @@ class TemplateManager:
         vars_dict = self._prepare_template_vars(config)
 
         rendered = template.render(**vars_dict)
+        # Aggregated multi-node LWS workers need same parity fixes as PD workers
+        if vars_dict.get('lws_size', 1) > 1:
+            rendered = _fix_worker_template(rendered)
         logger.info(f"Rendered aggregated template for {config.test_id}")
 
         return rendered
