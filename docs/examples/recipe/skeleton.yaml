@@ -8,6 +8,9 @@ target:
   cluster: my-registered-cluster           # launcher cluster id or name
   # kubeconfig: /path/to/kubeconfig        # alternative binding (path, not content)
   namespace: serveit-recipe                # dedicated namespace
+  # For manual BLIS simulation (no live cluster needed), replace the above with:
+  # target: {namespace: serveit-recipe}
+  # and describe the simulated hardware in recipe.blis_* below.
 
 run:
   mode: single_test                        # single_test | optimization (required)
@@ -58,3 +61,12 @@ recipe:                                    # wizard-payload keys (see docs/recip
   # prefix_cache_hit_pct: 0
   # network_type: eth0
   # storage_class: serveit-local
+
+  # Simulation — run without GPUs via BLIS (cpu-only, fast capacity planning)
+  # simulator: blis                        # blis | aisim | sim → BLIS; real | gpu | live → live GPUs
+  # blis_manual: true                      # describe the cluster manually; skips live scan when simulator is blis
+  # blis_gpu_model: h200                    # catalog SKU (h200, h100, b200, gb200-nvl72, l40s, ...); VRAM from catalog, unknown→80GB warning
+  # blis_gpus_per_node: 8                  # GPUs per simulated node (omit → catalog default)
+  # blis_cluster_nodes: 4                  # number of simulated nodes (1 when omitted); total = nodes × gpus_per_node
+  # blis_fabric: roce-400g                 # roce-200g | roce-400g | ib-400g | ethernet-100gbe; 800g clamped to 400g
+  # blis_host_memory_gb: 1024              # host RAM per simulated node (0 → BLIS default)

@@ -217,9 +217,51 @@ Each vLLM knob is a `{mode, value}` pair: `mode: auto` (upstream default), `mode
 | `lora_benchmark_mode` | string | `round_robin` \| `base_only` \| `off` |
 | `lora_sweep_enabled` / `lora_sweep_levels` / `lora_sweep_count` / `lora_sweep_step` |  | adapter-count sweep (Step 14) |
 
+**Simulation (BLIS)**
+
+BLIS runs entirely in simulation — no GPU pods are created, no model staging occurs, and the measurement bundle is tagged `simulated`. Select the simulator with `simulator: blis` (alias `aisim`/`simulation`/`sim`); `simulator: real` forces live GPUs. The same toggle exists as top-level wizard keys `use_blis`/`blis_manual` and via the `engine.simulator` block (all three are normalized to `use_blis`).
+
+For capacity planning without access to the target hardware, set `blis_manual: true` (requires `use_blis: true` or `simulator: blis`) and describe the cluster manually — identical to the in-product wizard's **Describe a simulated cluster manually** checkbox. When `blis_manual` is true the recipe path **skips the live cluster scan** and builds a synthetic `ClusterResources` from the fields below; `requires` and `run.max_gpus` are then checked against that synthetic inventory, not the live cluster.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `simulator` | string | — | `blis`/`aisim`/`sim` → BLIS; `real`/`gpu`/`live` → real GPUs. At `recipe` top level or in `engine.simulator` |
+| `use_blis` | bool | false | direct wizard toggle; `simulator` is sugar for this |
+| `blis_manual` | bool | false | **Manual simulated cluster**: skip live scan; describe the cluster with the rows below. Only honoured when `use_blis` is true |
+| `blis_gpu_model` | string | `h200` | GPU SKU for the simulated nodes (catalog identity, e.g. `h200`, `h100`, `b200`, `gb200-nvl72`, `l40s`, `a100-80`). VRAM is taken from the GPU catalog; unknown models warn and fall back to 80 GB |
+| `blis_gpus_per_node` | int | catalog default (8 for H200-class) | GPUs per simulated node. When omitted, the catalog's `gpus_per_node` for the chosen SKU is used; for `gb200-nvl72` that is 72 — set explicitly if your rack differs |
+| `blis_cluster_nodes` | int | 1 | number of simulated nodes. `1` when omitted. Cluster total = `blis_cluster_nodes` × `blis_gpus_per_node` |
+| `blis_fabric` | string | — | simulated fabric, e.g. `roce-200g`, `roce-400g`, `ib-400g`, `ethernet-100gbe`. Determines `has_rdma` and BLIS link bandwidth. `800g` shorthands are clamped to `400g` (vendor per-port max) |
+| `blis_host_memory_gb` | int | 0 | host RAM per simulated node (GiB). `0` = BLIS default capacity model |
+
+Example — 32-GPU simulated run without a live cluster:
+
+```yaml
+contract: serveit.recipe-request
+version: 1
+request_id: blis-manual-001
+target: {namespace: serveit}   # namespace still required; cluster/kubeconfig ignored for manual
+run: {mode: optimization, max_gpus: 32, dry_run: true}
+recipe:
+  simulator: blis
+  blis_manual: true
+  blis_gpu_model: h200
+  blis_gpus_per_node: 8
+  blis_cluster_nodes: 4        # 4 × 8 = 32 GPUs
+  blis_fabric: roce-400g
+  blis_host_memory_gb: 1024
+  model: openai/gpt-oss-120b
+  goal: full_coverage
+  isl: 30000
+  osl: 3000
+  num_users: 32
+```
+
+`hardware.simulated: true` appears in `dry_run` reports for manual runs. `requires` is validated against the synthetic hardware (e.g. a `requires.min_gpus: 64` would be blocked on a 32-GPU manual cluster).
+
 ### Execution semantics
 
-- `dry_run: true` scans the target live and returns a feasibility report. Nothing is deployed and no run row is created. Always start here.
+- `dry_run: true` validates + scans the target live and returns a feasibility report — **except** when `simulator: blis` and `blis_manual: true` are set, in which case the scan is skipped and feasibility is checked against the synthetic cluster described in `blis_*`. Nothing is deployed and no run row is created. Always start here.
 - `single_test` deploys exactly one configuration and benchmarks it once.
 - `optimization` runs the full recipe search. Duration is model/config dependent — hours for large-model-class models. Poll `run_id` via the run APIs.
 - Both modes go through the same `RecipeOptimizer` → blocking, one run at a time per instance. The launcher returns **202** immediately and runs in the background; the instance returns **202** likewise.

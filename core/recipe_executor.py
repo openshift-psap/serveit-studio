@@ -344,7 +344,7 @@ def _sanitize_hardware_summary(hw: Dict[str, Any]) -> Dict[str, Any]:
     """Strip node names/IPs from hardware summary for dry-run exfiltration protection."""
     if not isinstance(hw, dict):
         return hw
-    allowed = {'total_gpus', 'gpu_node_count', 'gpu_memory_per_gpu_mb', 'gpu_model', 'has_rdma', 'gpus_available', 'total_gpus_available'}
+    allowed = {'total_gpus', 'gpu_node_count', 'gpu_memory_per_gpu_mb', 'gpu_model', 'has_rdma', 'gpus_available', 'total_gpus_available', 'simulated'}
     sanitized = {k: v for k, v in hw.items() if k in allowed}
     # Redact any remaining topology-like keys
     for k in list(sanitized.keys()):
@@ -352,14 +352,162 @@ def _sanitize_hardware_summary(hw: Dict[str, Any]) -> Dict[str, Any]:
             sanitized.pop(k, None)
     return sanitized
 
+
+def _is_manual_blis(wizard: Dict[str, Any]) -> bool:
+    return bool(wizard.get('use_blis') and wizard.get('blis_manual'))
+
+
+def _synthetic_resources_from_wizard(wizard: Dict[str, Any]):
+    """Build a simulated ClusterResources from a recipe wizard dict (BLIS manual mode).
+
+    Mirrors ``core.optimizer.pipeline._synthetic_blis_resources`` so API/MCP
+    callers get the same simulation as the in-product wizard's
+    "Describe a simulated cluster manually" checkbox. Uses the GPU catalog
+    as the single source of truth for VRAM; unknown models fall back to
+    80 GB with a warning, matching the pipeline behaviour.
+    """
+    from core.system_scanner import ClusterResources, NodeResources, NetworkInterface, CloudProvider
+
+    model = wizard.get('blis_gpu_model') or 'h200'
+    try:
+        mem_gb = int(wizard.get('blis_host_memory_gb') or 0)
+    except (TypeError, ValueError):
+        mem_gb = 0
+    chip = str(model).lower().replace('_', '-').replace(' ', '-')
+    try:
+        from core.gpu_catalog import match_gpu
+        _sku = match_gpu(chip)
+    except Exception:
+        _sku = None
+    if _sku is not None:
+        vram = _sku.vram_mb
+    else:
+        logger.warning(
+            f'BLIS synthetic cluster: GPU model {model!r} not recognized by the '
+            'GPU catalog — simulating 80 GB per GPU. Select a known SKU for '
+            'accurate simulation.')
+        vram = 81920
+    _raw_gpus = wizard.get('blis_gpus_per_node')
+    if _raw_gpus not in (None, '', 0, '0'):
+        try:
+            gpus = int(_raw_gpus)
+        except (TypeError, ValueError):
+            gpus = 8
+            logger.warning(f'blis_gpus_per_node {_raw_gpus!r} invalid — simulating 8 GPUs/node')
+    elif _sku is not None and getattr(_sku, 'gpus_per_node', None):
+        gpus = int(_sku.gpus_per_node)
+        logger.warning(
+            f'blis_gpus_per_node not set — using catalog default {gpus} GPUs/node for {model!r}. '
+            f'Set it explicitly in the recipe if this does not match your cluster.')
+    else:
+        gpus = 8
+        logger.warning(
+            'blis_gpus_per_node not set — simulating 8 GPUs/node (H200-class '
+            'default). Set it explicitly in the recipe to match your cluster.')
+    try:
+        nodes_req = int(wizard.get('blis_cluster_nodes') or 0)
+    except (TypeError, ValueError):
+        nodes_req = 0
+    if not nodes_req:
+        logger.warning('blis_cluster_nodes not set — simulating a single node.')
+    fab = (wizard.get('blis_fabric') or '').lower()
+    nic = None
+    if fab:
+        kind, _, rest = fab.partition('-')
+        rest_clean = rest.rstrip('g')
+        speed = int(rest_clean) if rest_clean.isdigit() else 0
+        if speed <= 0:
+            logger.warning(f'BLIS fabric {fab!r}: could not parse link speed; simulated fabric will carry 0 Gb/s — pick a listed fabric.')
+        if speed >= 800:
+            logger.warning(f'BLIS fabric {fab!r}: 800G exceeds vendor 400G per-port max — clamping to 400G (NDR400/ConnectX-7)')
+            speed = 400
+        if kind == 'roce':
+            _roce_model = 'ConnectX-8' if speed >= 800 else 'ConnectX-7'
+            nic = NetworkInterface(name='efa0', type='roce', vendor='Mellanox', model=_roce_model, count=8, speed_gbps=float(speed))
+        elif kind == 'ib':
+            _ib_model = 'Quantum-X800 (XDR)' if speed >= 800 else 'Quantum-2 (NDR)'
+            nic = NetworkInterface(name='hfi1_0', type='infiniband', vendor='NVIDIA', model=_ib_model, count=8, speed_gbps=float(speed))
+        elif kind == 'ethernet':
+            nic = NetworkInterface(name='eth0', type='ethernet', vendor='Mellanox', model='CX-6', count=1, speed_gbps=100.0)
+    nodes = max(nodes_req, 1)
+    synthetic_nodes = [
+        NodeResources(
+            name=f'blis-node-{i + 1}',
+            gpus=gpus,
+            gpu_type='nvidia.com/gpu',
+            gpu_vendor='NVIDIA',
+            gpu_model=model,
+            gpu_memory_mb=vram * gpus,
+            cpu_cores=192,
+            cpu_model='simulated',
+            memory_gb=mem_gb,
+            has_rdma=bool(nic and nic.type in ('roce', 'infiniband')),
+            rdma_devices=([nic.name] if nic else []),
+            network_interfaces=([nic] if nic else []),
+            labels={'nvidia.com/gpu.count': str(gpus), 'nvidia.com/gpu.product': model},
+            status='Ready',
+            gpu_memory_source='nvidia-label',
+        )
+        for i in range(nodes)
+    ]
+    resources = ClusterResources(
+        total_gpus=gpus * nodes,
+        gpus_per_node={f'blis-node-{i + 1}': gpus for i in range(nodes)},
+        max_gpus_per_node=gpus,
+        min_gpus_per_node=gpus,
+        total_gpu_memory_gb=(vram * gpus * nodes) // 1024,
+        gpu_memory_per_gpu_mb=vram,
+        total_cpu_cores=192 * nodes,
+        total_memory_gb=(mem_gb or 0) * nodes,
+        node_count=nodes,
+        gpu_node_count=nodes,
+        has_rdma=bool(nic and nic.type in ('roce', 'infiniband')),
+        rdma_capable_nodes=nodes if (nic and nic.type in ('roce', 'infiniband')) else 0,
+        gpu_type='nvidia.com/gpu',
+        gpu_vendor='NVIDIA',
+        gpu_model=model,
+        total_network_interfaces=len([n for n in synthetic_nodes if n.network_interfaces]),
+        network_interfaces_by_type=({'roce': nodes} if nic and nic.type == 'roce' else ({'infiniband': nodes} if nic and nic.type == 'infiniband' else {'ethernet': nodes})),
+        network_interfaces_by_vendor={'Mellanox': nodes},
+        storage_classes=[],
+        nodes=synthetic_nodes,
+        cloud_provider=CloudProvider.UNKNOWN,
+        cpu_model='simulated',
+        host_model='simulated',
+        nic_models=([nic.model] if nic else None),
+        nic_speeds=({nic.name: nic.speed_gbps} if nic else None),
+    )
+    # Make scan_summary compute gpus_available = total_gpus (no occupancy for synthetic)
+    try:
+        resources.gpus_in_use = 0  # type: ignore[attr-defined]
+    except Exception:
+        pass
+    return resources
+
+
+def _resolve_hardware(request: RecipeRequest, kubeconfig: Optional[str]):
+    """Return (resources, error, is_manual). Manual BLIS skips the live scan."""
+    wizard = request.wizard or {}
+    if _is_manual_blis(wizard):
+        try:
+            resources = _synthetic_resources_from_wizard(wizard)
+            return resources, None, True
+        except Exception as exc:
+            return None, f'Failed to build simulated cluster: {exc}', True
+    return (*scan_target(request.target, kubeconfig=kubeconfig), False)
+
+
 def _dry_run_report(request: RecipeRequest, kubeconfig: Optional[str]) -> Dict[str, Any]:
-    resources, error = scan_target(request.target, kubeconfig=kubeconfig)
+    resources, error, is_manual = _resolve_hardware(request, kubeconfig)
     if error:
         return {'status': 'failed', 'request_id': request.request_id,
                 'stage': 'scan', 'error': error}
-    _attach_gpu_occupancy(resources, request.target, kubeconfig)
+    if not is_manual:
+        _attach_gpu_occupancy(resources, request.target, kubeconfig)
     blockers = check_feasibility(request, resources)
     hw = _sanitize_hardware_summary(_hw_summary(resources))
+    if is_manual:
+        hw['simulated'] = True
     # Also sanitize blocker evidence to remove node names/IPs
     sanitized_blockers = []
     for b in blockers:
@@ -394,17 +542,20 @@ def prepare_recipe_request(request: RecipeRequest,
     if request.dry_run:
         return _dry_run_report(request, kubeconfig)
 
-    resources, error = scan_target(request.target, kubeconfig=kubeconfig)
+    resources, error, is_manual = _resolve_hardware(request, kubeconfig)
     if error:
         return {'status': 'failed', 'request_id': request.request_id,
                 'stage': 'scan', 'error': error}
-
-    _attach_gpu_occupancy(resources, request.target, kubeconfig)
+    if not is_manual:
+        _attach_gpu_occupancy(resources, request.target, kubeconfig)
     blockers = check_feasibility(request, resources)
     if blockers:
+        hw = _hw_summary(resources)
+        if is_manual:
+            hw['simulated'] = True
         return {'status': 'blocked', 'request_id': request.request_id,
                 'blockers': [b.to_dict() for b in blockers],
-                'hardware': _hw_summary(resources),
+                'hardware': hw,
                 'warnings': list(request.warnings)}
 
     wizard = request.wizard
