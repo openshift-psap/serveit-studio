@@ -571,7 +571,9 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     "concurrency_sweep_count": saved_config.get("concurrency_sweep_count", None),
                     "concurrency_sweep_step_pct": saved_config.get("concurrency_sweep_step_pct", 20),
                     "concurrency_sweep_all_configs": saved_config.get("concurrency_sweep_all_configs", False),
+                    "concurrency_sweep_mode": saved_config.get("concurrency_sweep_mode", "architecture_aware"),
                     "concurrency_sweep_use_epp_tuned": saved_config.get("concurrency_sweep_use_epp_tuned", False),
+                    "epp_apply_tuned": saved_config.get("epp_apply_tuned", True),
                     "cache_sweep_enabled": saved_config.get("cache_sweep_enabled", False),
                     "enable_pprof": saved_config.get("enable_pprof", False),
                     "enable_epp_profile": saved_config.get("enable_epp_profile", True),
@@ -916,7 +918,15 @@ def run_optimization_background(data):
             concurrency_sweep_count = int(concurrency_sweep_count) if concurrency_sweep_count else None
         concurrency_sweep_step_pct = int(_get("concurrency_sweep_step_pct", 20))
         concurrency_sweep_all_configs = _get("concurrency_sweep_all_configs", False)
+        concurrency_sweep_mode = _get("concurrency_sweep_mode", "architecture_aware") or "architecture_aware"
+        if concurrency_sweep_mode not in ("architecture_aware", "all_recommendations", "all"):
+            logger.warning("concurrency_sweep_mode %r unknown — defaulting to architecture_aware", concurrency_sweep_mode)
+            concurrency_sweep_mode = "architecture_aware"
+        # Legacy alias: all → True for back-compat; mode wins when both present
+        if concurrency_sweep_mode == "all":
+            concurrency_sweep_all_configs = True
         concurrency_sweep_use_epp_tuned = _get("concurrency_sweep_use_epp_tuned", False)
+        epp_apply_tuned = bool(_get("epp_apply_tuned", True)) if _get("epp_apply_tuned", True) is not None else True
         cache_sweep_enabled = _get("cache_sweep_enabled", False)
         enable_pprof = _get("enable_pprof", False)
         enable_epp_profile = _get("enable_epp_profile", True)
@@ -1401,7 +1411,9 @@ data:
                 concurrency_sweep_count=concurrency_sweep_count,
                 concurrency_sweep_step_pct=concurrency_sweep_step_pct,
                 concurrency_sweep_all_configs=concurrency_sweep_all_configs,
+                concurrency_sweep_mode=concurrency_sweep_mode,
                 concurrency_sweep_use_epp_tuned=concurrency_sweep_use_epp_tuned,
+                epp_apply_tuned=epp_apply_tuned,
                 cache_sweep_enabled=cache_sweep_enabled,
                 enable_pprof=enable_pprof,
                 enable_epp_profile=enable_epp_profile,

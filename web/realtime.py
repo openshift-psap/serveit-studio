@@ -3752,6 +3752,8 @@ def _launch_optimization_from_config(data, saved, model, hf_token):
         'epp_benchmark': data.get('epp_benchmark', False),
         'epp_max_evals': data.get('epp_max_evals', 12),
         'epp_config': data.get('epp_config') or saved.get('epp_config'),
+        'epp_apply_tuned': data.get('epp_apply_tuned') if data.get('epp_apply_tuned') is not None else saved.get('epp_apply_tuned', True),
+        'concurrency_sweep_mode': data.get('concurrency_sweep_mode') or saved.get('concurrency_sweep_mode', 'architecture_aware'),
         'selected_nodes': data.get('selected_nodes') or [],
         'workload_mode': data.get('workload_mode', 'synthetic'),
         'dataset_source': data.get('dataset_source'),
