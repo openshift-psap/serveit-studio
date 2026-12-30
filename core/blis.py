@@ -695,7 +695,7 @@ pd_transfer:
         # ── colocated (aggregated / EP) ──
         tp = int(getattr(cfg, "tensor_parallelism", 1) or 1)
         if int(getattr(cfg, 'data_parallel_size', 1) or 1) > 1 or getattr(cfg, 'enable_expert_parallel', False):
-            self._log('BLIS: aggregated DP/expert-parallel placement is not mapped', 'warn')
+            self._log('BLIS: aggregated DP/expert-parallel placement is not mapped — test skipped (simulator gap, not a failure)', 'decision')
             return None
         replicas = int(getattr(cfg, "prefill_pods", None)
                        or getattr(cfg, "replicas", 1)

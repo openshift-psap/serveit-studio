@@ -687,8 +687,13 @@ class PDSearchMixin:
 
         # Also test DP (data parallel) variants for MoE models on multi-node clusters
         # Skip if model fits on 1 GPU (TP=1 valid) — independent replicas are simpler and faster
+        # BLIS simulator does not map aggregated DP/expert-parallel — skip in sim mode
+        if getattr(self.config, 'use_blis', False):
+            self.log("  DP aggregated tests skipped — simulator does not map DP/expert-parallel (aggregated)", 'decision')
         min_valid_tp = min(valid_tp) if valid_tp else 1
-        if self._is_moe and min_valid_tp > 1 and self.cluster_resources and self.cluster_resources.gpu_node_count >= 2:
+        if (not getattr(self.config, 'use_blis', False)
+                and self._is_moe and min_valid_tp > 1
+                and self.cluster_resources and self.cluster_resources.gpu_node_count >= 2):
             gpus_per_node = self.cluster_resources.max_gpus_per_node
             for tp in valid_tp:
                 if self._should_stop():

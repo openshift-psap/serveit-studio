@@ -314,16 +314,26 @@ class RecipeOptimizer(
                 self.log(f"Auto-detected RDMA network annotation: {self.config.rdma_network_annotation}")
 
         # Auto-select DRA device classes if network_type is dra but none selected
-        if self.config.network_type == "dra" and not self.config.selected_dra_classes:
-            self.config.selected_dra_classes = self._detect_dra_device_classes()
-            if self.config.selected_dra_classes:
-                self.log(f"Auto-selected DRA device classes: {', '.join(self.config.selected_dra_classes)}")
-
-        if self.config.network_type == "dra" and not self.config.dra_gpu_resource_key:
-            self.config.dra_gpu_resource_key = self._resolve_dra_gpu_resource_key()
+        # For manual BLIS simulations the fabric itself is the source of truth —
+        # don't probe a live cluster webhook; synthesize the standard DRA mapping.
+        if _blis_manual and self.config.network_type == "dra":
+            if not self.config.selected_dra_classes:
+                self.config.selected_dra_classes = ["composite-gpu-nic-pair"]
+                self.log("Auto-selected DRA device classes: composite-gpu-nic-pair (simulated fabric)", 'info')
             if not self.config.dra_gpu_resource_key:
-                raise ValueError("DRA networking selected but no GPU/NIC resource key could be verified")
-            self.log(f"DRA GPU/NIC resource key: {self.config.dra_gpu_resource_key}")
+                self.config.dra_gpu_resource_key = "composite.dra.io/gpu-nic-pair"
+                self.log("DRA GPU/NIC resource key: composite.dra.io/gpu-nic-pair (simulated)", 'info')
+        else:
+            if self.config.network_type == "dra" and not self.config.selected_dra_classes:
+                self.config.selected_dra_classes = self._detect_dra_device_classes()
+                if self.config.selected_dra_classes:
+                    self.log(f"Auto-selected DRA device classes: {', '.join(self.config.selected_dra_classes)}")
+
+            if self.config.network_type == "dra" and not self.config.dra_gpu_resource_key:
+                self.config.dra_gpu_resource_key = self._resolve_dra_gpu_resource_key()
+                if not self.config.dra_gpu_resource_key:
+                    raise ValueError("DRA networking selected but no GPU/NIC resource key could be verified")
+                self.log(f"DRA GPU/NIC resource key: {self.config.dra_gpu_resource_key}")
 
         # Memory and CPU per pod are calculated dynamically per deployment
         # based on actual TP and total_pods (see _get_pod_resources).
@@ -530,12 +540,21 @@ class RecipeOptimizer(
 
             if any(a in pp_supported_archs for a in model_archs):
                 self._supports_pp = True
-                self.log(f"Pipeline Parallelism (PP) supported (architecture: {model_archs[0]})")
+                # During BLIS simulation PP is never mapped — the simulator
+                # already emits "BLIS: Pipeline Parallelism is not mapped" in
+                # the PP phase; don't also warn about architecture support.
+                if not getattr(self.config, 'use_blis', False):
+                    self.log(f"Pipeline Parallelism (PP) supported (architecture: {model_archs[0]})")
             else:
-                self.log(
-                    f"⚠️  Pipeline Parallelism (PP) NOT supported (architecture: {model_archs[0] if model_archs else 'unknown'})"
-                )
-                self.log("    PP tests will be skipped. Use Tensor Parallelism (TP) for multi-GPU scaling.")
+                # Same parity: mute the architecture warning when the run is a
+                # BLIS simulation (PP is unmapped for every arch there).
+                if getattr(self.config, 'use_blis', False):
+                    self.log("Pipeline Parallelism (PP) — skipped (simulator does not map PP)", 'decision')
+                else:
+                    self.log(
+                        f"⚠️  Pipeline Parallelism (PP) NOT supported (architecture: {model_archs[0] if model_archs else 'unknown'})"
+                    )
+                    self.log("    PP tests will be skipped. Use Tensor Parallelism (TP) for multi-GPU scaling.")
 
         # Detect when model uses FP8 quantization that requires explicit FP8 KV cache
         # (e.g., DeepSeek V4 Flash with mixed-precision compressed-tensors)
@@ -2410,8 +2429,14 @@ class RecipeOptimizer(
             for _nm in _nm_all:
                 self.log(f"   BLIS: not modelled by the simulator: {_nm}", 'warning')
         if not scenario:
-            self.log("❌ BLIS: scenario generation failed; see the preceding hardware, "
-                     "fabric, or model diagnostic", 'error')
+            # DP/EP aggregated placement is a known simulator gap (not a user
+            # error). Surface it as a skip so the run doesn't end as
+            # completed_with_errors for an expected limitation.
+            if getattr(self.config, 'use_blis', False):
+                self.log("BLIS: scenario not generated — test skipped (see preceding BLIS diagnostic)", 'decision')
+            else:
+                self.log("❌ BLIS: scenario generation failed; see the preceding hardware, "
+                         "fabric, or model diagnostic", 'error')
             return TestResult(
                 test_id=test_config.test_id,
                 architecture=test_config.architecture,

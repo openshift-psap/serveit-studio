@@ -2553,22 +2553,22 @@
 }
 #step1-section .route-card:focus-visible { outline: 3px solid var(--rh-red-lighter); outline-offset: 3px; }
 
-/* Primary: dark slate + teal glow, fedora radius (large corners TR/BL) */
+/* Primary: light sky (parity with BLIS) — both routes share the same palette */
 #step1-section .route-primary {
-    background: linear-gradient(160deg, #4e4e55 0%, #3f3f46 100%);
+    background-color: #f2faff;
     border-radius: 18px 46px 18px 46px;
-    border-color: #5a5a63;
-    color: #f2f2f2;
+    border-color: #bae6fd;
+    color: #0c3f54;
     background-image:
-        radial-gradient(circle at 88% 8%, rgba(91, 184, 199, 0.25), transparent 46%),
-        linear-gradient(160deg, #4e4e55 0%, #3f3f46 100%);
+        radial-gradient(circle at 88% 8%, rgba(14, 165, 233, 0.16), transparent 50%),
+        linear-gradient(165deg, #eef8ff 0%, #ffffff 78%);
     background-size: auto, auto;
-    box-shadow: 0 18px 44px rgba(10, 10, 14, 0.4);
+    box-shadow: 0 12px 30px rgba(2, 132, 199, 0.10);
 }
-#step1-section .route-primary:hover { transform: translateY(-4px); box-shadow: 0 26px 58px rgba(10, 10, 14, 0.55); }
+#step1-section .route-primary:hover { transform: translateY(-4px); box-shadow: 0 18px 40px rgba(2, 132, 199, 0.18); }
 #step1-section .route-primary.selected {
-    border-color: var(--rh-red-lighter);
-    box-shadow: 0 0 0 4px rgba(91, 184, 199, 0.28), 0 24px 60px rgba(42, 123, 136, 0.45);
+    border-color: #0ea5e9;
+    box-shadow: 0 0 0 4px rgba(14, 165, 233, 0.28), 0 18px 46px rgba(14, 165, 233, 0.32);
 }
 
 /* Secondary: light sky, mirrored fedora radius */
@@ -2603,13 +2603,19 @@
 #step1-section .route-sim .route-kicker {
     color: #0369a1; background: #e0f2fe; border-color: #7dd3fc;
 }
+#step1-section .route-primary .route-kicker {
+    color: #0369a1; background: #e0f2fe; border-color: #7dd3fc;
+}
 #step1-section .route-cost {
     font-family: var(--font-mono); font-size: 0.72rem; font-weight: 700;
     letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap;
-    color: #fbd38d; background: rgba(251, 211, 141, 0.08);
-    border: 1px solid rgba(251, 211, 141, 0.35); border-radius: 999px; padding: 6px 12px;
+    color: #075985; background: #e0f2fe;
+    border: 1px solid #7dd3fc; border-radius: 999px; padding: 6px 12px;
 }
 #step1-section .route-sim .route-cost {
+    color: #075985; background: #e0f2fe; border-color: #7dd3fc;
+}
+#step1-section .route-primary .route-cost {
     color: #075985; background: #e0f2fe; border-color: #7dd3fc;
 }
 
@@ -2623,8 +2629,7 @@
     width: 56px; height: 56px; border-radius: 16px;
 }
 #step1-section .route-primary .route-icon {
-    background: rgba(91, 184, 199, 0.14); border: 1px solid rgba(91, 184, 199, 0.35);
-    color: var(--rh-red-lighter);
+    background: #e0f2fe; border: 1px solid #7dd3fc; color: #0284c7;
 }
 #step1-section .route-sim .route-icon {
     background: #e0f2fe; border: 1px solid #7dd3fc; color: #0284c7;
@@ -2635,24 +2640,28 @@
     font-size: 1.72rem; letter-spacing: -0.02em; line-height: 1.15; color: inherit;
 }
 #step1-section .route-sub {
-    font-size: 0.98rem; line-height: 1.62; color: #c9c9cf; margin: 0; max-width: 52ch;
+    font-size: 0.98rem; line-height: 1.62; color: #33566b; margin: 0; max-width: 52ch;
 }
 #step1-section .route-sim .route-sub { color: #33566b; }
+#step1-section .route-primary .route-sub { color: #33566b; }
 
 #step1-section .route-options {
     display: block; font-size: 0.82rem; line-height: 1.65;
-    color: rgba(255, 255, 255, 0.78); margin-top: 2px;
+    color: #33566b; margin-top: 2px;
 }
 #step1-section .route-options-label {
     display: inline-block; margin-right: 8px;
     font-family: var(--font-mono); font-size: 0.62rem; font-weight: 700;
-    letter-spacing: 0.16em; text-transform: uppercase; color: rgba(255, 255, 255, 0.55);
+    letter-spacing: 0.16em; text-transform: uppercase; color: #5b8299;
     vertical-align: 1px;
 }
-#step1-section .route-options em { color: rgba(255, 255, 255, 0.6); font-style: italic; }
+#step1-section .route-options em { color: #4a7086; font-style: italic; }
 #step1-section .route-sim .route-options { color: #33566b; }
 #step1-section .route-sim .route-options-label { color: #5b8299; }
 #step1-section .route-sim .route-options em { color: #4a7086; }
+#step1-section .route-primary .route-options { color: #33566b; }
+#step1-section .route-primary .route-options-label { color: #5b8299; }
+#step1-section .route-primary .route-options em { color: #4a7086; }
 
 /* Selected check badge */
 #step1-section .route-check {
@@ -2665,6 +2674,7 @@
     pointer-events: none;
 }
 #step1-section .route-sim .route-check { background: #0ea5e9; color: #ffffff; }
+#step1-section .route-primary .route-check { background: #0ea5e9; color: #ffffff; }
 #step1-section .route-card.selected .route-check { opacity: 1; transform: scale(1); }
 
 /* ── BLIS options panel ── */
