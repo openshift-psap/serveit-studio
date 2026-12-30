@@ -137,6 +137,11 @@ function updateUIFromConfig() {
         updateSingleTestVisibility();
     }
     if (typeof syncBlisCards === 'function') syncBlisCards();
+    // If the saved config's BLIS mode differs from what the gallery currently shows,
+    // reload the gallery (initial render raced the server config).
+    if (typeof loadModelGallery === 'function' && window._lastGalleryBlisMode !== null && window._lastGalleryBlisMode !== !!config.use_blis) {
+        loadModelGallery();
+    }
     ['blis-cluster-nodes', 'blis-simulated-nodes'].forEach(function (id) {
         var el = document.getElementById(id);
         if (el && config.blis_cluster_nodes) el.value = config.blis_cluster_nodes;

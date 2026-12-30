@@ -1039,9 +1039,19 @@ document.getElementById('next-step3').addEventListener('click', () => {
         return;
     }
     // BLIS gate: model must be in the simulator catalog — stale server
-    // state can still carry a non-catalogue id after the gallery cleared it
+    // state can still carry a non-catalogue id after the gallery cleared it.
+    // Throttle: clicking Next repeatedly must not spam the console 6×.
     if (config.use_blis && typeof allModels !== 'undefined' && allModels.length && !allModels.some(function(m){ return m.id === config.model; })) {
-        logToConsole('❌ This model is not in the BLIS catalog — pick a catalogued model from the gallery', 'error');
+        window._blisGateLastWarn = window._blisGateLastWarn || 0;
+        if (Date.now() - window._blisGateLastWarn > 4000) {
+            window._blisGateLastWarn = Date.now();
+            var _cnt = (typeof allModels !== 'undefined' && allModels.length) ? allModels.length : 54;
+            logToConsole('🔬 BLIS can\u2019t simulate \u2018' + config.model + '\u2019 — it\u2019s not in the catalog (' + _cnt + ' simulatable models). Pick a model from the gallery above, or switch Step 1 back to Full configuration sweep to run any model on GPUs.', 'error');
+        }
+        // Highlight the gallery so the user sees where to fix it
+        var _gal = document.getElementById('model-list');
+        if (_gal) { _gal.style.outline = '2px solid #ef4444'; _gal.style.outlineOffset = '2px'; setTimeout(function(){ _gal.style.outline=''; _gal.style.outlineOffset=''; }, 2500); }
+        document.getElementById('model-search') && document.getElementById('model-search').focus();
         return;
     }
     logToConsole(`\n📋 Step 3 Complete: Model = ${config.model}`, 'success');

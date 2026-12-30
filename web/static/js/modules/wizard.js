@@ -82,6 +82,9 @@ function showModelsError() {
 }
 
 // Gallery loader — BLIS mode swaps in the simulator's catalog
+// Tracks last loaded BLIS mode to avoid redundant fetches and to reload
+// when the saved config arrives after the initial gallery render.
+window._lastGalleryBlisMode = window._lastGalleryBlisMode ?? null;
 function loadModelGallery() {
     // Static asset: guaranteed to load (no launcher-proxy allowlist dependency).
     var url = config.use_blis ? '/static/blis-models.json' : '/api/models';
@@ -109,9 +112,15 @@ function loadModelGallery() {
         })
         .then(models => {
             if (!Array.isArray(models)) throw new Error('bad model list');
+            window._lastGalleryBlisMode = !!config.use_blis;
             allModels = models;
             buildCategoryFilters();
             renderModels(models);
+            // Re-enable Next if it was disabled for a stale BLIS model and we now have a valid selection
+            var _next3r = document.getElementById('next-step3');
+            if (_next3r && config.model && models.some(m => m.id === config.model)) {
+                _next3r.disabled = false; _next3r.style.opacity = ''; _next3r.style.cursor = '';
+            }
             // Resolve the Custom Model knob now that the catalog is known —
             // deferred from updateUIFromConfig when the gallery wasn't ready.
             if (typeof window.__restoreModelSelection === 'function') {
@@ -127,6 +136,7 @@ function loadModelGallery() {
                 document.querySelectorAll('.model-card').forEach(c => c.classList.remove('selected'));
                 // Clear stale verified state that would otherwise leak back via
                 // save_config race and let Step 3 complete with an invalid model.
+                var _staleModel = config.model;
                 config.model = null;
                 config.model_cache_verified = false;
                 config.model_cache_verified_for = null;
@@ -134,11 +144,13 @@ function loadModelGallery() {
                 config.model_cache_ready = false;
                 try { localStorage.removeItem('serveit-model-download'); } catch (e) {}
                 saveConfig();
+                if (typeof window.refreshModelInfo === 'function') window.refreshModelInfo();
+                if (typeof window.refreshTestPlanPreview === 'function') window.refreshTestPlanPreview();
                 // Force-disable Next until a catalogued model is picked
                 var _next3 = document.getElementById('next-step3');
                 if (_next3) { _next3.disabled = true; _next3.style.opacity = '0.5'; _next3.style.cursor = 'not-allowed'; }
                 if (typeof logToConsole === 'function') {
-                    logToConsole('🔬 BLIS enabled: previously selected model is not in the BLIS catalog — selection cleared. Pick a catalogued model.', 'warning');
+                    logToConsole('🔬 BLIS: \'' + _staleModel + '\' can\u2019t be simulated — it\u2019s not in the catalog (' + models.length + ' simulatable models). Pick a model from the gallery above, or switch back to Full sweep to run any model on GPUs.', 'warning');
                 }
             }
         })

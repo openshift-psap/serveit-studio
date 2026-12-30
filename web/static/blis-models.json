@@ -234,18 +234,6 @@
     "category": "XL MoE (300B+)"
   },
   {
-    "id": "unsloth/Muse-Spark-Open-816B-A42B",
-    "name": "muse-spark-open-816b-a42b",
-    "description": "MuseSpark architecture, ~816B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
-    "id": "unsloth/Muse-Spark-Open-816B-A42B-NVFP4",
-    "name": "muse-spark-open-816b-a42b-nvfp4",
-    "description": "MuseSpark architecture, ~816B params (MoE)",
-    "category": "XL MoE (300B+)"
-  },
-  {
     "id": "Inferact/Muse-Spark-Open-DSpark",
     "name": "muse-spark-open-dspark",
     "description": "MuseSparkDSparkModel architecture, ~816B params (MoE)",
