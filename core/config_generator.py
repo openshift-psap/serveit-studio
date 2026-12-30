@@ -302,10 +302,9 @@ class TestConfig:
     routing_proxy_image: Optional[str] = None
     prefill_expert_parallel: Optional[bool] = None
     decode_expert_parallel: Optional[bool] = None
-    # Upstream-default era for the EPP ConfigMap ('auto' matches the image,
-    # '3.5'/'3.6' pin it). Without this field prereq_manager always fell back
-    # to 'auto' on real runs, so a 3.5 selection silently deployed 3.6.
-    epp_default_version: str = "auto"
+    # Upstream-default era for the EPP ConfigMap ('3.5'/'3.6' pin it;
+    # legacy 'auto' treated as '3.6').
+    epp_default_version: str = "3.6"
 
 
 @dataclass

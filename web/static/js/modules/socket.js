@@ -190,7 +190,7 @@ var config = {
     run_description: '',
     advanced_vllm_custom_enabled: false,
     epp_custom_enabled: false,
-    epp_default_version: 'auto',
+    epp_default_version: '3.6',
     epp_calibrate_affinity: true,
     epp_preset: 'balanced',
     epp_benchmark: false,

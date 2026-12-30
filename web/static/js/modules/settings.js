@@ -668,6 +668,7 @@ function toggleEppBenchmark(enabled) {
 }
 
 function setEppDefaultVersion(ver) {
+    if (ver === 'auto' || !ver) ver = '3.6';
     config.epp_default_version = ver;
     // Update card visuals — selected gets purple border + highlight
     document.querySelectorAll('[data-epp-default]').forEach(function(el) {
@@ -677,14 +678,16 @@ function setEppDefaultVersion(ver) {
         if (on) el.classList.add('selected'); else el.classList.remove('selected');
     });
     if (typeof logToConsole === 'function') {
-        var _labels = {auto: 'Auto (match EPP image)', '3.6': 'RHAIIS 3.6', '3.5': 'RHAIIS 3.5'};
+        var _labels = {'3.6': 'RHAIIS 3.6', '3.5': 'RHAIIS 3.5'};
         logToConsole('EPP upstream default: ' + (_labels[ver] || ver), 'info');
     }
     saveConfig();
 }
 
 function restoreEppDefaultVersion() {
-    setEppDefaultVersion(config.epp_default_version || 'auto');
+    var v = config.epp_default_version;
+    if (!v || v === 'auto') v = '3.6';
+    setEppDefaultVersion(v);
 }
 // Fallback delegates in case inline onclick is blocked (CSP/proxy overlay)
 document.addEventListener('click', function(e) {

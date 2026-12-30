@@ -177,7 +177,7 @@ Any unsatisfied requirement → `blocked` with structured `blockers` (see **Bloc
 | `epp_preset` | string | `balanced` | `auto` \| `balanced` \| `cache_optimized` \| `queue_balanced` \| `latency_aware` \| `custom` |
 | `epp_custom_enabled` | bool | true | false = upstream default EPP |
 | `epp_config` | map/string | — | explicit plugin weights, or raw YAML for `custom` |
-| `epp_default_version` | string | `auto` | `auto`/`3.5`/`3.6` era selection |
+| `epp_default_version` | string | `3.6` | `3.5`/`3.6` era selection (legacy `auto` → `3.6`) |
 | `epp_calibrate_affinity` | bool | true | measure + set workload-aware maxTTFTPenaltyMs (recommended ON) |
 | `epp_benchmark` | bool | false | sweep multiple EPP strategies |
 | `epp_max_evals` | int | 12 | EPP search budget |

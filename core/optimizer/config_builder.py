@@ -268,7 +268,7 @@ class ConfigBuilderMixin:
             dataset_source_mode=getattr(self.config, "dataset_source_mode", None),
 
             epp_calibrate_affinity=bool(getattr(self.config, "epp_calibrate_affinity", False)),
-            epp_default_version=getattr(self.config, "epp_default_version", "auto") or "auto",
+            epp_default_version=getattr(self.config, "epp_default_version", "3.6") or "3.6",
             block_size=self._resolve_block_size(),
             extra_env_vars=self.config.extra_env_vars,
             enable_expert_parallel=False,
@@ -1336,7 +1336,7 @@ class ConfigBuilderMixin:
             dataset_source_mode=getattr(self.config, "dataset_source_mode", None),
 
             epp_calibrate_affinity=bool(getattr(self.config, "epp_calibrate_affinity", False)),
-            epp_default_version=getattr(self.config, "epp_default_version", "auto") or "auto",
+            epp_default_version=getattr(self.config, "epp_default_version", "3.6") or "3.6",
             block_size=self._resolve_block_size(),
             extra_env_vars=self.config.extra_env_vars,
             enable_expert_parallel=False,
@@ -1632,7 +1632,7 @@ class ConfigBuilderMixin:
             dataset_source_mode=getattr(self.config, "dataset_source_mode", None),
 
             epp_calibrate_affinity=bool(getattr(self.config, "epp_calibrate_affinity", False)),
-            epp_default_version=getattr(self.config, "epp_default_version", "auto") or "auto",
+            epp_default_version=getattr(self.config, "epp_default_version", "3.6") or "3.6",
             block_size=self._resolve_block_size(),
             extra_env_vars=self.config.extra_env_vars,
             enable_expert_parallel=(max(split.prefill_tp, split.decode_tp) > 1),

@@ -1102,7 +1102,9 @@ function restoreConfigSummary() {
     const eppEl = document.getElementById('config-summary-epp');
     if (eppEl) {
         const presetNames = { auto: 'Auto (Workload-Aware)', balanced: 'Balanced (3:2:2)', cache_optimized: 'Cache Optimized (5:1:2)', queue_balanced: 'Queue Balanced (2:2:3)', custom: 'Custom' };
-        eppEl.textContent = config.epp_custom_enabled ? (presetNames[config.epp_preset] || config.epp_preset) : ('Upstream Default' + (config.epp_default_version && config.epp_default_version !== 'auto' ? ' (RHAIIS ' + config.epp_default_version + ')' : ''));
+        var _ev = config.epp_default_version;
+        if (!_ev || _ev === 'auto') _ev = '3.6';
+        eppEl.textContent = config.epp_custom_enabled ? (presetNames[config.epp_preset] || config.epp_preset) : ('Upstream Default (RHAIIS ' + _ev + ')');
     }
     const eppSmartEl = document.getElementById('config-summary-epp-smart');
     if (eppSmartEl) eppSmartEl.textContent = config.epp_benchmark ? 'Enabled' : 'Upstream Default';
