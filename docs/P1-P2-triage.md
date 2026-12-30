@@ -1,7 +1,7 @@
 # P1/P2 Triage — ServeIt Studio Fire Athena Review Loop
 
 **Baseline:** `ed0492e` (821 passed / 2 skipped, ruff clean)
-**Head after this loop:** `68a222e` (P2 backlog bulk + image rollout) — 802 passed/2 skipped, ruff clean (pod `5844fbfb55-trwcw` healthz 200)
+**Head after this loop:** `TBD` (W1: deploy sync + PD rollback) — 802 passed/2 skipped, ruff clean (pod `5844fbfb55-trwcw` healthz 200; next image rollout pending)
 **Scratch findings:** `/private/var/folders/t3/q65lvbm53q512hywfh2_z7xr0000gn/T/opencode/review-findings.md` (~200 findings)
 **Deploy:** `serveit-admin-66lrw-psap-fire-athena-5844fbfb55-trwcw` ns `inftune` port 5000 (image `quay.io/bbenshab/serveit-studio:server-68a222e` rolled via `oc set image`, `2.36GB` `User:1001` UID `1001120000` on OpenShift, `/healthz` 200) (Route `serveit-admin-66lrw-psap-fire-athena-ui-inftune.apps.ocp4.intlab.redhat.com`; `/healthz` only via `oc exec`)
 
@@ -36,6 +36,7 @@ This doc is the durable `fixed vs deferred-with-reason` artifact for the "entire
 | **L1** | Launcher authz (P2-WS4/7/11) | `AUTH_DISABLED` fail-closed via `_auth_bypass_effective` + `ALLOW_UNAUTH`, kubeconfig allowlist, dry_run sanitized, Bearer enforced, `instance_session_valid` fail-closed | `web/auth.py`, `launcher/auth.py`, `launcher/app.py`, `web/routes_api.py`, `core/recipe_executor.py` | `702e3ae` |
 | **F1** | Fleet reconciler + GPU ledger (P2-7..10) | `cleanup_all_serveit_workloads` label-based LWS/deployment/service + DRA, `_guard_gpu_quota` + `get_live_gpu_budget`, `_rollback_test_resources` on half-deploy, recipe `max_gpus` live ledger | `core/deployment_manager.py`, `core/recipe_request.py`, `web/realtime.py` | `702e3ae` |
 | **CG2/CG3** | Config-gen wiring | `epp_apply_tuned` wizard toggle now plumbed (UI `step7.html:229`/`config.js:658` → `optimization.py:_get` → `RecipeOptimizerConfig.epp_apply_tuned` → `epp_tuning.py:1749` honors it; default True); `concurrency_sweep_mode` now read in `optimization.py` (legacy `all_recommendations`/`all` mapped, invalid → warn+`architecture_aware`) and wired into both entry paths (`_launch_optimization_from_config` + `RecipeOptimizerConfig`) | `core/optimizer/config.py:111`, `web/optimization.py:540,573,918,1404`, `web/realtime.py:3715` | pending `1b47fdb` follow-up |
+| **W1** | Deploy sync + PD rollback (P1-D2, P2-PD31) | `sync_code` now tarball-only (`--allow-destructive-sync` deprecated, no `git fetch/reset`), `entrypoint.sh` no longer re-fetches on restart (PVC populated from image `/app`), deployment templates `instance-deployment.yaml.j2`/`deployment.yaml.j2` always use `entrypoint.sh` (no `git_commit` command override); `deployment_manager._deploy_batch_scale` + `deploy_config` + `_deploy_pd_sequential` timeout now all rollback via `_rollback_test_resources` (DRA claim templates + LWS/service) | `deployment/deploy.py`, `docker/entrypoint.sh`, `deployment/templates/*.yaml.j2`, `core/deployment_manager.py`, `tests/test_deploy_branch.py` | TBD |
 
 **Evidence after T:** `ruff check .` clean, `python3 -m pytest tests/ --ignore=tests/test_benchmark_jobs.py` **802 passed / 2 skipped** (same as `ed0492e`), `test_benchmark_jobs.py::test_exact_adapter_preserves_router_and_engine` still fails with `OSError: /mnt Read-only file system` — pre-existing env-only (needs `/mnt` writable; Mac localhost:5000/healthz 403 expected).
 
@@ -57,8 +58,8 @@ These require product/owner decisions before any code change. They stay **report
 | **HF token** | ~~`.agent/settings.local.json:378` plaintext HF token~~ **Scrubbed 2026-12-30**: token redacted in file + `llm-d-hf-token` secret created in `inftune`+`serveit` via `config_redaction`+`credential_scrub` | File is gitignored; secret rotation via `kubectl create secret generic llm-d-hf-token --from-literal=HF_TOKEN=***` — read-only token used ephemerally, recommend rotation at https://huggingface.co/settings/tokens |
 | **Launcher sharing model** | Instances reachable both ways without authz (`AUTH_DISABLED` 207-210, direct `/api/recipe/apply` kubeconfig path 672-689) | Fixing without breaking the launcher's `jobs/operate` MCP creds path needs auth design (session token vs kubeconfig allowlist). |
 | **Stop-path / reconciler / quota** | Fleet leak: `stop` deletes only current test deployments; no namespace reconciler; no GPU-quota ledger | Reconciler + ledger are new subsystems — spec ownership + leader election needed. |
-| **deploy.py git-reset** | `deployment/deploy.py --sync` hard-resets code on live pod + entrypoint re-fetches on restart (mixed-state/fleet skew) | Preserved deliberately per Requirements; deploy discipline is `commit→push→--sync→pod HEAD + pod-exec /healthz`. Documented here, not removed. |
-| **PD half-deployed / no-rollback** | `deployment_manager.py:330-360` leaves partial LWS on failure | Rollback semantics need product call (delete vs keep-for-debug + quota reclamation). |
+| **deploy.py git-reset** | ~~`deployment/deploy.py --sync` hard-resets~~ **Fixed W1**: `sync_code` tarball-only, `entrypoint.sh` no re-fetch, templates always `entrypoint.sh` | Shipped — no fleet skew; `--allow-destructive-sync` deprecated flag ignored with warning |
+| **PD half-deployed / no-rollback** | ~~`deployment_manager.py:330-360` leaves partial LWS~~ **Fixed W1**: `deploy_config` + `_deploy_batch_scale` + `_deploy_pd_sequential` timeout all call `_rollback_test_resources` | Shipped — partial LWS/service/DRA templates cleaned on any deploy failure |
 | **NVL72 / network modeling** | NVL72 NVLink unmodeled; synthetic NIC 800 G (double vendor 400 G); catalog tray `gpus_per_node=4` dead | Catalog single-source refactor — vendor figures (GB200 186 GB / GB300 288 GB vs code 189/284) need vendor-data decision. |
 | **BLIS single_test / PD / EP edges** | PP>1 sim fails; PD/EP w/o RDMA → zero tests; config_gen model staging `GG10` | Deferred per Important Context — edges produce empty results by construction; guard would mask real infeasibility. |
 
@@ -101,5 +102,5 @@ Images, SA, and launcher authz were **not** changed live — only via the pushed
 ## Loop exit condition
 
 * No remaining P1/P2 unaddressed **except** the "user decision" rows above (which are report-only by Requirement). Next loop would start from the `Remaining P2 — intentional backlog` section if the user wants it.
-* `deploy.py` git-reset, HF token plaintext, Docker RBAC, sharing model, reconciler/ledger, PD half-deploy remain report-only per Important Context — any change needs explicit user approval.
+* HF token plaintext, Docker RBAC, sharing model, reconciler/ledger remain report-only per Important Context — `deploy.py` git-reset + PD half-deploy shipped in W1 per explicit user approval.
 

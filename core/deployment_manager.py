@@ -334,7 +334,10 @@ class DeploymentManager:
         use_dra = getattr(config, 'selected_dra_classes', None)
         target_replicas = config.replicas if hasattr(config, 'replicas') else 1
         if use_dra and target_replicas > 1:
-            return self._deploy_batch_scale(config, manifests, target_replicas, log_callback)
+            ok = self._deploy_batch_scale(config, manifests, target_replicas, log_callback)
+            if not ok:
+                self._rollback_test_resources(config.test_id, log_callback)
+            return ok
 
         # For other architectures: Deploy all manifests at once
         success = True
@@ -388,7 +391,9 @@ class DeploymentManager:
             if log_callback:
                 log_callback("⚠️  Could not find LWS manifest, deploying without batch scaling")
             for name, content in manifests.items():
-                self.deploy_manifest(content, log_callback)
+                if not self.deploy_manifest(content, log_callback):
+                    self._rollback_test_resources(config.test_id, log_callback)
+                    return False
             return True
 
         if log_callback:
@@ -402,7 +407,9 @@ class DeploymentManager:
         for name, content in other_manifests.items():
             if log_callback:
                 log_callback(f"📄 Deploying {name}...")
-            self.deploy_manifest(content, log_callback)
+            if not self.deploy_manifest(content, log_callback):
+                self._rollback_test_resources(config.test_id, log_callback)
+                return False
 
         # Wait for first pod to be scheduled
         time.sleep(3)
@@ -528,6 +535,7 @@ class DeploymentManager:
                 else:
                     if log_callback:
                         log_callback(f"⚠️  Timeout waiting for {component} pods")
+                    self._rollback_test_resources(config.test_id, log_callback)
                     return False
 
         # Now deploy services

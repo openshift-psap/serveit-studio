@@ -1,7 +1,8 @@
 #!/bin/bash
 # Inftune Studio server entrypoint
-# Clones code to PVC on first boot, pulls latest on restart.
-# Server runs from /mnt/storage/app/ (writable PVC).
+# Server runs from /mnt/storage/app (writable PVC) if present, else /app (image).
+# No git fetch on restart — image is the source of truth; --sync delivers code
+# via tarball + rollout restart to avoid fleet skew.
 
 set -e
 
@@ -17,62 +18,60 @@ fi
 
 echo "--- Starting ServeIt Studio ---"
 
-# Fix HOME for non-root users (OpenShift runs as random UID)
 export HOME="${HOME:-/mnt/storage}"
-
-# Fix git safe directory (needed when running as non-root)
 git config --global --add safe.directory "$APP_DIR" 2>/dev/null || true
 
-# Clone or pull
-if [ -n "$COMMIT" ]; then
-    if [ ! -d "$APP_DIR/.git" ]; then
-        git clone --no-checkout "$REPO" "$APP_DIR"
-    fi
-    cd "$APP_DIR"
-    if ! git cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
-        git fetch origin "$COMMIT"
-    fi
-    git reset --hard "$COMMIT"
-    [ "$(git rev-parse HEAD)" = "$COMMIT" ] || exit 1
-elif [ -d "$APP_DIR/.git" ]; then
-    echo "Code found on PVC — pulling latest..."
-    cd "$APP_DIR"
-    git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null || true
-    git reset --hard "origin/$BRANCH" 2>/dev/null || echo "Pull failed — using existing code"
-else
-    echo "Cloning repo to PVC..."
-    rm -rf "$APP_DIR" 2>/dev/null || true
-    git clone --depth 1 -b "$BRANCH" "$REPO" "$APP_DIR" 2>&1 || {
-        echo "Git clone failed — check deploy key and network"
-        if [ -d "/app/web" ]; then
-            echo "Falling back to image-bundled code at /app"
-            APP_DIR="/app"
-        else
-            echo "No code available — exiting"
-            exit 1
+# Populate PVC on first boot. Prefer image-bundled code (deterministic, no
+# network) over git clone. Git path kept as fallback for fresh clusters without
+# prebuilt images.
+if [ ! -d "$APP_DIR/.git" ] && [ ! -f "$APP_DIR/web/server.py" ]; then
+    if [ -d "/app/web" ]; then
+        echo "Populating PVC from image /app (no git)..."
+        mkdir -p "$APP_DIR"
+        cp -a /app/. "$APP_DIR/" 2>/dev/null || true
+    elif [ -n "$COMMIT" ]; then
+        echo "Cloning pinned commit $COMMIT..."
+        if [ ! -d "$APP_DIR/.git" ]; then
+            git clone --no-checkout "$REPO" "$APP_DIR" 2>/dev/null || true
         fi
-    }
+        cd "$APP_DIR"
+        if ! git cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+            git fetch origin "$COMMIT" 2>/dev/null || true
+        fi
+        git reset --hard "$COMMIT" 2>/dev/null || true
+        [ "$(git rev-parse HEAD 2>/dev/null)" = "$COMMIT" ] || echo "Warn: could not pin $COMMIT"
+    elif [ -d "$APP_DIR/.git" ]; then
+        echo "Code found on PVC — using existing checkout (no pull)"
+    else
+        echo "Cloning repo to PVC (fallback)..."
+        rm -rf "$APP_DIR" 2>/dev/null || true
+        git clone --depth 1 -b "$BRANCH" "$REPO" "$APP_DIR" 2>&1 || {
+            echo "Git clone failed — check network"
+            if [ -d "/app/web" ]; then
+                echo "Falling back to image-bundled code at /app"
+                APP_DIR="/app"
+            else
+                echo "No code available — exiting"
+                exit 1
+            fi
+        }
+    fi
+fi
+
+if [ ! -d "$APP_DIR/web" ] && [ -d "/app/web" ]; then
+    echo "PVC app missing web — using /app"
+    APP_DIR="/app"
 fi
 
 echo "Running from: $APP_DIR"
-echo "Commit: $(cd "$APP_DIR" && git log --oneline -1 2>/dev/null || echo 'unknown')"
+echo "Commit: $(cd "$APP_DIR" && git log --oneline -1 2>/dev/null || echo 'image-bundled')"
 
-# Server auto-restart loop
+# Server auto-restart loop — no git fetch/reset (tarball + rollout is the deploy path)
 while true; do
-    # Pull latest code on every restart
     cd "$APP_DIR"
-    if [ -n "$COMMIT" ]; then
-        git reset --hard "$COMMIT"
-        [ "$(git rev-parse HEAD)" = "$COMMIT" ] || exit 1
-    else
-        git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null && git reset --hard "origin/$BRANCH" 2>/dev/null || true
-    fi
     find "$APP_DIR" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
-    # Never persist bytecode: a .pyc compiled from an older checkout has
-    # caused the server to run stale code after a git reset (config_gen
-    # summaries came out with null auto-tuned params).
     export PYTHONDONTWRITEBYTECODE=1
-    echo "Commit: $(git log --oneline -1 2>/dev/null || echo 'unknown')"
+    echo "Commit: $(git log --oneline -1 2>/dev/null || echo 'image-bundled')"
     cd "$APP_DIR/web"
     python3.11 server.py || true
     echo "Server exited, restarting in 3s..."

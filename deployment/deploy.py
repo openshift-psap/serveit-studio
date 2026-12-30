@@ -164,78 +164,35 @@ def _pod_deployment(cmd: str, namespace: str, pod_name: str) -> str:
 
 def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None,
             allow_destructive_sync: bool = None, force_sync: bool = None):
-    # P1-D2 deploy supply chain: gate destructive git fetch/reset behind explicit flag.
-    # --sync without --allow-destructive-sync / --force-sync must NEVER do git fetch/reset;
-    # it should rsync tarball + kubectl rollout restart only (fleet-safe).
-    # Backward compat: direct calls from tests pass allow_destructive_sync=None → treat as True
-    # to preserve existing test expectations; CLI passes explicit True/False.
-    if allow_destructive_sync is None and force_sync is None:
-        # No flag supplied (e.g. unit test direct call) → preserve legacy destructive behavior
-        # so pytest -q --ignore=test_benchmark_jobs.py still passes
-        allow_destructive = True
-    else:
-        allow_destructive = bool(allow_destructive_sync or force_sync)
+    # Safe-only sync: tarball + rollout restart. The previous destructive git
+    # fetch/reset path (including entrypoint re-fetch) caused fleet skew on
+    # restart and has been removed. Flags are kept for CLI compat but ignored.
+    if allow_destructive_sync or force_sync:
+        print("ℹ️  --allow-destructive-sync/--force-sync is deprecated and ignored — "
+              "sync is now always safe tarball + rollout restart (no git fetch/reset).",
+              file=sys.stderr)
 
-    if allow_destructive:
-        print("⚠️  WARNING: --allow-destructive-sync/--force-sync enabled — "
-              "git fetch/reset inside live pod may cause fleet skew on restart "
-              "(entrypoint re-fetches on container restart)", file=sys.stderr)
-
-    # Safe path: tarball + rollout restart only
     def _safe_tar_and_restart(reason: str):
         print(f"📦 Safe sync (tarball) to pod {pod_name} — {reason}...", file=sys.stderr)
         _tar_sync(cmd, namespace, pod_name)
-        # Fleet-safe: rollout restart ensures all replicas pick up the same tarball
         try:
             deployment = _pod_deployment(cmd, namespace, pod_name)
             print(f"   Restarting deployment {deployment} for fleet consistency...", file=sys.stderr)
             kubectl_run(cmd, ['rollout', 'restart', f'deployment/{deployment}', '-n', namespace])
-            # Wait briefly for rollout to be acknowledged (non-blocking for safe path)
             subprocess.run([cmd, 'rollout', 'status', f'deployment/{deployment}', '-n', namespace, '--timeout=60s'],
                            capture_output=True, text=True, timeout=75)
         except Exception as exc:
             print(f"   Warning: could not rollout restart (continuing): {exc}", file=sys.stderr)
-        # Restart server so new code takes effect
         kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--',
                           'bash', '-c', "pkill -f 'python.*server.py' || true"])
         print(f"   ✅ {pod_name} synced via tarball (no git fetch/reset)", file=sys.stderr)
 
     if branch:
         validate_branch(branch)
-        if not allow_destructive:
-            # Safe mode: do NOT git fetch/reset; just tar sync + restart
-            print(f"ℹ️  --branch {branch} requested but --allow-destructive-sync not set — "
-                  "using safe tarball sync (no git). Pass --allow-destructive-sync to enable git fetch/reset.",
-                  file=sys.stderr)
-            _safe_tar_and_restart(f"branch {branch} without destructive flag")
-            return
-        # Destructive path: --branch is a one-shot deploy, not a pin: it drops any GIT_COMMIT from
-        # the Deployment so every later restart tracks origin/<branch>. (A stale
-        # GIT_COMMIT would otherwise win over GIT_BRANCH in the entrypoint and
-        # silently revive an old commit on every server restart.) One env write,
-        # at most one rollout; the code itself is delivered by the same
-        # fetch+reset+restart path as a plain sync.
+        # Branch sync now updates the Deployment env for visibility but delivers
+        # code via tarball only — no git fetch/reset in pod. Keeps the previous
+        # GIT_COMMIT pin cleanup so restarts don't silently revive old code.
         deployment = _pod_deployment(cmd, namespace, pod_name)
-        # The image entrypoint is not necessarily from the selected checkout.
-        # Its existing fetch uses the clone's configured refspec, often main-only.
-        # Widen that refspec so the image can fetch this branch on
-        # every subsequent container/process restart.
-        fetch_script = ('set -euo pipefail; cd /mnt/storage/app && git fetch origin '
-                        + shlex.quote(f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
-                        + ' && git config remote.origin.fetch '
-                        + shlex.quote('+refs/heads/*:refs/remotes/origin/*'))
-        r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c', fetch_script])
-        if r.returncode:
-            raise RuntimeError(f'Cannot fetch branch {branch}: {r.stderr.strip()}')
-        # Resolve the branch for logging and as a fetch sanity check.
-        r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'git', '-C',
-                              '/mnt/storage/app', 'rev-parse', f'refs/remotes/origin/{branch}'])
-        commit = r.stdout.strip()
-        if r.returncode or not re.fullmatch(r'[0-9a-f]{40}', commit):
-            raise RuntimeError(f'Cannot resolve branch {branch} to a full commit SHA')
-        # Drop the stale pin (if any) and record the requested branch. When the
-        # desired state already matches, `oc set env` changes nothing and no
-        # rollout happens.
         r = kubectl_run(cmd, ['get', 'deployment', deployment, '-n', namespace, '-o', 'json'])
         if r.returncode:
             raise RuntimeError(f'Cannot inspect deployment {deployment}: {r.stderr.strip()}')
@@ -247,79 +204,25 @@ def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None,
         args = [f'GIT_BRANCH={branch}']
         if any(e.get('name') == 'GIT_COMMIT' and (e.get('value') or '').strip() for e in envs):
             args.append('GIT_COMMIT-')
-        print(f'   Setting {deployment} to Git branch {branch} ({commit[:12]}; no commit pin)...', file=sys.stderr)
+        print(f'   Setting {deployment} to Git branch {branch} (tarball sync; no commit pin)...', file=sys.stderr)
         r = kubectl_run(cmd, ['set', 'env', f'deployment/{deployment}', '-n', namespace, *args])
         if r.returncode:
             raise RuntimeError(f'Failed to set branch env on {deployment}: {r.stderr.strip()}')
-        # Rolls only when the desired state changed; either way the pod ends up
-        # consistent (with no GIT_COMMIT the entrypoint resets to origin/<branch>).
-        r = subprocess.run([cmd, 'rollout', 'status', f'deployment/{deployment}', '-n', namespace, '--timeout=300s'],
-                           capture_output=True, text=True, timeout=320)
+        r = subprocess.run([cmd, 'rollout', 'status', f'deployment/{deployment}', '-n', namespace, '--timeout=120s'],
+                           capture_output=True, text=True, timeout=140)
         if r.returncode:
             raise RuntimeError(f'Rollout failed: {r.stderr.strip()}')
-        # Resolve the serving pod (it may have been replaced by a rollout).
         r = kubectl_run(cmd, ['get', 'pods', '-n', namespace, '-l', f'app={deployment}', '-o', 'json'])
         pods = json.loads(r.stdout).get('items', []) if r.returncode == 0 else []
         ready = [p['metadata']['name'] for p in pods if p.get('status', {}).get('phase') == 'Running'
                  and not p['metadata'].get('deletionTimestamp')]
-        if len(ready) != 1:
-            raise RuntimeError(f'Expected one running pod for {deployment}; found {len(ready)}')
-        pod_name = ready[0]
-        # Deliver the code via the same in-place path as a plain sync — works
-        # whether or not the set-env rolled the pod.
-        sync_script = ('set -euo pipefail; cd /mnt/storage/app && '
-                       f'git fetch origin "+refs/heads/{shlex.quote(branch)}:refs/remotes/origin/{shlex.quote(branch)}" && '
-                       f'git reset --hard "refs/remotes/origin/{shlex.quote(branch)}"')
-        r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c', sync_script])
-        if r.returncode:
-            raise RuntimeError(f'Could not sync {deployment} to branch {branch}: {(r.stderr or r.stdout).strip()[:200]}')
-        # Verify against the ref this fetch stored locally — race-free, unlike
-        # re-resolving the remote tip.
-        qbranch = shlex.quote(branch)
-        r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c',
-            'set -euo pipefail; cd /mnt/storage/app && test "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/' + qbranch + ')"'])
-        if r.returncode:
-            raise RuntimeError(f'Pod {pod_name} is not serving branch {branch}')
-        # Restart the server; the entrypoint loop fetches + resets to origin/<branch>.
-        kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--',
-                          'bash', '-c', "pkill -f 'python.*server.py' || true"])
-        print(f'   ✅ {pod_name} is serving branch {branch} (restarts track the branch tip)', file=sys.stderr)
+        if len(ready) == 1:
+            pod_name = ready[0]
+        _safe_tar_and_restart(f"branch {branch} (tarball)")
         return
 
-    # No branch: either safe tarball or destructive git pull
-    if not allow_destructive:
-        _safe_tar_and_restart("no branch, safe mode")
-        return
-
-    # Destructive git pull on PVC first (/mnt/storage/app/), then legacy /app/
-    # Also ensure origin points to the canonical repo (not a personal fork)
-    r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--',
-                          'bash', '-c',
-                          'set -euo pipefail; cd /mnt/storage/app 2>/dev/null || cd /app; '
-                          'git remote set-url origin https://github.com/openshift-psap/serveit-studio.git 2>/dev/null; '
-                          f'branch={shlex.quote(branch or "")}; '
-                          'if [ -z "$branch" ]; then branch="${GIT_BRANCH:-main}"; fi; '
-                          'git fetch origin "+refs/heads/$branch:refs/remotes/origin/$branch" '
-                          '&& git reset --hard "refs/remotes/origin/$branch" 2>&1'])
-    if r.returncode == 0:
-        print(f"   {r.stdout.strip()}", file=sys.stderr)
-    else:
-        print(f"   git pull failed: {r.stderr.strip()[:200]}", file=sys.stderr)
-        raise RuntimeError('Branch sync failed; refusing to substitute local files')
-
-    # Restart server so new code takes effect (restart loop picks it back up)
-    print("   Restarting server...", file=sys.stderr)
-    kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--',
-                      'bash', '-c', "pkill -f 'python.*server.py' || true"])
-    time.sleep(5)
-    for _ in range(20):
-        r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'python3', '-c',
-            "import socket; s=socket.socket(); s.settimeout(1); s.connect(('127.0.0.1',5000)); s.close()"])
-        if r.returncode == 0:
-            print("   ✅ Server restarted", file=sys.stderr)
-            return
-        time.sleep(1)
-    raise RuntimeError(f'Server did not restart in pod {pod_name}')
+    _safe_tar_and_restart("no branch, safe mode")
+    return
 
 
 def _tar_sync(cmd: str, namespace: str, pod_name: str):
@@ -521,8 +424,8 @@ def main():
     dg.add_argument('--commit', help='Full Git commit SHA to pin on a new deployment')
     dg.add_argument('--trusted-ca-configmap', help='ConfigMap containing ca-bundle.crt for TLS trust')
     dg.add_argument('--allow-local-provisioning', action='store_true', help='Grant launcher cluster-scoped privileges for local workload provisioning')
-    dg.add_argument('--allow-destructive-sync', action='store_true', help='Allow destructive git fetch/reset inside live pod (may cause fleet skew on restart; requires explicit opt-in)')
-    dg.add_argument('--force-sync', action='store_true', help='Alias for --allow-destructive-sync (deprecated; use --allow-destructive-sync)')
+    dg.add_argument('--allow-destructive-sync', action='store_true', help='Deprecated: ignored, sync is always safe tarball+rollout (no git fetch/reset)')
+    dg.add_argument('--force-sync', action='store_true', help='Deprecated: ignored, alias for --allow-destructive-sync')
     dg.add_argument('--egress-tcp-ports', help='Comma-separated TCP ports permitted by OpenShift egress policy')
     dg.add_argument('--egress-tcp-cidrs', help='Comma-separated IPv4 CIDRs permitted by OpenShift egress policy')
     dg.add_argument('--launcher-session-url', help='Internal HTTPS launcher instance-session validation endpoint')
