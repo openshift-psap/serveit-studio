@@ -364,11 +364,12 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             if log_callback:
                 log_callback(f"🔍 Testing endpoint: {endpoint}")
 
+            import shlex as _shlex_curl
             def _remote_curl(url, method="GET", data=None, timeout=10):
                 if data:
-                    cmd = f"curl -s -o /dev/null -w '%{{http_code}}' --connect-timeout {timeout} -X {method} -H 'Content-Type: application/json' -d '{data}' '{url}'"
+                    cmd = f"curl -s -o /dev/null -w '%{{http_code}}' --connect-timeout {timeout} -X {method} -H 'Content-Type: application/json' -d {_shlex_curl.quote(data)} {_shlex_curl.quote(url)}"
                 else:
-                    cmd = f"curl -s -o /dev/null -w '%{{http_code}}' --connect-timeout {timeout} '{url}'"
+                    cmd = f"curl -s -o /dev/null -w '%{{http_code}}' --connect-timeout {timeout} {_shlex_curl.quote(url)}"
                 r = self.deployment_manager.kubectl.run(
                     ["exec", self._guidellm_pod_name, "-n", self.namespace, "--", "bash", "-c", cmd], check=False
                 )
@@ -1083,7 +1084,10 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                     payload_json = json.dumps(
                         {"model": config.model_name, "prompt": "Hello", "max_tokens": 1, "temperature": 0.0}
                     )
-                curl_cmd = f"curl -s -w '\\n%{{http_code}}' --connect-timeout 10 --max-time 30 -X POST -H 'Content-Type: application/json' -d '{payload_json}' '{completion_url}'"
+                from core.model_validation import require_model_name as _need_model
+                _need_model(config.model_name)
+                import shlex as _sq5
+                curl_cmd = f"curl -s -w '\\n%{{http_code}}' --connect-timeout 10 --max-time 30 -X POST -H 'Content-Type: application/json' -d {_sq5.quote(payload_json)} {_sq5.quote(completion_url)}"
                 r = self.deployment_manager.kubectl.run(
                     ["exec", self._guidellm_pod_name, "-n", self.namespace, "--", "bash", "-c", curl_cmd],
                     check=False,
@@ -1209,8 +1213,9 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         Returns the gauge value, or None when the endpoint cannot be
         reached or parsed.
         """
+        import shlex as _sq6
         metrics_url = f"http://{epp_name}.{self.namespace}.svc:9090/metrics"
-        curl_plain = f"curl -s -m 10 '{metrics_url}'"
+        curl_plain = f"curl -s -m 10 {_sq6.quote(metrics_url)}"
         try:
             tr = self.deployment_manager.kubectl.run(
                 ["create", "token", epp_name, "-n", self.namespace, "--duration=5m"], check=False, timeout=15
@@ -1218,7 +1223,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             token = tr.stdout.strip() if tr.returncode == 0 else ""
         except Exception:
             token = ""
-        curl_authed = f"curl -s -m 10 -H 'Authorization: Bearer {token}' '{metrics_url}'" if token else None
+        curl_authed = f"curl -s -m 10 -H {_sq6.quote('Authorization: Bearer ' + token)} {_sq6.quote(metrics_url)}" if token else None
         for curl_cmd in (curl_plain, curl_authed):
             if not curl_cmd:
                 continue
@@ -1342,7 +1347,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                     "-n",
                     namespace,
                     "-l",
-                    f"test-id={test_id}",
+                    f"llm-d.ai/test-id={test_id}",
                     "-o",
                     'jsonpath={range .items[*]}{.metadata.name}:{.status.phase}:{.status.containerStatuses[0].restartCount}{"\\n"}{end}',
                 ],

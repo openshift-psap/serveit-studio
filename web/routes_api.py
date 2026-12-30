@@ -1128,6 +1128,7 @@ def get_run_report(run_id):
         except Exception:
             import traceback
             traceback.print_exc()
+            logger.warning('offline_report builder failed — falling back to cli.inftune.build_python_html_report (less safe rendering path)', exc_info=True)
 
         if not html:
             from cli.inftune import build_python_html_report

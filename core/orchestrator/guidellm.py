@@ -375,10 +375,15 @@ class GuidellmMixin:
         else:
             url = f"{endpoint.rstrip('/')}/v1/completions"
             payload = {"model": config.model_name, "prompt": "Hello", "max_tokens": 1, "temperature": 0.0}
+        from core.model_validation import require_model_name as _need_model
         payload_json = json.dumps(payload)
+        # Payload body goes into a bash -c via single-quoted -d argument; any
+        # single-quote in the model name would break out of the shell quoting.
+        _need_model(config.model_name)
+        import shlex as _shlex_curl
         curl_cmd = (
             f"curl -s -o /dev/null -w '%{{http_code}}' --max-time {timeout} "
-            f"-X POST -H 'Content-Type: application/json' -d '{payload_json}' '{url}'"
+            f"-X POST -H 'Content-Type: application/json' -d {_shlex_curl.quote(payload_json)} {_shlex_curl.quote(url)}"
         )
         for attempt in range(1, attempts + 1):
             try:
@@ -525,7 +530,12 @@ class GuidellmMixin:
             else:
                 if log_callback:
                     log_callback(f"   ⚠️  Dataset not found: {dataset_path}")
+            import re as _re2
             col = getattr(config, "dataset_column", None) or "prompt"
+            if not _re2.fullmatch(r'[A-Za-z0-9_]+', col):
+                raise ValueError(f'invalid dataset_column: {col!r}')
+            if not _re2.fullmatch(r'[A-Za-z0-9/._-]+', dataset_path):
+                raise ValueError(f'invalid dataset_source: {dataset_path!r}')
             if dataset_path.endswith(".jsonl") or dataset_path.endswith(".json"):
                 data_arg = f'{{"kind":"json_file","path":"{dataset_path}","load_kwargs":{{"split":"train"}}}}'
             else:
@@ -626,6 +636,8 @@ class GuidellmMixin:
                 _backend["model_assignment"] = "conversation"
             backend_arg = _json.dumps(_backend)
         else:
+            from core.model_validation import require_model_name as _need_model
+            _need_model(config.model_name)
             backend_arg = f"kind=openai_http,target={endpoint},model={config.model_name},request_format={request_format},http2=false,timeout=300"
 
         # Output path on the workload pod — use PVC to avoid node disk pressure

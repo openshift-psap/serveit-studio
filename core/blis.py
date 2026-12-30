@@ -134,8 +134,8 @@ def _quantization_of(model_name: str) -> str:
 # get_batch_defaults): the deployment passes neither flag, so these are the
 # values it EFFECTIVELY runs with and the scenario must mirror.
 _VLLM_DEVICE_GB = {
-    "b200": 192, "b300": 192, "gb200": 192, "gb200-nvl72": 192, "h200": 141, "h100": 80,
-    "h800": 80, "a100": 80, "l40s": 48, "l4": 24, "mi300x": 192,
+    "b200": 192, "b300": 288, "gb200": 186, "gb200-nvl72": 186, "gb300": 288, "h200": 141, "h100": 80,
+    "h800": 80, "a100": 80, "l40s": 45, "l4": 24, "mi300x": 192, "rtx6000pro-server": 96,
 }
 
 

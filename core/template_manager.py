@@ -14,6 +14,7 @@ from dataclasses import asdict
 from jinja2 import Environment, FileSystemLoader, TemplateNotFound
 import yaml as _yaml
 
+from .model_validation import require_model_name
 from .config_generator import TestConfig, DRAFT_HF_SPEC_KEYS
 from .networking import compute_network_values
 
@@ -255,7 +256,7 @@ def _fix_worker_template(yaml_str: str) -> str:
                     'import vllm.models.common.ops.fused_allreduce_rms_norm as _far;_far.flashinfer_trtllm_fused_allreduce_norm=None;_far.get_fi_ar_workspace=None\\n'
                     "if __name__==\\\"__main__\\\":\\n import sys;sys.argv[0]=\\\"vllm\\\"\\n from vllm.entrypoints.cli.main import main;main()\\n'"
                     ' > /tmp/_vllm_patched && chmod +x /tmp/_vllm_patched\n'
-                    f'/tmp/_vllm_patched serve {model_name} '
+                    f'/tmp/_vllm_patched serve {require_model_name(model_name)} '
                     '--tensor-parallel-size ${TP_SIZE} '
                     '--nnodes ${LWS_GROUP_SIZE:-2} '
                     '--node-rank ${LWS_WORKER_INDEX:-0} '
@@ -390,6 +391,10 @@ class TemplateManager:
         vars_dict = asdict(config)
         # Labels and LWS names key on the deployment identity so long-run
         # cycles (distinct test_ids) share one deployment
+        # Fail closed on untrusted model names before they reach shell
+        # args or Jinja templates (serving pods exec bash -c with the model id inline).
+        if config.model_name:
+            require_model_name(config.model_name)
         vars_dict['test_id'] = config.deploy_selector_id
         # Pre-computed profiler config JSON (avoids Jinja2 brace escaping issues)
         if getattr(config, 'enable_pprof', False):

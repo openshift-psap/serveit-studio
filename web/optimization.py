@@ -705,6 +705,14 @@ def run_optimization_background(data):
         # Parse configuration — _get() falls back to ui_session_state for
         # any field the caller omitted (e.g. stale browser JS cache)
         model = data.get("model") or _saved.get("model")
+        if model:
+            from core.model_validation import is_valid_model_name
+            if not is_valid_model_name(model):
+                log_to_ui(f"❌ Invalid model name: {model!r} — rejected (allowed: letters, digits, / . _ -)", "error")
+                with state_lock:
+                    state["optimization_running"] = False
+                socketio.emit("status_update", {"running": False, "message": f"Invalid model name: {model!r}"})
+                return
         length_unit = _get("length_unit", "tokens")
         isl = int(_get("isl", 3000))
         osl = int(_get("osl", 100))

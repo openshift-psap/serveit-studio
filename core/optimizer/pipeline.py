@@ -12,26 +12,46 @@ def _synthetic_blis_resources(config):
     from core.system_scanner import ClusterResources, NodeResources, NetworkInterface, CloudProvider
 
     model = getattr(config, 'blis_gpu_model', None) or 'h200'
-    gpus = int(getattr(config, 'blis_gpus_per_node', 8) or 8)
+    _raw_gpus = getattr(config, 'blis_gpus_per_node', None)
+    gpus = int(_raw_gpus) if _raw_gpus else 8
+    if not _raw_gpus:
+        logger.warning(
+            'blis_gpus_per_node not set — simulating 8 GPUs/node (H200-class '
+            'default). Set it explicitly in the wizard to match your cluster.')
     nodes_req = int(getattr(config, 'blis_cluster_nodes', 0) or 0)
+    if not nodes_req:
+        logger.warning('blis_cluster_nodes not set — simulating a single node.')
     mem_gb = int(getattr(config, 'blis_host_memory_gb', 0) or 0)
     chip = str(model).lower().replace('_', '-').replace(' ', '-')
-    vram = {
-        'h200': 143771, 'h100': 81920,
-        'b200': 184320, 'gb200-nvl72': 184320, 'gb300': 279552,
-        'a100-sxm': 81920, 'a100-80': 81920, 'l40s': 49152,
-        'rtx6000pro-server': 98304, 'rtx-pro-6000': 98304,
-    }.get(chip, 81920)
+    # VRAM comes from the GPU catalog (single source of truth). Unknown
+    # models fall back to 80 GB with a loud warning rather than silently.
+    try:
+        from core.gpu_catalog import match_gpu
+        _sku = match_gpu(chip)
+    except Exception:
+        _sku = None
+    if _sku is not None:
+        vram = _sku.vram_mb
+    else:
+        logger.warning(
+            f'BLIS synthetic cluster: GPU model {model!r} not recognized by the '
+            'GPU catalog — simulating 80 GB per GPU. Select a known SKU for '
+            'accurate simulation.')
+        vram = 81920
     fab = (getattr(config, 'blis_fabric', None) or '').lower()
     nic = None
     if fab:
         kind, _, rest = fab.partition('-')
         rest_clean = rest.rstrip('g')
         speed = int(rest_clean) if rest_clean.isdigit() else 0
+        if speed <= 0:
+            logger.warning(f'BLIS fabric {fab!r}: could not parse link speed; simulated fabric will carry 0 Gb/s — pick a listed fabric.')
         if kind == 'roce':
-            nic = NetworkInterface(name='efa0', type='roce', vendor='Mellanox', model='ConnectX-7', count=8, speed_gbps=float(speed))
+            _roce_model = 'ConnectX-8' if speed >= 800 else 'ConnectX-7'
+            nic = NetworkInterface(name='efa0', type='roce', vendor='Mellanox', model=_roce_model, count=8, speed_gbps=float(speed))
         elif kind == 'ib':
-            nic = NetworkInterface(name='hfi1_0', type='infiniband', vendor='Intel', model='NDR', count=8, speed_gbps=float(speed))
+            _ib_model = 'Quantum-X800 (XDR)' if speed >= 800 else 'Quantum-2 (NDR)'
+            nic = NetworkInterface(name='hfi1_0', type='infiniband', vendor='NVIDIA', model=_ib_model, count=8, speed_gbps=float(speed))
         elif kind == 'ethernet':
             nic = NetworkInterface(name='eth0', type='ethernet', vendor='Mellanox', model='CX-6', count=1, speed_gbps=100.0)
     nodes = max(nodes_req, 1)
@@ -2632,8 +2652,9 @@ class RecipeOptimizer(
             # BLIS engine-report values, no cluster telemetry involved)
             _pm = {}
             if _ec:
-                _dur = _ec.get("simulated_duration_s") or 1
-                if _ec.get("total_input_tokens") is not None:
+                _dur = _ec.get("simulated_duration_s")
+                if isinstance(_dur, (int, float)) and _dur > 0 and \
+                        isinstance(_ec.get("total_input_tokens"), (int, float)):
                     _pm["vllm_prompt_tokens_rate"] = {
                         "avg": round(_ec["total_input_tokens"] / _dur, 1)}
                 _gen = (sim.get("metrics") or {}).get("output_tok_s") or {}
@@ -2646,12 +2667,11 @@ class RecipeOptimizer(
                 if _ec.get("cache_hit_rate") is not None:
                     # Only a ratio is available, not query counts/rates.
                     blis_metrics['blis_cache_hit_ratio'] = _ec['cache_hit_rate']
-                    # Emit the BLIS ratio in the vLLM-shaped keys consumers
-                    # already read — queries=1 unit makes h/q resolve to the
-                    # same fraction.
+                    # Carry the ratio inside prometheus_metrics under its own
+                    # key (BLIS measures hit/query, not rates) so consumers
+                    # report it as a ratio instead of a fabricated rate.
                     if isinstance(_ec['cache_hit_rate'], (int, float)):
-                        _pm["vllm_prefix_cache_hits_rate"] = {"avg": _ec['cache_hit_rate']}
-                        _pm["vllm_prefix_cache_queries_rate"] = {"avg": 1.0}
+                        _pm["blis_cache_hit_ratio"] = {"avg": _ec['cache_hit_rate']}
                 for source, target in (('prefill_busy_share', 'vllm_prefill_time_rate'),
                                        ('decode_busy_share', 'vllm_decode_time_rate')):
                     if _ec.get(source) is not None:
@@ -2702,10 +2722,14 @@ class RecipeOptimizer(
             itl_p90=summary.get("itl_p90_ms"),
             itl_p95=summary.get("itl_p95_ms"),
             itl_p99=summary.get("itl_p99_ms"),
-            throughput_p50=summary.get("request_throughput"),
+            # BLIS reports a single mean request rate, no percentile
+            # distribution. throughput_p90 carries that mean because the
+            # success gate (report_data.is_successful) requires p90 > 0;
+            # fabricated p50/p95/p99 copies are omitted (None).
+            throughput_p50=None,
             throughput_p90=summary.get("request_throughput"),
-            throughput_p95=summary.get("request_throughput"),
-            throughput_p99=summary.get("request_throughput"),
+            throughput_p95=None,
+            throughput_p99=None,
             e2e_latency_mean=(summary.get("e2e_mean_ms") or 0) / 1000.0 or None,
             guidellm_raw_json=json.dumps(sim) if sim else None,
         )
@@ -2729,8 +2753,8 @@ class RecipeOptimizer(
                 _dur_sim = _ec_tok.get("simulated_duration_s") or duration or 1
                 _prompt_rate = _ec_tok["total_input_tokens"] / _dur_sim
             result.tokens_per_second = (_prompt_rate or 0) + _otps["value"]
-            for _p in (50, 90, 95, 99):
-                setattr(result, f"output_tps_p{_p}", _otps["value"])
+            # The simulator exposes one output_tok_s value (a mean), not a
+            # percentile distribution — do not masquerade it as p50/p90/p95/p99.
         _tpot = summary.get("itl_mean_ms")
         if _tpot is not None:
             result.tpot_mean = _tpot
@@ -2793,9 +2817,15 @@ class RecipeOptimizer(
         # saver reads this attribute; tpot_mean lands nowhere)
         if summary.get("itl_mean_ms") is not None:
             result.itl_mean = summary["itl_mean_ms"]
-        self.log(f"✅ BLIS: TTFT p95 {summary.get('ttft_p95_ms', 0):,.0f}ms, "
-                 f"ITL mean {summary.get('itl_mean_ms', 0):,.1f}ms, "
-                 f"throughput {summary.get('request_throughput', 0):,.2f} req/s", 'success')
+        _blis_ok = []
+        if summary.get('ttft_p95_ms') is not None:
+            _blis_ok.append(f"TTFT p95 {summary['ttft_p95_ms']:,.0f}ms")
+        if summary.get('itl_mean_ms') is not None:
+            _blis_ok.append(f"ITL mean {summary['itl_mean_ms']:,.1f}ms")
+        if summary.get('request_throughput') is not None:
+            _blis_ok.append(f"throughput {summary['request_throughput']:,.2f} req/s")
+        self.log("✅ BLIS: " + (", ".join(_blis_ok) if _blis_ok else "simulation complete (no summary metrics)"),
+                 'success')
         return result
     def _render_epp_configmap_readonly(self, architecture: str, epp_override=None):
         """Render the EPP ConfigMap for this run WITHOUT touching the cluster.

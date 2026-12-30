@@ -74,12 +74,8 @@ class TestResult:
                 import json
                 mj = json.loads(self.metrics_json)
                 pm = mj.get('prometheus_metrics', {})
-                hits = pm.get('vllm_prefix_cache_hits_rate', {})
-                queries = pm.get('vllm_prefix_cache_queries_rate', {})
-                h = hits.get('avg', 0) if isinstance(hits, dict) else 0
-                q = queries.get('avg', 0) if isinstance(queries, dict) else 0
-                if q > 0:
-                    return round(h / q * 100, 1)
+                from core.cache_hit_ratio import prom_cache_hit_pct
+                return prom_cache_hit_pct(pm)
             except Exception:
                 pass
         return None

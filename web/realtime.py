@@ -793,13 +793,21 @@ def handle_start_optimization(data):
         emit('error', {'message': 'A model download is in progress — wait for it to complete, then try Start'})
         return
 
-    _gl = state.get('_optimization_greenlet')
-    if state['optimization_running'] or (_gl and not _gl.dead):
-        from web.benchmark_jobs import active_handoff
-        if active_handoff():
-            emit('error', {'message': 'A benchmark handoff is already running'})
-            return
-        _kill_existing_run()
+    from web.benchmark_jobs import active_handoff
+    if active_handoff():
+        emit('error', {'message': 'A benchmark handoff is already running'})
+        return
+    with state_lock:
+        _gl = state.get('_optimization_greenlet')
+        if state['optimization_running'] or (_gl and not _gl.dead):
+            _kill_existing_run()
+            # Re-check inside the same critical section: _kill_existing_run
+            # re-enters state_lock via save_state(), so hold it and verify
+            # the kill actually cleared the flag/greenlet before continuing.
+            _gl2 = state.get('_optimization_greenlet')
+            if state['optimization_running'] or (_gl2 and not _gl2.dead):
+                emit('error', {'message': 'Another optimization is still shutting down — retry in a moment'})
+                return
 
     # Sync the wizard state to the config this run actually uses. REST/API
     # starts pass the full config in the payload; without this the UI's
@@ -928,13 +936,25 @@ def handle_resume_optimization(data):
     if active_handoff():
         emit('error', {'message': 'A benchmark handoff is already running'})
         return
-    _gl = state.get('_optimization_greenlet')
-    if state['optimization_running'] or (_gl and not _gl.dead):
-        _kill_existing_run()
+    with state_lock:
+        _gl = state.get('_optimization_greenlet')
+        if state['optimization_running'] or (_gl and not _gl.dead):
+            _kill_existing_run()
+            _gl2 = state.get('_optimization_greenlet')
+            if state['optimization_running'] or (_gl2 and not _gl2.dead):
+                emit('error', {'message': 'Another optimization is still shutting down — retry in a moment'})
+                return
 
-    run_id = data.get('run_id')
-    if not run_id:
+    _raw_run_id = data.get('run_id')
+    if _raw_run_id is None:
         emit('error', {'message': 'No run_id provided for resume'})
+        return
+    try:
+        run_id = int(_raw_run_id)
+        if run_id <= 0 or run_id > 1_000_000_000:
+            raise ValueError
+    except (TypeError, ValueError):
+        emit('error', {'message': f'Invalid run_id: {_raw_run_id!r}'})
         return
 
     try:
@@ -1787,6 +1807,9 @@ def _pvc_uid(name, namespace):
     never masquerade as a stable verified one — callers treat None as
     'unverifiable' and refuse to reuse a staged flag.
     """
+    from core.k8s_utils import require_k8s_name
+    require_k8s_name(name, kind='PVC name', subdomain=True)
+    require_k8s_name(namespace, kind='namespace')
     r = KubectlRunner(namespace=namespace).run(
         ['get', 'pvc', name, '-o', 'jsonpath={.metadata.uid}'], check=False, timeout=10)
     uid = (r.stdout or '').strip()
@@ -1961,6 +1984,9 @@ def _normalize_pvc_size(value, default='256'):
 
 def _wait_for_pvc_bound(name, namespace, timeout_s=120, poll_s=3):
     """Poll until the PVC reports phase Bound (or timeout). Returns True if Bound."""
+    from core.k8s_utils import require_k8s_name
+    require_k8s_name(name, kind='PVC name', subdomain=True)
+    require_k8s_name(namespace, kind='namespace')
     for _ in range(int(timeout_s // poll_s)):
         r = KubectlRunner(namespace=namespace).run(
             ['get', 'pvc', name, '-o', 'jsonpath={.status.phase}'], check=False, timeout=10)
@@ -2941,12 +2967,18 @@ def handle_fetch_image_tags(data):
 def handle_recreate_storage(data):
     """Recreate PVCs and download model for a resumed run."""
     import json as _json
-    run_id = data.get('run_id')
-    hf_token = data.get('hf_token')
-
-    if not run_id:
-        _recreate_done_failure(run_id, 'No run_id provided', None, [], [])
+    _raw = data.get('run_id')
+    if _raw is None:
+        _recreate_done_failure(None, 'No run_id provided', None, [], [])
         return
+    try:
+        run_id = int(_raw)
+        if run_id <= 0 or run_id > 1_000_000_000:
+            raise ValueError
+    except (TypeError, ValueError):
+        _recreate_done_failure(None, f'Invalid run_id: {_raw!r}', None, [], [])
+        return
+    hf_token = data.get('hf_token')
 
     try:
         with get_db() as conn:
@@ -3308,6 +3340,9 @@ def _ensure_node_cache_pvcs(saved_cfg, namespace):
             return False
         log_to_ui(f'✅ Created per-node PVC {name} ({storage_class})', 'success')
     for entry in entries:
+        from core.k8s_utils import require_k8s_name
+        require_k8s_name(entry['pvc_name'], kind='PVC name', subdomain=True)
+        require_k8s_name(namespace, kind='namespace')
         name = entry['pvc_name']
         if not _wait_for_pvc_bound(name, namespace, timeout_s=120, poll_s=3):
             log_to_ui(f'❌ PVC {name} ({entry["sc"]}) did not become Bound within 2 minutes', 'error')
@@ -3318,6 +3353,9 @@ def _ensure_node_cache_pvcs(saved_cfg, namespace):
 def _ensure_shared_pvc(name, namespace, storage_class, pvc_size):
     """Create the shared model-cache PVC if missing (mirrors the storage-step
     behavior). Returns True when the PVC exists afterwards."""
+    from core.k8s_utils import require_k8s_name
+    require_k8s_name(name, kind='PVC name', subdomain=True)
+    require_k8s_name(namespace, kind='namespace')
     from core import TemplateManager
     r = KubectlRunner(namespace=namespace).run(
         ['get', 'pvc', name, '-o', 'jsonpath={.status.phase}'], check=False, timeout=15)

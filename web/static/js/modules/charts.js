@@ -100,7 +100,8 @@ function _renderChartsImpl(data, runId, content) {
         html += `<div class="chart-card-header" style="background: ${gc}; color: white; font-size: 1.3em;">`;
         html += `Full Data Report <span style="font-size:0.7em;font-weight:400;opacity:0.85;">&mdash; ${_typeLabel}</span></div>`;
         html += `<div style="background:${gc}dd; color:white; padding:8px 20px; font-size:0.92em; display:flex; flex-wrap:wrap; gap:6px 20px;">`;
-        html += `<span>Model: <strong>${rec.model}</strong></span>`;
+        var _escModel = (typeof escapeHtml === 'function') ? escapeHtml : function(v) { return String(v == null ? '' : v); };
+        html += `<span>Model: <strong>${_escModel(rec.model)}</strong></span>`;
         var bCpt = rec.workload.chars_per_token || 4.5;
         var bIslC = rec.workload.isl_original_chars || Math.round(rec.workload.isl * bCpt);
         var bOslC = rec.workload.osl_original_chars || Math.round(rec.workload.osl * bCpt);

@@ -141,11 +141,18 @@ class CacheSweepMixin:
                             if _row and _row[0]:
                                 _mj = _json.loads(_row[0])
                                 _pm = _mj.get('prometheus_metrics', {})
-                                _h = _pm.get('vllm_prefix_cache_hits_rate', {}).get('avg', 0)
-                                _q = _pm.get('vllm_prefix_cache_queries_rate', {}).get('avg', 0)
-                                _actual_hr = round(_h / _q * 100, 1) if _q > 0 else 0.0
-                                _hits_r = round(_h, 1)
-                                _queries_r = round(_q, 1)
+                                from core.cache_hit_ratio import prom_cache_hit_pct
+                                _actual_hr = prom_cache_hit_pct(_pm)
+                                if _actual_hr is None:
+                                    _actual_hr = 0.0
+                                _hits_r = round(float(_pm.get('vllm_prefix_cache_hits_rate', {}).get('avg', 0) or 0), 1) \
+                                    if isinstance(_pm.get('vllm_prefix_cache_hits_rate'), dict) else None
+                                _queries_r = round(float(_pm.get('vllm_prefix_cache_queries_rate', {}).get('avg', 0) or 0), 1) \
+                                    if isinstance(_pm.get('vllm_prefix_cache_queries_rate'), dict) else None
+                                _blis_ratio = _pm.get('blis_cache_hit_ratio')
+                                if isinstance(_blis_ratio, dict) and _blis_ratio.get('avg') is not None:
+                                    _hits_r = None
+                                    _queries_r = None
                                 _ptps = (_pm.get('vllm_prompt_tokens_rate') or {}).get('avg', 0)
                                 _gtps = (_pm.get('vllm_generation_tokens_rate') or {}).get('avg', 0)
                                 if _ptps + _gtps > 0:
@@ -270,14 +277,17 @@ class CacheSweepMixin:
                             if row and row[0]:
                                 mj = _json.loads(row[0])
                                 pm = mj.get('prometheus_metrics', {})
-                                hits = pm.get('vllm_prefix_cache_hits_rate', {}).get('avg', 0)
-                                queries = pm.get('vllm_prefix_cache_queries_rate', {}).get('avg', 0)
-                                if queries > 0:
-                                    actual_hit_rate = round(hits / queries * 100, 1)
-                                else:
-                                    actual_hit_rate = None
-                                cache_hits_rate = round(hits, 1)
-                                cache_queries_rate = round(queries, 1)
+                                from core.cache_hit_ratio import prom_cache_hit_pct
+                                actual_hit_rate = prom_cache_hit_pct(pm)
+                                hits = pm.get('vllm_prefix_cache_hits_rate', {})
+                                queries = pm.get('vllm_prefix_cache_queries_rate', {})
+                                _h_avg = hits.get('avg', 0) if isinstance(hits, dict) else 0
+                                _q_avg = queries.get('avg', 0) if isinstance(queries, dict) else 0
+                                cache_hits_rate = round(float(_h_avg or 0), 1)
+                                cache_queries_rate = round(float(_q_avg or 0), 1)
+                                if isinstance(pm.get('blis_cache_hit_ratio'), dict):
+                                    cache_hits_rate = None
+                                    cache_queries_rate = None
                     except Exception:
                         pass
 

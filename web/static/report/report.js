@@ -110,7 +110,7 @@ function addReportTab(runId) {
         })
         .then(data => {
             if (data.error) {
-                panel.innerHTML = '<div class="charts-loading">' + data.error + '</div>';
+                panel.innerHTML = '<div class="charts-loading">' + ((window.escapeHtml || function(v){return String(v==null?'':v);})(data.error)) + '</div>';
                 return;
             }
             tabDataCache[tabId] = data;
@@ -118,7 +118,7 @@ function addReportTab(runId) {
                 renderChartsInPanel(data, runId, tabId);
             } catch (renderErr) {
                 console.error('Chart render error:', renderErr);
-                panel.innerHTML = '<div class="charts-loading">Render error: ' + renderErr.message + '</div>';
+                panel.innerHTML = '<div class="charts-loading">Render error: ' + ((window.escapeHtml || function(v){return String(v==null?'':v);})(renderErr.message)) + '</div>';
                 return;
             }
             // Update download link if this is still the active tab
@@ -133,7 +133,7 @@ function addReportTab(runId) {
             }
         })
         .catch(err => {
-            panel.innerHTML = '<div class="charts-loading">' + err.message + '</div>';
+            panel.innerHTML = '<div class="charts-loading">' + ((window.escapeHtml || function(v){return String(v==null?'':v);})(err.message)) + '</div>';
         });
 }
 
@@ -173,7 +173,8 @@ function updateTabBar() {
         const el = document.createElement('div');
         el.className = 'report-tab' + (tab.id === activeTabId ? ' active' : '') + (tab.isComparison ? ' compare-tab' : '');
         const shortLabel = tab.isComparison ? 'Compare' : '#' + tab.runId;
-        el.innerHTML = '<span class="tab-label" title="' + (tab.label || '').replace(/"/g, '&quot;') + '">' + shortLabel + '</span><span class="tab-close" data-tab-id="' + tab.id + '">&times;</span>';
+        const _escH = window.escapeHtml || function(v) { return String(v == null ? '' : v); };
+        el.innerHTML = '<span class="tab-label" title="' + _escH(tab.label || '') + '">' + _escH(shortLabel) + '</span><span class="tab-close" data-tab-id="' + _escH(tab.id) + '">&times;</span>';
         el.addEventListener('click', (e) => {
             if (!e.target.classList.contains('tab-close')) switchReportTab(tab.id);
         });

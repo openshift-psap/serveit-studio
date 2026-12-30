@@ -9,7 +9,7 @@ metadata:
     architecture: pd
 data:
 {% if exact_router_json is defined %}
-  pd-config.yaml: {{ exact_router_json }}
+  pd-config.yaml: {{ exact_router_json | tojson }}
 {% else %}
   pd-config.yaml: |
     apiVersion: llm-d.ai/v1alpha1

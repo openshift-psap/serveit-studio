@@ -13,10 +13,26 @@ function logToConsole(message, type = 'info') {
 }
 
 // Save console message to localStorage
+function _readConsoleHistory() {
+    try {
+        const parsed = JSON.parse(localStorage.getItem('serveit-console') || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        // Corrupt localStorage payload — start over rather than crash every log call
+        try { localStorage.removeItem('serveit-console'); } catch (_) {}
+        return [];
+    }
+}
+
 function saveConsoleMessage(message, type) {
-    const consoleHistory = JSON.parse(localStorage.getItem('serveit-console') || '[]');
+    const consoleHistory = _readConsoleHistory();
     consoleHistory.push({ message, type, timestamp: Date.now() });
-    localStorage.setItem('serveit-console', JSON.stringify(consoleHistory));
+    try {
+        localStorage.setItem('serveit-console', JSON.stringify(consoleHistory));
+    } catch (e) {
+        // Quota exceeded — drop oldest entries and retry once
+        try { localStorage.setItem('serveit-console', JSON.stringify(consoleHistory.slice(-100))); } catch (_) {}
+    }
 }
 
 // Save full console log from database to txt file
@@ -73,7 +89,7 @@ function _showConsoleNotice(message, type) {
 
 // Restore console from localStorage
 function restoreConsole() {
-    const consoleHistory = JSON.parse(localStorage.getItem('serveit-console') || '[]');
+    const consoleHistory = _readConsoleHistory();
     const consoleEl = document.getElementById('console-output');
 
     // Only clear and restore if there's history

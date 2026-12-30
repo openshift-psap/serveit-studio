@@ -46,14 +46,43 @@ window.ReportHelpers = (function() {
         return pct > 50 ? '#dc2626' : pct > 20 ? '#d97706' : '#0891b2';
     }
 
+    // Escape untrusted values interpolated into HTML text or quoted
+    // attributes. Used by every tab — do not interpolate run-derived data
+    // (config names, model ids, scheduler/images, error text) without it.
+    function escHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, function(ch) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+        });
+    }
+
+    // Escape a value for use inside a single-quoted JS string literal that
+    // itself sits inside an HTML attribute (onclick="fn('...')"). Stricter
+    // than escHtml: also escapes backslashes and JS string terminators.
+    // & must be escaped first so entity sequences aren't double-encoded.
+    function escJsString(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'")
+            .replace(/"/g, '&quot;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/\n|\r|\u2028|\u2029/g, ' ');
+    }
+
     return {
         shortNode: shortNode,
         truncate: truncate,
         leftMarginFor: leftMarginFor,
         maxLabelLen: maxLabelLen,
         cpuColor: cpuColor,
+        escHtml: escHtml,
+        escJsString: escJsString,
         MONO_12: MONO_12,
         MONO_10: MONO_10,
         MONO_9: MONO_9
     };
 })();
+
+// Global alias so tabs that don't import ReportHelpers can still escape.
+window.escapeHtml = window.escapeHtml || window.ReportHelpers.escHtml;

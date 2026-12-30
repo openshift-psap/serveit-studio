@@ -1,6 +1,8 @@
 // tabs/configurations.js — Configurations report tab. One implementation for live + offline.
 (function() {
     var _renders = [];
+    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
+    var _escPath = function(v) { return encodeURIComponent(String(v == null ? '' : v)); };
 
     function _tagLabel(name, arch) {
         if (!name || name.indexOf('(') >= 0) return name || '';
@@ -129,7 +131,7 @@
                     var recBadge = isRec ? ' <span style="display:inline-block;background:#fef3c7;color:#b45309;font-size:0.78em;font-weight:700;padding:1px 7px;border-radius:8px;">' + recLbl + '</span>' : '';
                     s += '<tr style="' + rowBg + '">';
                     s += '<td style="' + _tdLeft + '">' + catBadges + recBadge + '</td>';
-                    s += '<td style="' + _tdLeft + 'font-weight:' + (isRec?'700':'400') + ';">' + cn + '</td>';
+                    s += '<td style="' + _tdLeft + 'font-weight:' + (isRec?'700':'400') + ';">' + _esc(cn) + '</td>';
                     s += '<td style="' + _tdNow + '">' + _fmtMs(e.ttft)                         + '</td>';
                     s += '<td style="' + _tdNow + '">' + _fmtMs(e.itl)                          + '</td>';
                     s += '<td style="' + _tdNow + '">' + _fmtTput(e.throughput_mean || e.throughput) + '</td>';
@@ -240,7 +242,7 @@
             if (mTypes && mTypes.length) {
                 const mlabels2 = { lws: 'LWS', prefill: 'Prefill LWS', decode: 'Decode LWS', 'epp-configmap': 'EPP Config' };
                 manifestLinks = mTypes.filter(t => !t.includes('service')).map(t => {
-                    return `<a href="/api/run/${runId}/config/${pTestId}/manifest/${t}" title="Download ${t}.yaml" target="_blank" style="color:#0ea5e9; text-decoration:none; font-size:11px; padding:2px 6px; background:#f0f9ff; border-radius:4px; border:1px solid #bae6fd; margin:1px; display:inline-block;">${mlabels2[t] || t} &#8595;</a>`;
+                    return `<a href="/api/run/${_escPath(runId)}/config/${_escPath(pTestId)}/manifest/${_escPath(t)}" title="Download ${_esc(t)}.yaml" target="_blank" style="color:#0ea5e9; text-decoration:none; font-size:11px; padding:2px 6px; background:#f0f9ff; border-radius:4px; border:1px solid #bae6fd; margin:1px; display:inline-block;">${_esc(mlabels2[t] || t)} &#8595;</a>`;
                 }).join(' ');
             }
             const borderTop = idx > 0 ? ' border-top:2px solid #cbd5e1;' : '';
@@ -254,7 +256,7 @@
                 s += `<tr class="pareto-row">`;
                 if (mi === 0) {
                     const pEppBadge = (pTestId && pTestId.startsWith('step11-epp-')) ? '<br><span style="background:#7c3aed;color:white;font-size:0.65em;padding:1px 5px;border-radius:3px;">EPP TUNED</span>' : '';
-                    s += `<td rowspan="3" style="vertical-align:middle; font-weight:700;${rowBorder}">${p.config_name}<br><span style="font-weight:400; font-size:0.85em; color:#64748b;">${p.architecture}</span>${pEppBadge}</td>`;
+                    s += `<td rowspan="3" style="vertical-align:middle; font-weight:700;${rowBorder}">${_esc(p.config_name)}<br><span style="font-weight:400; font-size:0.85em; color:#64748b;">${_esc(p.architecture)}</span>${pEppBadge}</td>`;
                 }
                 s += `<td style="color:#64748b;${rowBorder}">${m.name}</td>`;
                 s += `<td style="${rowBorder}">${m.p50 ?? '-'}</td>`;
@@ -330,7 +332,7 @@
             var kvUsage = m.kv_cache_usage != null ? (m.kv_cache_usage * 100).toFixed(1) + '%' : 'N/A';
             var na = 'N/A';
             var fmtRate = function(avg, max) { return avg != null ? avg.toLocaleString() + ' (' + (max != null ? max.toLocaleString() : '?') + ')' : na; };
-            s += '<tr><td>' + r.config_name + '</td>';
+            s += '<tr><td>' + _esc(r.config_name) + '</td>';
             s += '<td data-val="' + (promptAvg || '') + '">' + fmtRate(promptAvg, promptMax) + '</td>';
             s += '<td data-val="' + (genAvg || '') + '">' + fmtRate(genAvg, genMax) + '</td>';
             s += '<td data-val="' + (totalAvg || '') + '">' + (totalAvg != null ? totalAvg.toLocaleString() : na) + '</td>';
@@ -372,14 +374,14 @@
             if (r.manifest_types && r.manifest_types.length > 0) {
                 const mlabels = { lws: 'LWS', prefill: 'Prefill LWS', decode: 'Decode LWS', 'epp-configmap': 'EPP Config' };
                 manifestLinks = r.manifest_types.filter(t => !t.includes('service')).map(t => {
-                    return `<a href="/api/run/${runId}/config/${rTestId}/manifest/${t}" title="Download ${t}.yaml" target="_blank" style="color:#0ea5e9; text-decoration:none; font-size:11px; padding:2px 6px; background:#f0f9ff; border-radius:4px; border:1px solid #bae6fd; margin:1px; display:inline-block;">${mlabels[t] || t} &#8595;</a>`;
+                    return `<a href="/api/run/${_escPath(runId)}/config/${_escPath(rTestId)}/manifest/${_escPath(t)}" title="Download ${_esc(t)}.yaml" target="_blank" style="color:#0ea5e9; text-decoration:none; font-size:11px; padding:2px 6px; background:#f0f9ff; border-radius:4px; border:1px solid #bae6fd; margin:1px; display:inline-block;">${_esc(mlabels[t] || t)} &#8595;</a>`;
                 }).join(' ');
             }
             const na = 'N/A';
             const eppBadge = (rTestId && rTestId.startsWith('step11-epp-')) ? ' <span style="background:#7c3aed;color:white;font-size:0.65em;padding:1px 5px;border-radius:3px;">EPP TUNED</span>' : '';
             const tputMeanVal = r.throughput_mean ?? r.throughput_p90 ?? na;
             const e2eVal = r.e2e_latency_p90 != null ? Math.round(r.e2e_latency_p90) : na;
-            s += `<tr${cls}><td>${r.config_name}${eppBadge}</td><td>${r.architecture}</td><td data-val="${r.ttft_p90}">${r.ttft_p90}</td><td data-val="${e2eVal === na ? '' : e2eVal}">${e2eVal}${e2eVal !== na ? ' ms' : ''}</td><td data-val="${r.ttft_p95 ?? ''}">${r.ttft_p95 ?? na}</td><td data-val="${r.ttft_p99 ?? ''}">${r.ttft_p99 ?? na}</td><td data-val="${tputMeanVal}">${tputMeanVal}</td><td data-val="${r.itl_p90 ?? ''}">${r.itl_p90 ?? na}</td><td data-val="${r.gpus}">${r.gpus}</td><td data-val="${r.efficiency}">${r.efficiency}</td><td>${manifestLinks}</td></tr>`;
+            s += `<tr${cls}><td>${_esc(r.config_name)}${eppBadge}</td><td>${_esc(r.architecture)}</td><td data-val="${r.ttft_p90}">${r.ttft_p90}</td><td data-val="${e2eVal === na ? '' : e2eVal}">${e2eVal}${e2eVal !== na ? ' ms' : ''}</td><td data-val="${r.ttft_p95 ?? ''}">${r.ttft_p95 ?? na}</td><td data-val="${r.ttft_p99 ?? ''}">${r.ttft_p99 ?? na}</td><td data-val="${tputMeanVal}">${tputMeanVal}</td><td data-val="${r.itl_p90 ?? ''}">${r.itl_p90 ?? na}</td><td data-val="${r.gpus}">${r.gpus}</td><td data-val="${r.efficiency}">${r.efficiency}</td><td>${manifestLinks}</td></tr>`;
         });
         s += '</table></div></div>';
     }
@@ -545,9 +547,16 @@
                     // Prometheus-first with offline flat-field fallback
                     var promptTps = r._prompt_tps_avg != null ? r._prompt_tps_avg : ((pm.vllm_prompt_tokens_rate || {}).avg || 0);
                     var genTps = r._gen_tps_avg != null ? r._gen_tps_avg : ((pm.vllm_generation_tokens_rate || {}).avg || 0);
-                    var cacheHits = r._cache_hits_avg != null ? r._cache_hits_avg : ((pm.vllm_prefix_cache_hits_rate || {}).avg || 0);
-                    var cacheQueries = r._cache_queries_avg != null ? r._cache_queries_avg : ((pm.vllm_prefix_cache_queries_rate || {}).avg || 0);
-                    var hitRate = cacheQueries > 0 ? cacheHits / cacheQueries : 0;
+                    var hitRate = 0;
+                    if (r._cache_hit_pct_avg != null) {
+                        hitRate = r._cache_hit_pct_avg / 100;
+                    } else if (pm.blis_cache_hit_ratio && pm.blis_cache_hit_ratio.avg != null) {
+                        hitRate = Math.min(Math.max(Number(pm.blis_cache_hit_ratio.avg), 0), 1);
+                    } else {
+                        var cacheHits = r._cache_hits_avg != null ? r._cache_hits_avg : ((pm.vllm_prefix_cache_hits_rate || {}).avg || 0);
+                        var cacheQueries = r._cache_queries_avg != null ? r._cache_queries_avg : ((pm.vllm_prefix_cache_queries_rate || {}).avg || 0);
+                        hitRate = cacheQueries > 0 ? cacheHits / cacheQueries : 0;
+                    }
                     gpuTput.push(Math.round(promptTps * (1 - hitRate)) + Math.round(genTps));
                     serverTput.push(Math.round(promptTps + genTps));
                     var tput = r.throughput_mean || m.throughput_mean || 0;

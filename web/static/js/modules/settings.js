@@ -317,7 +317,7 @@ function restoreAdvVllm() {
     if (ctxPreset !== 'off') {
         // Populate input fields before calling applyCtxParallelPreset so updateAdvVllm
         // reads the correct values when it runs inside applyCtxParallelPreset.
-        if (adv && adv.context_parallel_entries) {
+        if (adv && Array.isArray(adv.context_parallel_entries)) {
             adv.context_parallel_entries.forEach(function(entry, i) {
                 var role = i === 0 ? 'prefill' : 'decode';
                 var flagEl  = document.getElementById('ctx-' + role + '-flag');

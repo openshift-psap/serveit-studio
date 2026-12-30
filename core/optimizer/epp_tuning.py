@@ -71,10 +71,14 @@ class EPPTuningMixin:
         prom = self._get_best_result_prom(arch)
         if not prom:
             return None
-        hits = self._prom_avg(prom, "vllm_prefix_cache_hits_rate")
-        queries = self._prom_avg(prom, "vllm_prefix_cache_queries_rate")
-        if hits is not None and queries and queries > 0:
-            rate = (hits / queries) * 100
+        blis_ratio = prom.get("blis_cache_hit_ratio")
+        if isinstance(blis_ratio, dict) and blis_ratio.get("avg") is not None:
+            rate = float(blis_ratio["avg"]) * 100
+        else:
+            hits = self._prom_avg(prom, "vllm_prefix_cache_hits_rate")
+            queries = self._prom_avg(prom, "vllm_prefix_cache_queries_rate")
+            rate = (hits / queries) * 100 if hits is not None and queries and queries > 0 else None
+        if rate is not None:
             config_desc = (
                 f"TP={self.aggregated_tp}"
                 if arch == "aggregated"
@@ -336,9 +340,13 @@ class EPPTuningMixin:
 
         max_seqs = self._compute_max_num_seqs(self.optimal_decode_tp.tp if self.optimal_decode_tp else 1) or 256
 
-        hits = self._prom_avg(prom, "vllm_prefix_cache_hits_rate")
-        queries = self._prom_avg(prom, "vllm_prefix_cache_queries_rate")
-        actual_hit_pct = (hits / queries * 100) if hits is not None and queries and queries > 0 else 0
+        blis_ratio = prom.get("blis_cache_hit_ratio")
+        if isinstance(blis_ratio, dict) and blis_ratio.get("avg") is not None:
+            actual_hit_pct = float(blis_ratio["avg"]) * 100
+        else:
+            hits = self._prom_avg(prom, "vllm_prefix_cache_hits_rate")
+            queries = self._prom_avg(prom, "vllm_prefix_cache_queries_rate")
+            actual_hit_pct = (hits / queries * 100) if hits is not None and queries and queries > 0 else 0
         kv_pressure = self._prom_avg(prom, "vllm_kv_cache_pct") or 0
         requests_waiting = self._prom_avg(prom, "vllm_requests_waiting") or 0
         requests_running = self._prom_avg(prom, "vllm_requests_running") or 0

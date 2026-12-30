@@ -1,5 +1,6 @@
 // tabs/traffic.js — Traffic report tab. One implementation for live + offline.
 (function() {
+    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
 
     function coreResults(data) {
         return (data.all_results || []).filter(function(r) {
@@ -54,7 +55,7 @@
                     var cid = ctx.chartId('chart-traffic-sweep-' + cfgKey.replace(/[^a-z0-9]/g, '-'));
                     chartEntries.push({ id: cid, results: cfg.results, hasErrors: hasErrors, isSweep: true });
                     s += '<div class="chart-card" style="margin-top:16px;' + (hasErrors ? 'border-left:4px solid #dc2626;' : '') + '">';
-                    s += '<div class="chart-card-header">Sweep: ' + cfg.label + (hasErrors ? ' <span style="color:#dc2626;font-size:0.8em;">&#9888; errors</span>' : '') + '</div>';
+                    s += '<div class="chart-card-header">Sweep: ' + _esc(cfg.label) + (hasErrors ? ' <span style="color:#dc2626;font-size:0.8em;">&#9888; errors</span>' : '') + '</div>';
                     s += '<div id="' + cid + '" style="width:100%;height:850px;"></div></div>';
                 });
             } else {

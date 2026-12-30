@@ -404,9 +404,14 @@
                     var pAvg = (pm.vllm_prompt_tokens_rate || {}).avg || 0;
                     var gAvg = (pm.vllm_generation_tokens_rate || {}).avg || 0;
                     tkServer.push(Math.round(pAvg + gAvg));
-                    var cacheHits = (pm.vllm_prefix_cache_hits_rate || {}).avg || 0;
-                    var cacheQueries = (pm.vllm_prefix_cache_queries_rate || {}).avg || 0;
-                    var cacheHitRate = cacheQueries > 0 ? cacheHits / cacheQueries : 0;
+                    var cacheHitRate;
+                    if (pm.blis_cache_hit_ratio && pm.blis_cache_hit_ratio.avg != null) {
+                        cacheHitRate = Math.min(Math.max(Number(pm.blis_cache_hit_ratio.avg), 0), 1);
+                    } else {
+                        var cacheHits = (pm.vllm_prefix_cache_hits_rate || {}).avg || 0;
+                        var cacheQueries = (pm.vllm_prefix_cache_queries_rate || {}).avg || 0;
+                        cacheHitRate = cacheQueries > 0 ? cacheHits / cacheQueries : 0;
+                    }
                     tkComputed.push(Math.round(pAvg * (1 - cacheHitRate)) + Math.round(gAvg));
                     var tput = m.throughput_mean || r.throughput_mean || 0;
                     var pTps = (m.prompt_tokens_mean || 0) * tput;

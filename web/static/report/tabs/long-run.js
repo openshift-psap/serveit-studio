@@ -428,7 +428,9 @@
                             ? pm.vllm_preemptions_rate.avg : null);
                     // Cache %: BLIS engine report OR real hits/queries ratio
                     var cache = am.blis_cache_hit_rate;
-                    if (cache == null && pm.vllm_prefix_cache_hits_rate && pm.vllm_prefix_cache_queries_rate) {
+                    if (cache == null && pm.blis_cache_hit_ratio && pm.blis_cache_hit_ratio.avg != null) {
+                        cache = Number(pm.blis_cache_hit_ratio.avg);
+                    } else if (cache == null && pm.vllm_prefix_cache_hits_rate && pm.vllm_prefix_cache_queries_rate) {
                         var h = pm.vllm_prefix_cache_hits_rate.avg, q = pm.vllm_prefix_cache_queries_rate.avg;
                         if (h != null && q > 0) cache = h / q;
                     }

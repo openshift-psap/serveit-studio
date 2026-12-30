@@ -1,5 +1,6 @@
 // tabs/comparison.js — Architecture Comparison report tab. One implementation for live + offline.
 (function() {
+    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
 
     function chartCard(title, desc, id) {
         return '<div class="chart-card"><div class="chart-card-header">' + title + '</div>' +
@@ -74,7 +75,7 @@
                         var pDiff = ((cfg.throughput_p90 - bl.throughput_p90) / bl.throughput_p90 * 100);
                         var tColor = tDiff < 0 ? '#059669' : '#dc2626';
                         var pColor = pDiff > 0 ? '#059669' : '#dc2626';
-                        s += '<tr><td><strong>' + cfg.config_name + '</strong></td><td data-val="' + cfg.ttft_p90 + '">' + cfg.ttft_p90 + ' ms</td><td data-val="' + tDiff.toFixed(1) + '" style="color:' + tColor + ';font-weight:700;">' + (tDiff > 0 ? '+' : '') + tDiff.toFixed(1) + '%</td><td data-val="' + cfg.throughput_p90 + '">' + cfg.throughput_p90 + ' req/s</td><td data-val="' + pDiff.toFixed(1) + '" style="color:' + pColor + ';font-weight:700;">' + (pDiff > 0 ? '+' : '') + pDiff.toFixed(1) + '%</td></tr>';
+                        s += '<tr><td><strong>' + _esc(cfg.config_name) + '</strong></td><td data-val="' + cfg.ttft_p90 + '">' + cfg.ttft_p90 + ' ms</td><td data-val="' + tDiff.toFixed(1) + '" style="color:' + tColor + ';font-weight:700;">' + (tDiff > 0 ? '+' : '') + tDiff.toFixed(1) + '%</td><td data-val="' + cfg.throughput_p90 + '">' + cfg.throughput_p90 + ' req/s</td><td data-val="' + pDiff.toFixed(1) + '" style="color:' + pColor + ';font-weight:700;">' + (pDiff > 0 ? '+' : '') + pDiff.toFixed(1) + '%</td></tr>';
                     });
                     s += '</table></div>';
                 }

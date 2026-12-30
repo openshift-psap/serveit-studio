@@ -1,6 +1,8 @@
 // tabs/epp-tuning.js — EPP Tuning report tab. One implementation for live + offline.
 (function() {
     var _renders = [];
+    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
+    var _escPath = function(v) { return encodeURIComponent(String(v == null ? '' : v)); };
     function build(data, ctx) {
         var s = '';
         var _sfx = '';
@@ -15,9 +17,9 @@
 
         Object.keys(eppData.by_architecture).forEach((arch, archIdx) => {
             const trials = eppData.by_architecture[arch];
-            const archLabel = arch.toUpperCase();
+            const archLabel = _esc(String(arch).toUpperCase());
             if (!trials || !trials.length) return;
-            const eppCardId = `epp-${arch}-${ctx.runId}`;
+            const eppCardId = 'epp-' + String(arch).replace(/[^a-z0-9_-]/gi, '') + '-' + String(ctx.runId).replace(/[^a-z0-9_-]/gi, '');
 
             s += `<div class="chart-card" style="margin-top:${archIdx > 0 ? '16' : '0'}px; border:2px solid #7c3aed; border-left:6px solid #7c3aed;">`;
             s += `<div class="chart-card-header" style="background:linear-gradient(135deg,#7c3aed,#8b5cf6);">Step 9: EPP Tuning — ${archLabel}</div>`;
@@ -45,8 +47,8 @@
                 : (_objectiveOf(a) <= _objectiveOf(b) ? a : b)) : null;
             if (bestTrial) {
             s += '<div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; padding:12px 20px;">';
-            s += `<div style="background:#f0fdf4; border-radius:10px; padding:16px; text-align:center; border:1px solid #bbf7d0;"><div style="font-size:1.5em; font-weight:800; color:#059669;">${bestTrial.name}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Best Strategy</div></div>`;
-            s += `<div style="background:#f8fafc; border-radius:10px; padding:16px; text-align:center; border:1px solid #e2e8f0;"><div style="font-size:1.5em; font-weight:800; color:#1e293b;">${_objectiveOf(bestTrial) || 'N/A'} <span style="font-size:0.5em; color:#64748b;">${_isThroughput ? 'req/s' : 'ms'}</span></div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">${_isThroughput ? 'Throughput P90' : 'TTFT ' + _winnerPct.toUpperCase()}</div></div>`;
+            s += `<div style="background:#f0fdf4; border-radius:10px; padding:16px; text-align:center; border:1px solid #bbf7d0;"><div style="font-size:1.5em; font-weight:800; color:#059669;">${_esc(bestTrial.name)}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Best Strategy</div></div>`;
+            s += `<div style="background:#f8fafc; border-radius:10px; padding:16px; text-align:center; border:1px solid #e2e8f0;"><div style="font-size:1.5em; font-weight:800; color:#1e293b;">${_esc(_objectiveOf(bestTrial) || 'N/A')} <span style="font-size:0.5em; color:#64748b;">${_isThroughput ? 'req/s' : 'ms'}</span></div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">${_isThroughput ? 'Throughput P90' : 'TTFT ' + _esc(String(_winnerPct).toUpperCase())}</div></div>`;
             s += `<div style="background:#f8fafc; border-radius:10px; padding:16px; text-align:center; border:1px solid #e2e8f0;"><div style="font-size:1.5em; font-weight:800; color:#1e293b;">${(bestTrial.structure && bestTrial.structure.tokens_per_second) ? Math.round(bestTrial.structure.tokens_per_second) + ' tok/s' : (bestTrial.throughput_p90 || 'N/A')}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Tokens/s</div></div>`;
             const bw = bestTrial.weights || {};
             const bStruct = bestTrial.structure || {};
@@ -58,7 +60,7 @@
                 bestComp = `${bw.prefix_cache || 0}:${bw.kv_cache || 0}:${bw.queue || 0}:${bw.active_request || 0}` + (bw.token_load ? ` +tl${bw.token_load}` : '') + (bw.lora_affinity ? ` +lora${bw.lora_affinity}` : '');
             }
             bestComp += ` · ${(bStruct.picker || 'max-score-picker').replace('-picker', ' pick')}`;
-            s += `<div style="background:#f8fafc; border-radius:10px; padding:16px; text-align:center; border:1px solid #e2e8f0;"><div style="font-size:1.2em; font-weight:800; color:#1e293b;">${bestComp}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Best Routing Composition</div></div>`;
+            s += `<div style="background:#f8fafc; border-radius:10px; padding:16px; text-align:center; border:1px solid #e2e8f0;"><div style="font-size:1.2em; font-weight:800; color:#1e293b;">${_esc(bestComp)}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Best Routing Composition</div></div>`;
             s += '</div>';
             } else {
                 s += '<div style="padding:12px 20px;color:#92400e;">No successful full-duration EPP validation is available.</div>';
@@ -70,7 +72,7 @@
             pctls.forEach(pctl => {
                 s += `<div class="chart-card" style="margin:16px 20px;">`;
                 s += `<div class="chart-card-header" style="background:linear-gradient(135deg,${pctl.color},${pctl.color}cc);">TTFT ${pctl.label} per Strategy — lower is better</div>`;
-                s += `<div style="padding:6px 16px; color:#64748b; font-size:0.85em;">SLA target: ${eppTargetMs}ms at ${eppTargetPct.toUpperCase()} — bars under the dashed line meet the SLA.</div>`;
+                s += `<div style="padding:6px 16px; color:#64748b; font-size:0.85em;">SLA target: ${_esc(eppTargetMs)}ms at ${_esc(String(eppTargetPct).toUpperCase())} — bars under the dashed line meet the SLA.</div>`;
                 s += `<div id="${eppCardId}-${pctl.key}${_sfx}" style="height:850px; margin:8px 20px; background:#fff; border-radius:8px; border:1px solid #e2e8f0;"></div>`;
                 s += `</div>`;
                 s += `<div style="padding:4px 20px 12px; font-size:0.85em; line-height:1.7; color:#1e293b;">`;
@@ -111,10 +113,10 @@
                         wStr = `${w.prefix_cache ?? '?'}:${!w.kv_cache ? 'off' : w.kv_cache}:${w.queue ?? '?'}:${w.active_request ?? 0}` + (w.token_load ? ` +tl${w.token_load}` : '') + (w.lora_affinity ? ` +lora${w.lora_affinity}` : (w.lora_affinity === 0 && t.name && t.name.indexOf('off') >= 0 ? ' +lora-off' : ''));
                     }
                     if (st.picker === 'weighted-random-picker') wStr += ' [wr]';
-                    const durTag = t.duration ? ` <span style="color:#94a3b8;">(${t.duration}s)</span>` : '';
+                    const durTag = t.duration ? ` <span style="color:#94a3b8;">(${_esc(t.duration)}s)</span>` : '';
                     const tokTag = t.structure && t.structure.tokens_per_second ? ` <span style="color:#059669;font-size:0.85em;">${Math.round(t.structure.tokens_per_second)} tok/s</span>` : '';
-const deltaTag = (t.delta_vs_baseline && !t.is_baseline) ? ` <span style="color:#7c3aed;font-size:0.85em;">[${t.delta_vs_baseline}]</span>` : '';
-                    s += `<div>${icon} <strong>${t.name}</strong> <span style="color:#94a3b8;font-size:0.85em;">[${t.phase || 'screen'}]</span> (${wStr})${durTag}${deltaTag}: TTFT ${pctl.label}=${ttft}${ttftDelta}, ${(t.structure && t.structure.tokens_per_second) ? Math.round(t.structure.tokens_per_second) + ' tok/s' : tput + ' req/s'}${tputDelta}</div>`;
+const deltaTag = (t.delta_vs_baseline && !t.is_baseline) ? ` <span style="color:#7c3aed;font-size:0.85em;">[${_esc(t.delta_vs_baseline)}]</span>` : '';
+                    s += `<div>${icon} <strong>${_esc(t.name)}</strong> <span style="color:#94a3b8;font-size:0.85em;">[${_esc(t.phase || 'screen')}]</span> (${_esc(wStr)})${durTag}${deltaTag}: TTFT ${pctl.label}=${ttft}${ttftDelta}, ${(t.structure && t.structure.tokens_per_second) ? Math.round(t.structure.tokens_per_second) + ' tok/s' : tput + ' req/s'}${tputDelta}</div>`;
                 });
                 s += '</div>';
             });
@@ -139,20 +141,20 @@ const deltaTag = (t.delta_vs_baseline && !t.is_baseline) ? ` <span style="color:
                     : (st.picker === 'max-score-picker' ? ' <span style="background:#475569;color:white;font-size:0.7em;padding:1px 5px;border-radius:3px;" title="max-score-picker: always picks the highest-scored pod">max pick</span>' : '');
                 const phaseColors = {screen:'#7c3aed', ablate:'#d97706', weight:'#0891b2', final:'#059669'};
                 const phaseColor = phaseColors[e.phase] || '#64748b';
-                const phaseBadge = e.phase ? `<span style="background:${phaseColor};color:white;font-size:0.7em;padding:1px 6px;border-radius:3px;">${e.phase}</span>` : '—';
+                const phaseBadge = e.phase ? `<span style="background:${phaseColor};color:white;font-size:0.7em;padding:1px 6px;border-radius:3px;">${_esc(e.phase)}</span>` : '—';
                 const na = 'N/A';
                 let ml = '-';
                 if (e.manifest_types && e.manifest_types.length > 0) {
-                    ml = e.manifest_types.map(t => `<a href="/api/run/${ctx.runId}/config/${e.test_id}/manifest/${t}" style="color:#7c3aed;text-decoration:none;font-size:11px;padding:2px 6px;background:#f5f3ff;border-radius:4px;border:1px solid #c4b5fd;display:inline-block;">${t}</a>`).join(' ');
+                    ml = e.manifest_types.map(t => `<a href="/api/run/${_escPath(ctx.runId)}/config/${_escPath(e.test_id)}/manifest/${_escPath(t)}" style="color:#7c3aed;text-decoration:none;font-size:11px;padding:2px 6px;background:#f5f3ff;border-radius:4px;border:1px solid #c4b5fd;display:inline-block;">${_esc(t)}</a>`).join(' ');
                 }
-                const label = isBase ? `<span style="color:#94a3b8;">${e.name}</span>` : `<strong>${e.name}</strong>`;
+                const label = isBase ? `<span style="color:#94a3b8;">${_esc(e.name)}</span>` : `<strong>${_esc(e.name)}</strong>`;
                 const deltaStr = e.delta_vs_baseline
-                    ? `<span style="font-family:monospace;font-size:0.85em;color:#7c3aed;">${e.delta_vs_baseline}</span>`
+                    ? `<span style="font-family:monospace;font-size:0.85em;color:#7c3aed;">${_esc(e.delta_vs_baseline)}</span>`
                     : (isBase ? '<span style="color:#94a3b8;">—</span>' : '');
                 const tokCell = e.structure && e.structure.tokens_per_second
                     ? `<strong>${Math.round(e.structure.tokens_per_second)}</strong>`
                     : '—';
-                s += `<tr${cls}><td>${label}</td><td>${phaseBadge}</td><td>${wStr}${pickerBadge}</td><td>${deltaStr}</td><td sort-num="${e.structure && e.structure.tokens_per_second || 0}">${tokCell}</td>`;
+                s += `<tr${cls}><td>${label}</td><td>${phaseBadge}</td><td>${_esc(wStr)}${pickerBadge}</td><td>${deltaStr}</td><td sort-num="${e.structure && e.structure.tokens_per_second || 0}">${tokCell}</td>`;
                 s += `<td sort-num="${e.ttft_p50 || 0}">${e.ttft_p50 ?? na}</td><td sort-num="${e.ttft_p90 || 0}">${e.ttft_p90 ?? na}</td><td sort-num="${e.ttft_p95 || 0}">${e.ttft_p95 ?? na}</td><td sort-num="${e.ttft_p99 || 0}">${e.ttft_p99 ?? na}</td>`;
                 s += `<td sort-num="${e.itl_p90 || 0}">${e.itl_p90 ?? na}</td><td>${ml}</td></tr>`;
             });

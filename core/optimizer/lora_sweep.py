@@ -294,10 +294,10 @@ class LoraSweepMixin:
                 # Prefix-cache hit rate (hits/queries rate ratio) — the
                 # dominant TTFT factor: the cache is keyed by (prefix,
                 # adapter), so adapter traffic multiplies the key space.
-                _q = (_prom.get('vllm_prefix_cache_queries_rate') or {}).get('avg') or 0
-                _h = (_prom.get('vllm_prefix_cache_hits_rate') or {}).get('avg') or 0
-                if _q:
-                    cache_hit_pct = round(100.0 * _h / _q, 1)
+                from core.cache_hit_ratio import prom_cache_hit_pct
+                _hit_pct = prom_cache_hit_pct(_prom)
+                if _hit_pct is not None:
+                    cache_hit_pct = _hit_pct
             except Exception:
                 pass
 

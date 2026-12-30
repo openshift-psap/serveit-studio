@@ -9,7 +9,7 @@ metadata:
     architecture: aggregated
 data:
 {% if exact_router_json is defined %}
-  aggregated-config.yaml: {{ exact_router_json }}
+  aggregated-config.yaml: {{ exact_router_json | tojson }}
 {% else %}
   aggregated-config.yaml: |
     apiVersion: llm-d.ai/v1alpha1

@@ -1,8 +1,11 @@
 // tabs/recommendation.js — Recommendation report tab. One implementation for live + offline.
 (function() {
+    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
+    var _escJs = (window.ReportHelpers && window.ReportHelpers.escJsString) || _esc;
+    var _escPath = function(v) { return encodeURIComponent(String(v == null ? '' : v)); };
 
     function statCard(val, lbl) {
-        return '<div class="stat-card"><div class="val">' + val + '</div><div class="lbl">' + lbl + '</div></div>';
+        return '<div class="stat-card"><div class="val">' + _esc(val) + '</div><div class="lbl">' + _esc(lbl) + '</div></div>';
     }
 
     function build(data, ctx) {
@@ -42,26 +45,26 @@
         h += '<div>';
         h += '<div style="font-weight:700;font-size:0.85em;">' + (opts.icon || '') + ' ' + opts.label + '</div>';
         h += '<div style="display:flex;gap:4px;margin-top:2px;">';
-        h += '<div style="font-size:0.65em;background:' + aColor + ';padding:2px 6px;border-radius:10px;font-weight:600;">' + archLabel + '</div>';
+        h += '<div style="font-size:0.65em;background:' + aColor + ';padding:2px 6px;border-radius:10px;font-weight:600;">' + _esc(archLabel) + '</div>';
         if (opts.extraBadges) {
             opts.extraBadges.forEach(function(b) {
-                h += '<div style="font-size:0.65em;background:' + (b.bg || 'rgba(255,255,255,0.2)') + ';color:' + (b.color || 'white') + ';padding:2px 6px;border-radius:10px;font-weight:600;">' + b.text + '</div>';
+                h += '<div style="font-size:0.65em;background:' + (b.bg || 'rgba(255,255,255,0.2)') + ';color:' + (b.color || 'white') + ';padding:2px 6px;border-radius:10px;font-weight:600;">' + _esc(b.text) + '</div>';
             });
         }
         h += '</div>';
         h += '</div></div>';
-        if (opts.desc) h += '<div style="font-size:0.7em;opacity:0.9;margin-top:1px;">' + opts.desc + '</div>';
+        if (opts.desc) h += '<div style="font-size:0.7em;opacity:0.9;margin-top:1px;">' + _esc(opts.desc) + '</div>';
         h += '</div>';
 
         // Body
         h += '<div style="padding:12px 14px;">';
-        h += '<div style="font-size:1.1em;font-weight:800;color:#0f172a;margin-bottom:8px;">' + (opts.deploy || '') + '</div>';
+        h += '<div style="font-size:1.1em;font-weight:800;color:#0f172a;margin-bottom:8px;">' + _esc(opts.deploy || '') + '</div>';
 
         // Metrics line
         h += '<div style="display:flex;gap:12px;font-size:0.85em;color:#475569;margin-bottom:4px;flex-wrap:wrap;">';
         if (opts.tput != null) h += '<span>Throughput: <strong>' + (typeof opts.tput === 'number' ? opts.tput.toFixed(2) + ' req/s' : opts.tput) + '</strong></span>';
-        if (opts.gpus) h += '<span>GPUs: <strong>' + opts.gpus + '</strong></span>';
-        if (opts.conc) h += '<span style="color:#0ea5e9;font-weight:600;">' + opts.conc + '</span>';
+        if (opts.gpus) h += '<span>GPUs: <strong>' + _esc(opts.gpus) + '</strong></span>';
+        if (opts.conc) h += '<span style="color:#0ea5e9;font-weight:600;">' + _esc(opts.conc) + '</span>';
         h += '</div>';
         if (opts.vllm_tps != null) {
             h += '<div style="font-size:0.8em;color:#475569;margin-bottom:4px;">';
@@ -70,7 +73,7 @@
         }
 
         // Extra info line (for EPP weights etc)
-        if (opts.extraInfo) h += '<div style="font-size:0.8em;color:#7c3aed;margin-top:2px;">' + opts.extraInfo + '</div>';
+        if (opts.extraInfo) h += '<div style="font-size:0.8em;color:#7c3aed;margin-top:2px;">' + _esc(opts.extraInfo) + '</div>';
 
         // Percentile table
         var _fmtE2e = function(v) { return v != null ? (v >= 1000 ? (v/1000).toFixed(1) + ' s' : Math.round(v) + ' ms') : '-'; };
@@ -86,15 +89,15 @@
         if (opts.recId || (opts.manifests && opts.manifests.length)) {
             h += '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #f1f5f9;">';
             if (opts.recId) {
-                h += '<button onclick="applyReportConfig(\'' + opts.recId + '\')" style="width:100%;background:' + opts.color + '0a;border:1.5px solid ' + opts.color + '40;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:600;color:' + opts.color + ';cursor:pointer;margin-bottom:4px;" onmouseover="this.style.background=\'' + opts.color + '15\'" onmouseout="this.style.background=\'' + opts.color + '0a\'">&#128260; Reuse</button>';
-                h += '<button onclick="showSingleTestModal(\'' + opts.recId + '\')" style="width:100%;background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:600;color:#475569;cursor:pointer;margin-bottom:4px;" onmouseover="this.style.background=\'#f1f5f9\'" onmouseout="this.style.background=\'#f8fafc\'">&#129514; Test</button>';
+                h += '<button onclick="applyReportConfig(\'' + _escJs(opts.recId) + '\')" style="width:100%;background:' + opts.color + '0a;border:1.5px solid ' + opts.color + '40;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:600;color:' + opts.color + ';cursor:pointer;margin-bottom:4px;" onmouseover="this.style.background=\'' + opts.color + '15\'" onmouseout="this.style.background=\'' + opts.color + '0a\'">&#128260; Reuse</button>';
+                h += '<button onclick="showSingleTestModal(\'' + _escJs(opts.recId) + '\')" style="width:100%;background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:600;color:#475569;cursor:pointer;margin-bottom:4px;" onmouseover="this.style.background=\'#f1f5f9\'" onmouseout="this.style.background=\'#f8fafc\'">&#129514; Test</button>';
             }
             if (opts.manifests && opts.manifests.length && opts.runId && opts.testId) {
                 var _ml = { lws: 'LWS', prefill: 'Prefill LWS', decode: 'Decode LWS', 'epp-configmap': 'EPP Config' };
                 h += '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">';
                 opts.manifests.forEach(function(t) {
                     if (t.includes('service')) return;
-                    h += '<a href="/api/run/' + opts.runId + '/config/' + opts.testId + '/manifest/' + t + '" target="_blank" style="color:#0ea5e9;font-size:10px;padding:2px 6px;background:#f0f9ff;border-radius:4px;border:1px solid #bae6fd;font-weight:500;text-decoration:none;">' + (_ml[t] || t) + ' &#8595;</a>';
+                    h += '<a href="/api/run/' + _escPath(opts.runId) + '/config/' + _escPath(opts.testId) + '/manifest/' + _escPath(t) + '" target="_blank" style="color:#0ea5e9;font-size:10px;padding:2px 6px;background:#f0f9ff;border-radius:4px;border:1px solid #bae6fd;font-weight:500;text-decoration:none;">' + _esc(_ml[t] || t) + ' &#8595;</a>';
                 });
                 h += '</div>';
             }
@@ -139,9 +142,9 @@
         const gc = (gColors && gColors[rec.goal]) || '#10b981';
         s += `<div class="chart-card" style="border: 3px solid ${gc}; border-left: 8px solid ${gc};">`;
         s += `<div class="chart-card-header" style="background: ${gc}; color: white; font-size: 1.3em;">`;
-        s += `Deployment Recommendation <span style="font-size:0.7em;font-weight:400;opacity:0.85;">&mdash; ${rec.goal_info.name}</span></div>`;
+        s += `Deployment Recommendation <span style="font-size:0.7em;font-weight:400;opacity:0.85;">&mdash; ${_esc(rec.goal_info.name)}</span></div>`;
         s += `<div style="background:${gc}dd; color:white; padding:8px 20px; font-size:0.92em; display:flex; flex-wrap:wrap; gap:6px 20px;">`;
-        s += `<span>Model: <strong>${rec.model}</strong></span>`;
+        s += `<span>Model: <strong>${_esc(rec.model)}</strong></span>`;
         var bCpt = rec.workload.chars_per_token || 4.5;
         var bIslC = rec.workload.isl_original_chars || Math.round(rec.workload.isl * bCpt);
         var bOslC = rec.workload.osl_original_chars || Math.round(rec.workload.osl * bCpt);
@@ -164,7 +167,7 @@
         if (rec.total_duration) s += `<span>Duration: <strong>${rec.total_duration}</strong></span>`;
         s += '</div>';
         s += '<div class="chart-card-body" style="padding: 20px;">';
-        s += `<p style="color:#334155; margin:0; font-size:0.95em; line-height:1.6;">${rec.goal_info.description}</p>`;
+        s += `<p style="color:#334155; margin:0; font-size:0.95em; line-height:1.6;">${_esc(rec.goal_info.description)}</p>`;
         s += '</div></div>';
     }
 
@@ -314,13 +317,13 @@
         if (rec.optimal_decode_tp || rec.optimal_prefill_tp || rec.pd_tests_count || rec.ep_tests_count) {
             s += '<div style="background:#f8fafc; border-radius:8px; padding:14px 18px; display:flex; gap:32px; flex-wrap:wrap; font-size:0.9em; margin-top:12px;">';
             if (rec.optimal_decode_tp)
-                s += `<div><strong>Optimal Decode TP:</strong> ${rec.optimal_decode_tp.tp} <span style="color:#64748b">(${rec.optimal_decode_tp.tpsg} tokens/s/GPU)</span></div>`;
+                s += `<div><strong>Optimal Decode TP:</strong> ${_esc(rec.optimal_decode_tp.tp)} <span style="color:#64748b">(${_esc(rec.optimal_decode_tp.tpsg)} tokens/s/GPU)</span></div>`;
             if (rec.optimal_prefill_tp)
-                s += `<div><strong>Optimal Prefill TP:</strong> ${rec.optimal_prefill_tp.tp} <span style="color:#64748b">(${rec.optimal_prefill_tp.tpsg} tokens/s/GPU)</span></div>`;
+                s += `<div><strong>Optimal Prefill TP:</strong> ${_esc(rec.optimal_prefill_tp.tp)} <span style="color:#64748b">(${_esc(rec.optimal_prefill_tp.tpsg)} tokens/s/GPU)</span></div>`;
             if (rec.pd_tests_count)
-                s += `<div><strong>PD Splits Tested:</strong> ${rec.pd_tests_count}</div>`;
+                s += `<div><strong>PD Splits Tested:</strong> ${_esc(rec.pd_tests_count)}</div>`;
             if (rec.ep_tests_count)
-                s += `<div><strong>EP Configs Tested:</strong> ${rec.ep_tests_count}</div>`;
+                s += `<div><strong>EP Configs Tested:</strong> ${_esc(rec.ep_tests_count)}</div>`;
             s += '</div>';
         }
 
@@ -331,7 +334,7 @@
                 s += '<div style="background:#fffbeb; border:2px solid #f59e0b; border-left:6px solid #f59e0b; border-radius:8px; padding:14px 18px; margin-top:12px;">';
                 s += '<div style="font-weight:700; color:#92400e; margin-bottom:8px; font-size:0.95em;">&#9888; Configuration Constraints</div>';
                 for (const note of realConstraints) {
-                    s += `<p style="color:#78350f; margin:0 0 8px; font-size:0.88em; line-height:1.6;">${note}</p>`;
+                    s += `<p style="color:#78350f; margin:0 0 8px; font-size:0.88em; line-height:1.6;">${_esc(note)}</p>`;
                 }
                 s += '</div>';
             }
@@ -528,8 +531,8 @@
                 ? `Full percentile distribution (P50 through P99) for TTFT, ITL, and Throughput — comparing the best ${primaryArch} configuration against the ${baselineArch} baseline using the same GPU budget. Green-highlighted P90 values indicate the winner for each metric.`
                 : `Full percentile distribution (P50 through P99) of the best ${primaryArch} configuration. This run has no separate ${baselineArch} baseline to compare against, so results are shown for the recommended configuration only.`;
 
-            s += `<div class="chart-card"><div class="chart-card-header">${title}</div>`;
-            s += `<div style="padding:10px 20px 4px; color:#4b5563; font-size:0.9em;">${blurb}</div>`;
+            s += `<div class="chart-card"><div class="chart-card-header">${_esc(title)}</div>`;
+            s += `<div style="padding:10px 20px 4px; color:#4b5563; font-size:0.9em;">${_esc(blurb)}</div>`;
             let _sawThroughputMean = false;
             s += '<div class="chart-card-body" style="padding:0;">';
             s += '<table class="results-table">';
@@ -574,7 +577,7 @@
                         if (wins) p90Style = 'color:#10b981; font-weight:700;';
                     }
                     s += '<tr>';
-                    if (mi === 0) s += `<td rowspan="3" style="vertical-align:middle; font-weight:700;${borderStyle}">${label}</td>`;
+                    if (mi === 0) s += `<td rowspan="3" style="vertical-align:middle; font-weight:700;${borderStyle}">${_esc(label)}</td>`;
                     s += `<td style="color:#64748b;${borderStyle}">${m.name}</td>`;
                     if (onlyMean) {
                         // Throughput is a window mean in guidellm — a rate

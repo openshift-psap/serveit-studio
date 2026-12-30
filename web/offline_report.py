@@ -74,8 +74,14 @@ def _slim_data(data):
             r["_prompt_tokens_mean"] = mj.get("prompt_tokens_mean")
             r["_output_tokens_mean"] = mj.get("output_tokens_mean")
             r["_throughput_mean_mj"] = mj.get("throughput_mean")
-            r["_cache_hits_avg"] = avg("vllm_prefix_cache_hits_rate")
-            r["_cache_queries_avg"] = avg("vllm_prefix_cache_queries_rate")
+            _blis_ratio = (pm.get("blis_cache_hit_ratio") or {}).get("avg") if isinstance(pm, dict) else None
+            if _blis_ratio is not None:
+                r["_cache_hit_pct_avg"] = round(float(_blis_ratio) * 100, 1)
+                r["_cache_hits_avg"] = None
+                r["_cache_queries_avg"] = None
+            else:
+                r["_cache_hits_avg"] = avg("vllm_prefix_cache_hits_rate")
+                r["_cache_queries_avg"] = avg("vllm_prefix_cache_queries_rate")
             r["_kv_cache_avg"] = avg("vllm_kv_cache_pct")
             r["_kv_cache_max"] = mx("vllm_kv_cache_pct")
             r["_decode_time_rate"] = avg("vllm_decode_time_rate")
@@ -264,7 +270,7 @@ def build_offline_report_html(run_id, data, app_root):
     return (
         '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="UTF-8">\n'
         '<title>%s</title>\n'
-        '<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>\n'
+        '<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" integrity="sha384-cCVCZkAjYNxaYKbM8lsArLznDF/SvMFr1jcZrvOpSTCa0W40ZAdLzHCEulnUa5i7" crossorigin="anonymous"></script>\n'
         '<style>\n%s\n</style>\n</head>\n'
         '<body style="font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',sans-serif;'
         'background:#f8fafc;margin:0;padding:20px;">\n'

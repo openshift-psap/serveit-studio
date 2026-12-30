@@ -373,7 +373,7 @@ function updateUIFromConfig() {
             var sweepStep = document.getElementById('lora-sweep-step');
             if (sweepStep) sweepStep.value = config.lora_sweep_step || '';
             var sweepLevels = document.getElementById('lora-sweep-levels');
-            if (sweepLevels) sweepLevels.value = (config.lora_sweep_levels || []).join(', ');
+            if (sweepLevels) sweepLevels.value = (Array.isArray(config.lora_sweep_levels) ? config.lora_sweep_levels : []).join(', ');
             if (typeof _applySweepExclusivity === 'function') _applySweepExclusivity();
         }
         // Main LoRA knob: restore visual + body visibility
@@ -430,7 +430,7 @@ function updateUIFromConfig() {
         if (config.concurrency_sweep_step_pct && document.getElementById('concurrency-sweep-step-pct')) {
             document.getElementById('concurrency-sweep-step-pct').value = config.concurrency_sweep_step_pct;
         }
-        if (config.concurrency_sweep_levels && document.getElementById('concurrency-sweep-levels')) {
+        if (Array.isArray(config.concurrency_sweep_levels) && document.getElementById('concurrency-sweep-levels')) {
             document.getElementById('concurrency-sweep-levels').value = config.concurrency_sweep_levels.join(', ');
         }
         var sweepMode = config.concurrency_sweep_mode || (config.concurrency_sweep_all_configs ? 'all' : 'architecture_aware');
@@ -482,7 +482,7 @@ function updateUIFromConfig() {
     if (config.cache_sweep_step_pct && document.getElementById('cache-sweep-step-pct')) {
         document.getElementById('cache-sweep-step-pct').value = config.cache_sweep_step_pct;
     }
-    if (config.cache_sweep_levels && document.getElementById('cache-sweep-levels')) {
+    if (Array.isArray(config.cache_sweep_levels) && document.getElementById('cache-sweep-levels')) {
         document.getElementById('cache-sweep-levels').value = config.cache_sweep_levels.join(', ');
     }
     if (config.cache_sweep_groups && document.getElementById('cache-sweep-groups')) {
@@ -703,7 +703,7 @@ function updateUIFromConfig() {
 
     // Restore extra env vars
     if (config.extra_env_vars && document.getElementById('adv-extra-env-text')) {
-        document.getElementById('adv-extra-env-text').value = config.extra_env_vars.map(function(e) { return e.name + '=' + e.value; }).join('\n');
+        document.getElementById('adv-extra-env-text').value = (Array.isArray(config.extra_env_vars) ? config.extra_env_vars : []).filter(function(e) { return e && typeof e === 'object'; }).map(function(e) { return (e.name || '') + '=' + (e.value == null ? '' : e.value); }).join('\n');
     }
 
     // Restore scheduler image — UI defaults win: when the config has no

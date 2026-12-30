@@ -4,6 +4,7 @@
 // with 8 similar pods were unreadable.
 (function() {
     var H = window.ReportHelpers;
+    var _esc = (H && H.escHtml) || function(v) { return String(v == null ? '' : v); };
 
     function mj(r) {
         if (r._mj2 === undefined) {
@@ -83,7 +84,7 @@
         var s = '';
         s += '<div class="chart-card" style="margin-top:16px; border-left:6px solid #06b6d4;">' +
             '<div class="chart-card-header" style="background:linear-gradient(135deg,#0891b2,#06b6d4);">' +
-            (r.config_name || key(r)) + '</div>';
+            _esc(r.config_name || key(r)) + '</div>';
 
         if (series && series.pods && series.pods.length) {
             var memSt = statsOf(series, 'mem_mib');
@@ -128,7 +129,7 @@
                 var deltaPct = (delta !== null && ms.min > 0) ? (100 * delta / ms.min) : null;
                 var deltaColor = deltaPct === null ? '#64748b' : (deltaPct > 20 ? '#dc2626' : (deltaPct > 5 ? '#d97706' : '#16a34a'));
                 s += '<tr>' +
-                    '<td style="font-family:monospace;">' + p + '</td>' +
+                    '<td style="font-family:monospace;">' + _esc(p) + '</td>' +
                     '<td>' + (ms.avg !== undefined ? fmtMiB(ms.avg) : '—') + '</td>' +
                     '<td>' + (ms.max !== undefined ? fmtMiB(ms.max) : '—') + '</td>' +
                     '<td style="color:' + deltaColor + ';">' + (delta !== null ? '+' + fmtMiB(delta) + (deltaPct !== null ? ' (' + deltaPct.toFixed(0) + '%)' : '') : '—') + '</td>' +
@@ -145,7 +146,7 @@
             s += '<div id="' + base + '-cpu" style="margin:0 20px; width:calc(100% - 40px);"></div>';
         } else if (snap) {
             var rows = Object.keys(snap).map(function(p) {
-                return '<tr><td style="font-family:monospace;">' + p + '</td>' +
+                return '<tr><td style="font-family:monospace;">' + _esc(p) + '</td>' +
                     '<td>' + fmtMiB(snap[p].rss_mb) + '</td>' +
                     '<td>' + snap[p].cpu_m + 'm</td></tr>';
             }).join('');

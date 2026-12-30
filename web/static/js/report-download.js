@@ -81,6 +81,9 @@ async function downloadHTMLReport(runId, data) {
                 r._throughput_mean_mj = mj.throughput_mean != null ? mj.throughput_mean : null;
                 r._cache_hits_avg = pmAvg('vllm_prefix_cache_hits_rate');
                 r._cache_queries_avg = pmAvg('vllm_prefix_cache_queries_rate');
+                var _blisRatio = pm.blis_cache_hit_ratio && pm.blis_cache_hit_ratio.avg != null ? Number(pm.blis_cache_hit_ratio.avg) : null;
+                r._cache_hit_pct_avg = _blisRatio != null ? Math.round(_blisRatio * 1000) / 10
+                    : (r._cache_queries_avg > 0 ? Math.round((r._cache_hits_avg || 0) / r._cache_queries_avg * 1000) / 10 : null);
                 r._kv_cache_avg = pmAvg('vllm_kv_cache_pct');
                 r._kv_cache_max = pmMax('vllm_kv_cache_pct');
                 r._decode_time_rate = pmAvg('vllm_decode_time_rate');
@@ -103,10 +106,15 @@ async function downloadHTMLReport(runId, data) {
         .replace(/<!--/g, '<\\!--');
     const safeSrc = (src) => src.replace(/<\/script>/g, '<\\/script>');
 
+    const _esc = (typeof escapeHtml === 'function') ? escapeHtml
+        : (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
     const rc = data.run_config || {};
     const model = (rc.model_name || '').split('/').pop() || 'model';
     const goal = (rc.objective || 'report').toLowerCase();
     const date = new Date().toISOString().slice(0, 10);
+    // runId is interpolated into markup and a JS literal — coerce to a
+    // plain integer or drop to 0; never trust it as a raw string.
+    const runIdNum = Number.isFinite(Number(runId)) ? Math.trunc(Number(runId)) : 0;
 
     let scripts = '';
     // Core modules first (tabs depend on ReportHelpers/ReportCtx at load)
@@ -124,7 +132,7 @@ async function downloadHTMLReport(runId, data) {
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>ServeIt Studio Report — Run #${runId}</title>
+<title>ServeIt Studio Report — Run #${runIdNum}</title>
 <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" integrity="sha384-cCVCZkAjYNxaYKbM8lsArLznDF/SvMFr1jcZrvOpSTCa0W40ZAdLzHCEulnUa5i7" crossorigin="anonymous"></script>
 <style>
 ${REPORT_CSS}
@@ -133,8 +141,8 @@ ${REPORT_CSS}
 <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f8fafc;margin:0;padding:20px;">
 <div style="width:100%;">
 <div style="padding:12px 20px;background:linear-gradient(135deg,#b45309,#f59e0b);color:#fff;border-radius:12px 12px 0 0;display:flex;justify-content:space-between;align-items:center;">
-<div><div style="font-size:1.3em;font-weight:700;">ServeIt Studio Report — Run #${runId}</div>
-<div style="font-size:0.9em;opacity:0.9;margin-top:4px;">${model} · ${goal} · ${date}</div></div>
+<div><div style="font-size:1.3em;font-weight:700;">ServeIt Studio Report — Run #${runIdNum}</div>
+<div style="font-size:0.9em;opacity:0.9;margin-top:4px;">${_esc(model)} · ${_esc(goal)} · ${date}</div></div>
 <div style="font-size:0.8em;opacity:0.7;">Offline report — generated from the same tab modules as the live view</div>
 </div>
 <div id="charts-content" style="background:#fff;border-radius:0 0 12px 12px;padding:20px;border:1px solid #e2e8f0;border-top:none;">
@@ -144,7 +152,7 @@ ${REPORT_CSS}
 
 <script>
 var _REPORT_DATA = ${safeJson(slimData)};
-var _RUN_ID = ${runId};
+var _RUN_ID = ${runIdNum};
 ${scripts}
 </script>
 

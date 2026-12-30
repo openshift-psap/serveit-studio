@@ -823,7 +823,6 @@ def run_optimization(config_params, run_id, db_path, quiet, resume=False,
 
 def generate_html_report(run_id, db_path, output_path, quiet):
     """Generate a self-contained HTML report from the DB."""
-    import json
 
     try:
         from core.report_data import ReportDataLoader
@@ -837,32 +836,17 @@ def generate_html_report(run_id, db_path, output_path, quiet):
             print(f"  No report data found for run #{run_id}")
             return
 
-        app_root = os.environ.get('INFTUNE_PATH', '/mnt/storage/app')
-        js_path = os.path.join(app_root, 'web', 'static', 'js', 'report-download.js')
-
-        if not os.path.exists(js_path):
-            print(f"  report-download.js not found at {js_path}")
-            return
-
-        with open(js_path) as f:
-            js_code = f.read()
-
-        import subprocess
-        node_script = f"""
-const data = {json.dumps(data)};
-{js_code}
-const html = buildFullReport({run_id}, data, data.charts, data.recommendation || {{}}, data.summary, data.summary.best_configs || {{}}, data.all_results || [], (data.all_results || []).some(r => r.architecture === 'PD'), !!(data.charts.vllm && data.charts.vllm.configs.length));
-process.stdout.write(html);
-"""
-        result = subprocess.run(
-            ['node', '-e', node_script],
-            capture_output=True, text=True, timeout=30
-        )
-
-        if result.returncode != 0:
+        app_root = os.environ.get('INFTUNE_PATH', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        html = None
+        try:
+            from web.offline_report import build_offline_report_html
+            html = build_offline_report_html(run_id, data, app_root)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            print('  offline_report builder failed — using the minimal Python fallback')
+        if not html:
             html = build_python_html_report(run_id, data)
-        else:
-            html = result.stdout
 
         with open(output_path, 'w') as f:
             f.write(html)
@@ -878,16 +862,28 @@ process.stdout.write(html);
 
 def build_python_html_report(run_id, data):
     """Fallback: build a minimal HTML report in Python (no Node.js needed)."""
+    import html as _html
     import json
 
-    charts = data.get('charts', {})
-    rec = data.get('recommendation', {})
-    summary = data.get('summary', {})
-    all_res = data.get('all_results', [])
+    esc = _html.escape
+
+    charts = data.get('charts', {}) or {}
+    rec = data.get('recommendation', {}) or {}
+    summary = data.get('summary', {}) or {}
+    all_res = data.get('all_results', []) or []
+
+    def _fmt(v, spec, na='N/A'):
+        """Format a possibly-None numeric value without crashing."""
+        try:
+            if v is None:
+                return na
+            return format(v, spec)
+        except (TypeError, ValueError):
+            return esc(str(v))
 
     html = f"""<!DOCTYPE html><html><head><meta charset="UTF-8">
-<title>ServeIt Studio Report - Run {run_id}</title>
-<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<title>ServeIt Studio Report - Run {int(run_id) if str(run_id).isdigit() else 0}</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" integrity="sha384-cCVCZkAjYNxaYKbM8lsArLznDF/SvMFr1jcZrvOpSTCa0W40ZAdLzHCEulnUa5i7" crossorigin="anonymous"></script>
 <style>
 body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;width:95%;margin:0 auto;padding:20px;background:#f8fafc;color:#1e293b}}
 h1{{color:#1e293b;border-bottom:3px solid #10b981;padding-bottom:10px}}
@@ -899,53 +895,70 @@ td{{padding:8px 10px;border-bottom:1px solid #f1f5f9}}
 .stat .lbl{{color:#64748b;font-size:0.85em}}
 .pareto{{background:#f0fdf4;font-weight:600}}
 </style></head><body>
-<h1>ServeIt Studio Optimization Report &mdash; Run #{run_id}</h1>
+<h1>ServeIt Studio Optimization Report &mdash; Run #{esc(str(run_id))}</h1>
 <p style="color:#64748b;">Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</p>
 """
 
     if rec.get('goal_info'):
-        html += f"<h2>{rec['goal_info'].get('name', '')}</h2>"
-        html += f"<p>{rec['goal_info'].get('description', '')}</p>"
-        wl = rec.get('workload', {})
-        html += f"<p>Model: <strong>{rec.get('model', '')}</strong> | ISL: {wl.get('isl', '')} | OSL: {wl.get('osl', '')} | Users: {wl.get('users', '')}</p>"
+        gi = rec['goal_info'] or {}
+        html += f"<h2>{esc(str(gi.get('name', '')))}</h2>"
+        html += f"<p>{esc(str(gi.get('description', '')))}</p>"
+        wl = rec.get('workload', {}) or {}
+        html += f"<p>Model: <strong>{esc(str(rec.get('model', '')))}</strong> | ISL: {esc(str(wl.get('isl', '')))} | OSL: {esc(str(wl.get('osl', '')))} | Users: {esc(str(wl.get('users', '')))}</p>"
 
-    best = summary.get('best_configs', {})
+    best = summary.get('best_configs') or {}
     html += '<div>'
-    html += f'<div class="stat"><div class="val">{summary.get("successful_tests", 0)}</div><div class="lbl">Tests ({summary.get("total_tests", 0)} total)</div></div>'
-    if best.get('lowest_latency'):
-        html += f'<div class="stat"><div class="val">{best["lowest_latency"]["ttft_p90"]:.1f} ms</div><div class="lbl">Best TTFT P90</div></div>'
-    if best.get('highest_throughput'):
-        html += f'<div class="stat"><div class="val">{best["highest_throughput"]["throughput_p90"]:.2f} req/s</div><div class="lbl">Best Throughput P90</div></div>'
+    html += f'<div class="stat"><div class="val">{esc(str(summary.get("successful_tests", 0)))}</div><div class="lbl">Tests ({esc(str(summary.get("total_tests", 0)))} total)</div></div>'
+    _low = best.get('lowest_latency') or {}
+    if _low:
+        html += f'<div class="stat"><div class="val">{_fmt(_low.get("ttft_p90"), ".1f")} ms</div><div class="lbl">Best TTFT P90</div></div>'
+    _high = best.get('highest_throughput') or {}
+    if _high:
+        html += f'<div class="stat"><div class="val">{_fmt(_high.get("throughput_p90") or _high.get("throughput_mean"), ".2f")} req/s</div><div class="lbl">Best Throughput</div></div>'
     html += '</div>'
 
-    recs = rec.get('recommendations', {})
+    recs = rec.get('recommendations') or {}
     if recs:
         html += '<h2>Deployment Recommendation</h2>'
         for key, r in recs.items():
-            c = r.get('config', {})
+            if not isinstance(r, dict):
+                continue
+            c = r.get('config') or {}
             html += '<div style="background:white;border:2px solid #10b981;border-radius:10px;padding:16px;margin:12px 0;">'
-            html += f'<div style="font-weight:800;color:#1e293b;font-size:1.2em;">{r.get("deploy", "")}</div>'
-            html += f'<div style="color:#475569;">TTFT P90: <strong>{c.get("ttft_p90", "N/A")} ms</strong> | '
-            html += f'Throughput Mean: <strong>{c.get("throughput_mean", "N/A")} req/s</strong> | '
-            html += f'Throughput P90: <strong>{c.get("throughput_p90", "N/A")} req/s</strong> | {c.get("gpus", "?")} GPUs</div>'
+            html += f'<div style="font-weight:800;color:#1e293b;font-size:1.2em;">{esc(str(r.get("deploy", "")))}</div>'
+            html += f'<div style="color:#475569;">TTFT P90: <strong>{esc(str(c.get("ttft_p90", "N/A")))} ms</strong> | '
+            html += f'Throughput Mean: <strong>{esc(str(c.get("throughput_mean", "N/A")))} req/s</strong> | '
+            html += f'Throughput P90: <strong>{esc(str(c.get("throughput_p90", "N/A")))} req/s</strong> | {esc(str(c.get("gpus", "?")))} GPUs</div>'
             html += '</div>'
 
     if all_res:
         html += '<h2>All Results</h2>'
         html += '<table><tr><th>Config</th><th>Arch</th><th>TTFT P90</th><th>Tput Mean</th><th>Tput P90</th><th>GPUs</th><th>Efficiency</th></tr>'
-        pareto_names = set(p.get('config_name') for p in charts.get('pareto', {}).get('pareto_table', []))
+        pareto = (charts.get('pareto') or {}).get('pareto_table') or []
+        pareto_names = set(p.get('config_name') for p in pareto if isinstance(p, dict))
         for r in all_res:
+            if not isinstance(r, dict):
+                continue
             cls = ' class="pareto"' if r.get('config_name') in pareto_names else ''
-            html += f'<tr{cls}><td>{r.get("config_name", "")}</td><td>{r.get("architecture", "")}</td>'
-            html += f'<td>{r.get("ttft_p90", "N/A")}</td><td>{r.get("throughput_mean", "N/A")}</td>'
-            html += f'<td>{r.get("throughput_p90", "N/A")}</td><td>{r.get("gpus", "")}</td>'
-            html += f'<td>{r.get("efficiency", "")}</td></tr>'
+            html += f'<tr{cls}><td>{esc(str(r.get("config_name", "")))}</td><td>{esc(str(r.get("architecture", "")))}</td>'
+            html += f'<td>{esc(str(r.get("ttft_p90", "N/A")))}</td><td>{esc(str(r.get("throughput_mean", "N/A")))}</td>'
+            html += f'<td>{esc(str(r.get("throughput_p90", "N/A")))}</td><td>{esc(str(r.get("gpus", "")))}</td>'
+            html += f'<td>{esc(str(r.get("efficiency", "")))}</td></tr>'
         html += '</table>'
+
+    # JSON embedded in an inline <script>: neutralize anything that could
+    # terminate the script element or smuggle HTML comments, plus the JS
+    # line terminators U+2028/U+2029 that are legal in JSON but not JS.
+    charts_json = (json.dumps(charts)
+                   .replace('</', '<\\/')
+                   .replace('<!--', '<\\!--')
+                   .replace('\u2028', '\\u2028')
+                   .replace('\u2029', '\\u2029'))
 
     html += '<h2>Charts</h2>'
     html += '<div id="scatter" style="height:500px;background:white;border-radius:10px;margin:20px 0;padding:16px;"></div>'
     html += '<div id="efficiency" style="height:500px;background:white;border-radius:10px;margin:20px 0;padding:16px;"></div>'
-    html += '<script>var cd=' + json.dumps(charts) + ';'
+    html += '<script>var cd=' + charts_json + ';'
     html += 'var lo={margin:{t:30,b:80,l:60,r:20},height:480,font:{family:"sans-serif"}};'
     html += 'var co={responsive:true};'
     html += 'if(cd.scatter&&cd.scatter.traces&&cd.scatter.traces.length){'

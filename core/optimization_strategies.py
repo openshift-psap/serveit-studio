@@ -557,6 +557,9 @@ class ThroughputStrategy(OptimizationStrategy):
         This step re-runs at a sustainable rate for realistic numbers.
         """
         calibrated_concurrency = self.opt.achievable_concurrency
+        if calibrated_concurrency is None:
+            self.opt.log("⚠️  No overload measured — calibrated load never dropped below requested; skipping calibrated-load re-test", 'warning')
+            return
         best_cfg = self.opt.best_ep_config
         best_ep_result = self.opt.best_ep_result
 
@@ -586,7 +589,8 @@ class ThroughputStrategy(OptimizationStrategy):
             ep_result = self.opt._execute_test(
                 ep_config,
                 cleanup=True,
-                log_callback=lambda msg: self.opt.log(msg, 'info')
+                log_callback=lambda msg: self.opt.log(msg, 'info'),
+                stop_check=self.opt._should_stop
             )
 
             self.opt.all_test_results.append((ep_config, ep_result))
@@ -638,7 +642,8 @@ class ThroughputStrategy(OptimizationStrategy):
             agg_result = self.opt._execute_test(
                 agg_config,
                 cleanup=True,
-                log_callback=lambda msg: self.opt.log(msg, 'info')
+                log_callback=lambda msg: self.opt.log(msg, 'info'),
+                stop_check=self.opt._should_stop
             )
 
             self.opt.all_test_results.append((agg_config, agg_result))

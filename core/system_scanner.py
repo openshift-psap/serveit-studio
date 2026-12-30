@@ -329,16 +329,18 @@ class SystemScanner:
         if not cpu_vendor:
             return 'unknown'
 
-        if cpu_vendor == 'Intel' and cpu_family == '6':
+        if cpu_vendor in ('GenuineIntel', 'Intel') and cpu_family == '6':
             if cpu_model_id == '143':
                 return 'Intel Xeon (Sapphire Rapids)'
             elif cpu_model_id in ['106', '108']:
                 return 'Intel Xeon (Ice Lake)'
-            elif cpu_model_id in ['85', '79']:
-                return 'Intel Xeon (Cascade Lake / Skylake)'
+            elif cpu_model_id == '85':
+                return 'Intel Xeon (Cascade Lake)'
+            elif cpu_model_id == '79':
+                return 'Intel Xeon (Broadwell)'
             else:
                 return f'Intel Xeon (Family {cpu_family}, Model {cpu_model_id})'
-        elif cpu_vendor == 'AMD':
+        elif cpu_vendor in ('AuthenticAMD', 'AMD'):
             return f'AMD (Family {cpu_family}, Model {cpu_model_id})'
 
         return cpu_vendor
@@ -492,14 +494,19 @@ class SystemScanner:
 
     @staticmethod
     def _read_rdma_port_rates(runner, pod):
+        """Return (rates, source) where source is 'ib-sysfs' or 'netdev'.
+
+        netdev (plain Ethernet link speed) is a *fallback* of unknown fabric
+        semantics — callers must not apply it to IB-typed NICs."""
         meta = pod['metadata']
         result = runner.run(['exec', meta['name'], '-n', meta['namespace'], '--', 'sh', '-c',
             'for f in /sys/class/infiniband/*/ports/*/rate; do [ -r "$f" ] && cat "$f"; done'],
             check=False, timeout=15)
         rates = [float(m.group(1)) for line in result.stdout.splitlines()
-                 if (m := re.match(r'\s*(\d+(?:\.\d+)?)\s+Gb/sec\b', line))]
+                 if (m := re.match(r'\s*(\d+(?:\.\d+)?)\s+Gb/sec\b', line))
+                 and float(m.group(1)) > 0]
         if result.returncode == 0 and rates:
-            return rates
+            return rates, 'ib-sysfs'
         # Fallback for non-IB fabrics (e.g. Ethernet/RoCE on plain netdevs):
         # read host netdev link speeds; keep only rail-class links (>=25G),
         # since container veths are typically 10G and carry no fabric meaning.
@@ -507,7 +514,7 @@ class SystemScanner:
             'for f in /sys/class/net/*/speed; do [ -r "$f" ] && cat "$f"; done'],
             check=False, timeout=15)
         if result.returncode:
-            return []
+            return [], 'none'
         netdev_rates = []
         for line in result.stdout.splitlines():
             try:
@@ -516,7 +523,7 @@ class SystemScanner:
                 continue
             if mbps >= 25000:  # Mbits/s -> 25G rail class or faster
                 netdev_rates.append(mbps / 1000.0)
-        return netdev_rates
+        return netdev_rates, 'netdev'
 
     @staticmethod
     def _uniform_port_rate(measured, expected):
@@ -551,9 +558,9 @@ class SystemScanner:
                     continue
                 if node in rates:
                     continue
-                values = self._read_rdma_port_rates(runner, pod)
+                values, source = self._read_rdma_port_rates(runner, pod)
                 if values:
-                    rates[node] = values
+                    rates[node] = (values, source)
         except Exception as exc:
             logger.debug('RDMA port-rate discovery unavailable: %s', exc)
         return rates
@@ -566,10 +573,23 @@ class SystemScanner:
         plugin + DRA names) with identical counts — both describe the same
         hardware, so every RDMA/RoCE entry whose count matches the measured
         rate applies.  Never overwrites an existing speed.
-        """
-        if not measured or len(set(measured)) != 1:
+
+        Non-uniform measurements apply the *slowest* rail (never claim a
+        fabric faster than its weakest measured member) and log a warning.
+        netdev-derived rates are never applied to IB-typed NICs."""
+        if not measured:
             return False
-        rate = measured[0]
+        rate = measured[0] if len(set(measured)) == 1 else min(measured)
+        if len(set(measured)) != 1:
+            logger.warning(
+                f"NIC speed(s) {sorted(set(measured))}Gb/s on {node.name} are non-uniform; "
+                f"applying {rate}Gb/s (slowest) as a conservative floor")
+        ib_typed = any(nic.type.lower() == 'infiniband' for nic in node.network_interfaces)
+        if source.startswith('netdev') and ib_typed:
+            logger.debug(
+                f"Skipping netdev-derived speed for {node.name}: node has IB-typed NICs; "
+                "plain Ethernet link speed says nothing about the IB fabric")
+            return False
         nics = [nic for nic in node.network_interfaces
                 if nic.type.lower() in ('roce', 'infiniband', 'rdma')
                 and not nic.speed_gbps and nic.count == len(measured)]
@@ -583,7 +603,7 @@ class SystemScanner:
     def enrich_rdma_port_rates(self, nodes, kubectl=None):
         """Fill NIC speeds from sysfs reads; fill identical sibling GPU
         nodes from covered siblings (same GPU model + count)."""
-        rates = self._rdma_port_rates(kubectl)
+        rates = self._rdma_port_rates(kubectl)  # node -> (values, source)
         gpu_nodes = [n for n in nodes if n.gpus]
         # Group identical GPU nodes — identical hardware implies identical NICs
         by_hw = {}
@@ -593,16 +613,17 @@ class SystemScanner:
         for (_model, _gpus), group in by_hw.items():
             measured = None
             source_node = None
+            measured_source = None
             for node in group:
                 if rates.get(node.name):
-                    measured = rates[node.name]
+                    measured, measured_source = rates[node.name]
                     source_node = node.name
                     break
             for node in group:
                 if measured and node.name == source_node:
-                    self._apply_node_rates(node, measured, 'sysfs rate')
+                    self._apply_node_rates(node, measured, measured_source or 'sysfs rate')
                 elif measured:
-                    if self._apply_node_rates(node, measured, f'sibling node {source_node} (identical hardware)'):
+                    if self._apply_node_rates(node, measured, f'{measured_source or "sysfs"} sibling node {source_node} (identical hardware)'):
                         logger.warning(f"NIC speed assumed for {node.name} from sibling {source_node} (identical GPU model/count); no sysfs read possible on that node")
 
     def _count_physical_nics(self, node_data: Dict, resource_name: str, interface_type: str) -> int:
@@ -1354,7 +1375,14 @@ class SystemScanner:
         Returns:
             JSON string
         """
-        return json.dumps(asdict(cluster_resources), indent=2)
+        def _json_default(obj):
+            if hasattr(obj, 'value'):  # Enum
+                return obj.value
+            if isinstance(obj, set):
+                return sorted(obj)
+            return str(obj)
+
+        return json.dumps(asdict(cluster_resources), indent=2, default=_json_default)
 
 
 def main():

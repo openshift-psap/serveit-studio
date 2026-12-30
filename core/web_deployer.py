@@ -712,6 +712,8 @@ class PDDeploymentGenerator(BaseDeploymentGenerator):
         }
 
     def _build_vllm_command(self, config: DeploymentConfig, role: str) -> str:
+        from core.model_validation import require_model_name
+        require_model_name(config.model_name)
         tp = config.prefill_tp if role == 'prefill' else config.decode_tp
         kv_role = "kv_producer" if role == 'prefill' else "kv_consumer"
         log_flag = resolve_vllm_log_request_flag(config.image, True)

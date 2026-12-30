@@ -136,4 +136,5 @@ def test_scan_port_rates_from_running_agents():
                                           'status': {'phase': 'Running'}}]},
         run=lambda *args, **kwargs: SimpleNamespace(returncode=0,
                     stdout='200 Gb/sec (4X HDR)\n200 Gb/sec (4X HDR)\n'))
-    assert scanner._rdma_port_rates() == {'node-a': [200.0, 200.0]}
+    rates = scanner._rdma_port_rates()
+    assert rates['node-a'][0] == [200.0, 200.0]

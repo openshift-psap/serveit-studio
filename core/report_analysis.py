@@ -401,9 +401,8 @@ class ReportAnalyzer:
             vllm_prompt = (pm.get('vllm_prompt_tokens_rate') or {}).get('avg', 0)
             vllm_gen = (pm.get('vllm_generation_tokens_rate') or {}).get('avg', 0)
             vllm_tps = round(vllm_prompt + vllm_gen) if (vllm_prompt + vllm_gen) > 0 else None
-            cache_hits = (pm.get('vllm_prefix_cache_hits_rate') or {}).get('avg', 0)
-            cache_queries = (pm.get('vllm_prefix_cache_queries_rate') or {}).get('avg', 0)
-            cache_hit_pct = round(cache_hits / cache_queries * 100, 1) if cache_queries > 0 else None
+            from core.cache_hit_ratio import prom_cache_hit_pct
+            cache_hit_pct = prom_cache_hit_pct(pm)
 
             entry = {
                 'name': r.display_label, 'architecture': r.architecture,
@@ -1121,11 +1120,12 @@ class ReportAnalyzer:
                 )
                 if not pts:
                     continue
+                def _fmt(v, fmt): return format(v, fmt) if v is not None else 'N/A'
                 hover = [
                     f"{r.display_label}<br>"
                     f"TP: {r.tensor_parallelism}<br>"
-                    f"TTFT: {r.ttft_p90:.1f}ms<br>"
-                    f"Throughput: {r.throughput_p90:.2f} req/s"
+                    f"TTFT: {_fmt(r.ttft_p90, '.1f')}ms<br>"
+                    f"Throughput: {_fmt(r.throughput_p90, '.2f')} req/s"
                     + (f"<br>ITL: {r.itl_p90:.2f}ms" if r.itl_p90 else "")
                     for r in pts
                 ]
@@ -1184,8 +1184,8 @@ class ReportAnalyzer:
                 'sizes': [r.total_gpus * 3 for r in arch_res],
                 'text': [
                     f"{r.display_label}<br>"
-                    f"TTFT: {r.ttft_p90:.1f}ms<br>"
-                    f"Throughput Mean: {(r.throughput_mean or r.throughput_p90):.2f} req/s<br>"
+                    f"TTFT: {_fmt(r.ttft_p90, '.1f')}ms<br>"
+                    f"Throughput Mean: {_fmt(r.throughput_mean or r.throughput_p90, '.2f')} req/s<br>"
                     f"GPUs: {r.total_gpus}"
                     for r in arch_res
                 ],
@@ -1241,7 +1241,7 @@ class ReportAnalyzer:
                 arch_comp['avg_ttft'].append(round(data['avg_ttft_p90'], 2))
                 arch_comp['avg_throughput'].append(round(data.get('avg_throughput_mean', data['avg_throughput_p90']), 2))
                 arch_comp['avg_gpus'].append(round(data['avg_gpus'], 1))
-                arch_comp['best_ttft'].append(round(data['best_ttft'], 2))
+                arch_comp['best_ttft'].append(round(data['best_ttft'], 2) if data.get('best_ttft') is not None else None)
                 arch_comp['colors'].append(arch_colors.get(arch, '#999'))
         charts['architecture'] = arch_comp
 
@@ -1718,12 +1718,10 @@ class ReportAnalyzer:
                             'model_load_s': model_s,
                         }
                     _pm = _mj.get('prometheus_metrics', {})
-                    _hits = _pm.get('vllm_prefix_cache_hits_rate', {})
-                    _queries = _pm.get('vllm_prefix_cache_queries_rate', {})
-                    _h_avg = _hits.get('avg', 0) if isinstance(_hits, dict) else 0
-                    _q_avg = _queries.get('avg', 0) if isinstance(_queries, dict) else 0
-                    if _q_avg > 0:
-                        all_results[-1]['cache_hit_pct'] = round(_h_avg / _q_avg * 100, 1)
+                    from core.cache_hit_ratio import prom_cache_hit_pct
+                    _hit_pct = prom_cache_hit_pct(_pm)
+                    if _hit_pct is not None:
+                        all_results[-1]['cache_hit_pct'] = _hit_pct
                     # Pod pprof profiles (EPP + vLLM CPU summaries)
                     if _mj.get('pprof'):
                         _pp = _mj['pprof']
@@ -2578,10 +2576,10 @@ class ReportAnalyzer:
                 # is keyed by (prefix, adapter), so adapter-targeted traffic
                 # multiplies the key space — this is the dominant TTFT
                 # factor, more than adapter swap costs.
-                _q = (_prom.get('vllm_prefix_cache_queries_rate') or {}).get('avg') or 0
-                _h = (_prom.get('vllm_prefix_cache_hits_rate') or {}).get('avg') or 0
-                if _q:
-                    cache_hit_pct = round(100.0 * _h / _q, 1)
+                from core.cache_hit_ratio import prom_cache_hit_pct
+                _hit_pct = prom_cache_hit_pct(_prom)
+                if _hit_pct is not None:
+                    cache_hit_pct = _hit_pct
             except Exception:
                 pass
             sweep.setdefault(skey, []).append({

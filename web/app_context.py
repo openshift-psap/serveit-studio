@@ -36,6 +36,9 @@ TARGET_NAMESPACE = os.environ.get('TARGET_NAMESPACE', 'serveit')
 
 def workload_namespace(requested=None):
     """Keep pre-provisioned instances within their assigned workload namespace."""
+    if requested is not None:
+        from core.k8s_utils import require_k8s_name
+        require_k8s_name(requested, kind='namespace')
     if os.environ.get('SERVEIT_PREPROVISIONED_NAMESPACE', '').lower() == 'true':
         if requested and requested != TARGET_NAMESPACE:
             raise ValueError(f'Workload namespace is fixed to {TARGET_NAMESPACE}')

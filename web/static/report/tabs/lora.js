@@ -1,5 +1,6 @@
 // tabs/lora.js — LoRA Serving report tab. One implementation for live + offline.
 (function() {
+    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
 
     function loraAffCells(pd) {
         if (!pd || !(pd.total_adapters > 0)) {
@@ -541,7 +542,7 @@
                     var distinct = (p.running_adapters_distinct || []).length;
                     var last = p.running_adapters_last || [];
                     var lastStr = last.length
-                        ? last.length + ' (' + last.slice(0, 5).join(', ') + (last.length > 5 ? ', …' : '') + ')'
+                        ? last.length + ' (' + _esc(last.slice(0, 5).join(', ')) + (last.length > 5 ? ', …' : '') + ')'
                         : '—';
                     var wait = (p.waiting_adapters_last || []).length;
                     var evict = p.estimated_adapter_evictions;
@@ -550,7 +551,7 @@
                     var loadCell = (p.estimated_adapter_loads === undefined || p.estimated_adapter_loads === null)
                         ? '—' : p.estimated_adapter_loads;
                     return '<tr>' +
-                        '<td style="font-family:monospace;font-size:0.85em;">' + pod + '</td>' +
+                        '<td style="font-family:monospace;font-size:0.85em;">' + _esc(pod) + '</td>' +
                         '<td style="text-align:center;">' + (p.max_lora != null ? p.max_lora : '—') + '</td>' +
                         '<td style="text-align:center;font-weight:600;">' + distinct + '</td>' +
                         '<td style="text-align:center;">' + (p.residency_set_changes || 0) + '</td>' +
@@ -574,7 +575,7 @@
                 var bdId = 'lora-pod-bd-' + pd.config.replace(/[^a-z0-9]/gi, '-') + '-n' + (pd.total_adapters || 0) + _sfx;
                 s += '<div style="margin-top:16px;border:1.5px solid #e2e8f0;border-radius:8px;overflow:hidden;background:#fff;">' +
                     '<div style="background:#f8fafc;padding:8px 14px;font-weight:600;color:#334155;font-size:0.95em;border-bottom:1px solid #e2e8f0;">' +
-                    'Pod Breakdown — ' + pd.config + ((pd.total_adapters || 0) > 0 ? ' · n=' + pd.total_adapters : '') + '</div>' +
+                    'Pod Breakdown — ' + _esc(pd.config) + ((pd.total_adapters || 0) > 0 ? ' · n=' + pd.total_adapters : '') + '</div>' +
                     affLine +
                     '<table id="' + bdId + '" class="pod-bd-table" style="width:100%;border-collapse:collapse;font-size:0.88em;background:#fff;">' +
                     '<tr style="background:#eef2ff;">' +
