@@ -126,7 +126,8 @@ class DatabaseManager:
                     dataset_max_output INTEGER DEFAULT 256,
                     rate_type TEXT DEFAULT 'concurrent',
                     prefix_cache_hit_pct INTEGER DEFAULT 0,
-                    prefix_cache_seed INTEGER
+                    prefix_cache_seed INTEGER,
+                    recipe_request_yaml TEXT
                 )
             ''')
 
@@ -194,6 +195,7 @@ class DatabaseManager:
                 ('optimization_runs', 'prefix_cache_hit_pct', 'INTEGER DEFAULT 0'),
                     ('mlflow_config', 'project_name', 'TEXT'),
                 ('optimization_runs', 'prefix_cache_seed', 'INTEGER'),
+                ('optimization_runs', 'recipe_request_yaml', 'TEXT'),
                 ('test_configurations', 'manifests_yaml', 'TEXT'),
                 ('test_configurations', 'architecture', 'TEXT'),
                 ('test_configurations', 'decode_tp', 'INTEGER'),
@@ -391,7 +393,8 @@ class DatabaseManager:
         osl: int,
         num_users: int,
         notes: Optional[str] = None,
-        config_dict: Optional[Dict[str, Any]] = None
+        config_dict: Optional[Dict[str, Any]] = None,
+        recipe_request_yaml: Optional[str] = None,
     ) -> int:
         """
         Create a new optimization run record.
@@ -404,6 +407,7 @@ class DatabaseManager:
             num_users: Number of concurrent users
             notes: Optional notes
             config_dict: Full RecipeOptimizerConfig as dict (from config.to_dict())
+            recipe_request_yaml: Original recipe-request YAML (redacted) for report display
 
         Returns:
             run_id: ID of created run
@@ -412,44 +416,89 @@ class DatabaseManager:
 
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute('''
-                INSERT INTO optimization_runs
-                (run_name, model, isl, osl, num_users, status, created_at, notes,
-                 goal, test_duration, max_gpus, use_achievable_qps,
-                 isl_stdev, osl_stdev, turns, config_json,
-                 latency_constraint_enabled, latency_constraint_ms,
-                 latency_constraint_percentile,
-                 workload_mode, dataset_source, dataset_column, dataset_max_output,
-                 rate_type, prefix_cache_hit_pct, prefix_cache_seed)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (
-                run_name,
-                model,
-                isl,
-                osl,
-                num_users,
-                'running',
-                datetime.now().isoformat(),
-                notes,
-                config_dict.get('objective') if config_dict else None,
-                config_dict.get('test_duration', 300) if config_dict else 300,
-                config_dict.get('total_gpus', 16) if config_dict else 16,
-                1 if (config_dict or {}).get('use_achievable_qps') else 0,
-                config_dict.get('isl_stdev') if config_dict else None,
-                config_dict.get('osl_stdev') if config_dict else None,
-                config_dict.get('turns', 1) if config_dict else 1,
-                config_json,
-                1 if (config_dict or {}).get('latency_constraint_enabled') else 0,
-                config_dict.get('latency_constraint_ms', 500) if config_dict else 500,
-                config_dict.get('latency_constraint_percentile', 'p99') if config_dict else 'p99',
-                config_dict.get('workload_mode', 'synthetic') if config_dict else 'synthetic',
-                config_dict.get('dataset_source') if config_dict else None,
-                config_dict.get('dataset_column') if config_dict else None,
-                config_dict.get('dataset_max_output', 256) if config_dict else 256,
-                config_dict.get('rate_type', 'concurrent') if config_dict else 'concurrent',
-                config_dict.get('prefix_cache_hit_pct', 0) if config_dict else 0,
-                config_dict.get('prefix_cache_seed') if config_dict else None,
-            ))
+            try:
+                cursor.execute('''
+                    INSERT INTO optimization_runs
+                    (run_name, model, isl, osl, num_users, status, created_at, notes,
+                     goal, test_duration, max_gpus, use_achievable_qps,
+                     isl_stdev, osl_stdev, turns, config_json,
+                     latency_constraint_enabled, latency_constraint_ms,
+                     latency_constraint_percentile,
+                     workload_mode, dataset_source, dataset_column, dataset_max_output,
+                     rate_type, prefix_cache_hit_pct, prefix_cache_seed,
+                     recipe_request_yaml)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (
+                    run_name,
+                    model,
+                    isl,
+                    osl,
+                    num_users,
+                    'running',
+                    datetime.now().isoformat(),
+                    notes,
+                    config_dict.get('objective') if config_dict else None,
+                    config_dict.get('test_duration', 300) if config_dict else 300,
+                    config_dict.get('total_gpus', 16) if config_dict else 16,
+                    1 if (config_dict or {}).get('use_achievable_qps') else 0,
+                    config_dict.get('isl_stdev') if config_dict else None,
+                    config_dict.get('osl_stdev') if config_dict else None,
+                    config_dict.get('turns', 1) if config_dict else 1,
+                    config_json,
+                    1 if (config_dict or {}).get('latency_constraint_enabled') else 0,
+                    config_dict.get('latency_constraint_ms', 500) if config_dict else 500,
+                    config_dict.get('latency_constraint_percentile', 'p99') if config_dict else 'p99',
+                    config_dict.get('workload_mode', 'synthetic') if config_dict else 'synthetic',
+                    config_dict.get('dataset_source') if config_dict else None,
+                    config_dict.get('dataset_column') if config_dict else None,
+                    config_dict.get('dataset_max_output', 256) if config_dict else 256,
+                    config_dict.get('rate_type', 'concurrent') if config_dict else 'concurrent',
+                    config_dict.get('prefix_cache_hit_pct', 0) if config_dict else 0,
+                    config_dict.get('prefix_cache_seed') if config_dict else None,
+                    recipe_request_yaml,
+                ))
+            except sqlite3.OperationalError as e:
+                if 'no such column' in str(e).lower() and 'recipe_request_yaml' in str(e).lower():
+                    cursor.execute('''
+                        INSERT INTO optimization_runs
+                        (run_name, model, isl, osl, num_users, status, created_at, notes,
+                         goal, test_duration, max_gpus, use_achievable_qps,
+                         isl_stdev, osl_stdev, turns, config_json,
+                         latency_constraint_enabled, latency_constraint_ms,
+                         latency_constraint_percentile,
+                         workload_mode, dataset_source, dataset_column, dataset_max_output,
+                         rate_type, prefix_cache_hit_pct, prefix_cache_seed)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ''', (
+                        run_name,
+                        model,
+                        isl,
+                        osl,
+                        num_users,
+                        'running',
+                        datetime.now().isoformat(),
+                        notes,
+                        config_dict.get('objective') if config_dict else None,
+                        config_dict.get('test_duration', 300) if config_dict else 300,
+                        config_dict.get('total_gpus', 16) if config_dict else 16,
+                        1 if (config_dict or {}).get('use_achievable_qps') else 0,
+                        config_dict.get('isl_stdev') if config_dict else None,
+                        config_dict.get('osl_stdev') if config_dict else None,
+                        config_dict.get('turns', 1) if config_dict else 1,
+                        config_json,
+                        1 if (config_dict or {}).get('latency_constraint_enabled') else 0,
+                        config_dict.get('latency_constraint_ms', 500) if config_dict else 500,
+                        config_dict.get('latency_constraint_percentile', 'p99') if config_dict else 'p99',
+                        config_dict.get('workload_mode', 'synthetic') if config_dict else 'synthetic',
+                        config_dict.get('dataset_source') if config_dict else None,
+                        config_dict.get('dataset_column') if config_dict else None,
+                        config_dict.get('dataset_max_output', 256) if config_dict else 256,
+                        config_dict.get('rate_type', 'concurrent') if config_dict else 'concurrent',
+                        config_dict.get('prefix_cache_hit_pct', 0) if config_dict else 0,
+                        config_dict.get('prefix_cache_seed') if config_dict else None,
+                    ))
+                else:
+                    raise
             return cursor.lastrowid
 
     def insert_test_result(

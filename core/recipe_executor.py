@@ -353,6 +353,42 @@ def _sanitize_hardware_summary(hw: Dict[str, Any]) -> Dict[str, Any]:
     return sanitized
 
 
+def _redact_sensitive_value(obj):
+    """Redact sensitive keys recursively for safe YAML storage/display."""
+    sensitive = {
+        'hf_token', 'hf-token', 'token', 'password', 'secret', 'api_key', 'apikey',
+        'authorization', 'kubeconfig', 'kubeconfig_data', 'client-certificate-data',
+        'client-key-data', 'certificate-authority-data', 'ca-certificate-data',
+    }
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            lk = str(k).lower()
+            if lk in sensitive or any(s in lk for s in ('password', 'token', 'secret')):
+                out[k] = '***'
+            else:
+                out[k] = _redact_sensitive_value(v)
+        return out
+    if isinstance(obj, list):
+        return [_redact_sensitive_value(x) for x in obj]
+    return obj
+
+
+def _dump_recipe_yaml(raw: Dict[str, Any]) -> Optional[str]:
+    """YAML dump of the raw request (redacted) for report storage."""
+    if not isinstance(raw, dict) or not raw:
+        return None
+    try:
+        import yaml as _yaml
+        redacted = _redact_sensitive_value(raw)
+        return _yaml.safe_dump(redacted, sort_keys=False, allow_unicode=True)
+    except Exception:
+        try:
+            return str(raw)
+        except Exception:
+            return None
+
+
 def _is_manual_blis(wizard: Dict[str, Any]) -> bool:
     return bool(wizard.get('use_blis') and wizard.get('blis_manual'))
 
@@ -609,6 +645,7 @@ def prepare_recipe_request(request: RecipeRequest,
     # tolerant isl/osl — raw int() on bad strings would abort the request with no useful message
     _isl = _tolerant_int(wizard.get('isl', 3000), 3000, field='isl', log=log)
     _osl = _tolerant_int(wizard.get('osl', 100), 100, field='osl', log=log)
+    recipe_yaml = _dump_recipe_yaml(getattr(request, 'raw', None))
     try:
         run_id = db.create_optimization_run(
             run_name=run_name,
@@ -618,6 +655,7 @@ def prepare_recipe_request(request: RecipeRequest,
             num_users=num_users,
             notes=f'Recipe request {request.request_id}',
             config_dict=config.to_dict(),
+            recipe_request_yaml=recipe_yaml,
         )
     except Exception as exc:
         if 'UNIQUE' not in str(exc).upper():
@@ -632,10 +670,17 @@ def prepare_recipe_request(request: RecipeRequest,
             num_users=num_users,
             notes=f'Recipe request {request.request_id}',
             config_dict=config.to_dict(),
+            recipe_request_yaml=recipe_yaml,
         )
     with db.get_connection() as conn:
         conn.execute('UPDATE optimization_runs SET config_json = ? WHERE id = ?',
                      (json.dumps(config.to_dict()), run_id))
+        if recipe_yaml:
+            try:
+                conn.execute('UPDATE optimization_runs SET recipe_request_yaml = ? WHERE id = ?',
+                             (recipe_yaml, run_id))
+            except Exception:
+                pass
 
     log(f'ServeIt: starting {request.mode} run #{run_id} for {wizard["model"]}')
     return {

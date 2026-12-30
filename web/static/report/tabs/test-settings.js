@@ -303,6 +303,24 @@ settingsSections.forEach(function(section) {
 });
 html += '</table></div></div></div>';
 
+// Submitted Recipe YAML (recipe-request runs — real and BLIS)
+try {
+    var _yamlRaw = data.recipe_request_yaml || (rc && rc.recipe_request_yaml);
+    if (_yamlRaw) {
+        var _yamlId = 'recipe-yaml-' + Math.random().toString(36).slice(2, 8);
+        html += '<div class="chart-card" style="border-left:6px solid #7c3aed;">' +
+            '<div class="chart-card-header" style="background:linear-gradient(135deg,#7c3aed,#a78bfa);display:flex;justify-content:space-between;align-items:center;">' +
+            '<span>Submitted Recipe YAML</span>' +
+            '<button onclick="(function(btn){var el=document.getElementById(\'' + _yamlId + '\');if(!el)return;var t=el.textContent;if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){var o=btn.textContent;btn.textContent=\'Copied!\';setTimeout(function(){btn.textContent=o},1500)}).catch(function(){var r=document.createRange();r.selectNode(el);var s=window.getSelection();s.removeAllRanges();s.addRange(r);try{document.execCommand(\'copy\')}catch(e){}s.removeAllRanges()})}else{var r=document.createRange();r.selectNode(el);var s=window.getSelection();s.removeAllRanges();s.addRange(r);try{document.execCommand(\'copy\')}catch(e){}s.removeAllRanges();var o=btn.textContent;btn.textContent=\'Copied!\';setTimeout(function(){btn.textContent=o},1500)}})(this)" ' +
+            'style="background:#fff;color:#7c3aed;border:none;border-radius:6px;padding:6px 12px;font-size:0.82em;font-weight:700;cursor:pointer;">Copy</button>' +
+            '</div>' +
+            '<div style="padding:12px 20px 0;color:#475569;font-size:0.88em;line-height:1.5;">This is the exact <code>serveit.recipe-request</code> YAML submitted for this run (sensitive values redacted). It captures the workload, cluster requirements, and BLIS/manual settings that produced the results below.</div>' +
+            '<div style="padding:12px 20px 20px;">' +
+            '<pre id="' + _yamlId + '" style="background:#1e1b4b;color:#e9d5ff;border-radius:8px;padding:14px 16px;font-size:0.78em;line-height:1.55;overflow:auto;max-height:520px;white-space:pre;word-break:break-all;margin:0;border:1px solid #ddd6fe;">' + _esc(_yamlRaw) + '</pre>' +
+            '</div></div>';
+    }
+} catch (e) {}
+
 // Per-Config Tuning Comparison Table
 const allConfigs = [];
 for (const r of (data.all_results || [])) {

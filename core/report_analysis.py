@@ -1974,14 +1974,33 @@ class ReportAnalyzer:
             pass
 
         run_config = None
+        recipe_request_yaml = None
         try:
             import json as _json
-            row = loader.conn.execute(
-                'SELECT config_json FROM optimization_runs WHERE id = ?', (run_id,)
-            ).fetchone()
-            if row and row[0]:
-                run_config = _json.loads(row[0])
-                run_config.pop('hf_token', None)
+            try:
+                row = loader.conn.execute(
+                    'SELECT config_json, recipe_request_yaml FROM optimization_runs WHERE id = ?', (run_id,)
+                ).fetchone()
+                if row:
+                    if row[0]:
+                        run_config = _json.loads(row[0])
+                        run_config.pop('hf_token', None)
+                    try:
+                        recipe_request_yaml = row[1]
+                    except (IndexError, KeyError):
+                        recipe_request_yaml = None
+                else:
+                    row = None
+            except Exception as _e:
+                if 'no such column' in str(_e).lower():
+                    row = loader.conn.execute(
+                        'SELECT config_json FROM optimization_runs WHERE id = ?', (run_id,)
+                    ).fetchone()
+                    if row and row[0]:
+                        run_config = _json.loads(row[0])
+                        run_config.pop('hf_token', None)
+                else:
+                    raise
             # Enrich with resolved auto values from first step7 test config
             tc_row = loader.conn.execute(
                 "SELECT test_config_json FROM test_configurations WHERE run_id = ? AND config_name LIKE 'step7%' AND status = 'completed' LIMIT 1",
@@ -2519,7 +2538,8 @@ class ReportAnalyzer:
             'calibrated_qps': calibrated_qps_data,
             'latency_search': latency_search_data,
             'gpu_sizing': gpu_sizing,
-            'run_config': {**(run_config or {}), 'goal': _report_goal},
+            'run_config': {**(run_config or {}), 'goal': _report_goal, 'recipe_request_yaml': recipe_request_yaml} if recipe_request_yaml else {**(run_config or {}), 'goal': _report_goal},
+            'recipe_request_yaml': recipe_request_yaml,
             'generated_configs': _generated_configs,
             'infra_versions': infra_versions,
             'epp_tuning': epp_tuning_data,

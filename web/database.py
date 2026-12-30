@@ -345,6 +345,7 @@ def init_db():
         ('speculative_method', 'TEXT'),
         ('speculative_num_tokens', 'INTEGER'),
         ('ui_config_json', 'TEXT'),
+        ('recipe_request_yaml', 'TEXT'),
     ]:
         try:
             cursor.execute(f'ALTER TABLE optimization_runs ADD COLUMN {col} {typ}')
