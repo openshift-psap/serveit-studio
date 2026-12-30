@@ -65,7 +65,7 @@ def _sanitize_dry_run_report(report: dict) -> dict:
     sanitized = dict(report)
     hw = sanitized.get('hardware')
     if isinstance(hw, dict):
-        allowed_hw_keys = {'total_gpus', 'gpu_node_count', 'gpu_memory_per_gpu_mb', 'gpu_model', 'has_rdma', 'gpus_available', 'total_gpus_available'}
+        allowed_hw_keys = {'total_gpus', 'gpu_node_count', 'gpu_memory_per_gpu_mb', 'gpu_model', 'has_rdma', 'gpus_available', 'total_gpus_available', 'simulated'}
         sanitized['hardware'] = {k: v for k, v in hw.items() if k in allowed_hw_keys}
         # Also scrub any keys that look like topology
         for leak in list(sanitized['hardware'].keys()):
