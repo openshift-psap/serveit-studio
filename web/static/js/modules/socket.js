@@ -197,6 +197,13 @@ var config = {
     epp_apply_tuned: true,
     epp_config: null,
     epp_max_evals: 12,
+    use_blis: false,
+    blis_manual: false,
+    blis_cluster_nodes: null,
+    blis_gpus_per_node: null,
+    blis_gpu_model: null,
+    blis_host_memory_gb: null,
+    blis_fabric: null,
     parallel_workloads: null,
     parallel_workloads_enabled: false,
     advanced_vllm: null

@@ -140,8 +140,13 @@ function updateUIFromConfig() {
     // If the saved config's BLIS mode differs from what the gallery currently shows,
     // reload the gallery (initial render raced the server config; _lastGalleryBlisMode
     // is null until the first fetch completes so we must handle that case).
-    if (typeof loadModelGallery === 'function' && window._lastGalleryBlisMode !== !!config.use_blis) {
-        loadModelGallery();
+    // Avoid duplicate GPU fetch when initial render already covers GPU mode.
+    if (typeof loadModelGallery === 'function') {
+        if (window._lastGalleryBlisMode === null) {
+            if (!!config.use_blis) loadModelGallery();
+        } else if (window._lastGalleryBlisMode !== !!config.use_blis) {
+            loadModelGallery();
+        }
     }
     ['blis-cluster-nodes', 'blis-simulated-nodes'].forEach(function (id) {
         var el = document.getElementById(id);

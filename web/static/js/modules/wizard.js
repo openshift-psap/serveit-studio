@@ -89,8 +89,8 @@ function loadModelGallery() {
     // Capture the intended mode for this fetch — if the user flips BLIS
     // while the request is in flight, the response is stale.
     var _fetchBlisMode = !!config.use_blis;
-    // Static asset: guaranteed to load (no launcher-proxy allowlist dependency).
-    var url = _fetchBlisMode ? '/static/blis-models.json' : '/api/models';
+    var base = window.SERVEIT_BASE_PATH || '';
+    var url = base + (_fetchBlisMode ? '/static/blis-models.json' : '/api/models');
     var subtitle = document.getElementById('model-gallery-subtitle');
     if (subtitle) {
         subtitle.textContent = config.use_blis
@@ -108,21 +108,29 @@ function loadModelGallery() {
     if (blisNodesRow) blisNodesRow.style.display = config.use_blis ? 'block' : 'none';
     var blisNodesInput = document.getElementById('blis-simulated-nodes');
     if (blisNodesInput && config.blis_cluster_nodes) blisNodesInput.value = config.blis_cluster_nodes;
+    // Show loading placeholder and reset category filter when switching BLIS↔GPU
+    // (disjoint category sets; stale filter would blank the gallery).
+    var _modelListEl = document.getElementById('model-list');
+    if (_modelListEl) _modelListEl.innerHTML = '<div style="padding:24px;text-align:center;color:#64748b;font-size:0.92em;">Loading models…</div>';
+    if (window._lastGalleryBlisMode !== null && window._lastGalleryBlisMode !== _fetchBlisMode) {
+        activeCategory = null;
+        var _searchEl = document.getElementById('model-search');
+        if (_searchEl) _searchEl.value = '';
+    }
     fetch(url)
         .then(response => {
             if (!response.ok) throw new Error('HTTP ' + response.status);
             return response.json();
         })
         .then(models => {
-            // Discard stale fetch if BLIS mode flipped while waiting
-            if (!!config.use_blis !== _fetchBlisMode) {
-                // Re-fetch with the current mode instead of rendering stale data
-                if (window._lastGalleryBlisMode !== !!config.use_blis) loadModelGallery();
-                return;
-            }
+            // Discard stale fetch if BLIS mode flipped while waiting — the
+            // correct fetch is already in flight from updateUIFromConfig.
+            if (!!config.use_blis !== _fetchBlisMode) return;
             if (!Array.isArray(models)) throw new Error('bad model list');
             window._lastGalleryBlisMode = _fetchBlisMode;
             allModels = models;
+            var _ml = document.getElementById('model-list');
+            if (_ml) _ml.innerHTML = '';
             buildCategoryFilters();
             renderModels(models);
             // Re-enable Next if it was disabled for a stale BLIS model and we now have a valid selection
