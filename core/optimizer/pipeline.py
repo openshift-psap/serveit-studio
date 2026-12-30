@@ -2577,6 +2577,12 @@ class RecipeOptimizer(
             failed = max(row_failures, reported_failures, _mfr)
             duration_incomplete = (getattr(test_config, 'stop_mode', 'duration') != 'max_requests'
                                    and not BlisRunner.duration_reached(sim, duration))
+            # WekaTrace replay is a finite session trace: requests finish before
+            # the wall-clock horizon — horizon evidence is not meaningful there.
+            # Treat any trace replay with >0 completed requests as having
+            # reached its horizon.
+            if use_trace and completed and completed > 0:
+                duration_incomplete = False
         except Exception as _e:
             logger.warning(f"BLIS fate parsing failed: {_e}")
             fate = {}
