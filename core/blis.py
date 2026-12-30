@@ -122,7 +122,10 @@ def _quantization_of(model_name: str) -> str:
     """Map the model repo name to a BLIS engine quantization."""
     m = (model_name or "").lower()
     if "nvfp4" in m or "-fp4" in m:
-        return "nvfp4"
+        # BLIS engine 0.35+ has no plain "nvfp4" — valid methods are
+        # nvfp4_per_token / nvfp4_weight_only / modelopt_fp4 / mxfp4.
+        # Weight-only NVFP4 checkpoints are the common case.
+        return "nvfp4_weight_only"
     if "fp8" in m:
         return "fp8"
     # empty = checkpoint's own dtype (the catalog graph governs) —
@@ -548,6 +551,17 @@ class BlisRunner:
             # pipeline deploys as the gaie configmap (calibrated scorers,
             # affinity filter, scheduling profiles). The embedded router
             # in the simulator runs this policy.
+            # Normalize legacy apiVersions (RHAIIS 3.5 produced
+            # inference.networking.x-k8s.io/v1alpha1 which BLIS 0.32+
+            # no longer registers) — pipeline already normalizes, but
+            # double-normalize here for direct BlisRunner callers.
+            try:
+                _av = (epp_config.get("apiVersion") or "")
+                if _av.startswith("inference.networking"):
+                    epp_config = dict(epp_config)
+                    epp_config["apiVersion"] = "llm-d.ai/v1"
+            except Exception:
+                pass
             try:
                 import yaml as _yaml
                 epp_text = _yaml.safe_dump(epp_config, sort_keys=False)

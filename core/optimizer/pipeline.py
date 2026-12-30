@@ -2234,6 +2234,14 @@ class RecipeOptimizer(
                         except Exception:
                             continue
                         if isinstance(doc, dict) and doc.get("kind"):
+                            # BLIS 0.32+ pins llm-d-router v1.0.0-blis.5 — it
+                            # no longer registers inference.networking.x-k8s.io/v1alpha1
+                            # (RHAIIS 3.5 era). Translate old API versions to the
+                            # llm-d.ai version the simulator understands so a
+                            # 3.5 preset doesn't fatal on router parse.
+                            _av = doc.get("apiVersion") or ""
+                            if _av.startswith("inference.networking"):
+                                doc["apiVersion"] = "llm-d.ai/v1"
                             epp_doc = doc
                             self.log(f"   BLIS: EPP config taken from ConfigMap key '{key}'", "info")
                             break
