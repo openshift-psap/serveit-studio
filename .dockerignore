@@ -47,3 +47,12 @@ htmlcov
 *.tmp
 tmp/
 temp/
+# Secrets / local config (P2 hardening)
+.kube/
+.env
+*.local.yaml
+secrets/
+.git-deploy-key
+*.pem
+*.key
+.env.*

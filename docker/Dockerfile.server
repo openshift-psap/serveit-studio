@@ -81,6 +81,13 @@ RUN KUBECTL_VERSION="1.30.2" && \
         rm -f /tmp/oc.tar.gz; \
     fi
 
+# Non-root hardening (P1-D1): create serveit user for OpenShift arbitrary UID support
+# Group 0 is required for OpenShift random UID (all pods run with group 0)
+RUN useradd -u 1001 -g 0 -m -d /home/serveit -s /bin/bash serveit && \
+    mkdir -p /app /mnt/storage /home/serveit && \
+    chown -R 1001:0 /app /opt/serveit-mcp /home/serveit 2>/dev/null || true && \
+    chmod -R g=u /app /opt/serveit-mcp 2>/dev/null || true
+
 # Bundle source code as fallback (used when git clone fails)
 COPY core/ /app/core/
 COPY web/ /app/web/
@@ -95,6 +102,9 @@ COPY AI-assistance/mcp/ /app/AI-assistance/mcp/
 COPY --from=blis-builder /blis /usr/local/bin/blis
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh && \
+    chown -R 1001:0 /app /usr/local/bin/entrypoint.sh /usr/local/bin/blis 2>/dev/null || true && \
+    chmod -R g=u /app 2>/dev/null || true
 EXPOSE 5000
+USER 1001
 CMD ["/usr/local/bin/entrypoint.sh"]

@@ -45,12 +45,21 @@ RUN KUBECTL_VERSION="1.30.2" && \
     chmod +x ./kubectl && \
     mv ./kubectl /usr/local/bin/kubectl
 
+# Non-root hardening (P1-D1)
+RUN useradd -u 1001 -g 0 -m -d /home/serveit -s /bin/bash serveit && \
+    mkdir -p /app /mnt/storage /home/serveit && \
+    chown -R 1001:0 /app /home/serveit 2>/dev/null || true && \
+    chmod -R g=u /app 2>/dev/null || true
+
 # Copy the Inftune Studio application to /app
 WORKDIR /app
 COPY . /app/
 
 # Expose the port the web server will run on
 EXPOSE 5000
+
+RUN chown -R 1001:0 /app 2>/dev/null || true && chmod -R g=u /app 2>/dev/null || true
+USER 1001
 
 # Keep container running (allows deploy.sh to start server.py or sleep for testing)
 CMD ["sleep", "infinity"]

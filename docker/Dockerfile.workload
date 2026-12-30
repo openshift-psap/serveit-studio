@@ -47,6 +47,12 @@ RUN KUBECTL_VERSION="1.30.2" && \
         "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl" && \
     chmod +x /usr/local/bin/kubectl
 
+# Non-root hardening (P1-D1): OpenShift arbitrary UID support
+RUN useradd -u 1001 -g 0 -m -d /home/serveit -s /bin/bash serveit && \
+    mkdir -p /app /home/serveit && \
+    chown -R 1001:0 /app /home/serveit 2>/dev/null || true && \
+    chmod -R g=u /app 2>/dev/null || true
+
 WORKDIR /app
 
 # Bundle wikitext-103 corpus for corpus-mode dataset generation
@@ -88,5 +94,7 @@ RUN mkdir -p /app/traces && \
     test "$(stat -c %s /app/traces/cc-traces-weka.jsonl)" -gt 1500000000
 
 
-# Keep alive — the server does kubectl exec to run guidellm commands
+# Fix permissions for non-root + keep alive (server does kubectl exec)
+RUN chown -R 1001:0 /app 2>/dev/null || true && chmod -R g=u /app 2>/dev/null || true
+USER 1001
 CMD ["sleep", "infinity"]
