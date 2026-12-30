@@ -2120,18 +2120,17 @@ class RecipeOptimizer(
         if any(getattr(test_config, field, False) for field in
                ('prefill_enable_scale_out', 'decode_enable_scale_out')):
             unsupported.append('KV scale-out')
-        if (getattr(self.config, 'dataset_source_mode', '') == 'wekatrace'
-                and not getattr(test_config, 'test_id', '').startswith(('step2-', 'step3-'))):
-            unsupported.append('WekaTrace replay pacing and session scheduling')
         if getattr(test_config, 'weight_cpu_offload_gb', None):
             unsupported.append('CPU weight offload')
         if not getattr(test_config, 'test_id', '').startswith(('step2-', 'step3-')):
             if getattr(self.config, 'workload_mode', 'synthetic') == 'dataset':
                 unsupported.append('dataset workload')
-            if (getattr(self.config, 'use_corpus', False)
+            if (getattr(self.config, 'dataset_source_mode', '') != 'wekatrace'
+                    and getattr(self.config, 'use_corpus', False)
                     and not getattr(test_config, 'parallel_workloads', None)):
                 unsupported.append('corpus workload')
-            if (getattr(self.config, 'prefix_cache_hit_pct', 0)
+            if (getattr(self.config, 'dataset_source_mode', '') != 'wekatrace'
+                    and getattr(self.config, 'prefix_cache_hit_pct', 0)
                     and not getattr(test_config, 'parallel_workloads', None)):
                 unsupported.append('configured cache-hit percentage')
         if int(getattr(test_config, 'turns', 1) or 1) > 1:

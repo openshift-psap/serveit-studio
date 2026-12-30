@@ -30,6 +30,12 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
         def run(self, *args, **kwargs):
             return self.result
 
+        def fetch_traces(self, *args, **kwargs):
+            return None
+
+        def run_replay(self, *args, **kwargs):
+            return self.result
+
     from core.blis import BlisRunner
     Runner.duration_reached = staticmethod(BlisRunner.duration_reached)
     monkeypatch.setattr('core.blis.BlisRunner', Runner)
@@ -94,9 +100,11 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
 
     config.enable_dbo = False
     optimizer.config.dataset_source_mode = 'wekatrace'
+    # WekaTrace pacing now allowed for BLIS replay (sizing/PD/EP) — not gated.
+    # Mock Runner has no trace files, so it falls through to the replay path;
+    # just verify the old gate is gone.
     result = optimizer._run_blis_test(config)
-    assert not result.guidellm_success
-    assert 'WekaTrace replay pacing' in result.error_message
+    assert 'WekaTrace replay pacing' not in (result.error_message or '')
 
 
 def test_blis_dispatch_never_calls_real_orchestrator():

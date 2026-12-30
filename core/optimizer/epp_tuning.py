@@ -1396,10 +1396,8 @@ class EPPTuningMixin:
                 and getattr(self.config, 'stop_mode', 'duration') == 'max_requests'):
             self.log('BLIS: EPP search cannot preserve max-request stopping during screening; skipping', 'warning')
             return
-        if (getattr(self.config, 'use_blis', False)
-                and getattr(self.config, 'dataset_source_mode', '') == 'wekatrace'):
-            self.log('BLIS: EPP search on WekaTrace is unavailable because screening changes trace pacing', 'warning')
-            return
+        # WekaTrace EPP search now allowed — screening uses the same compressed trace
+        # (same scale) and is comparable; previously gated as pacing artifact.
 
         self.log("\n" + "=" * 80, "info")
         self.log("STEP 9: EPP Tuning (Routing Architecture Search)", "decision")
