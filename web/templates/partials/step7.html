@@ -52,49 +52,28 @@
                                             <span style="background:#7c3aed;color:#fff;font-size:0.6em;font-weight:700;padding:2px 6px;border-radius:999px;">WORKLOAD-AWARE</span>
                                         </div>
                                         <div style="font-size:0.72em;color:#7c3aed;margin-top:5px;font-weight:600;">Tailored to ISL/OSL, cache & LoRA</div>
-                                        <div style="margin-top:8px;display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
-                                            <span style="background:#ede9fe;color:#6d28d9;font-size:0.63em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #d8b4fe;">dynamic weights</span>
-                                        </div>
+                                        <div style="margin-top:8px;font-size:0.7em;color:#64748b;text-align:center;">dynamic weights · tuned from workload</div>
                                     </div>
                                     <div class="arch-card" data-epp="balanced" onclick="setEppPreset('balanced')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('balanced');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
                                         <div style="font-weight:700;color:#1e293b;font-size:0.9em;">Balanced</div>
-                                        <div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
-                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">cache 3</span>
-                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">kv 2</span>
-                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">queue 2</span>
-                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">active 2</span>
-                                        </div>
+                                        <div style="margin-top:6px;font-size:0.7em;color:#475569;text-align:center;line-height:1.5;"><span style="color:#64748b;">cache</span> <span style="font-weight:700;color:#1e293b;">3</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">kv</span> <span style="font-weight:700;color:#1e293b;">2</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">queue</span> <span style="font-weight:700;color:#1e293b;">2</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">active</span> <span style="font-weight:700;color:#1e293b;">2</span></div>
                                         <div style="font-size:0.68em;color:#059669;margin-top:6px;font-weight:600;">✓ Recommended — most workloads</div>
                                     </div>
                                     <div class="arch-card" data-epp="cache_optimized" onclick="setEppPreset('cache_optimized')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('cache_optimized');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
                                         <div style="font-weight:700;color:#1e293b;font-size:0.9em;">Cache Optimized</div>
-                                        <div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
-                                            <span style="background:#fef3c7;color:#92400e;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">cache 5</span>
-                                            <span style="background:#fef3c7;color:#92400e;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">kv 1</span>
-                                            <span style="background:#fef3c7;color:#92400e;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">queue 2</span>
-                                            <span style="background:#fef3c7;color:#92400e;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">active 1</span>
-                                        </div>
+                                        <div style="margin-top:6px;font-size:0.7em;color:#475569;text-align:center;line-height:1.5;"><span style="color:#64748b;">cache</span> <span style="font-weight:700;color:#1e293b;">5</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">kv</span> <span style="font-weight:700;color:#1e293b;">1</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">queue</span> <span style="font-weight:700;color:#1e293b;">2</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">active</span> <span style="font-weight:700;color:#1e293b;">1</span></div>
                                         <div style="font-size:0.68em;color:#64748b;margin-top:6px;">Prefix cache heavy</div>
                                     </div>
                                 </div>
                                 <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px;">
                                     <div class="arch-card" data-epp="queue_balanced" onclick="setEppPreset('queue_balanced')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('queue_balanced');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
                                         <div style="font-weight:700;color:#1e293b;font-size:0.9em;">Queue Balanced</div>
-                                        <div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
-                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">cache 1</span>
-                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">kv 1</span>
-                                            <span style="background:#e0e7ff;color:#3730a3;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #c7d2fe;">queue 3</span>
-                                            <span style="background:#e0e7ff;color:#3730a3;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #c7d2fe;">active 3</span>
-                                        </div>
+                                        <div style="margin-top:6px;font-size:0.7em;color:#475569;text-align:center;line-height:1.5;"><span style="color:#64748b;">cache</span> <span style="font-weight:700;color:#1e293b;">1</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">kv</span> <span style="font-weight:700;color:#1e293b;">1</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">queue</span> <span style="font-weight:700;color:#1e293b;">3</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">active</span> <span style="font-weight:700;color:#1e293b;">3</span></div>
                                         <div style="font-size:0.68em;color:#64748b;margin-top:6px;">Diverse prompts</div>
                                     </div>
                                     <div class="arch-card" data-epp="latency_aware" onclick="setEppPreset('latency_aware')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('latency_aware');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
                                         <div style="font-weight:700;color:#1e293b;font-size:0.9em;">Latency Aware</div>
-                                        <div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
-                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">cache 3</span>
-                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">kv 2</span>
-                                            <span style="background:#fef3c7;color:#92400e;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">slo 3</span>
-                                        </div>
+                                        <div style="margin-top:6px;font-size:0.7em;color:#475569;text-align:center;line-height:1.5;"><span style="color:#64748b;">cache</span> <span style="font-weight:700;color:#1e293b;">3</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">kv</span> <span style="font-weight:700;color:#1e293b;">2</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">slo</span> <span style="font-weight:700;color:#1e293b;">3</span></div>
                                         <div style="font-size:0.68em;color:#92400e;margin-top:6px;">With latency SLA</div>
                                     </div>
                                     <div class="arch-card" data-epp="custom" onclick="setEppPreset('custom')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('custom');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
