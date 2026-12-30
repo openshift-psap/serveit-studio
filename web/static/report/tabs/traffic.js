@@ -12,7 +12,7 @@
 
     function build(data, ctx) {
         if (!data.all_results || !data.all_results.length) return '';
-        var charts = data.charts || {};
+        var charts = (data && data.charts) || {};
         var s = '';
         var stepGroups = {
             'TP Calibration': { prefix: ['step2-', 'step3-'], results: [] },

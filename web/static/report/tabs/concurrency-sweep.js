@@ -5,7 +5,7 @@
     function build(data, ctx) {
         var s = '';
         _renders = [];
-        var charts = data.charts || {};
+        var charts = (data && data.charts) || {};
         var rec = data.recommendation || {};
     if (data.calibrated_qps || data.concurrency_sweep) {
         s += '<div class="chart-card" style="border-left:6px solid #059669;">' +

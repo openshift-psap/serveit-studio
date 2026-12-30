@@ -198,6 +198,9 @@ document.getElementById('start-optimization').addEventListener('click', () => {
         prefix_cache_hit_pct: config.prefix_cache_hit_pct || 0,
         prefix_cache_mode: config.prefix_cache_mode || 'identical',
         prefix_cache_groups: config.prefix_cache_groups || 5,
+        max_model_len: config.max_model_len || 8192,
+        // CG9: forward qps for constant-rate workloads so backend does not default to users=1
+        qps: config.qps || null,
         cache_sweep_enabled: !!config.cache_sweep_enabled,
         cache_sweep_use_calibrated: !!config.cache_sweep_use_calibrated,
         cache_sweep_mode: config.cache_sweep_mode || 'identical',

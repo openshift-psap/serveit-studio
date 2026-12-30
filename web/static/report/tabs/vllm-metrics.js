@@ -13,7 +13,7 @@
     }
 
     function build(data, ctx) {
-        var vllm = (data.charts || {}).vllm;
+        var vllm = ((data && data.charts) || {}).vllm;
         if (!vllm || !vllm.configs || !vllm.configs.length) return '';
         var chartCard = function(title, desc, id) {
             return '<div class="chart-card"><div class="chart-card-header">' + title + '</div>' +
@@ -40,7 +40,7 @@
 
     function render(data, ctx) {
         if (typeof Plotly === 'undefined') return;
-        var vllm = (data.charts || {}).vllm;
+        var vllm = ((data && data.charts) || {}).vllm;
         if (!vllm || !vllm.configs || !vllm.configs.length) return;
 
         function makeArchLines(metric, unit) {

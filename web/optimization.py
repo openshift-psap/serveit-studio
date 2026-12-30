@@ -787,8 +787,8 @@ def run_optimization_background(data):
         # 'qps' field, NOT in 'users'/'num_users' — the recipe config was
         # using num_users as the rate, silently reverting to whatever the
         # users field carried (e.g. 1 from a previous validation run).
-        rate_type_raw = _get("rate_type", "concurrent")
-        if rate_type_raw == "constant":
+        rate_type_raw = str(_get("rate_type", "concurrent") or "concurrent").lower()
+        if rate_type_raw in ("constant", "poisson"):
             qps_val = _get("qps", None)
             if qps_val is not None:
                 try:
@@ -817,9 +817,10 @@ def run_optimization_background(data):
         num_users = max(1, min(int(num_users), 10000))
         test_duration = max(10, min(int(test_duration), 3600))
         max_requests = _get("max_requests")
+        _use_blis_eff = bool(_get("use_blis", False))
         # BLIS simulates everything — Prometheus is irrelevant (and Thanos
         # would only mislead). Skip the whole auto-detect path for sims.
-        if _get("use_blis", False):
+        if _use_blis_eff:
             thanos_url = None
         else:
             thanos_url = data.get("thanos_url", os.environ.get("THANOS_URL"))
@@ -830,14 +831,14 @@ def run_optimization_background(data):
         # scoped monitoring grant is missing, in which case the orchestrator
         # reports it loudly at run time. ServeIt instances registered through
         # the launcher have this verified at registration time as well.
-        if not _get("use_blis", False) and not thanos_url and os.environ.get("KUBECONFIG"):
+        if not _use_blis_eff and not thanos_url and os.environ.get("KUBECONFIG"):
             log_to_ui(
                 "📊 Metrics: no explicit thanos_url — ServeIt will auto-discover thanos-querier/prometheus-k8s "
                 "in the target cluster and port-forward (requires the scoped monitoring grant in "
                 "docs/security/serveit-scoped-rbac-example.yaml; verified at launcher cluster registration).",
                 "info",
             )
-        if not _get("use_blis", False) and not thanos_url and not os.environ.get("KUBECONFIG"):
+        if not _use_blis_eff and not thanos_url and not os.environ.get("KUBECONFIG"):
             import ssl
             import urllib.request
 
@@ -884,10 +885,31 @@ def run_optimization_background(data):
                 )
         hf_token = _get("hf_token") or os.environ.get("HF_TOKEN")
         max_gpus = _get("max_gpus", 16)
+        try:
+            _mml_raw = _get("max_model_len", 8192)
+            max_model_len = int(float(_mml_raw)) if _mml_raw not in (None, "") else 8192
+        except (TypeError, ValueError):
+            max_model_len = 8192
+        max_model_len = max(1, min(max_model_len, 131072))
+        # GG5: BLIS leak guard for single_test — PP>1 not simulatable
+        if optimization_goal == "single_test" and _use_blis_eff:
+            try:
+                _pp_g = int(float(_get("single_test_pipeline_parallelism", 1) or 1))
+            except (TypeError, ValueError):
+                _pp_g = 1
+            if _pp_g and _pp_g > 1:
+                log_to_ui(f"⚠️ single_test with BLIS and PP={_pp_g} not simulatable — disabling BLIS for this run", "warning")
+                _use_blis_eff = False
         use_achievable_qps = _get("use_achievable_qps", False)
         latency_constraint_enabled = _get("latency_constraint_enabled", False)
-        latency_constraint_ms = int(_get("latency_constraint_ms", 500))
+        try:
+            latency_constraint_ms = int(float(_get("latency_constraint_ms", 500)))
+        except (TypeError, ValueError):
+            latency_constraint_ms = 500
+        latency_constraint_ms = max(1, min(latency_constraint_ms, 60000))
         latency_constraint_percentile = _get("latency_constraint_percentile", "p90")
+        if latency_constraint_percentile not in ("p50", "p90", "p95", "p99"):
+            latency_constraint_percentile = "p90"
         tp_pair_top_n = int(_get("tp_pair_top_n", 4))
         allow_asymmetric_tp = _get("allow_asymmetric_tp", False)
         skip_tp16 = _get("skip_tp16", True)
@@ -1100,9 +1122,20 @@ def run_optimization_background(data):
                 f"prefill_pods={single_test_prefill_pods}, decode_pods={single_test_decode_pods}",
                 "info",
             )
+        if optimization_goal == "config_gen":
+            _dep_vals = [
+                single_test_architecture, single_test_tp, single_test_replicas,
+                single_test_pipeline_parallelism, single_test_prefill_tp,
+                single_test_decode_tp, single_test_prefill_pods, single_test_decode_pods,
+            ]
+            if any(v not in (None, "", 0, "0") for v in _dep_vals):
+                log_to_ui(
+                    "⚠️ config_gen ignores deployment Single Test settings — YAMLs are rendered but no pods are deployed",
+                    "warning",
+                )
 
         # Create/update HuggingFace token secret if provided
-        if hf_token and hf_token.strip() and not _get('use_blis', False):
+        if hf_token and hf_token.strip() and not _use_blis_eff:
             try:
                 log_to_ui("🔑 Creating HuggingFace token secret...", "info")
                 import base64
@@ -1348,7 +1381,7 @@ data:
                 qps=float(num_users),
                 total_gpus=max_gpus,
                 gpu_wait_interval_seconds=max(1, int(_get("gpu_wait_interval_seconds", 300) or 300)),
-                max_model_len=8192,
+                max_model_len=max_model_len,
                 test_duration=test_duration,
                 stop_mode=stop_mode,
                 max_requests=int(max_requests) if max_requests else None,
@@ -1805,7 +1838,7 @@ data:
                     prefill_replicas=test.prefill_pods,
                     decode_replicas=test.decode_pods,
                     prefill_decode_ratio=f"{test.prefill_pods}:{test.decode_pods}",
-                    max_model_len=8192,
+                    max_model_len=max_model_len,
                     gpu_memory_utilization=test_plan.model_requirements.gpu_memory_utilization,
                     memory_request=memory_per_pod,
                     memory_limit=memory_per_pod,
@@ -1827,7 +1860,7 @@ data:
                     parallel_workloads=parallel_workloads,
                     tensor_parallelism=test.tp,
                     replicas=test.ep_pods,
-                    max_model_len=8192,
+                    max_model_len=max_model_len,
                     gpu_memory_utilization=test_plan.model_requirements.gpu_memory_utilization,
                     memory_request=memory_per_pod,
                     memory_limit=memory_per_pod,

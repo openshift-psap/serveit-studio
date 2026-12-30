@@ -8,15 +8,19 @@ var _tabCounter = 0;
 var _chartSuffix = '';
 function cid(id) { return id + _chartSuffix; }
 
-document.getElementById('chart-add-btn').addEventListener('click', () => {
-    const runId = document.getElementById('chart-run-select').value;
+var _addBtn = document.getElementById('chart-add-btn');
+if (_addBtn) _addBtn.addEventListener('click', () => {
+    var _sel = document.getElementById('chart-run-select');
+    var runId = _sel ? _sel.value : '';
     if (runId) addReportTab(runId);
 });
 
-document.getElementById('chart-compare-btn').addEventListener('click', function() { generateComparison(); });
+var _cmpBtn = document.getElementById('chart-compare-btn');
+if (_cmpBtn) _cmpBtn.addEventListener('click', function() { generateComparison(); });
 
 function loadRunList() {
     const sel = document.getElementById('chart-run-select');
+    if (!sel) return;
     sel.innerHTML = '<option value="">Loading runs...</option>';
     fetch('/api/runs')
         .then(r => {
@@ -78,7 +82,7 @@ function addReportTab(runId) {
 
     const tabId = 'rt' + (++_tabCounter);
     const sel = document.getElementById('chart-run-select');
-    const opt = sel.querySelector('option[value="' + runId + '"]');
+    const opt = sel ? sel.querySelector('option[value="' + runId + '"]') : null;
     const label = opt ? opt.textContent : 'Run #' + runId;
 
     reportTabs.push({ id: tabId, runId: runId, label: label, isComparison: false });
@@ -92,7 +96,8 @@ function addReportTab(runId) {
     panel.id = 'panel-' + tabId;
     panel.className = 'report-tab-panel';
     panel.innerHTML = '<div class="charts-loading">Loading charts...</div>';
-    document.getElementById('charts-content').appendChild(panel);
+    var _chartsContent = document.getElementById('charts-content');
+    if (_chartsContent) _chartsContent.appendChild(panel);
 
     updateTabBar();
     switchReportTab(tabId);
@@ -124,12 +129,16 @@ function addReportTab(runId) {
             // Update download link if this is still the active tab
             if (activeTabId === tabId) {
                 const dlLink = document.getElementById('chart-download-link');
-                dlLink.style.display = 'inline';
-                dlLink.href = '#';
-                dlLink.onclick = (e) => { e.preventDefault(); downloadHTMLReport(runId, data); };
+                if (dlLink) {
+                    dlLink.style.display = 'inline';
+                    dlLink.href = '#';
+                    dlLink.onclick = (e) => { e.preventDefault(); downloadHTMLReport(runId, data); };
+                }
                 const measurementLink = document.getElementById('chart-measurement-link');
-                measurementLink.style.display = 'inline';
-                measurementLink.href = '/api/runs/' + encodeURIComponent(runId) + '/measurements';
+                if (measurementLink) {
+                    measurementLink.style.display = 'inline';
+                    measurementLink.href = '/api/runs/' + encodeURIComponent(runId) + '/measurements';
+                }
             }
         })
         .catch(err => {
@@ -140,33 +149,41 @@ function addReportTab(runId) {
 function renderChartsInPanel(data, runId, tabId) {
     const panel = document.getElementById('panel-' + tabId);
     const origContent = document.getElementById('charts-content');
+    if (!panel || !origContent) return;
+    if (!data) {
+        panel.innerHTML = '<div class="charts-loading">No data</div>';
+        return;
+    }
     _chartSuffix = '-' + tabId;
 
     // Temporarily swap IDs so renderCharts writes to the panel
     panel.id = 'charts-content';
     origContent.id = '_charts-content-swap';
 
-    renderCharts(data, runId);
-
-    // Restore IDs
-    panel.id = 'panel-' + tabId;
-    origContent.id = 'charts-content';
-    _chartSuffix = '';
+    try {
+        renderCharts(data, runId);
+    } finally {
+        // Restore IDs even if render throws
+        panel.id = 'panel-' + tabId;
+        origContent.id = 'charts-content';
+        _chartSuffix = '';
+    }
 }
 
 function updateTabBar() {
     const bar = document.getElementById('report-tab-bar');
     const compareBtn = document.getElementById('chart-compare-btn');
+    if (!bar) return;
     const runTabs = reportTabs.filter(t => !t.isComparison);
 
     if (reportTabs.length === 0) {
         bar.style.display = 'none';
-        compareBtn.style.display = 'none';
+        if (compareBtn) compareBtn.style.display = 'none';
         return;
     }
 
     bar.style.display = 'flex';
-    compareBtn.style.display = runTabs.length >= 2 ? 'inline-block' : 'none';
+    if (compareBtn) compareBtn.style.display = runTabs.length >= 2 ? 'inline-block' : 'none';
 
     bar.innerHTML = '';
     reportTabs.forEach(tab => {
@@ -503,14 +520,18 @@ function switchReportTab(tabId) {
     const dlLink = document.getElementById('chart-download-link');
     const measurementLink = document.getElementById('chart-measurement-link');
     if (tab && !tab.isComparison && tabDataCache[tabId]) {
-        dlLink.style.display = 'inline';
-        dlLink.href = '#';
-        dlLink.onclick = (e) => { e.preventDefault(); downloadHTMLReport(tab.runId, tabDataCache[tabId]); };
-        measurementLink.style.display = 'inline';
-        measurementLink.href = '/api/runs/' + encodeURIComponent(tab.runId) + '/measurements';
+        if (dlLink) {
+            dlLink.style.display = 'inline';
+            dlLink.href = '#';
+            dlLink.onclick = (e) => { e.preventDefault(); downloadHTMLReport(tab.runId, tabDataCache[tabId]); };
+        }
+        if (measurementLink) {
+            measurementLink.style.display = 'inline';
+            measurementLink.href = '/api/runs/' + encodeURIComponent(tab.runId) + '/measurements';
+        }
     } else {
-        dlLink.style.display = 'none';
-        measurementLink.style.display = 'none';
+        if (dlLink) dlLink.style.display = 'none';
+        if (measurementLink) measurementLink.style.display = 'none';
     }
 }
 
@@ -539,11 +560,13 @@ function closeReportTab(tabId) {
             switchReportTab(reportTabs[Math.min(idx, reportTabs.length - 1)].id);
         } else {
             activeTabId = null;
-            document.getElementById('chart-download-link').style.display = 'none';
-            document.getElementById('chart-measurement-link').style.display = 'none';
+            var _dl = document.getElementById('chart-download-link');
+            if (_dl) _dl.style.display = 'none';
+            var _ml = document.getElementById('chart-measurement-link');
+            if (_ml) _ml.style.display = 'none';
             // Show placeholder
             const content = document.getElementById('charts-content');
-            if (!content.querySelector('.charts-loading')) {
+            if (content && !content.querySelector('.charts-loading')) {
                 const ph = document.createElement('div');
                 ph.className = 'charts-loading';
                 ph.textContent = 'Select a run and click + Add to view results';

@@ -455,8 +455,19 @@ class ThroughputStrategy(OptimizationStrategy):
                     self.opt.log(f"    ⚠️  EP test {test_id} failed — skipping this config", 'warning')
                     continue
 
-            ttft = result.ttft_p90 or result.ttft_p50 or 1000000.0
-            throughput = result.throughput_mean or result.throughput_p90 or 0.0
+            # P2-3/P2-4: explicit None check — 0 is valid
+            if result.ttft_p90 is not None:
+                ttft = result.ttft_p90
+            elif result.ttft_p50 is not None:
+                ttft = result.ttft_p50
+            else:
+                ttft = 1000000.0
+            if result.throughput_mean is not None:
+                throughput = result.throughput_mean
+            elif result.throughput_p90 is not None:
+                throughput = result.throughput_p90
+            else:
+                throughput = 0.0
 
             self.opt.log(f"    ✅ TTFT p90: {ttft:.1f}ms, Throughput mean: {throughput:.2f} req/s", 'success')
             if getattr(self.opt.config, 'use_blis', False):
@@ -478,19 +489,35 @@ class ThroughputStrategy(OptimizationStrategy):
             from core.orchestrator.parser import objective_percentile
             _ep_pctl = objective_percentile(self.opt.config)
             if _ep_pctl == 'throughput':
+                # P2-2: consistent throughput_p90 ranking (explicit None)
                 best_split, best_result = max(
-                    self.opt.ep_results, key=lambda x: x[1].throughput_p90 if x[1].throughput_p90 else 0.0
+                    self.opt.ep_results,
+                    key=lambda x: x[1].throughput_p90 if x[1].throughput_p90 is not None else 0.0,
                 )
             else:
+                # P2-4: explicit None so 0 not treated as missing
                 best_split, best_result = min(
                     self.opt.ep_results,
-                    key=lambda x: getattr(x[1], f"ttft_{_ep_pctl}", None) or 1000000.0
+                    key=lambda x: (
+                        v if (v := getattr(x[1], f"ttft_{_ep_pctl}", None)) is not None else 1000000.0
+                    ),
                 )
             self.opt.best_ep_config = best_split
             self.opt.best_ep_result = best_result
 
-            best_ttft = best_result.ttft_p90 or best_result.ttft_p50 or 0
-            best_tput = best_result.throughput_mean or best_result.throughput_p90 or 0
+            # P2-4: explicit None checks
+            if best_result.ttft_p90 is not None:
+                best_ttft = best_result.ttft_p90
+            elif best_result.ttft_p50 is not None:
+                best_ttft = best_result.ttft_p50
+            else:
+                best_ttft = 0
+            if best_result.throughput_mean is not None:
+                best_tput = best_result.throughput_mean
+            elif best_result.throughput_p90 is not None:
+                best_tput = best_result.throughput_p90
+            else:
+                best_tput = 0
 
             self.opt.log("", 'info')
             self.opt.log("✅ Best EP Configuration (by throughput):", 'success')
@@ -512,17 +539,44 @@ class ThroughputStrategy(OptimizationStrategy):
             return
 
         best_cfg = self.opt.best_ep_config
-        best_ep_ttft = self.opt.best_ep_result.ttft_p90 or self.opt.best_ep_result.ttft_p50 or 0
-        best_ep_tput = self.opt.best_ep_result.throughput_mean or self.opt.best_ep_result.throughput_p90 or 0
+        # P2-4: explicit None checks — 0 is valid
+        if self.opt.best_ep_result.ttft_p90 is not None:
+            best_ep_ttft = self.opt.best_ep_result.ttft_p90
+        elif self.opt.best_ep_result.ttft_p50 is not None:
+            best_ep_ttft = self.opt.best_ep_result.ttft_p50
+        else:
+            best_ep_ttft = 0
+        if self.opt.best_ep_result.throughput_mean is not None:
+            best_ep_tput = self.opt.best_ep_result.throughput_mean
+        elif self.opt.best_ep_result.throughput_p90 is not None:
+            best_ep_tput = self.opt.best_ep_result.throughput_p90
+        else:
+            best_ep_tput = 0
 
-        agg_ttft = self.opt.aggregated_result.ttft_p90 or self.opt.aggregated_result.ttft_p50 or 1000000.0
-        agg_tput = self.opt.aggregated_result.throughput_mean or self.opt.aggregated_result.throughput_p90 or 0.0
+        if self.opt.aggregated_result.ttft_p90 is not None:
+            agg_ttft = self.opt.aggregated_result.ttft_p90
+        elif self.opt.aggregated_result.ttft_p50 is not None:
+            agg_ttft = self.opt.aggregated_result.ttft_p50
+        else:
+            agg_ttft = 1000000.0
+        if self.opt.aggregated_result.throughput_mean is not None:
+            agg_tput = self.opt.aggregated_result.throughput_mean
+        elif self.opt.aggregated_result.throughput_p90 is not None:
+            agg_tput = self.opt.aggregated_result.throughput_p90
+        else:
+            agg_tput = 0.0
 
         self.opt.log(f"Best EP: PTP={best_cfg.prefill_tp} DTP={best_cfg.decode_tp}, "
                      f"{best_cfg.prefill_pods}P+{best_cfg.decode_pods}D ({best_cfg.total_gpus} GPUs)", 'info')
         self.opt.log(f"  TTFT p90: {best_ep_ttft:.1f}ms, Throughput mean: {best_ep_tput:.2f} req/s", 'info')
-        self.opt.log(f"Best Aggregated: TP={self.opt.aggregated_tp}, "
-                     f"{self.opt.aggregated_gpus // (self.opt.aggregated_tp * (self.opt.aggregated_pp or 1))} replicas", 'info')
+        # P2-5: guard None/ZeroDivision in replica math
+        _agg_gpus = self.opt.aggregated_gpus or 0
+        _agg_tp = self.opt.aggregated_tp or 0
+        _agg_pp = self.opt.aggregated_pp or 1
+        _den = _agg_tp * _agg_pp
+        _rep_str = str(_agg_gpus // _den) if _den else "?"
+        self.opt.log(f"Best Aggregated: TP={_agg_tp}, "
+                     f"{_rep_str} replicas", 'info')
         self.opt.log(f"  TTFT p90: {agg_ttft:.1f}ms, Throughput mean: {agg_tput:.2f} req/s", 'info')
         self.opt.log("", 'info')
 

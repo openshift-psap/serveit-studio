@@ -3,6 +3,25 @@
 import os
 
 
+def _blis_coerce_float(value, default=None):
+    """Coerce BLIS output value to float, returning default on missing/bad type."""
+    if value is None:
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _blis_coerce_int(value, default=None):
+    if value is None:
+        return default
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
 def _synthetic_blis_resources(config):
     """Build a Simulated cluster from user-provided inputs (BLIS manual mode).
 
@@ -2327,8 +2346,9 @@ class RecipeOptimizer(
 
         import re as _re_run
         _safe_run = _re_run.sub(r'[^A-Za-z0-9_-]', '_', str(self.run_id)) if self.run_id else 'adhoc'
-        run_dir = f"/mnt/storage/blis/runs/{_safe_run}"
-        name = (test_config.test_id or "blis-test").replace("/", "-")
+        _blis_home = os.environ.get("BLIS_HOME", "/mnt/storage/blis")
+        run_dir = os.path.join(_blis_home, "runs", _safe_run)
+        name = _re_run.sub(r'[^A-Za-z0-9_-]', '_', str(test_config.test_id or "blis-test"))[:128]
         scenario = runner_scenario = BlisRunner(log=self.log)
         scenario = runner_scenario.generate_scenario(
             test_config, name, run_dir,
@@ -2446,18 +2466,46 @@ class RecipeOptimizer(
                                   deployment_success=False, deployment_ready=False,
                                   guidellm_success=False, metrics_collected=False,
                                   deployment_start_time=datetime.datetime.now().isoformat(), error_message=str(exc))
-        summary = BlisRunner.summarize(sim)
-        fate = (sim or {}).get('requests') or {}
-        completed = fate.get('completed')
-        rows = (sim or {}).get('request_rows') or []
-        row_failures = sum(1 for row in rows if row.get('fate') not in
-                           ('completed', 'in_flight_at_horizon', 'queued_at_horizon', 'not_started'))
-        reported_failures = sum(int(fate.get(key, 0) or 0) for key in
-                                ('timed_out', 'length_capped', 'failed', 'errored'))
-        engine_failures = (((sim or {}).get('reports') or {}).get('engine') or {}).get('cluster') or {}
-        failed = max(row_failures, reported_failures, int(engine_failures.get('measured_failed_requests', 0) or 0))
-        duration_incomplete = (getattr(test_config, 'stop_mode', 'duration') != 'max_requests'
-                               and not BlisRunner.duration_reached(sim, duration))
+        try:
+            summary = BlisRunner.summarize(sim)
+        except Exception as _e:
+            logger.warning(f"BLIS summarize failed: {_e}")
+            summary = {}
+        # float coercion: simulator may emit numeric strings or None
+        for _k in list(summary.keys()):
+            _v = summary.get(_k)
+            if _v is not None:
+                _cf = _blis_coerce_float(_v, default=None)
+                if _cf is not None:
+                    summary[_k] = _cf
+        try:
+            fate = (sim or {}).get('requests') or {}
+            completed = _blis_coerce_int(fate.get('completed'))
+            rows = (sim or {}).get('request_rows') or []
+            if not isinstance(rows, list):
+                rows = []
+            row_failures = sum(1 for row in rows if isinstance(row, dict) and row.get('fate') not in
+                               ('completed', 'in_flight_at_horizon', 'queued_at_horizon', 'not_started'))
+            reported_failures = 0
+            for _rk in ('timed_out', 'length_capped', 'failed', 'errored'):
+                _rv = _blis_coerce_int(fate.get(_rk, 0), default=0) or 0
+                reported_failures += _rv
+            engine_failures = (((sim or {}).get('reports') or {}).get('engine') or {}).get('cluster') or {}
+            if not isinstance(engine_failures, dict):
+                engine_failures = {}
+            _mfr = _blis_coerce_int(engine_failures.get('measured_failed_requests', 0), default=0) or 0
+            failed = max(row_failures, reported_failures, _mfr)
+            duration_incomplete = (getattr(test_config, 'stop_mode', 'duration') != 'max_requests'
+                                   and not BlisRunner.duration_reached(sim, duration))
+        except Exception as _e:
+            logger.warning(f"BLIS fate parsing failed: {_e}")
+            fate = {}
+            completed = None
+            rows = []
+            row_failures = reported_failures = 0
+            engine_failures = {}
+            failed = 0
+            duration_incomplete = True
         from core.blis import blis_evidence_trusted
         simulation_evidence = blis_evidence_trusted({
             'duration_exceeded': (not duration_incomplete if getattr(test_config, 'stop_mode', 'duration') != 'max_requests' else None),
@@ -2489,24 +2537,44 @@ class RecipeOptimizer(
         # profiling on real runs — there are no pods to profile)
         blis_metrics = None
         if sim:
-            _rows = sim.get("request_rows") or []
+            try:
+                _rows = sim.get("request_rows") or []
+                if not isinstance(_rows, list):
+                    _rows = []
+            except Exception as _e:
+                logger.warning(f"BLIS request_rows parsing failed: {_e}")
+                _rows = []
             _inst = {}
             _per_req = []
-            for _r0 in _rows:
-                if _r0.get("fate") != "completed":
-                    continue
-                _i = _r0.get("instance") or "?"
-                _inst[_i] = _inst.get(_i, 0) + 1
-                _per_req.append({
-                    "arrival_s": round((_r0.get("arrival_us") or 0) / 1e6, 3),
-                    "ttft_ms": round((_r0.get("ttft_us") or 0) / 1e3, 2),
-                    "sched_ms": round((_r0.get("scheduling_delay_us") or 0) / 1e3, 2),
-                    "e2e_ms": round((_r0.get("e2e_us") or 0) / 1e3, 2),
-                    "prompt_tokens": int(_r0.get("prompt_tokens") or 0),
-                    "output_tokens": int(_r0.get("output_tokens") or 0),
-                    "instance": _i,
-                    "session": _r0.get("session_id"),
-                })
+            try:
+                for _r0 in _rows:
+                    if not isinstance(_r0, dict) or _r0.get("fate") != "completed":
+                        continue
+                    _i = _r0.get("instance") or "?"
+                    _inst[_i] = _inst.get(_i, 0) + 1
+                    try:
+                        _arr = _blis_coerce_float(_r0.get("arrival_us"), default=0) or 0
+                        _ttft = _blis_coerce_float(_r0.get("ttft_us"), default=0) or 0
+                        _sched = _blis_coerce_float(_r0.get("scheduling_delay_us"), default=0) or 0
+                        _e2e = _blis_coerce_float(_r0.get("e2e_us"), default=0) or 0
+                        _pt = _blis_coerce_int(_r0.get("prompt_tokens"), default=0) or 0
+                        _ot = _blis_coerce_int(_r0.get("output_tokens"), default=0) or 0
+                    except Exception:
+                        continue
+                    _per_req.append({
+                        "arrival_s": round(_arr / 1e6, 3),
+                        "ttft_ms": round(_ttft / 1e3, 2),
+                        "sched_ms": round(_sched / 1e3, 2),
+                        "e2e_ms": round(_e2e / 1e3, 2),
+                        "prompt_tokens": int(_pt),
+                        "output_tokens": int(_ot),
+                        "instance": _i,
+                        "session": _r0.get("session_id"),
+                    })
+            except Exception as _e:
+                logger.warning(f"BLIS per-request parsing failed: {_e}")
+                _per_req = []
+                _inst = {}
             # Per-shape workload stats — the report's Workloads tab and the
             # long-run per-shape table read result.workloads (real runs get
             # it from guidellm; a simulation must derive it from the
@@ -2569,118 +2637,160 @@ class RecipeOptimizer(
 
             # Full per-instance token work (the report's work-distribution
             # heatmap must cover every instance; per_request is capped below)
-            _inst_tokens = {}
-            for _r0 in _rows:
-                if _r0.get("fate") != "completed":
-                    continue
-                _i = _r0.get("instance") or "?"
-                _inst_tokens[_i] = _inst_tokens.get(_i, 0) + int(
-                    (_r0.get("prompt_tokens") or 0) + (_r0.get("output_tokens") or 0))
-            _ec = ((sim or {}).get('reports') or {}).get('engine', {}).get('cluster') or {}
-            blis_metrics = {
-                "blis": True,
-                # Persisted only when the simulator reports it; unverified
-                # rows have no evidence to trust.
-                **({"blis_measured_failed_requests": int(_ec["measured_failed_requests"])}
-                   if _ec and _ec.get("measured_failed_requests") is not None else {}),
-                "fate": sim.get("requests"),
-                "instances": _inst,
-                "instance_tokens": _inst_tokens,
-                "per_request": _per_req[:2000],
-                "breakdowns": sim.get("breakdowns"),
-            }
+            try:
+                _inst_tokens = {}
+                for _r0 in _rows:
+                    if not isinstance(_r0, dict) or _r0.get("fate") != "completed":
+                        continue
+                    _i = _r0.get("instance") or "?"
+                    _pt = _blis_coerce_int(_r0.get("prompt_tokens"), default=0) or 0
+                    _ot = _blis_coerce_int(_r0.get("output_tokens"), default=0) or 0
+                    _inst_tokens[_i] = _inst_tokens.get(_i, 0) + int(_pt + _ot)
+            except Exception as _e:
+                logger.warning(f"BLIS instance_tokens parsing failed: {_e}")
+                _inst_tokens = {}
+            try:
+                _ec = ((sim or {}).get('reports') or {}).get('engine', {}).get('cluster') or {}
+                if not isinstance(_ec, dict):
+                    _ec = {}
+            except Exception as _e:
+                logger.warning(f"BLIS engine cluster parsing failed: {_e}")
+                _ec = {}
+            try:
+                _mfr_val = _blis_coerce_int(_ec.get("measured_failed_requests")) if isinstance(_ec, dict) else None
+                blis_metrics = {
+                    "blis": True,
+                    **({"blis_measured_failed_requests": int(_mfr_val)} if _mfr_val is not None else {}),
+                    "fate": (sim or {}).get("requests"),
+                    "instances": _inst,
+                    "instance_tokens": _inst_tokens,
+                    "per_request": _per_req[:2000],
+                    "breakdowns": (sim or {}).get("breakdowns"),
+                }
+            except Exception as _e:
+                logger.warning(f"BLIS blis_metrics init failed: {_e}")
+                blis_metrics = {"blis": True, "instances": _inst, "instance_tokens": _inst_tokens, "per_request": _per_req[:2000]}
             # TTFT composition headline: what share of TTFT is queue wait
-            _ttft_sum = sum(p["ttft_ms"] for p in _per_req)
-            _sched_sum = sum(p.get("sched_ms", 0) for p in _per_req)
-            if _ttft_sum > 0:
-                blis_metrics["queue_share_pct"] = round(100.0 * _sched_sum / _ttft_sum, 1)
+            try:
+                _ttft_sum = sum(_blis_coerce_float(p.get("ttft_ms"), default=0) or 0 for p in _per_req)
+                _sched_sum = sum(_blis_coerce_float(p.get("sched_ms"), default=0) or 0 for p in _per_req)
+                if _ttft_sum and _ttft_sum > 0:
+                    blis_metrics["queue_share_pct"] = round(100.0 * _sched_sum / _ttft_sum, 1)
+            except Exception as _e:
+                logger.warning(f"BLIS queue_share parsing failed: {_e}")
             # scheduling-delay stats from the per-request rows (the replay
             # metrics block doesn't carry them despite the registry entry)
-            _scheds = sorted(p.get("sched_ms", 0) for p in _per_req)
-            if _scheds:
-                blis_metrics["blis_sched_mean"] = round(sum(_scheds) / len(_scheds), 1)
-                blis_metrics["blis_sched_p95"] = round(
-                    _scheds[min(len(_scheds) - 1, int(round(0.95 * (len(_scheds) - 1))))], 1)
+            try:
+                _scheds = sorted(_blis_coerce_float(p.get("sched_ms"), default=0) or 0 for p in _per_req)
+                if _scheds:
+                    blis_metrics["blis_sched_mean"] = round(sum(_scheds) / len(_scheds), 1)
+                    blis_metrics["blis_sched_p95"] = round(
+                        _scheds[min(len(_scheds) - 1, int(round(0.95 * (len(_scheds) - 1))))], 1)
+            except Exception as _e:
+                logger.warning(f"BLIS sched stats parsing failed: {_e}")
             # metric-block extras — persisted here (setattr on the result
             # is dropped by the DB saver, additional_metrics is not)
-            for _k, _alias in (
-                ("scheduling_delay_mean_ms", "blis_sched_mean"),
-                ("scheduling_delay_p95_ms", "blis_sched_p95"),
-                ("preemptions", "blis_preemptions"),
-                ("interactivity_mean", "blis_interactivity"),
-                ("step_interval_mean_ms", "blis_step_interval_ms"),
-                ("output_tok_s_per_gpu", "blis_tok_s_per_gpu"),
-                ("total_tokens_per_second_per_gpu", "blis_total_tok_s_per_gpu"),
-                ("slo_attainment", "blis_slo_attainment"),
-                ("goodput_rps", "blis_goodput_rps"),
-            ):
-                _v = summary.get(_k)
-                if _v is not None:
-                    blis_metrics[_alias] = _v
+            try:
+                for _k, _alias in (
+                    ("scheduling_delay_mean_ms", "blis_sched_mean"),
+                    ("scheduling_delay_p95_ms", "blis_sched_p95"),
+                    ("preemptions", "blis_preemptions"),
+                    ("interactivity_mean", "blis_interactivity"),
+                    ("step_interval_mean_ms", "blis_step_interval_ms"),
+                    ("output_tok_s_per_gpu", "blis_tok_s_per_gpu"),
+                    ("total_tokens_per_second_per_gpu", "blis_total_tok_s_per_gpu"),
+                    ("slo_attainment", "blis_slo_attainment"),
+                    ("goodput_rps", "blis_goodput_rps"),
+                ):
+                    _v = summary.get(_k)
+                    if _v is not None:
+                        _cf = _blis_coerce_float(_v, default=None)
+                        blis_metrics[_alias] = _cf if _cf is not None else _v
+            except Exception as _e:
+                logger.warning(f"BLIS metric-block extras parsing failed: {_e}")
             # engine report (reports.engine): cache hit rate, gateway
             # queue delay, in-flight depth, KV health, token totals
-            _eng = ((sim.get("reports") or {}).get("engine") or {})
-            _ec = _eng.get("cluster") or {}
-            if _ec:
-                for _k in ("cache_hit_rate", "gateway_queue_delay_mean_ms",
-                           "gateway_queue_delay_p90_ms", "in_flight_requests_mean",
-                           "in_flight_requests_max", "kv_allocation_failures",
-                           "kv_capacity_tokens_per_replica", "kv_thrashing_rate",
-                           "preemption_rate", "total_input_tokens",
-                           "total_output_tokens", "measured_failed_requests"):
-                    if _ec.get(_k) is not None:
-                        blis_metrics["blis_" + _k] = _ec[_k]
+            try:
+                _eng = ((sim.get("reports") or {}).get("engine") or {})
+                if not isinstance(_eng, dict):
+                    _eng = {}
+                _ec = _eng.get("cluster") or {}
+                if not isinstance(_ec, dict):
+                    _ec = {}
+                if _ec:
+                    for _k in ("cache_hit_rate", "gateway_queue_delay_mean_ms",
+                               "gateway_queue_delay_p90_ms", "in_flight_requests_mean",
+                               "in_flight_requests_max", "kv_allocation_failures",
+                               "kv_capacity_tokens_per_replica", "kv_thrashing_rate",
+                               "preemption_rate", "total_input_tokens",
+                               "total_output_tokens", "measured_failed_requests"):
+                        if _ec.get(_k) is not None:
+                            _cf = _blis_coerce_float(_ec.get(_k), default=None)
+                            blis_metrics["blis_" + _k] = _cf if _cf is not None else _ec[_k]
+            except Exception as _e:
+                logger.warning(f"BLIS engine report parsing failed: {_e}")
             # per-instance engine report: admission/drop/latency per instance
-            _inst_rep = _eng.get("instances") or {}
-            if not _inst_rep:
-                # run-mode Results key per-instance reports under the pool
-                # name (e.g. 'colocated') instead of 'instances'
-                for _pool in _eng.values():
-                    if isinstance(_pool, dict) and _pool.get("instance_id"):
-                        _inst_rep[_pool["instance_id"]] = _pool
-            if _inst_rep:
-                blis_metrics["instance_report"] = {
-                    k: {kk: v[kk] for kk in (
-                        "completed_requests", "dropped_unservable",
-                        "injected_requests", "e2e_mean_ms", "itl_mean_ms",
-                        "preemption_count") if kk in v}
-                    for k, v in _inst_rep.items()
-                }
+            try:
+                _inst_rep = _eng.get("instances") or {}
+                if not isinstance(_inst_rep, dict):
+                    _inst_rep = {}
+                if not _inst_rep:
+                    for _pool in _eng.values():
+                        if isinstance(_pool, dict) and _pool.get("instance_id"):
+                            _inst_rep[_pool["instance_id"]] = _pool
+                if _inst_rep:
+                    blis_metrics["instance_report"] = {
+                        k: {kk: v[kk] for kk in (
+                            "completed_requests", "dropped_unservable",
+                            "injected_requests", "e2e_mean_ms", "itl_mean_ms",
+                            "preemption_count") if kk in v}
+                        for k, v in _inst_rep.items()
+                    }
+            except Exception as _e:
+                logger.warning(f"BLIS instance_report parsing failed: {_e}")
             # saturation verdict from the composite detector
-            _sat = (sim.get("saturation") or {}).get("final") or {}
-            if _sat:
-                blis_metrics["saturation"] = _sat
+            try:
+                _sat = (sim.get("saturation") or {}).get("final") or {}
+                if isinstance(_sat, dict) and _sat:
+                    blis_metrics["saturation"] = _sat
+            except Exception as _e:
+                logger.warning(f"BLIS saturation parsing failed: {_e}")
             # Prometheus-shaped summaries from the simulator (the
             # throughput/utilization table reads these shapes natively —
             # BLIS engine-report values, no cluster telemetry involved)
-            _pm = {}
-            if _ec:
-                _dur = _ec.get("simulated_duration_s")
-                if isinstance(_dur, (int, float)) and _dur > 0 and \
-                        isinstance(_ec.get("total_input_tokens"), (int, float)):
-                    _pm["vllm_prompt_tokens_rate"] = {
-                        "avg": round(_ec["total_input_tokens"] / _dur, 1)}
-                _gen = (sim.get("metrics") or {}).get("output_tok_s") or {}
-                if isinstance(_gen, dict) and _gen.get("value") is not None:
-                    _pm["vllm_generation_tokens_rate"] = {"avg": round(_gen["value"], 1)}
-                if summary.get("request_throughput") is not None:
-                    _pm["vllm_e2e_count_rate"] = {"avg": round(summary["request_throughput"], 4)}
-                if _ec.get("in_flight_requests_mean") is not None:
-                    _pm["vllm_requests_running"] = {"avg": round(_ec["in_flight_requests_mean"], 1)}
-                if _ec.get("cache_hit_rate") is not None:
-                    # Only a ratio is available, not query counts/rates.
-                    blis_metrics['blis_cache_hit_ratio'] = _ec['cache_hit_rate']
-                    # Carry the ratio inside prometheus_metrics under its own
-                    # key (BLIS measures hit/query, not rates) so consumers
-                    # report it as a ratio instead of a fabricated rate.
-                    if isinstance(_ec['cache_hit_rate'], (int, float)):
-                        _pm["blis_cache_hit_ratio"] = {"avg": _ec['cache_hit_rate']}
-                for source, target in (('prefill_busy_share', 'vllm_prefill_time_rate'),
-                                       ('decode_busy_share', 'vllm_decode_time_rate')):
-                    if _ec.get(source) is not None:
-                        _pm[target] = {'avg': _ec[source]}
-            if _pm:
-                blis_metrics["prometheus_metrics"] = _pm
+            try:
+                _pm = {}
+                if isinstance(_ec, dict) and _ec:
+                    _dur = _blis_coerce_float(_ec.get("simulated_duration_s"), default=None)
+                    _tit = _blis_coerce_float(_ec.get("total_input_tokens"), default=None)
+                    if isinstance(_dur, (int, float)) and _dur > 0 and isinstance(_tit, (int, float)):
+                        _pm["vllm_prompt_tokens_rate"] = {"avg": round(_tit / _dur, 1)}
+                    _gen = (sim.get("metrics") or {}).get("output_tok_s") or {}
+                    if isinstance(_gen, dict) and _gen.get("value") is not None:
+                        _gv = _blis_coerce_float(_gen.get("value"), default=None)
+                        if _gv is not None:
+                            _pm["vllm_generation_tokens_rate"] = {"avg": round(_gv, 1)}
+                    _thr = _blis_coerce_float(summary.get("request_throughput"), default=None)
+                    if _thr is not None:
+                        _pm["vllm_e2e_count_rate"] = {"avg": round(_thr, 4)}
+                    _ifr = _blis_coerce_float(_ec.get("in_flight_requests_mean"), default=None)
+                    if _ifr is not None:
+                        _pm["vllm_requests_running"] = {"avg": round(_ifr, 1)}
+                    _chr = _ec.get("cache_hit_rate")
+                    if _chr is not None:
+                        _cr = _blis_coerce_float(_chr, default=None)
+                        blis_metrics['blis_cache_hit_ratio'] = _cr if _cr is not None else _chr
+                        if isinstance(_cr, (int, float)):
+                            _pm["blis_cache_hit_ratio"] = {"avg": _cr}
+                    for source, target in (('prefill_busy_share', 'vllm_prefill_time_rate'),
+                                           ('decode_busy_share', 'vllm_decode_time_rate')):
+                        if _ec.get(source) is not None:
+                            _sv = _blis_coerce_float(_ec.get(source), default=None)
+                            _pm[target] = {'avg': _sv if _sv is not None else _ec[source]}
+                if _pm:
+                    blis_metrics["prometheus_metrics"] = _pm
+            except Exception as _e:
+                logger.warning(f"BLIS prometheus parsing failed: {_e}")
             # conversion stats explain thin routing cells (requests over
             # the model's context budget are unservable by design) —
             # sidecar only exists in wekatrace mode (trace_tag is local
@@ -2693,99 +2803,141 @@ class RecipeOptimizer(
                     if os.path.isfile(_stats_path):
                         with open(_stats_path) as _sf:
                             blis_metrics["trace_stats"] = json.load(_sf)
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError, json.JSONDecodeError) as _e:
+                logger.warning(f"BLIS trace_stats parsing failed: {_e}")
 
         now = datetime.datetime.now().isoformat()
-        rows = sim.get("request_rows") if sim else None
-        result = TestResult(
-            test_id=test_config.test_id,
-            architecture=test_config.architecture,
-            deployment_success=True,
-            deployment_ready=True,
-            guidellm_success=True,
-            metrics_collected=True,
-            deployment_start_time=now,
-            deployment_ready_time=now,
-            test_start_time=now,
-            test_end_time=now,
-            service_endpoint="blis-simulation",
-            measurement_end_reason="blis_simulation",
-            benchmark_duration_s=((sim or {}).get("window") or {}).get("duration_s"),
-            configured_duration_s=duration if getattr(test_config, 'stop_mode', 'duration') != 'max_requests' else None,
-            duration_exceeded=not duration_incomplete if getattr(test_config, 'stop_mode', 'duration') != 'max_requests' else None,
-            request_total=len(rows) if isinstance(rows, list) else None,
-            request_successful=sum(1 for row in rows if row.get("fate") == "completed")
-                               if isinstance(rows, list) else None,
-            ttft_p50=summary.get("ttft_p50_ms"),
-            ttft_p90=summary.get("ttft_p90_ms"),
-            ttft_p95=summary.get("ttft_p95_ms"),
-            ttft_p99=summary.get("ttft_p99_ms"),
-            itl_p50=summary.get("itl_p50_ms"),
-            itl_p90=summary.get("itl_p90_ms"),
-            itl_p95=summary.get("itl_p95_ms"),
-            itl_p99=summary.get("itl_p99_ms"),
-            # BLIS reports a single mean request rate, no percentile
-            # distribution. throughput_p90 carries that mean because the
-            # success gate (report_data.is_successful) requires p90 > 0;
-            # fabricated p50/p95/p99 copies are omitted (None).
-            throughput_p50=None,
-            throughput_p90=summary.get("request_throughput"),
-            throughput_p95=None,
-            throughput_p99=None,
-            e2e_latency_mean=(summary.get("e2e_mean_ms") or 0) / 1000.0 or None,
-            guidellm_raw_json=json.dumps(sim) if sim else None,
-        )
+        try:
+            rows = sim.get("request_rows") if sim else None
+            if not isinstance(rows, list):
+                rows = None
+            _win = (sim or {}).get("window") or {}
+            _dur_s = _blis_coerce_float(_win.get("duration_s"), default=None) if isinstance(_win, dict) else None
+            result = TestResult(
+                test_id=test_config.test_id,
+                architecture=test_config.architecture,
+                deployment_success=True,
+                deployment_ready=True,
+                guidellm_success=True,
+                metrics_collected=True,
+                deployment_start_time=now,
+                deployment_ready_time=now,
+                test_start_time=now,
+                test_end_time=now,
+                service_endpoint="blis-simulation",
+                measurement_end_reason="blis_simulation",
+                benchmark_duration_s=_dur_s,
+                configured_duration_s=duration if getattr(test_config, 'stop_mode', 'duration') != 'max_requests' else None,
+                duration_exceeded=not duration_incomplete if getattr(test_config, 'stop_mode', 'duration') != 'max_requests' else None,
+                request_total=len(rows) if isinstance(rows, list) else None,
+                request_successful=sum(1 for row in rows if isinstance(row, dict) and row.get("fate") == "completed")
+                                   if isinstance(rows, list) else None,
+                ttft_p50=_blis_coerce_float(summary.get("ttft_p50_ms"), default=None),
+                ttft_p90=_blis_coerce_float(summary.get("ttft_p90_ms"), default=None),
+                ttft_p95=_blis_coerce_float(summary.get("ttft_p95_ms"), default=None),
+                ttft_p99=_blis_coerce_float(summary.get("ttft_p99_ms"), default=None),
+                itl_p50=_blis_coerce_float(summary.get("itl_p50_ms"), default=None),
+                itl_p90=_blis_coerce_float(summary.get("itl_p90_ms"), default=None),
+                itl_p95=_blis_coerce_float(summary.get("itl_p95_ms"), default=None),
+                itl_p99=_blis_coerce_float(summary.get("itl_p99_ms"), default=None),
+                # BLIS reports a single mean request rate, no percentile
+                # distribution. throughput_p90 carries that mean because the
+                # success gate (report_data.is_successful) requires p90 > 0;
+                # fabricated p50/p95/p99 copies are omitted (None).
+                throughput_p50=None,
+                throughput_p90=_blis_coerce_float(summary.get("request_throughput"), default=None),
+                throughput_p95=None,
+                throughput_p99=None,
+                e2e_latency_mean=(_blis_coerce_float(summary.get("e2e_mean_ms"), default=0) or 0) / 1000.0 or None,
+                guidellm_raw_json=json.dumps(sim) if sim else None,
+            )
+        except Exception as _e:
+            logger.warning(f"BLIS TestResult creation failed: {_e}")
+            result = TestResult(
+                test_id=test_config.test_id,
+                architecture=test_config.architecture,
+                deployment_success=False,
+                deployment_ready=False,
+                guidellm_success=False,
+                metrics_collected=False,
+                deployment_start_time=now,
+                error_message=f"BLIS result parsing failed: {_e}",
+            )
+            return result
         # guidellm-req/s + cache-hit columns on the throughput table
-        if summary.get("request_throughput") is not None:
-            result.throughput_mean = summary["request_throughput"]
-        _ec0 = ((sim or {}).get("reports") or {}).get("engine", {}).get("cluster") or {}
-        if _ec0.get("cache_hit_rate") is not None:
-            result.cache_hit_pct = round(_ec0["cache_hit_rate"] * 100, 1)
+        try:
+            _thr = _blis_coerce_float(summary.get("request_throughput"), default=None)
+            if _thr is not None:
+                result.throughput_mean = _thr
+        except Exception as _e:
+            logger.warning(f"BLIS throughput_mean parsing failed: {_e}")
+        try:
+            _ec0 = ((sim or {}).get("reports") or {}).get("engine", {}).get("cluster") or {}
+            if not isinstance(_ec0, dict):
+                _ec0 = {}
+            _chr0 = _blis_coerce_float(_ec0.get("cache_hit_rate"), default=None)
+            if _chr0 is not None:
+                result.cache_hit_pct = round(_chr0 * 100, 1)
+        except Exception as _e:
+            logger.warning(f"BLIS cache_hit_pct parsing failed: {_e}")
         # tokens/s + TPOT from the simulator metrics (replay Results carry
         # output_tok_s; run Results carry it in metrics too)
-        _otps = (sim or {}).get("metrics", {}).get("output_tok_s") or {}
-        if isinstance(_otps, dict) and _otps.get("value") is not None:
-            result.output_tps_mean = _otps["value"]
-            # tokens_per_second is the *total* token rate (prompt + output):
-            # real runs report it that way, so an output-only value here made
-            # the soak table look ~40x off
-            _prompt_rate = None
-            _ec_tok = ((sim or {}).get("reports") or {}).get("engine", {}).get("cluster") or {}
-            if _ec_tok.get("total_input_tokens") is not None:
-                _dur_sim = _ec_tok.get("simulated_duration_s") or duration
-                if not _dur_sim:
-                    self.log('BLIS: simulated_duration_s is falsy — skipping prompt token rate (would divide by zero)', 'warning')
-                else:
-                    _prompt_rate = _ec_tok["total_input_tokens"] / _dur_sim
-            result.tokens_per_second = (_prompt_rate or 0) + _otps["value"]
+        try:
+            _otps = (sim or {}).get("metrics", {}).get("output_tok_s") or {}
+            if isinstance(_otps, dict) and _otps.get("value") is not None:
+                _ov = _blis_coerce_float(_otps.get("value"), default=None)
+                if _ov is not None:
+                    result.output_tps_mean = _ov
+                    _prompt_rate = None
+                    _ec_tok = ((sim or {}).get("reports") or {}).get("engine", {}).get("cluster") or {}
+                    if not isinstance(_ec_tok, dict):
+                        _ec_tok = {}
+                    _tit = _blis_coerce_float(_ec_tok.get("total_input_tokens"), default=None)
+                    if _tit is not None:
+                        _dur_sim = _blis_coerce_float(_ec_tok.get("simulated_duration_s"), default=None) or duration
+                        if not _dur_sim:
+                            self.log('BLIS: simulated_duration_s is falsy — skipping prompt token rate (would divide by zero)', 'warning')
+                        else:
+                            _prompt_rate = _tit / _dur_sim
+                    result.tokens_per_second = (_prompt_rate or 0) + _ov
+        except Exception as _e:
+            logger.warning(f"BLIS output_tps parsing failed: {_e}")
             # The simulator exposes one output_tok_s value (a mean), not a
             # percentile distribution — do not masquerade it as p50/p90/p95/p99.
-        _tpot = summary.get("itl_mean_ms")
-        if _tpot is not None:
-            result.tpot_mean = _tpot
-            result.tpot_p50 = summary.get("itl_p50_ms")
-            result.tpot_p90 = summary.get("itl_p90_ms")
-            result.tpot_p95 = summary.get("itl_p95_ms")
-            result.tpot_p99 = summary.get("itl_p99_ms")
+        try:
+            _tpot = _blis_coerce_float(summary.get("itl_mean_ms"), default=None)
+            if _tpot is not None:
+                result.tpot_mean = _tpot
+                result.tpot_p50 = _blis_coerce_float(summary.get("itl_p50_ms"), default=None)
+                result.tpot_p90 = _blis_coerce_float(summary.get("itl_p90_ms"), default=None)
+                result.tpot_p95 = _blis_coerce_float(summary.get("itl_p95_ms"), default=None)
+                result.tpot_p99 = _blis_coerce_float(summary.get("itl_p99_ms"), default=None)
+        except Exception as _e:
+            logger.warning(f"BLIS tpot parsing failed: {_e}")
         # scheduling delay (queue wait) — the TTFT composition signal
-        _sd = summary.get("scheduling_delay_mean_ms")
-        if _sd is not None:
-            result.blis_sched_mean = _sd
-            result.blis_sched_p95 = summary.get("scheduling_delay_p95_ms")
+        try:
+            _sd = _blis_coerce_float(summary.get("scheduling_delay_mean_ms"), default=None)
+            if _sd is not None:
+                result.blis_sched_mean = _sd
+                result.blis_sched_p95 = _blis_coerce_float(summary.get("scheduling_delay_p95_ms"), default=None)
+        except Exception as _e:
+            logger.warning(f"BLIS sched parsing failed: {_e}")
         # preemptions / interactivity / step interval / per-GPU tput / SLO
-        for _k, _attr in (
-            ("preemptions", "blis_preemptions"),
-            ("interactivity_mean", "blis_interactivity"),
-            ("step_interval_mean_ms", "blis_step_interval_ms"),
-            ("output_tok_s_per_gpu", "blis_tok_s_per_gpu"),
-            ("total_tokens_per_second_per_gpu", "blis_total_tok_s_per_gpu"),
-            ("slo_attainment", "blis_slo_attainment"),
-            ("goodput_rps", "blis_goodput_rps"),
-        ):
-            _v = summary.get(_k)
-            if _v is not None:
-                setattr(result, _attr, _v)
+        try:
+            for _k, _attr in (
+                ("preemptions", "blis_preemptions"),
+                ("interactivity_mean", "blis_interactivity"),
+                ("step_interval_mean_ms", "blis_step_interval_ms"),
+                ("output_tok_s_per_gpu", "blis_tok_s_per_gpu"),
+                ("total_tokens_per_second_per_gpu", "blis_total_tok_s_per_gpu"),
+                ("slo_attainment", "blis_slo_attainment"),
+                ("goodput_rps", "blis_goodput_rps"),
+            ):
+                _v = _blis_coerce_float(summary.get(_k), default=None)
+                if _v is not None:
+                    setattr(result, _attr, _v)
+        except Exception as _e:
+            logger.warning(f"BLIS summary extras parsing failed: {_e}")
         # The simulator records the exact command line it ran (no
         # monkeypatching, so an early return cannot leave it patched)
         if getattr(runner_scenario, "last_command", None):
@@ -2824,12 +2976,18 @@ class RecipeOptimizer(
         if summary.get("itl_mean_ms") is not None:
             result.itl_mean = summary["itl_mean_ms"]
         _blis_ok = []
-        if summary.get('ttft_p95_ms') is not None:
-            _blis_ok.append(f"TTFT p95 {summary['ttft_p95_ms']:,.0f}ms")
-        if summary.get('itl_mean_ms') is not None:
-            _blis_ok.append(f"ITL mean {summary['itl_mean_ms']:,.1f}ms")
-        if summary.get('request_throughput') is not None:
-            _blis_ok.append(f"throughput {summary['request_throughput']:,.2f} req/s")
+        try:
+            _v = _blis_coerce_float(summary.get('ttft_p95_ms'), default=None)
+            if _v is not None:
+                _blis_ok.append(f"TTFT p95 {_v:,.0f}ms")
+            _v = _blis_coerce_float(summary.get('itl_mean_ms'), default=None)
+            if _v is not None:
+                _blis_ok.append(f"ITL mean {_v:,.1f}ms")
+            _v = _blis_coerce_float(summary.get('request_throughput'), default=None)
+            if _v is not None:
+                _blis_ok.append(f"throughput {_v:,.2f} req/s")
+        except Exception as _e:
+            logger.warning(f"BLIS summary log formatting failed: {_e}")
         self.log("✅ BLIS: " + (", ".join(_blis_ok) if _blis_ok else "simulation complete (no summary metrics)"),
                  'success')
         return result

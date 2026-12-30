@@ -81,7 +81,7 @@
         if (typeof Plotly === 'undefined') return;
         var rec = data.recommendation;
         if (!rec) return;
-        var charts = data.charts || {};
+        var charts = (data && data.charts) || {};
 
         // Decode TP Sweep
         if (rec.decode_tp_all && rec.decode_tp_all.length) {

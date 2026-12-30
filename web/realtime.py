@@ -1100,6 +1100,20 @@ def handle_resume_optimization(data):
             'existing_pvc_name': saved_cfg.get('existing_pvc_name') if saved_cfg else None,
             'resume_run_id': run_id
         }
+        try:
+            _lc = int(float(optimization_data.get('latency_constraint_ms', 500) or 500))
+        except (TypeError, ValueError):
+            _lc = 500
+        optimization_data['latency_constraint_ms'] = max(1, min(_lc, 60000))
+        if optimization_data.get('latency_constraint_percentile') not in ('p50', 'p90', 'p95', 'p99'):
+            optimization_data['latency_constraint_percentile'] = 'p90'
+        # max_model_len read-through on resume (saved_cfg holds wizard value)
+        try:
+            _mml_r = (saved_cfg.get('max_model_len') if saved_cfg else None) or 8192
+            _mml_v = int(float(_mml_r)) if _mml_r not in (None, '') else 8192
+        except (TypeError, ValueError):
+            _mml_v = 8192
+        optimization_data['max_model_len'] = max(1, min(_mml_v, 131072))
 
         # Start optimization in background
         state['_optimization_greenlet'] = spawn(run_optimization_background, optimization_data)
@@ -2129,6 +2143,12 @@ def handle_generate_test_plan(data):
         max_gpus = _cfg('max_gpus')
         isl = _cfg('isl', 2048)
         osl = _cfg('osl', 512)
+        try:
+            _mml_raw = _cfg('max_model_len', 8192)
+            max_model_len = int(float(_mml_raw)) if _mml_raw not in (None, '') else 8192
+        except (TypeError, ValueError):
+            max_model_len = 8192
+        max_model_len = max(1, min(max_model_len, 131072))
         num_users = _cfg('num_users', _cfg('users', 100))
         use_existing_pvc = data.get('use_existing_pvc', False)
         existing_pvc_name = data.get('existing_pvc_name')
@@ -2644,7 +2664,7 @@ def handle_generate_test_plan(data):
                         tensor_parallelism=test.tp,
                         replicas=1,  # Single replica for initial deployment
                         pipeline_parallelism=getattr(test, 'pipeline_parallelism', 1) or 1,
-                        max_model_len=8192,
+                        max_model_len=max_model_len,
                         gpu_memory_utilization=0.95,
                         isl=test_plan.model_requirements.isl,
                         osl=test_plan.model_requirements.osl,
@@ -2664,7 +2684,7 @@ def handle_generate_test_plan(data):
                         role='prefill',
                         tensor_parallelism=test.tp,
                         replicas=test.prefill_pods,
-                        max_model_len=8192,
+                        max_model_len=max_model_len,
                         gpu_memory_utilization=0.95,
                         isl=test_plan.model_requirements.isl,
                         osl=test_plan.model_requirements.osl,
@@ -2680,7 +2700,7 @@ def handle_generate_test_plan(data):
                         role='decode',
                         tensor_parallelism=test.tp,
                         replicas=test.decode_pods,
-                        max_model_len=8192,
+                        max_model_len=max_model_len,
                         gpu_memory_utilization=0.95,
                         isl=test_plan.model_requirements.isl,
                         osl=test_plan.model_requirements.osl,
@@ -3743,6 +3763,32 @@ def _launch_optimization_from_config(data, saved, model, hf_token):
     the fresh-staging path — a staged model must never leave the user in a
     'storage done, nothing started' state."""
     resume_run_id = data.get('resume_run_id')
+    # P2-DF: clamp latency + validate percentile before building payload
+    try:
+        _lc_raw = data.get('latency_constraint_ms') if data.get('latency_constraint_ms') is not None else saved.get('latency_constraint_ms', 500)
+        _lc_ms = int(float(_lc_raw)) if _lc_raw not in (None, "") else 500
+    except (TypeError, ValueError):
+        _lc_ms = 500
+    _lc_ms = max(1, min(_lc_ms, 60000))
+    _lc_pctl = data.get('latency_constraint_percentile') or saved.get('latency_constraint_percentile', 'p90')
+    if _lc_pctl not in ('p50', 'p90', 'p95', 'p99'):
+        _lc_pctl = 'p90'
+    try:
+        _mml_raw = data.get('max_model_len') if data.get('max_model_len') is not None else saved.get('max_model_len', 8192)
+        _max_model_len = int(float(_mml_raw)) if _mml_raw not in (None, "") else 8192
+    except (TypeError, ValueError):
+        _max_model_len = 8192
+    _max_model_len = max(1, min(_max_model_len, 131072))
+    # CG9: constant-rate dead path — qps overrides num_users when rate_type is constant/poisson
+    _rate_type_raw = str(data.get('rate_type') or saved.get('rate_type') or 'concurrent').lower()
+    _num_users_raw = data.get('num_users') if data.get('num_users') is not None else saved.get('users', 100)
+    if _rate_type_raw in ('constant', 'poisson'):
+        _qps_val = data.get('qps') if data.get('qps') is not None else saved.get('qps')
+        if _qps_val is not None:
+            try:
+                _num_users_raw = int(float(_qps_val))
+            except (TypeError, ValueError):
+                pass
     optimization_data = {
         'model': model,
         'isl': data.get('isl') or saved.get('isl', 2000),
@@ -3754,7 +3800,7 @@ def _launch_optimization_from_config(data, saved, model, hf_token):
         'osl_min': data.get('osl_min') or saved.get('osl_min'),
         'osl_max': data.get('osl_max') or saved.get('osl_max'),
         'turns': data.get('turns') or saved.get('turns', 1),
-        'num_users': data.get('num_users') or saved.get('users', 100),
+        'num_users': _num_users_raw,
         'optimization_metric': data.get('optimization_goal') or saved.get('goal', 'full_coverage'),
         'test_duration': data.get('duration') or saved.get('duration', 300),
         'stop_mode': data.get('stop_mode') or saved.get('stop_mode', 'duration'),
@@ -3763,8 +3809,8 @@ def _launch_optimization_from_config(data, saved, model, hf_token):
         'max_gpus': data.get('max_gpus') or saved.get('max_gpus', 16),
         'use_achievable_qps': data.get('use_achievable_qps', False),
         'latency_constraint_enabled': data.get('latency_constraint_enabled', False),
-        'latency_constraint_ms': data.get('latency_constraint_ms', 500),
-        'latency_constraint_percentile': data.get('latency_constraint_percentile', 'p90'),
+        'latency_constraint_ms': _lc_ms,
+        'latency_constraint_percentile': _lc_pctl,
         'tp_pair_top_n': data.get('tp_pair_top_n', 4),
         'pd_search_mode': data.get('pd_search_mode', 'smart'),
         'run_description': data.get('run_description', ''),
@@ -3781,7 +3827,9 @@ def _launch_optimization_from_config(data, saved, model, hf_token):
         'dataset_source': data.get('dataset_source'),
         'dataset_column': data.get('dataset_column'),
         'dataset_max_output': int(data.get('dataset_max_output', 256)),
-        'rate_type': data.get('rate_type', 'concurrent'),
+        'rate_type': _rate_type_raw,
+        'max_model_len': _max_model_len,
+        'qps': data.get('qps') if data.get('qps') is not None else saved.get('qps'),
         'prefix_cache_hit_pct': max(0, min(100, int(data.get('prefix_cache_hit_pct', 0) or 0))),
         'prefix_cache_mode': data.get('prefix_cache_mode', 'identical'),
         'prefix_cache_groups': data.get('prefix_cache_groups', 5),
@@ -3817,6 +3865,28 @@ def _launch_optimization_from_config(data, saved, model, hf_token):
     }
     if resume_run_id:
         optimization_data['resume_run_id'] = resume_run_id
+
+    _goal = str(optimization_data.get('optimization_metric') or '').lower()
+    if _goal == 'config_gen':
+        _dep_vals = [
+            optimization_data.get('single_test_architecture'),
+            optimization_data.get('single_test_tp'),
+            optimization_data.get('single_test_replicas'),
+            optimization_data.get('single_test_pipeline_parallelism'),
+            optimization_data.get('single_test_prefill_tp'),
+            optimization_data.get('single_test_decode_tp'),
+            optimization_data.get('single_test_prefill_pods'),
+            optimization_data.get('single_test_decode_pods'),
+        ]
+        if any(v not in (None, '', 0, '0') for v in _dep_vals):
+            try:
+                from web.optimization import log_to_ui
+                log_to_ui(
+                    '⚠️ config_gen ignores deployment Single Test settings — YAMLs are rendered but no pods are deployed',
+                    'warning',
+                )
+            except Exception:
+                pass
 
     # Start optimization in background (kill any existing run first).
     # The whole check→kill→claim→spawn is one critical section so two

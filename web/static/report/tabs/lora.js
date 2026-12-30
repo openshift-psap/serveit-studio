@@ -31,7 +31,7 @@
     var _renders = [];
 
     function build(data, ctx) {
-        var charts = data.charts || {};
+        var charts = (data && data.charts) || {};
         // Hide the tab entirely when LoRA was never part of this run
         var hasSweep = data.lora_sweep && Object.keys(data.lora_sweep).length > 0;
         // Only check LoRA-SPECIFIC signals: adapters served, churn, or pod

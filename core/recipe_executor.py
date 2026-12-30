@@ -126,6 +126,37 @@ def build_optimizer_config(request: RecipeRequest,
 
     max_duration = request.run.get('max_duration')
 
+    try:
+        _lc_ms = int(float(_gi(wizard, 'latency_constraint_ms', 500) or 500))
+    except (TypeError, ValueError):
+        _lc_ms = 500
+    _lc_ms = max(1, min(_lc_ms, 60000))
+    _lc_pctl = _gs(wizard, 'latency_constraint_percentile', 'p90')
+    if _lc_pctl not in ('p50', 'p90', 'p95', 'p99'):
+        _lc_pctl = 'p90'
+    try:
+        _mml = int(float(_gi(wizard, 'max_model_len', 8192) or 8192))
+    except (TypeError, ValueError):
+        _mml = 8192
+    _mml = max(1, min(_mml, 131072))
+    _use_blis_val = _gb(wizard, 'use_blis')
+    if goal == 'single_test' and _use_blis_val:
+        _pp_val = _gi(wizard, 'single_test_pipeline_parallelism')
+        if _pp_val and _pp_val > 1:
+            logger.warning('single_test with BLIS and PP=%s not simulatable — disabling BLIS for this run', _pp_val)
+            _use_blis_val = False
+        else:
+            logger.warning('single_test with BLIS enabled — ensure configuration is simulatable (PP>1 not supported)')
+    if goal == 'config_gen':
+        _dep_vals = [
+            wizard.get('single_test_architecture'), wizard.get('single_test_tp'),
+            wizard.get('single_test_replicas'), wizard.get('single_test_pipeline_parallelism'),
+            wizard.get('single_test_prefill_tp'), wizard.get('single_test_decode_tp'),
+            wizard.get('single_test_prefill_pods'), wizard.get('single_test_decode_pods'),
+        ]
+        if any(v not in (None, '', 0, '0') for v in _dep_vals):
+            logger.warning('config_gen ignores deployment Single Test settings — YAMLs rendered but no pods deployed')
+
     return RecipeOptimizerConfig(
         model_name=wizard['model'],
         namespace=namespace or request.namespace,
@@ -137,7 +168,7 @@ def build_optimizer_config(request: RecipeRequest,
         rate_type=rate_type,
         total_gpus=int(request.run.get('max_gpus') or _gi(wizard, 'max_gpus', 16)),
         gpu_wait_interval_seconds=_gi(wizard, 'gpu_wait_interval_seconds', 300),
-        max_model_len=_gi(wizard, 'max_model_len', 8192),
+        max_model_len=_mml,
         test_duration=int(max_duration) if max_duration else _gi(wizard, 'test_duration',
                                                                  _gi(wizard, 'duration', 300)),
         stop_mode=_gs(wizard, 'stop_mode', 'duration'),
@@ -221,8 +252,8 @@ def build_optimizer_config(request: RecipeRequest,
         hf_token=wizard.get('hf_token') or os.environ.get('HF_TOKEN'),
         tp_options=tp_options or [1, 2, 4, 8, 16],
         latency_constraint_enabled=_gb(wizard, 'latency_constraint_enabled'),
-        latency_constraint_ms=_gi(wizard, 'latency_constraint_ms', 500),
-        latency_constraint_percentile=_gs(wizard, 'latency_constraint_percentile', 'p90'),
+        latency_constraint_ms=_lc_ms,
+        latency_constraint_percentile=_lc_pctl,
         selected_nodes=_glist(wizard, 'selected_nodes') or [],
         workload_mode=_gs(wizard, 'workload_mode', 'synthetic'),
         workload_type=_gs(wizard, 'workload_type', 'continuous'),
@@ -235,7 +266,7 @@ def build_optimizer_config(request: RecipeRequest,
         structured_prefix=_gb(wizard, 'structured_prefix'),
         use_corpus=_gb(wizard, 'use_corpus'),
         dataset_source_mode=_gs(wizard, 'dataset_source_mode', 'synthetic'),
-        use_blis=_gb(wizard, 'use_blis'),
+        use_blis=_use_blis_val,
         blis_cluster_nodes=_gi(wizard, 'blis_cluster_nodes', 0),
         blis_fabric=wizard.get('blis_fabric'),
         blis_manual=bool(wizard.get('blis_manual', False)),

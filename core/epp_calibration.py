@@ -292,9 +292,13 @@ def inject_affinity_filter_params(raw_yaml: str, peak_prefill_throughput: int = 
 
     Textual edit so the user's formatting is preserved. Only the values given
     are written. ``explorationProbability`` is written whenever > 0.
-    ``affinityThreshold`` and ``ttftSource`` are written when provided — BLIS
-    refuses the filter only when ``ttftSource: latencyPredictor`` is chosen, so
-    pinning ``prefillThroughput`` makes the intent explicit and version-safe.
+    ``affinityThreshold`` and ``ttftSource`` are written when provided — the
+    plugin ``validate()`` rejects the config when ``ttftSource`` is
+    ``prefillThroughput`` with ``peakPrefillThroughput==0`` and
+    ``maxTTFTPenaltyMs>0`` (no throughput estimate yet cache stickiness
+    penalty requested), so callers must supply a calibrated or estimated peak
+    when pinning ``prefillThroughput``. Pinning ``prefillThroughput`` makes
+    the intent explicit and version-safe when a peak is available.
     Returns the modified YAML, or the input unchanged if the filter is absent.
     """
     marker = "- type: prefix-cache-affinity-filter"

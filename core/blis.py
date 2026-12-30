@@ -430,7 +430,13 @@ class BlisRunner:
                 if variant in seen:
                     continue
                 seen.add(variant)
-                r = self._exec(["catalog", "resolve", "--model", variant, "--json"])
+                try:
+                    r = self._exec(["catalog", "resolve", "--model", variant, "--json"], timeout=10)
+                except TypeError:
+                    r = self._exec(["catalog", "resolve", "--model", variant, "--json"])
+                except subprocess.TimeoutExpired:
+                    self._log(f"BLIS: catalog resolve timed out for model {variant!r}", "warn")
+                    continue
                 if r.returncode != 0:
                     continue
                 try:
@@ -469,7 +475,13 @@ class BlisRunner:
     def hardware_supported(self, gpu_type: str) -> bool:
         if not gpu_type:
             return False
-        r = self._exec(["catalog", "resolve", "--chip", gpu_type.lower(), "--json"])
+        try:
+            r = self._exec(["catalog", "resolve", "--chip", gpu_type.lower(), "--json"], timeout=10)
+        except TypeError:
+            r = self._exec(["catalog", "resolve", "--chip", gpu_type.lower(), "--json"])
+        except subprocess.TimeoutExpired:
+            self._log(f"BLIS: catalog resolve timed out for chip {gpu_type!r}", "warn")
+            return False
         if r.returncode != 0:
             return False
         try:

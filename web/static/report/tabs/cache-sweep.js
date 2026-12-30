@@ -4,7 +4,7 @@
     function build(data, ctx) {
         var s = '';
         _renders = [];
-        var charts = data.charts || {};
+        var charts = (data && data.charts) || {};
     if (data.cache_sweep) {
         s += '<div class="chart-card" style="border-left:6px solid #7c3aed;">' +
             '<div class="chart-card-header" style="background:linear-gradient(135deg,#7c3aed,#a78bfa); color:white;">Cache Hit Sweep</div>' +

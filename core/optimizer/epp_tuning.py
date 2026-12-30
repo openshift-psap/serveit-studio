@@ -1851,11 +1851,21 @@ class EPPTuningMixin:
                 spec = EPPSpec(name=best_name, arch=arch, phase="final", scorers=scorers)
                 epp_config = spec.to_epp_config()
 
-            self.log(
-                f"  Applying best EPP config for {arch}: {best_name} "
-                f"({describe}) — TTFT {epp_ttft:.0f}ms vs baseline {baseline_ttft:.0f}ms",
-                "success",
-            )
+            _obj = getattr(self.config, "objective", None)
+            if _obj == "throughput":
+                _epp_disp = self._objective_display(epp_ttft)
+                _base_disp = self._objective_display(baseline_ttft)
+                self.log(
+                    f"  Applying best EPP config for {arch}: {best_name} "
+                    f"({describe}) — throughput {_epp_disp:.2f} req/s vs baseline {_base_disp:.2f} req/s",
+                    "success",
+                )
+            else:
+                self.log(
+                    f"  Applying best EPP config for {arch}: {best_name} "
+                    f"({describe}) — TTFT {epp_ttft:.0f}ms vs baseline {baseline_ttft:.0f}ms",
+                    "success",
+                )
 
             if getattr(self.config, 'use_blis', False):
                 self._blis_epp_docs = {}

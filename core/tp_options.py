@@ -195,6 +195,10 @@ def compute_valid_tp_options(*, resources, model_size_gb, model_config, model_dt
             tp_options = [tp for tp in tp_options if n_groups % tp == 0]
             if len(tp_options) < before:
                 note(f'Mamba n_groups filter — valid TP values: {tp_options}')
+        # KV heads are replicated when TP > kv_heads in modern vLLM/GQA — warn only
+        kv_heads = model_config.get('num_key_value_heads', 0) or 0
+        if kv_heads > 0 and any(tp > kv_heads and kv_heads % tp != 0 for tp in tp_options):
+            note(f'KV heads {kv_heads} < some TP values — replicated (GQA) — valid TP values: {tp_options}')
 
         qcfg = model_config.get('quantization_config', {}) or {}
         is_fp4 = (

@@ -557,7 +557,8 @@ function updateAdvVllmRaw() {
 }
 
 document.getElementById('latency-target-input').addEventListener('change', (e) => {
-    config.latency_constraint_ms = parseInt(e.target.value) || 500;
+    var v = parseInt(e.target.value) || 500;
+    config.latency_constraint_ms = Math.max(1, Math.min(60000, v));
     saveConfig();
 });
 

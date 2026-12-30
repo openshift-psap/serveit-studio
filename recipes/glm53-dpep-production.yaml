@@ -210,7 +210,7 @@ config:
     cpu_model: Intel Xeon (128 cores)
     dranet_available: false
     gateway_class: istio
-    gpu_memory_per_gpu_mb: 143771
+    gpu_memory_per_gpu_mb: 143155
     gpu_model: H200
     gpu_node_count: 17
     gpu_type: nvidia.com/gpu

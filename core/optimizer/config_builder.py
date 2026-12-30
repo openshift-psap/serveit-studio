@@ -471,7 +471,7 @@ class ConfigBuilderMixin:
                 num_kv_heads = self._model_config.get("num_attention_heads", 32)
             hidden_size = self._model_config.get("hidden_size", 4096)
             num_attention_heads = self._model_config.get("num_attention_heads", 32)
-            head_dim = hidden_size // num_attention_heads
+            head_dim = hidden_size // max(num_attention_heads, 1)
         else:
             num_layers, num_kv_heads, head_dim = 32, 8, 128
 

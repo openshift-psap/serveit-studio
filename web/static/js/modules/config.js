@@ -1422,6 +1422,11 @@ function updateSingleTestVisibility() {
         var s = document.getElementById(id);
         if (s) s.style.display = isSingle ? 'none' : '';
     });
+    // GG2/GG3: config_gen renders YAMLs only — hide deployment-ignored sweep sections
+    ['sweep-cache-section', 'pprof-section'].forEach(function(id) {
+        var s = document.getElementById(id);
+        if (s) s.style.display = isCfgGen ? 'none' : '';
+    });
     var mcRow = document.getElementById('multi-config-sweep-row');
     if (mcRow) {
         mcRow.style.opacity = isSingle ? '0.4' : '1';
@@ -1508,6 +1513,15 @@ function confirmSingleTest() {
 
     config.goal = 'single_test';
     config.single_test_architecture = arch;
+    // GG5: BLIS leak guard — report Test button must not carry BLIS into single_test with PP>1 (BLIS cannot simulate PP>1)
+    if (config.use_blis) {
+        var _ppGuard = rc.pp || 1;
+        if (_ppGuard > 1) {
+            config.use_blis = false;
+            if (typeof updateBlisBlockVisibility === 'function') updateBlisBlockVisibility();
+            if (typeof logToConsole === 'function') logToConsole('⚠️ BLIS disabled for single_test: PP=' + _ppGuard + ' not simulatable', 'warning');
+        }
+    }
 
     // Restore workload settings from the original test
     if (ts.isl != null) config.isl = ts.isl;

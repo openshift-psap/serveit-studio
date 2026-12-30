@@ -22,15 +22,15 @@
                 '<div style="padding:8px 20px 0; color:#1e293b; font-size:0.92em; line-height:1.5;">' + desc + '</div>' +
                 '<div class="chart-card-body"><div id="' + ctx.chartId(id) + '" style="width:100%;height:850px;"></div></div></div>';
         }
-        var charts = data.charts || {};
-        var rec = data.recommendation || {};
-        var coreResults = (data.all_results || []).filter(function(r) {
+        var charts = (data && data.charts) || {};
+        var rec = (data && data.recommendation) || {};
+        var coreResults = ((data && data.all_results) || []).filter(function(r) {
             if (r.quality === 'discard' || r.usable === false) return false;
             var tid = r.test_id || r.config_name || '';
             return tid.indexOf('step2-') !== 0 && tid.indexOf('step3-') !== 0;
         });
         var runId = ctx.runId;
-        var allRes = data.all_results || [];
+        var allRes = (data && data.all_results) || [];
         // Build manifest/test-id lookups (ported from charts.js)
         var manifestLookup = {};
         var testIdLookup = {};
@@ -230,7 +230,7 @@
     }
 
     // --- Pareto table ---
-    if (charts.pareto.pareto_table.length) {
+    if (charts.pareto && charts.pareto.pareto_table && charts.pareto.pareto_table.length) {
         s += '<div class="chart-card"><div class="chart-card-header">Pareto Optimal Configurations</div>';
         s += '<div style="padding:12px 20px 4px; color:#1e293b; font-size:0.95em;">These configurations represent the <strong>best possible trade-offs</strong>. Each one is optimal for a different balance of speed, throughput, and GPU cost. No other tested configuration beats any of these on all metrics at once.</div>';
         s += '<div class="chart-card-body" style="padding:0;">';
@@ -366,7 +366,7 @@
         s += '<th style="cursor:pointer;" title="Throughput Mean ÷ Total GPUs (req/s per GPU)" onclick="sortReportTable(\'' + allCfgTableId + '\',9,\'num\')">Efficiency &#x21C5;<br><span style="font-weight:400;font-size:0.75em;color:#64748b;">req/s per GPU</span></th>';
         s += '<th>Manifests</th>';
         s += '</tr>';
-        const paretoNames = new Set(charts.pareto.pareto_table.map(p => p.config_name));
+        const paretoNames = new Set(((charts.pareto && charts.pareto.pareto_table) || []).map(p => p.config_name));
         coreResults.forEach((r, idx) => {
             const cls = paretoNames.has(r.config_name) ? ' class="pareto-row"' : '';
             const rTestId = r.test_id || testIdLookup[r.config_name] || r.config_name;
@@ -452,7 +452,9 @@
     }
     function render(data, ctx) {
         if (typeof Plotly === 'undefined') return;
+        if (!data) return;
         var charts = (data.charts || {});
+        // data null already handled above; charts fallback keeps render safe
         var LAYOUT = { margin: { t: 10, b: 40, l: 50, r: 20 }, height: 350, plot_bgcolor: '#fff' };
         var CONFIG = { responsive: true, displayModeBar: false };
 
