@@ -2391,6 +2391,14 @@ class RecipeOptimizer(
                 self.log(f'BLIS fabric override: {requested_fabric} (user-asserted; hardware did not provide a fabric type)', 'warning')
             else:
                 self.log(f'BLIS fabric override: {requested_fabric}', 'info')
+        # Fabric fallback: real clusters often report eth0 only (no RDMA visible to
+        # the scanner) yet still have an inter-node fabric for BLIS pricing.
+        # Without a fallback every multi-node scenario fails as fabric=None.
+        if not profile.get('fabric') and (cluster_nodes or 0) > 1:
+            profile['fabric'] = 'roce-400g'
+            # Remove the noisy unknown-fabric warning — we now have a synthetic default.
+            profile['warnings'] = [w for w in profile.get('warnings', []) if 'network fabric or link speed is unknown' not in (w or '')]
+            self.log(f"BLIS: fabric unknown for multi-node simulation — defaulting to {profile['fabric']} (set blis_fabric to override)", 'warning')
         for warning in profile['warnings']:
             self.log(f"BLIS: {warning}", 'warning')
         self.log(f"BLIS cluster: hardware={profile['hardware']} gpus_per_node={profile['gpus_per_node']} "
@@ -2401,6 +2409,18 @@ class RecipeOptimizer(
         _blis_home = os.environ.get("BLIS_HOME", "/mnt/storage/blis")
         run_dir = os.path.join(_blis_home, "runs", _safe_run)
         name = _re_run.sub(r'[^A-Za-z0-9_-]', '_', str(test_config.test_id or "blis-test"))[:128]
+        # BLIS does not model DBO/EPLB/all2all — strip them for simulation
+        # (prices without the optimization rather than failing the test)
+        if getattr(test_config, 'enable_dbo', False) or getattr(test_config, 'enable_eplb', False) or getattr(test_config, 'all2all_backend', None):
+            for _fld in ('enable_dbo', 'enable_eplb', 'moe_backend', 'all2all_backend', 'prefill_all2all_backend', 'decode_all2all_backend'):
+                if getattr(test_config, _fld, None):
+                    self.log(f"BLIS: {_fld} not modelled — simulating without it (pricing without the optimization)", 'warning')
+                    try:
+                        setattr(test_config, _fld, False if _fld.startswith('enable_') else None)
+                    except Exception:
+                        pass
+            # Keep gmu accounting honest: EP overhead was subtracted for DBO/EPLB,
+            # but we now run without it — keep the conservative gmu as-is rather than recompute.
         scenario = runner_scenario = BlisRunner(log=self.log)
         scenario = runner_scenario.generate_scenario(
             test_config, name, run_dir,
