@@ -7,293 +7,293 @@
 
                         <!-- EPP Routing Mode — single ticket with Upstream/Custom toggle -->
                         <div style="border:2px solid #cbd5e1;border-radius:12px;overflow:hidden;margin-bottom:20px;background:#fff;">
-                            <div style="background:linear-gradient(135deg,#eef8ff,#f8fafc);padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                            <div style="background:linear-gradient(135deg,#eef8ff,#f8fafc);padding:16px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
                                 <div>
-                                    <div style="font-weight:700;color:#1e293b;font-size:0.95em;">EPP Routing</div>
-                                    <div style="color:#64748b;font-size:0.82em;margin-top:2px;">Upstream defaults or custom scoring — switch to change mode</div>
+                                    <div style="font-weight:700;color:#1e293b;font-size:1.08em;">EPP Routing</div>
+                                    <div style="color:#64748b;font-size:0.95em;margin-top:2px;">Upstream defaults or custom scoring — switch to change mode</div>
                                 </div>
                                 <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                    <span style="font-size:0.82em;color:#64748b;font-weight:600;">Upstream</span>
-                                    <div class="vllm-toggle" id="epp-custom-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');document.getElementById('epp-custom-enabled').checked=on;toggleEppCustomMode(on);" style="margin:0;padding:8px 10px;min-width:64px;justify-content:center;">
+                                    <span style="font-size:0.95em;color:#64748b;font-weight:600;">Upstream</span>
+                                    <div class="vllm-toggle" id="epp-custom-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');document.getElementById('epp-custom-enabled').checked=on;toggleEppCustomMode(on);" style="margin:0;padding:8px 10px;min-width:72px;justify-content:center;">
                                         <input type="checkbox" id="epp-custom-enabled" style="display:none;">
                                         <div class="tgl-sw"></div>
                                     </div>
-                                    <span style="font-size:0.82em;color:#64748b;font-weight:600;">Custom</span>
+                                    <span style="font-size:0.95em;color:#64748b;font-weight:600;">Custom</span>
                                 </div>
                             </div>
                             <!-- Upstream view (shown when Customize OFF) -->
-                            <div id="epp-default-version-section" style="padding:14px 18px;background:#f8fafc;border-top:1px solid #e2e8f0;">
-                                <div style="font-weight:700;color:#1e293b;font-size:0.95em;margin-bottom:6px;">Upstream Default Version</div>
-                                <div style="color:#64748b;font-size:0.82em;margin-bottom:10px;">Which llm-d release's default EPP configuration to deploy when customization is off.</div>
+                            <div id="epp-default-version-section" style="padding:16px 20px;background:#f8fafc;border-top:1px solid #e2e8f0;">
+                                <div style="font-weight:700;color:#1e293b;font-size:1.08em;margin-bottom:6px;">Upstream Default Version</div>
+                                <div style="color:#64748b;font-size:0.95em;margin-bottom:10px;">Which llm-d release's default EPP configuration to deploy when customization is off.</div>
                             <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
-                                <div class="arch-card" data-epp-default="3.6" onclick="setEppDefaultVersion('3.6')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppDefaultVersion('3.6');}" style="border:2px solid #7c3aed;background:linear-gradient(135deg,#faf5ff,#f3e8ff);padding:12px;border-radius:8px;cursor:pointer;text-align:center;user-select:none;">
-                                    <div style="font-weight:700;color:#1e293b;font-size:0.9em;">RHAIIS 3.6</div>
-                                    <div style="font-size:0.75em;color:#64748b;margin-top:3px;">prefix-cache-affinity-filter + token-load-scorer</div>
+                                <div class="arch-card" data-epp-default="3.6" onclick="setEppDefaultVersion('3.6')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppDefaultVersion('3.6');}" style="border:2px solid #7c3aed;background:linear-gradient(135deg,#faf5ff,#f3e8ff);padding:14px;border-radius:8px;cursor:pointer;text-align:center;user-select:none;">
+                                    <div style="font-weight:700;color:#1e293b;font-size:1.02em;">RHAIIS 3.6</div>
+                                    <div style="font-size:0.88em;color:#64748b;margin-top:3px;">prefix-cache-affinity-filter + token-load-scorer</div>
                                 </div>
-                                <div class="arch-card" data-epp-default="3.5" onclick="setEppDefaultVersion('3.5')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppDefaultVersion('3.5');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:8px;cursor:pointer;text-align:center;user-select:none;">
-                                    <div style="font-weight:700;color:#1e293b;font-size:0.9em;">RHAIIS 3.5</div>
-                                    <div style="font-size:0.75em;color:#64748b;margin-top:3px;">queue(2) + kv-cache(2) + prefix-cache(3)</div>
+                                <div class="arch-card" data-epp-default="3.5" onclick="setEppDefaultVersion('3.5')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppDefaultVersion('3.5');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:8px;cursor:pointer;text-align:center;user-select:none;">
+                                    <div style="font-weight:700;color:#1e293b;font-size:1.02em;">RHAIIS 3.5</div>
+                                    <div style="font-size:0.88em;color:#64748b;margin-top:3px;">queue(2) + kv-cache(2) + prefix-cache(3)</div>
                                 </div>
                             </div>
                         </div>
                         <div id="epp-custom-section" style="display:none;">
                         <!-- EPP Preset Selection -->
                         <div style="border:2px solid #6366f1;border-radius:12px;overflow:hidden;margin-bottom:12px;background:#fff;">
-                            <div style="background:linear-gradient(135deg,#eef2ff,#e0e7ff);padding:14px 18px;">
-                                <div style="font-weight:700;color:#3730a3;font-size:1em;">Scoring Strategy</div>
-                                <div style="color:#4338ca;font-size:0.82em;margin-top:3px;line-height:1.4;">How the gateway scores each pod. Pick a preset or tune manually — <strong>Auto</strong> looks at <em>your</em> workload shape (ISL/OSL, cache %, turns, LoRA).</div>
+                            <div style="background:linear-gradient(135deg,#eef2ff,#e0e7ff);padding:16px 20px;">
+                                <div style="font-weight:700;color:#3730a3;font-size:1.10em;">Scoring Strategy</div>
+                                <div style="color:#4338ca;font-size:0.95em;margin-top:3px;line-height:1.4;">How the gateway scores each pod. Pick a preset or tune manually — <strong>Auto</strong> looks at <em>your</em> workload shape (ISL/OSL, cache %, turns, LoRA).</div>
                             </div>
-                            <div style="padding:14px;">
+                            <div style="padding:16px;">
                                 <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px;">
-                                    <div class="arch-card" data-epp="auto" onclick="setEppPreset('auto')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('auto');}" style="border:2px solid #7c3aed;background:linear-gradient(135deg,#faf5ff,#f3e8ff);padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
+                                    <div class="arch-card" data-epp="auto" onclick="setEppPreset('auto')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('auto');}" style="border:2px solid #7c3aed;background:linear-gradient(135deg,#faf5ff,#f3e8ff);padding:14px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
                                         <div style="display:flex;align-items:center;gap:6px;justify-content:center;flex-wrap:wrap;">
-                                            <span style="font-size:1.05em;">🧮</span>
-                                            <span style="font-weight:700;color:#1e293b;font-size:0.92em;">Auto</span>
-                                            <span style="background:#7c3aed;color:#fff;font-size:0.6em;font-weight:700;padding:2px 6px;border-radius:999px;">WORKLOAD-AWARE</span>
+                                            <span style="font-size:1.15em;">🧮</span>
+                                            <span style="font-weight:700;color:#1e293b;font-size:1.05em;">Auto</span>
+                                            <span style="background:#7c3aed;color:#fff;font-size:0.75em;font-weight:700;padding:2px 6px;border-radius:999px;">WORKLOAD-AWARE</span>
                                         </div>
-                                        <div style="font-size:0.72em;color:#7c3aed;margin-top:5px;font-weight:600;">Tailored to ISL/OSL, cache & LoRA</div>
-                                        <div style="margin-top:8px;font-size:0.7em;color:#64748b;text-align:center;">dynamic weights · tuned from workload</div>
+                                        <div style="font-size:0.87em;color:#7c3aed;margin-top:5px;font-weight:600;">Tailored to ISL/OSL, cache & LoRA</div>
+                                        <div style="margin-top:8px;font-size:0.85em;color:#64748b;text-align:center;">dynamic weights · tuned from workload</div>
                                     </div>
-                                    <div class="arch-card" data-epp="balanced" onclick="setEppPreset('balanced')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('balanced');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
-                                        <div style="font-weight:700;color:#1e293b;font-size:0.9em;">Balanced</div>
-                                        <div style="margin-top:6px;font-size:0.7em;color:#475569;text-align:center;line-height:1.5;"><span style="color:#64748b;">cache</span> <span style="font-weight:700;color:#1e293b;">3</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">kv</span> <span style="font-weight:700;color:#1e293b;">2</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">queue</span> <span style="font-weight:700;color:#1e293b;">2</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">active</span> <span style="font-weight:700;color:#1e293b;">2</span></div>
-                                        <div style="font-size:0.68em;color:#059669;margin-top:6px;font-weight:600;">✓ Recommended — most workloads</div>
+                                    <div class="arch-card" data-epp="balanced" onclick="setEppPreset('balanced')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('balanced');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:1.02em;">Balanced</div>
+                                        <div style="margin-top:6px;font-size:0.85em;color:#475569;text-align:center;line-height:1.5;"><span style="color:#64748b;">cache</span> <span style="font-weight:700;color:#1e293b;">3</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">kv</span> <span style="font-weight:700;color:#1e293b;">2</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">queue</span> <span style="font-weight:700;color:#1e293b;">2</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">active</span> <span style="font-weight:700;color:#1e293b;">2</span></div>
+                                        <div style="font-size:0.82em;color:#059669;margin-top:6px;font-weight:600;">✓ Recommended — most workloads</div>
                                     </div>
-                                    <div class="arch-card" data-epp="cache_optimized" onclick="setEppPreset('cache_optimized')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('cache_optimized');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
-                                        <div style="font-weight:700;color:#1e293b;font-size:0.9em;">Cache Optimized</div>
-                                        <div style="margin-top:6px;font-size:0.7em;color:#475569;text-align:center;line-height:1.5;"><span style="color:#64748b;">cache</span> <span style="font-weight:700;color:#1e293b;">5</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">kv</span> <span style="font-weight:700;color:#1e293b;">1</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">queue</span> <span style="font-weight:700;color:#1e293b;">2</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">active</span> <span style="font-weight:700;color:#1e293b;">1</span></div>
-                                        <div style="font-size:0.68em;color:#64748b;margin-top:6px;">Prefix cache heavy</div>
+                                    <div class="arch-card" data-epp="cache_optimized" onclick="setEppPreset('cache_optimized')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('cache_optimized');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:1.02em;">Cache Optimized</div>
+                                        <div style="margin-top:6px;font-size:0.85em;color:#475569;text-align:center;line-height:1.5;"><span style="color:#64748b;">cache</span> <span style="font-weight:700;color:#1e293b;">5</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">kv</span> <span style="font-weight:700;color:#1e293b;">1</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">queue</span> <span style="font-weight:700;color:#1e293b;">2</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">active</span> <span style="font-weight:700;color:#1e293b;">1</span></div>
+                                        <div style="font-size:0.82em;color:#64748b;margin-top:6px;">Prefix cache heavy</div>
                                     </div>
                                 </div>
                                 <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px;">
-                                    <div class="arch-card" data-epp="queue_balanced" onclick="setEppPreset('queue_balanced')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('queue_balanced');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
-                                        <div style="font-weight:700;color:#1e293b;font-size:0.9em;">Queue Balanced</div>
-                                        <div style="margin-top:6px;font-size:0.7em;color:#475569;text-align:center;line-height:1.5;"><span style="color:#64748b;">cache</span> <span style="font-weight:700;color:#1e293b;">1</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">kv</span> <span style="font-weight:700;color:#1e293b;">1</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">queue</span> <span style="font-weight:700;color:#1e293b;">3</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">active</span> <span style="font-weight:700;color:#1e293b;">3</span></div>
-                                        <div style="font-size:0.68em;color:#64748b;margin-top:6px;">Diverse prompts</div>
+                                    <div class="arch-card" data-epp="queue_balanced" onclick="setEppPreset('queue_balanced')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('queue_balanced');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:1.02em;">Queue Balanced</div>
+                                        <div style="margin-top:6px;font-size:0.85em;color:#475569;text-align:center;line-height:1.5;"><span style="color:#64748b;">cache</span> <span style="font-weight:700;color:#1e293b;">1</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">kv</span> <span style="font-weight:700;color:#1e293b;">1</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">queue</span> <span style="font-weight:700;color:#1e293b;">3</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">active</span> <span style="font-weight:700;color:#1e293b;">3</span></div>
+                                        <div style="font-size:0.82em;color:#64748b;margin-top:6px;">Diverse prompts</div>
                                     </div>
-                                    <div class="arch-card" data-epp="latency_aware" onclick="setEppPreset('latency_aware')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('latency_aware');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
-                                        <div style="font-weight:700;color:#1e293b;font-size:0.9em;">Latency Aware</div>
-                                        <div style="margin-top:6px;font-size:0.7em;color:#475569;text-align:center;line-height:1.5;"><span style="color:#64748b;">cache</span> <span style="font-weight:700;color:#1e293b;">3</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">kv</span> <span style="font-weight:700;color:#1e293b;">2</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">slo</span> <span style="font-weight:700;color:#1e293b;">3</span></div>
-                                        <div style="font-size:0.68em;color:#92400e;margin-top:6px;">With latency SLA</div>
+                                    <div class="arch-card" data-epp="latency_aware" onclick="setEppPreset('latency_aware')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('latency_aware');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:1.02em;">Latency Aware</div>
+                                        <div style="margin-top:6px;font-size:0.85em;color:#475569;text-align:center;line-height:1.5;"><span style="color:#64748b;">cache</span> <span style="font-weight:700;color:#1e293b;">3</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">kv</span> <span style="font-weight:700;color:#1e293b;">2</span> <span style="color:#cbd5e1;">·</span> <span style="color:#64748b;">slo</span> <span style="font-weight:700;color:#1e293b;">3</span></div>
+                                        <div style="font-size:0.82em;color:#92400e;margin-top:6px;">With latency SLA</div>
                                     </div>
-                                    <div class="arch-card" data-epp="custom" onclick="setEppPreset('custom')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('custom');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
-                                        <div style="font-weight:700;color:#1e293b;font-size:0.9em;">🔧 Custom</div>
-                                        <div style="font-size:0.72em;color:#64748b;margin-top:4px;">Pick plugins & weights</div>
-                                        <div style="font-size:0.68em;color:#64748b;margin-top:4px;">Full manual control</div>
+                                    <div class="arch-card" data-epp="custom" onclick="setEppPreset('custom')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('custom');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:1.02em;">🔧 Custom</div>
+                                        <div style="font-size:0.87em;color:#64748b;margin-top:4px;">Pick plugins & weights</div>
+                                        <div style="font-size:0.82em;color:#64748b;margin-top:4px;">Full manual control</div>
                                     </div>
                                 </div>
 
                                 <!-- Auto EPP weight derivation preview -->
                                 <div id="epp-auto-preview" style="display:none;background:#fff;border:1px solid #d8b4fe;border-radius:10px;overflow:hidden;margin-bottom:12px;">
-                                    <div style="padding:12px 14px;background:linear-gradient(135deg,#faf5ff,#f3e8ff);border-bottom:1px solid #e9d5ff;display:flex;align-items:center;gap:8px;">
-                                        <span style="font-size:1.05em;">✨</span>
-                                        <span style="font-weight:700;color:#581c87;font-size:0.88em;">Auto-Derived Weights</span>
-                                        <span style="margin-left:auto;background:#fff;color:#7c3aed;font-size:0.62em;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid #d8b4fe;">from workload inputs</span>
+                                    <div style="padding:14px 16px;background:linear-gradient(135deg,#faf5ff,#f3e8ff);border-bottom:1px solid #e9d5ff;display:flex;align-items:center;gap:8px;">
+                                        <span style="font-size:1.15em;">✨</span>
+                                        <span style="font-weight:700;color:#581c87;font-size:1.00em;">Auto-Derived Weights</span>
+                                        <span style="margin-left:auto;background:#fff;color:#7c3aed;font-size:0.78em;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid #d8b4fe;">from workload inputs</span>
                                     </div>
-                                    <div style="padding:12px 14px;background:#f8fafc;">
-                                        <div style="font-size:0.66em;font-weight:700;letter-spacing:0.07em;color:#475569;margin-bottom:6px;">WEIGHTS</div>
+                                    <div style="padding:14px 16px;background:#f8fafc;">
+                                        <div style="font-size:0.80em;font-weight:700;letter-spacing:0.07em;color:#475569;margin-bottom:6px;">WEIGHTS</div>
                                         <div id="epp-auto-weights" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
-                                        <div style="font-size:0.66em;font-weight:700;letter-spacing:0.07em;color:#475569;margin:12px 0 6px;">WHY THESE VALUES</div>
+                                        <div style="font-size:0.80em;font-weight:700;letter-spacing:0.07em;color:#475569;margin:12px 0 6px;">WHY THESE VALUES</div>
                                         <div id="epp-auto-reasons" style="display:grid;gap:6px;"></div>
                                     </div>
                                 </div>
 
                                 <!-- Auto-suggestion banner -->
-                                <div id="epp-auto-suggestion" style="display:none;background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:10px 12px;margin-bottom:12px;display:flex;gap:8px;align-items:flex-start;">
-                                    <span style="font-size:1em;flex-shrink:0;">💡</span>
-                                    <div style="flex:1;font-size:0.82em;color:#166534;line-height:1.4;"><strong>Suggestion:</strong> <span id="epp-suggestion-text"></span></div>
+                                <div id="epp-auto-suggestion" style="display:none;background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:14px 16px;margin-bottom:12px;display:flex;gap:8px;align-items:flex-start;">
+                                    <span style="font-size:1.10em;flex-shrink:0;">💡</span>
+                                    <div style="flex:1;font-size:0.95em;color:#166534;line-height:1.4;"><strong>Suggestion:</strong> <span id="epp-suggestion-text"></span></div>
                                 </div>
 
                                 <!-- Custom mode: Plugin & Weight editor -->
                                 <div id="epp-custom-editor" style="display:none;">
                                     <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
-                                        <div style="padding:16px 18px;border-bottom:1px solid #f1f5f9;background:linear-gradient(135deg,#fafaff,#f8fafc);">
-                                            <div style="font-weight:700;color:#1e293b;font-size:0.95em;">Scoring Plugins</div>
-                                            <div style="color:#64748b;font-size:0.82em;margin-top:4px;">Pick which signals the gateway uses to score each pod. Enable a plugin to include it in the score, then tune its weight — higher = more influence on routing.</div>
+                                        <div style="padding:18px 20px;border-bottom:1px solid #f1f5f9;background:linear-gradient(135deg,#fafaff,#f8fafc);">
+                                            <div style="font-weight:700;color:#1e293b;font-size:1.08em;">Scoring Plugins</div>
+                                            <div style="color:#64748b;font-size:0.95em;margin-top:4px;">Pick which signals the gateway uses to score each pod. Enable a plugin to include it in the score, then tune its weight — higher = more influence on routing.</div>
                                         </div>
                                         <div style="padding:14px 14px 16px;background:#f8fafc;">
 
                                             <!-- Group: Cache & Prefix -->
-                                            <div style="font-size:0.7em;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin:2px 0 8px;">Cache &amp; Prefix</div>
+                                            <div style="font-size:0.85em;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin:2px 0 8px;">Cache &amp; Prefix</div>
                                             <div style="display:grid;gap:8px;margin-bottom:14px;">
-                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;transition:border-color 0.15s;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:16px 18px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;transition:border-color 0.15s;">
                                                     <input type="checkbox" id="epp-plugin-prefix-cache" checked onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                     <div style="flex:1;min-width:0;">
-                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">prefix-cache-scorer <span style="background:#eef2ff;color:#4338ca;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #c7d2fe;">PRIMARY</span></div>
-                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Routes to pods that already have parts of the prompt cached in GPU memory.</div>
+                                                        <div style="font-weight:600;color:#1e293b;font-size:1.00em;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">prefix-cache-scorer <span style="background:#eef2ff;color:#4338ca;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #c7d2fe;">PRIMARY</span></div>
+                                                        <div style="color:#64748b;font-size:0.92em;margin-top:2px;line-height:1.4;">Routes to pods that already have parts of the prompt cached in GPU memory.</div>
                                                     </div>
                                                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
-                                                        <input type="number" id="epp-weight-prefix-cache" value="3" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                        <span style="font-size:0.85em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-prefix-cache" value="3" min="0" max="10" step="0.5" style="width:72px;text-align:center;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:1.00em;" onchange="updateEppCustom()">
                                                     </div>
                                                 </div>
-                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:16px 18px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
                                                     <input type="checkbox" id="epp-plugin-precise-prefix-cache" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                     <div style="flex:1;min-width:0;">
-                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">precise-prefix-cache-scorer <span style="background:#fef3c7;color:#92400e;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fcd34d;">PRECISE</span></div>
-                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Tracks KV cache state in real time for exact prefix match scoring. More accurate but higher overhead.</div>
+                                                        <div style="font-weight:600;color:#1e293b;font-size:1.00em;">precise-prefix-cache-scorer <span style="background:#fef3c7;color:#92400e;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fcd34d;">PRECISE</span></div>
+                                                        <div style="color:#64748b;font-size:0.92em;margin-top:2px;line-height:1.4;">Tracks KV cache state in real time for exact prefix match scoring. More accurate but higher overhead.</div>
                                                     </div>
                                                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
-                                                        <input type="number" id="epp-weight-precise-prefix-cache" value="3" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                        <span style="font-size:0.85em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-precise-prefix-cache" value="3" min="0" max="10" step="0.5" style="width:72px;text-align:center;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:1.00em;" onchange="updateEppCustom()">
                                                     </div>
                                                 </div>
-                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:16px 18px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
                                                     <input type="checkbox" id="epp-plugin-kv-cache" checked onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                     <div style="flex:1;min-width:0;">
-                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">kv-cache-utilization-scorer</div>
-                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Favors pods with more free KV cache — can handle longer sequences.</div>
+                                                        <div style="font-weight:600;color:#1e293b;font-size:1.00em;">kv-cache-utilization-scorer</div>
+                                                        <div style="color:#64748b;font-size:0.92em;margin-top:2px;line-height:1.4;">Favors pods with more free KV cache — can handle longer sequences.</div>
                                                     </div>
                                                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
-                                                        <input type="number" id="epp-weight-kv-cache" value="2" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                        <span style="font-size:0.85em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-kv-cache" value="2" min="0" max="10" step="0.5" style="width:72px;text-align:center;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:1.00em;" onchange="updateEppCustom()">
                                                     </div>
                                                 </div>
-                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:16px 18px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
                                                     <input type="checkbox" id="epp-plugin-no-hit-lru" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                     <div style="flex:1;min-width:0;">
-                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">no-hit-lru-scorer</div>
-                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">For cold requests with no cache hits, spreads load by least-recently-used.</div>
+                                                        <div style="font-weight:600;color:#1e293b;font-size:1.00em;">no-hit-lru-scorer</div>
+                                                        <div style="color:#64748b;font-size:0.92em;margin-top:2px;line-height:1.4;">For cold requests with no cache hits, spreads load by least-recently-used.</div>
                                                     </div>
                                                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
-                                                        <input type="number" id="epp-weight-no-hit-lru" value="1" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                        <span style="font-size:0.85em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-no-hit-lru" value="1" min="0" max="10" step="0.5" style="width:72px;text-align:center;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:1.00em;" onchange="updateEppCustom()">
                                                     </div>
                                                 </div>
                                             </div>
 
                                             <!-- Group: Load & Queue -->
-                                            <div style="font-size:0.7em;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin:2px 0 8px;">Load &amp; Queue</div>
+                                            <div style="font-size:0.85em;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin:2px 0 8px;">Load &amp; Queue</div>
                                             <div style="display:grid;gap:8px;margin-bottom:14px;">
-                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:16px 18px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
                                                     <input type="checkbox" id="epp-plugin-queue" checked onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                     <div style="flex:1;min-width:0;">
-                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">queue-scorer <span style="background:#f0fdf4;color:#15803d;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #86efac;">RECOMMENDED</span></div>
-                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Favors pods with shorter request queues. Prevents overloading a single pod.</div>
+                                                        <div style="font-weight:600;color:#1e293b;font-size:1.00em;">queue-scorer <span style="background:#f0fdf4;color:#15803d;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #86efac;">RECOMMENDED</span></div>
+                                                        <div style="color:#64748b;font-size:0.92em;margin-top:2px;line-height:1.4;">Favors pods with shorter request queues. Prevents overloading a single pod.</div>
                                                     </div>
                                                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
-                                                        <input type="number" id="epp-weight-queue" value="2" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                        <span style="font-size:0.85em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-queue" value="2" min="0" max="10" step="0.5" style="width:72px;text-align:center;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:1.00em;" onchange="updateEppCustom()">
                                                     </div>
                                                 </div>
-                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:16px 18px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
                                                     <input type="checkbox" id="epp-plugin-active-request" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                     <div style="flex:1;min-width:0;">
-                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">active-request-scorer</div>
-                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Scores by in-flight requests. Load-aware alternative to queue-scorer.</div>
+                                                        <div style="font-weight:600;color:#1e293b;font-size:1.00em;">active-request-scorer</div>
+                                                        <div style="color:#64748b;font-size:0.92em;margin-top:2px;line-height:1.4;">Scores by in-flight requests. Load-aware alternative to queue-scorer.</div>
                                                     </div>
                                                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
-                                                        <input type="number" id="epp-weight-active-request" value="2" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                        <span style="font-size:0.85em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-active-request" value="2" min="0" max="10" step="0.5" style="width:72px;text-align:center;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:1.00em;" onchange="updateEppCustom()">
                                                     </div>
                                                 </div>
-                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:16px 18px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
                                                     <input type="checkbox" id="epp-plugin-token-load" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                     <div style="flex:1;min-width:0;">
-                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">token-load-scorer</div>
-                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Scores by total token load (prefill + decode). For disaggregated prefill scheduling.</div>
+                                                        <div style="font-weight:600;color:#1e293b;font-size:1.00em;">token-load-scorer</div>
+                                                        <div style="color:#64748b;font-size:0.92em;margin-top:2px;line-height:1.4;">Scores by total token load (prefill + decode). For disaggregated prefill scheduling.</div>
                                                     </div>
                                                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
-                                                        <input type="number" id="epp-weight-token-load" value="1" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                        <span style="font-size:0.85em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-token-load" value="1" min="0" max="10" step="0.5" style="width:72px;text-align:center;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:1.00em;" onchange="updateEppCustom()">
                                                     </div>
                                                 </div>
-                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:16px 18px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
                                                     <input type="checkbox" id="epp-plugin-load-aware" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                     <div style="flex:1;min-width:0;">
-                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">load-aware-scorer <span style="background:#fef2f2;color:#991b1b;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fecaca;">LEGACY</span></div>
-                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Composite legacy scorer — only queue depth. Redundant with queue-scorer; use one or the other.</div>
+                                                        <div style="font-weight:600;color:#1e293b;font-size:1.00em;">load-aware-scorer <span style="background:#fef2f2;color:#991b1b;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fecaca;">LEGACY</span></div>
+                                                        <div style="color:#64748b;font-size:0.92em;margin-top:2px;line-height:1.4;">Composite legacy scorer — only queue depth. Redundant with queue-scorer; use one or the other.</div>
                                                     </div>
                                                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
-                                                        <input type="number" id="epp-weight-load-aware" value="1" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                        <span style="font-size:0.85em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-load-aware" value="1" min="0" max="10" step="0.5" style="width:72px;text-align:center;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:1.00em;" onchange="updateEppCustom()">
                                                     </div>
                                                 </div>
-                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:16px 18px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
                                                     <input type="checkbox" id="epp-plugin-slo" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                     <div style="flex:1;min-width:0;">
-                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">latency-scorer <span style="background:#fffbeb;color:#92400e;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fcd34d;">SLO</span></div>
-                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Uses predicted latency to meet SLO. Requires latency SLA enabled.</div>
+                                                        <div style="font-weight:600;color:#1e293b;font-size:1.00em;">latency-scorer <span style="background:#fffbeb;color:#92400e;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fcd34d;">SLO</span></div>
+                                                        <div style="color:#64748b;font-size:0.92em;margin-top:2px;line-height:1.4;">Uses predicted latency to meet SLO. Requires latency SLA enabled.</div>
                                                     </div>
                                                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
-                                                        <input type="number" id="epp-weight-slo" value="3" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                        <span style="font-size:0.85em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-slo" value="3" min="0" max="10" step="0.5" style="width:72px;text-align:center;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:1.00em;" onchange="updateEppCustom()">
                                                     </div>
                                                 </div>
                                             </div>
 
                                             <!-- Group: Session & LoRA -->
-                                            <div style="font-size:0.7em;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin:2px 0 8px;">Session &amp; LoRA</div>
+                                            <div style="font-size:0.85em;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin:2px 0 8px;">Session &amp; LoRA</div>
                                             <div style="display:grid;gap:8px;margin-bottom:14px;">
-                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:16px 18px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
                                                     <input type="checkbox" id="epp-plugin-session-aware" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                     <div style="flex:1;min-width:0;">
-                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">session-affinity</div>
-                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Keeps same-session requests on the same pod. For LoRA: adapter requests stay on their home pod. <span style="color:#7c3aed;font-weight:600;">Filter</span>=hard pin · <span style="color:#0891b2;font-weight:600;">Scorer</span>=soft preference.</div>
+                                                        <div style="font-weight:600;color:#1e293b;font-size:1.00em;">session-affinity</div>
+                                                        <div style="color:#64748b;font-size:0.92em;margin-top:2px;line-height:1.4;">Keeps same-session requests on the same pod. For LoRA: adapter requests stay on their home pod. <span style="color:#7c3aed;font-weight:600;">Filter</span>=hard pin · <span style="color:#0891b2;font-weight:600;">Scorer</span>=soft preference.</div>
                                                     </div>
                                                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;max-width:220px;">
-                                                        <select id="epp-session-affinity-mode" onchange="updateEppCustom()" style="padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font-size:0.82em;font-weight:600;color:#334155;">
+                                                        <select id="epp-session-affinity-mode" onchange="updateEppCustom()" style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font-size:0.95em;font-weight:600;color:#334155;">
                                                             <option value="filter" selected>Filter (force)</option>
                                                             <option value="scorer">Scorer (load-aware)</option>
                                                         </select>
                                                         <div style="display:flex;align-items:center;gap:6px;">
-                                                            <span style="font-size:0.7em;color:#94a3b8;font-weight:700;">WEIGHT</span>
-                                                            <input type="number" id="epp-weight-session-aware" value="2" min="0" max="10" step="0.5" style="width:56px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                            <span style="font-size:0.85em;color:#94a3b8;font-weight:700;">WEIGHT</span>
+                                                            <input type="number" id="epp-weight-session-aware" value="2" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:1.00em;" onchange="updateEppCustom()">
                                                         </div>
                                                     </div>
                                                 </div>
-                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:16px 18px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
                                                     <input type="checkbox" id="epp-plugin-header-label-affinity" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                     <div style="flex:1;min-width:0;">
-                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">header-label-affinity-scorer <span style="background:#faf5ff;color:#7c3aed;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #d8b4fe;">NEW</span></div>
-                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Routes by <code style="background:#f1f5f9;padding:1px 4px;border-radius:4px;">x-llm-d-adapter</code> header — same adapter lands on same pod (RFE-2527).</div>
+                                                        <div style="font-weight:600;color:#1e293b;font-size:1.00em;">header-label-affinity-scorer <span style="background:#faf5ff;color:#7c3aed;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #d8b4fe;">NEW</span></div>
+                                                        <div style="color:#64748b;font-size:0.92em;margin-top:2px;line-height:1.4;">Routes by <code style="background:#f1f5f9;padding:1px 4px;border-radius:4px;">x-llm-d-adapter</code> header — same adapter lands on same pod (RFE-2527).</div>
                                                     </div>
                                                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
-                                                        <input type="number" id="epp-weight-header-label-affinity" value="3" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                        <span style="font-size:0.85em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-header-label-affinity" value="3" min="0" max="10" step="0.5" style="width:72px;text-align:center;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:1.00em;" onchange="updateEppCustom()">
                                                     </div>
                                                 </div>
                                             </div>
 
                                             <!-- Group: Affinity Filter -->
-                                            <div style="font-size:0.7em;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin:2px 0 8px;">Affinity Filter</div>
+                                            <div style="font-size:0.85em;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin:2px 0 8px;">Affinity Filter</div>
                                             <div style="background:#fff;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;">
-                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:14px 16px;">
                                                     <input type="checkbox" id="epp-plugin-prefix-cache-affinity" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                     <div style="flex:1;min-width:0;">
-                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">prefix-cache-affinity-filter <span style="background:#e0f2fe;color:#0369a1;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">FILTER</span></div>
-                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Sticky prefix-cache routing. Breaks stickiness when TTFT penalty exceeds threshold; exploration warms cold pods.</div>
+                                                        <div style="font-weight:600;color:#1e293b;font-size:1.00em;">prefix-cache-affinity-filter <span style="background:#e0f2fe;color:#0369a1;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">FILTER</span></div>
+                                                        <div style="color:#64748b;font-size:0.92em;margin-top:2px;line-height:1.4;">Sticky prefix-cache routing. Breaks stickiness when TTFT penalty exceeds threshold; exploration warms cold pods.</div>
                                                     </div>
-                                                    <span style="font-size:0.72em;color:#94a3b8;font-weight:600;background:#f1f5f9;padding:4px 8px;border-radius:999px;border:1px solid #e2e8f0;white-space:nowrap;">no weight — filter</span>
+                                                    <span style="font-size:0.87em;color:#94a3b8;font-weight:600;background:#f1f5f9;padding:4px 8px;border-radius:999px;border:1px solid #e2e8f0;white-space:nowrap;">no weight — filter</span>
                                                 </div>
-                                                <div style="padding:12px 14px;background:#f8fafc;border-top:1px solid #f1f5f9;">
+                                                <div style="padding:14px 16px;background:#f8fafc;border-top:1px solid #f1f5f9;">
                                                     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">
                                                         <label style="display:flex;flex-direction:column;gap:4px;">
-                                                            <span style="font-size:0.72em;font-weight:700;letter-spacing:0.04em;color:#334155;">PEAK PREFILL</span>
+                                                            <span style="font-size:0.87em;font-weight:700;letter-spacing:0.04em;color:#334155;">PEAK PREFILL</span>
                                                             <div style="display:flex;align-items:center;gap:6px;">
-                                                                <input type="number" id="epp-param-peak-prefill-throughput" value="9866" min="0" max="100000" step="1" style="flex:1;padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;font-weight:600;" onchange="updateEppCustom()" title="Peak prefill throughput (tokens/sec)">
-                                                                <span style="font-size:0.75em;color:#64748b;font-weight:600;">tok/s</span>
+                                                                <input type="number" id="epp-param-peak-prefill-throughput" value="9866" min="0" max="100000" step="1" style="flex:1;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;font-weight:600;" onchange="updateEppCustom()" title="Peak prefill throughput (tokens/sec)">
+                                                                <span style="font-size:0.88em;color:#64748b;font-weight:600;">tok/s</span>
                                                             </div>
                                                         </label>
                                                         <label style="display:flex;flex-direction:column;gap:4px;">
-                                                            <span style="font-size:0.72em;font-weight:700;letter-spacing:0.04em;color:#334155;">MAX TTFT PENALTY</span>
+                                                            <span style="font-size:0.87em;font-weight:700;letter-spacing:0.04em;color:#334155;">MAX TTFT PENALTY</span>
                                                             <div style="display:flex;align-items:center;gap:6px;">
-                                                                <input type="number" id="epp-param-max-ttft-penalty" value="18000" min="0" max="60000" step="100" style="flex:1;padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;font-weight:600;" onchange="updateEppCustom()" title="Break stickiness when cached pod TTFT exceeds cold pod by this">
-                                                                <span style="font-size:0.75em;color:#64748b;font-weight:600;">ms</span>
+                                                                <input type="number" id="epp-param-max-ttft-penalty" value="18000" min="0" max="60000" step="100" style="flex:1;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;font-weight:600;" onchange="updateEppCustom()" title="Break stickiness when cached pod TTFT exceeds cold pod by this">
+                                                                <span style="font-size:0.88em;color:#64748b;font-weight:600;">ms</span>
                                                             </div>
                                                         </label>
                                                         <label style="display:flex;flex-direction:column;gap:4px;">
-                                                            <span style="font-size:0.72em;font-weight:700;letter-spacing:0.04em;color:#334155;">EXPLORATION PROB</span>
+                                                            <span style="font-size:0.87em;font-weight:700;letter-spacing:0.04em;color:#334155;">EXPLORATION PROB</span>
                                                             <div style="display:flex;align-items:center;gap:6px;">
-                                                                <input type="number" id="epp-param-exploration-probability" value="0" min="0" max="1" step="0.05" style="flex:1;padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;font-weight:600;" onchange="updateEppCustom()" title="Fraction that skips affinity gate">
-                                                                <span style="font-size:0.75em;color:#64748b;font-weight:600;">0–1</span>
+                                                                <input type="number" id="epp-param-exploration-probability" value="0" min="0" max="1" step="0.05" style="flex:1;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;font-weight:600;" onchange="updateEppCustom()" title="Fraction that skips affinity gate">
+                                                                <span style="font-size:0.88em;color:#64748b;font-weight:600;">0–1</span>
                                                             </div>
                                                         </label>
                                                         <label style="display:flex;flex-direction:column;gap:4px;">
-                                                            <span style="font-size:0.72em;font-weight:700;letter-spacing:0.04em;color:#334155;">AFFINITY THRESHOLD</span>
+                                                            <span style="font-size:0.87em;font-weight:700;letter-spacing:0.04em;color:#334155;">AFFINITY THRESHOLD</span>
                                                             <div style="display:flex;align-items:center;gap:6px;">
-                                                                <input type="number" id="epp-param-affinity-threshold" value="0.8" min="0" max="1" step="0.05" style="flex:1;padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;font-weight:600;" onchange="updateEppCustom()" title="Score above which pod is considered sticky">
-                                                                <span style="font-size:0.75em;color:#64748b;font-weight:600;">0–1</span>
+                                                                <input type="number" id="epp-param-affinity-threshold" value="0.8" min="0" max="1" step="0.05" style="flex:1;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;font-weight:600;" onchange="updateEppCustom()" title="Score above which pod is considered sticky">
+                                                                <span style="font-size:0.88em;color:#64748b;font-weight:600;">0–1</span>
                                                             </div>
                                                         </label>
                                                     </div>
@@ -301,14 +301,14 @@
                                             </div>
 
                                             <!-- LRU Capacity -->
-                                            <div style="margin-top:12px;display:flex;align-items:center;gap:10px;padding:12px 14px;background:#fff;border:1px dashed #cbd5e1;border-radius:10px;">
+                                            <div style="margin-top:12px;display:flex;align-items:center;gap:10px;padding:14px 16px;background:#fff;border:1px dashed #cbd5e1;border-radius:10px;">
                                                 <input type="checkbox" id="epp-param-lru-capacity-enabled" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
                                                 <div style="flex:1;">
-                                                    <div style="font-weight:600;color:#1e293b;font-size:0.87em;">LRU Capacity Per Server</div>
-                                                    <div style="color:#64748b;font-size:0.75em;margin-top:1px;">Approx-prefix-cache producer — blocks per server</div>
+                                                    <div style="font-weight:600;color:#1e293b;font-size:1.00em;">LRU Capacity Per Server</div>
+                                                    <div style="color:#64748b;font-size:0.88em;margin-top:1px;">Approx-prefix-cache producer — blocks per server</div>
                                                 </div>
-                                                <input type="number" id="epp-param-lru-capacity" value="4000000" min="1000" max="100000000" step="1000" style="width:120px;padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;text-align:center;font-weight:600;" onchange="updateEppCustom()">
-                                                <span style="font-size:0.75em;color:#64748b;font-weight:600;">blocks</span>
+                                                <input type="number" id="epp-param-lru-capacity" value="4000000" min="1000" max="100000000" step="1000" style="width:132px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;text-align:center;font-weight:600;" onchange="updateEppCustom()">
+                                                <span style="font-size:0.88em;color:#64748b;font-weight:600;">blocks</span>
                                             </div>
 
                                         </div>
@@ -327,115 +327,115 @@
 <!-- EPP Affinity Calibration toggle -->
                         <!-- EPP Benchmarking (optional) — hidden in single_test mode -->
                         <div id="sweep-epp-section" class="testing-only" style="border:2px solid #d97706;border-radius:12px;overflow:hidden;margin-bottom:20px;background:#fff;">
-                            <div style="background:linear-gradient(135deg,#fffbeb,#fef3c7);padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                            <div style="background:linear-gradient(135deg,#fffbeb,#fef3c7);padding:16px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
                                 <div style="flex:1;min-width:0;">
-                                    <div style="font-weight:700;color:#92400e;font-size:0.95em;">EPP Routing Auto-Tuning</div>
-                                    <div style="color:#a16207;font-size:0.82em;margin-top:2px;">Automatically finds the best routing — plugin composition, picker strategy, affinity filter and scorer weights — instead of only nudging weights. Short screening runs pick the winner, then it’s re-validated at full duration.</div>
+                                    <div style="font-weight:700;color:#92400e;font-size:1.08em;">EPP Routing Auto-Tuning</div>
+                                    <div style="color:#a16207;font-size:0.95em;margin-top:2px;">Automatically finds the best routing — plugin composition, picker strategy, affinity filter and scorer weights — instead of only nudging weights. Short screening runs pick the winner, then it’s re-validated at full duration.</div>
                                 </div>
                                 <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                    <span style="font-size:0.82em;color:#92400e;font-weight:600;">Off</span>
-                                    <div class="vllm-toggle" id="epp-benchmark-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');document.getElementById('epp-benchmark-enabled').checked=on;toggleEppBenchmark(on);" style="margin:0;padding:8px 10px;min-width:64px;justify-content:center;background:#fff;">
+                                    <span style="font-size:0.95em;color:#92400e;font-weight:600;">Off</span>
+                                    <div class="vllm-toggle" id="epp-benchmark-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');document.getElementById('epp-benchmark-enabled').checked=on;toggleEppBenchmark(on);" style="margin:0;padding:8px 10px;min-width:72px;justify-content:center;background:#fff;">
                                         <input type="checkbox" id="epp-benchmark-enabled" style="display:none;">
                                         <div class="tgl-sw"></div>
                                     </div>
-                                    <span style="font-size:0.82em;color:#92400e;font-weight:600;">On</span>
+                                    <span style="font-size:0.95em;color:#92400e;font-weight:600;">On</span>
                                 </div>
                             </div>
-                            <div id="epp-benchmark-inner" style="padding:14px 16px;display:none;border-top:1px solid #fde68a;background:#ffffff;">
+                            <div id="epp-benchmark-inner" style="padding:16px 18px;display:none;border-top:1px solid #fde68a;background:#ffffff;">
                                 <!-- Intro: what it explores -->
-                                <div style="background:linear-gradient(135deg,#f8fafc,#fffbeb);border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin-bottom:12px;">
+                                <div style="background:linear-gradient(135deg,#f8fafc,#fffbeb);border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-bottom:12px;">
                                     <div style="display:flex;align-items:center;gap:8px;">
-                                        <span style="font-size:1.1em;">🧭</span>
-                                        <span style="font-weight:700;color:#334155;font-size:0.88em;">What it explores</span>
-                                        <span style="background:#fef3c7;color:#92400e;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">gateway ConfigMap only — pods stay up</span>
+                                        <span style="font-size:1.20em;">🧭</span>
+                                        <span style="font-weight:700;color:#334155;font-size:1.00em;">What it explores</span>
+                                        <span style="background:#fef3c7;color:#92400e;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">gateway ConfigMap only — pods stay up</span>
                                     </div>
-                                    <div style="color:#475569;font-size:0.82em;margin-top:6px;line-height:1.5;">Three routing philosophies compete and the winner is refined. Producers are wired automatically from each scorer's dependencies, and the affinity filter's <code style="background:#fff;padding:1px 4px;border-radius:4px;border:1px solid #e2e8f0;">peakPrefillThroughput</code> is measured from your deployment's prefill throughput.</div>
+                                    <div style="color:#475569;font-size:0.95em;margin-top:6px;line-height:1.5;">Three routing philosophies compete and the winner is refined. Producers are wired automatically from each scorer's dependencies, and the affinity filter's <code style="background:#fff;padding:1px 4px;border-radius:4px;border:1px solid #e2e8f0;">peakPrefillThroughput</code> is measured from your deployment's prefill throughput.</div>
                                     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-                                        <span style="background:#e0f2fe;color:#0369a1;font-size:0.7em;font-weight:700;padding:4px 8px;border-radius:999px;border:1px solid #7dd3fc;">● Optimized baseline — prefix-cache-affinity-filter + single load scorer</span>
-                                        <span style="background:#eef2ff;color:#4338ca;font-size:0.7em;font-weight:700;padding:4px 8px;border-radius:999px;border:1px solid #c7d2fe;">● Multi-scorer stack — deterministic / probabilistic picking</span>
-                                        <span style="background:#f3e8ff;color:#7c3aed;font-size:0.7em;font-weight:700;padding:4px 8px;border-radius:999px;border:1px solid #d8b4fe;">● Your preset as control</span>
+                                        <span style="background:#e0f2fe;color:#0369a1;font-size:0.85em;font-weight:700;padding:4px 8px;border-radius:999px;border:1px solid #7dd3fc;">● Optimized baseline — prefix-cache-affinity-filter + single load scorer</span>
+                                        <span style="background:#eef2ff;color:#4338ca;font-size:0.85em;font-weight:700;padding:4px 8px;border-radius:999px;border:1px solid #c7d2fe;">● Multi-scorer stack — deterministic / probabilistic picking</span>
+                                        <span style="background:#f3e8ff;color:#7c3aed;font-size:0.85em;font-weight:700;padding:4px 8px;border-radius:999px;border:1px solid #d8b4fe;">● Your preset as control</span>
                                     </div>
                                 </div>
 
                                 <!-- How it works — 4 cards -->
                                 <div style="margin-bottom:12px;">
-                                    <div style="font-weight:700;color:#334155;font-size:0.82em;letter-spacing:0.04em;margin-bottom:6px;">HOW IT WORKS</div>
+                                    <div style="font-weight:700;color:#334155;font-size:0.95em;letter-spacing:0.04em;margin-bottom:6px;">HOW IT WORKS</div>
                                     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
-                                        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                                        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;">
                                             <div style="display:flex;align-items:center;gap:8px;">
-                                                <span style="width:22px;height:22px;border-radius:999px;background:#6366f1;color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.72em;font-weight:800;flex-shrink:0;">1</span>
-                                                <span style="font-weight:700;color:#1e293b;font-size:0.85em;">Screen</span>
-                                                <span style="margin-left:auto;background:#f1f5f9;color:#475569;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #e2e8f0;">~2 min each</span>
+                                                <span style="width:22px;height:22px;border-radius:999px;background:#6366f1;color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.87em;font-weight:800;flex-shrink:0;">1</span>
+                                                <span style="font-weight:700;color:#1e293b;font-size:0.98em;">Screen</span>
+                                                <span style="margin-left:auto;background:#f1f5f9;color:#475569;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #e2e8f0;">~2 min each</span>
                                             </div>
-                                            <div style="color:#64748b;font-size:0.78em;margin-top:6px;line-height:1.45;">Benchmark routing archetypes on short runs. Gateway ConfigMap swap only — pods stay up.</div>
+                                            <div style="color:#64748b;font-size:0.92em;margin-top:6px;line-height:1.45;">Benchmark routing archetypes on short runs. Gateway ConfigMap swap only — pods stay up.</div>
                                         </div>
-                                        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                                        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;">
                                             <div style="display:flex;align-items:center;gap:8px;">
-                                                <span style="width:22px;height:22px;border-radius:999px;background:#059669;color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.72em;font-weight:800;flex-shrink:0;">2</span>
-                                                <span style="font-weight:700;color:#1e293b;font-size:0.85em;">Ablate</span>
+                                                <span style="width:22px;height:22px;border-radius:999px;background:#059669;color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.87em;font-weight:800;flex-shrink:0;">2</span>
+                                                <span style="font-weight:700;color:#1e293b;font-size:0.98em;">Ablate</span>
                                             </div>
-                                            <div style="color:#64748b;font-size:0.78em;margin-top:6px;line-height:1.45;">Add/remove workload scorers on winner: session-affinity (multi-turn), no-hit-lru (cache reuse), kv-cache, LoRA-affinity.</div>
+                                            <div style="color:#64748b;font-size:0.92em;margin-top:6px;line-height:1.45;">Add/remove workload scorers on winner: session-affinity (multi-turn), no-hit-lru (cache reuse), kv-cache, LoRA-affinity.</div>
                                         </div>
-                                        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                                        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;">
                                             <div style="display:flex;align-items:center;gap:8px;">
-                                                <span style="width:22px;height:22px;border-radius:999px;background:#d97706;color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.72em;font-weight:800;flex-shrink:0;">3</span>
-                                                <span style="font-weight:700;color:#1e293b;font-size:0.85em;">Weight</span>
+                                                <span style="width:22px;height:22px;border-radius:999px;background:#d97706;color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.87em;font-weight:800;flex-shrink:0;">3</span>
+                                                <span style="font-weight:700;color:#1e293b;font-size:0.98em;">Weight</span>
                                             </div>
-                                            <div style="color:#64748b;font-size:0.78em;margin-top:6px;line-height:1.45;">Coordinate-descent on scorer weights (or affinity threshold / load weight) informed by measured metrics.</div>
+                                            <div style="color:#64748b;font-size:0.92em;margin-top:6px;line-height:1.45;">Coordinate-descent on scorer weights (or affinity threshold / load weight) informed by measured metrics.</div>
                                         </div>
-                                        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                                        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;">
                                             <div style="display:flex;align-items:center;gap:8px;">
-                                                <span style="width:22px;height:22px;border-radius:999px;background:#0ea5e9;color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.72em;font-weight:800;flex-shrink:0;">4</span>
-                                                <span style="font-weight:700;color:#1e293b;font-size:0.85em;">Validate</span>
-                                                <span style="margin-left:auto;background:#ecfeff;color:#155e75;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #a5f3fc;">full duration</span>
+                                                <span style="width:22px;height:22px;border-radius:999px;background:#0ea5e9;color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.87em;font-weight:800;flex-shrink:0;">4</span>
+                                                <span style="font-weight:700;color:#1e293b;font-size:0.98em;">Validate</span>
+                                                <span style="margin-left:auto;background:#ecfeff;color:#155e75;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #a5f3fc;">full duration</span>
                                             </div>
-                                            <div style="color:#64748b;font-size:0.78em;margin-top:6px;line-height:1.45;">Re-run best variant at full duration for apples-to-apples comparison vs baseline.</div>
+                                            <div style="color:#64748b;font-size:0.92em;margin-top:6px;line-height:1.45;">Re-run best variant at full duration for apples-to-apples comparison vs baseline.</div>
                                         </div>
                                     </div>
                                 </div>
 
                                 <!-- Eval budget -->
-                                <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin-bottom:12px;">
+                                <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-bottom:12px;">
                                     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
-                                        <div style="font-weight:700;color:#92400e;font-size:0.85em;">Eval budget per architecture</div>
-                                        <div style="background:#fff;border:1px solid #fde68a;border-radius:999px;padding:4px 10px;font-weight:800;color:#92400e;font-size:0.85em;box-shadow:0 1px 2px rgba(0,0,0,0.05);"><span id="epp-max-evals-value">12</span> <span style="font-weight:600;color:#a16207;">evals</span></div>
+                                        <div style="font-weight:700;color:#92400e;font-size:0.98em;">Eval budget per architecture</div>
+                                        <div style="background:#fff;border:1px solid #fde68a;border-radius:999px;padding:4px 10px;font-weight:800;color:#92400e;font-size:0.98em;box-shadow:0 1px 2px rgba(0,0,0,0.05);"><span id="epp-max-evals-value">12</span> <span style="font-weight:600;color:#a16207;">evals</span></div>
                                     </div>
                                     <input type="range" id="epp-max-evals" min="4" max="30" step="1" value="12" style="width:100%;accent-color:#d97706;margin-top:8px;" oninput="config.epp_max_evals=parseInt(this.value);document.getElementById('epp-max-evals-value').textContent=this.value;saveConfig();">
-                                    <div style="display:flex;justify-content:space-between;font-size:0.7em;color:#94a3b8;margin-top:4px;"><span>4 — quick screen</span><span>30 — thorough search</span></div>
-                                    <div style="color:#a16207;font-size:0.75em;margin-top:6px;text-align:center;">Default 12 · each short run ≈2–3 min · final validation at full duration</div>
+                                    <div style="display:flex;justify-content:space-between;font-size:0.85em;color:#94a3b8;margin-top:4px;"><span>4 — quick screen</span><span>30 — thorough search</span></div>
+                                    <div style="color:#a16207;font-size:0.88em;margin-top:6px;text-align:center;">Default 12 · each short run ≈2–3 min · final validation at full duration</div>
                                 </div>
 
                                 <!-- Notes -->
                                 <div style="display:grid;gap:8px;margin-bottom:12px;">
-                                    <div style="display:flex;gap:10px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 12px;">
-                                        <span style="font-size:1.05em;flex-shrink:0;">💡</span>
+                                    <div style="display:flex;gap:10px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:14px 16px;">
+                                        <span style="font-size:1.15em;flex-shrink:0;">💡</span>
                                         <div style="flex:1;">
-                                            <div style="font-weight:700;color:#92400e;font-size:0.8em;">Accuracy note</div>
-                                            <div style="color:#92400e;font-size:0.78em;line-height:1.5;margin-top:2px;"><strong>OpenShift + Prometheus:</strong> weights from measured cache hit rates & per-pod KV/queue metrics — highest accuracy.<br><strong>Vanilla K8s:</strong> estimated from prefix-cache % — still better than preset guessing.</div>
+                                            <div style="font-weight:700;color:#92400e;font-size:0.94em;">Accuracy note</div>
+                                            <div style="color:#92400e;font-size:0.92em;line-height:1.5;margin-top:2px;"><strong>OpenShift + Prometheus:</strong> weights from measured cache hit rates & per-pod KV/queue metrics — highest accuracy.<br><strong>Vanilla K8s:</strong> estimated from prefix-cache % — still better than preset guessing.</div>
                                         </div>
                                     </div>
-                                    <div style="display:flex;gap:10px;background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:10px 12px;">
-                                        <span style="font-size:1.05em;flex-shrink:0;">✅</span>
+                                    <div style="display:flex;gap:10px;background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:14px 16px;">
+                                        <span style="font-size:1.15em;flex-shrink:0;">✅</span>
                                         <div style="flex:1;">
-                                            <div style="color:#166534;font-size:0.8em;line-height:1.5;">Winner auto-applied before <strong>Step 10 Latency Search</strong> — throughput results reflect optimal routing.</div>
+                                            <div style="color:#166534;font-size:0.94em;line-height:1.5;">Winner auto-applied before <strong>Step 10 Latency Search</strong> — throughput results reflect optimal routing.</div>
                                         </div>
                                     </div>
                                 </div>
 
                                 <!-- Use tuned profile — knob -->
                                 <div style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:#fff;">
-                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;">
+                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;">
                                         <div style="flex:1;min-width:0;">
-                                            <div style="font-weight:700;color:#1e293b;font-size:0.88em;">Use tuned profile for subsequent tests</div>
-                                            <div style="color:#64748b;font-size:0.78em;margin-top:3px;line-height:1.4;">Persist winning EPP config for LoRA sweep & calibrated load. When off, those steps re-derive from workload inputs.</div>
+                                            <div style="font-weight:700;color:#1e293b;font-size:1.00em;">Use tuned profile for subsequent tests</div>
+                                            <div style="color:#64748b;font-size:0.92em;margin-top:3px;line-height:1.4;">Persist winning EPP config for LoRA sweep & calibrated load. When off, those steps re-derive from workload inputs.</div>
                                         </div>
                                         <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                                            <span style="font-size:0.78em;color:#64748b;font-weight:600;">Off</span>
-                                            <div class="vllm-toggle active" id="epp-apply-tuned-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');var cb=document.getElementById('epp-apply-tuned');cb.checked=on;toggleEppApplyTuned(on);" style="margin:0;padding:8px 10px;min-width:64px;justify-content:center;background:#fff;">
+                                            <span style="font-size:0.92em;color:#64748b;font-weight:600;">Off</span>
+                                            <div class="vllm-toggle active" id="epp-apply-tuned-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');var cb=document.getElementById('epp-apply-tuned');cb.checked=on;toggleEppApplyTuned(on);" style="margin:0;padding:8px 10px;min-width:72px;justify-content:center;background:#fff;">
                                                 <input type="checkbox" id="epp-apply-tuned" style="display:none;" checked>
                                                 <div class="tgl-sw"></div>
                                             </div>
-                                            <span style="font-size:0.78em;color:#64748b;font-weight:600;">On</span>
+                                            <span style="font-size:0.92em;color:#64748b;font-weight:600;">On</span>
                                         </div>
                                     </div>
                                 </div>
@@ -444,11 +444,11 @@
                         </div>
 
                         <div class="vllm-toggle testing-only" id="epp-calibrate-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');document.getElementById('epp-calibrate-enabled').checked=on;config.epp_calibrate_affinity=on;saveConfig();" style="margin-bottom:20px;">
-                            <div style="font-size:1.5em;flex-shrink:0;">📐</div>
+                            <div style="font-size:1.60em;flex-shrink:0;">📐</div>
                             <div>
-                                <div style="font-weight:600;color:#1e293b;font-size:0.95em;">Calibrate Affinity Filter <span style="margin-left:8px;background:#fef3c7;color:#92400e;font-size:0.7em;font-weight:700;padding:2px 6px;border-radius:4px;border:1px solid #fcd34d;vertical-align:middle;">Recommended: ON</span></div>
-                                <div id="epp-calibrate-desc" style="color:#64748b;font-size:0.82em;margin-top:2px;">Measure peak prefill throughput (~90s, once per model/GPU/TP) and set workload-aware stickiness parameters on the prefix-cache-affinity-filter. Without this, the filter uses defaults calibrated for Qwen-32B on 2&times;H100.</div>
-                                <div style="color:#92400e;font-size:0.75em;margin-top:6px;font-weight:600;">Recommended to keep enabled for accurate routing — disabling may under/over-estimate TTFT.</div>
+                                <div style="font-weight:600;color:#1e293b;font-size:1.08em;">Calibrate Affinity Filter <span style="margin-left:8px;background:#fef3c7;color:#92400e;font-size:0.85em;font-weight:700;padding:2px 6px;border-radius:4px;border:1px solid #fcd34d;vertical-align:middle;">Recommended: ON</span></div>
+                                <div id="epp-calibrate-desc" style="color:#64748b;font-size:0.95em;margin-top:2px;">Measure peak prefill throughput (~90s, once per model/GPU/TP) and set workload-aware stickiness parameters on the prefix-cache-affinity-filter. Without this, the filter uses defaults calibrated for Qwen-32B on 2&times;H100.</div>
+                                <div style="color:#92400e;font-size:0.88em;margin-top:6px;font-weight:600;">Recommended to keep enabled for accurate routing — disabling may under/over-estimate TTFT.</div>
                             </div>
                             <input type="checkbox" id="epp-calibrate-enabled">
                             <div class="tgl-sw"></div>

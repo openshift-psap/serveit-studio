@@ -872,9 +872,9 @@ function updateAutoEppPreview() {
             var activeEnabled = (w.active_request_weight || 0) >= 1.5 || !!w.active_request_enabled;
             function txt(label, val, enabled, color) {
                 if (enabled === false || val === 'off' || val === 0) {
-                    return '<span style="color:#94a3b8;font-size:0.82em;font-weight:500;">' + label + ' <span style="font-weight:600;">off</span></span>';
+                    return '<span style="color:#94a3b8;font-size:0.95em;font-weight:500;">' + label + ' <span style="font-weight:600;">off</span></span>';
                 }
-                return '<span style="color:' + color + ';font-size:0.82em;font-weight:500;">' + label + ' <span style="font-weight:800;">' + val + '</span></span>';
+                return '<span style="color:' + color + ';font-size:0.95em;font-weight:500;">' + label + ' <span style="font-weight:800;">' + val + '</span></span>';
             }
             items.push(txt('prefix', w.prefix_cache_weight, true, '#5b21b6'));
             items.push(txt('kv-cache', kvEnabled ? w.kv_cache_weight : 'off', kvEnabled, '#0369a1'));
@@ -903,8 +903,8 @@ function updateAutoEppPreview() {
                     badge = parts[0].trim();
                     body = parts.slice(1).join(':').trim();
                 }
-                var badgeHtml = badge ? '<span style="background:#ede9fe;color:#6d28d9;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #d8b4fe;flex-shrink:0;">' + badge + '</span>' : '';
-                return '<div style="display:flex;gap:8px;align-items:flex-start;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;">' + badgeHtml + '<span style="color:#475569;font-size:0.78em;line-height:1.4;flex:1;">' + body + '</span></div>';
+                var badgeHtml = badge ? '<span style="background:#ede9fe;color:#6d28d9;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #d8b4fe;flex-shrink:0;">' + badge + '</span>' : '';
+                return '<div style="display:flex;gap:8px;align-items:flex-start;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px;">' + badgeHtml + '<span style="color:#475569;font-size:0.92em;line-height:1.4;flex:1;">' + body + '</span></div>';
             }).join('');
         }
     })
