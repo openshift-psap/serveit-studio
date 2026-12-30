@@ -1,9 +1,9 @@
 # P1/P2 Triage — ServeIt Studio Fire Athena Review Loop
 
 **Baseline:** `ed0492e` (821 passed / 2 skipped, ruff clean)
-**Head after this loop:** `20aeefc` (W1: deploy sync + PD rollback) — 802 passed/2 skipped, ruff clean (pod `5844fbfb55-trwcw` healthz 200; next image rollout pending)
+**Head after this loop:** `336c2b3` (W1: deploy sync + PD rollback + image rollout) — 802 passed/2 skipped, ruff clean (pod `56c8dd55f7-hh897` healthz 200)
 **Scratch findings:** `/private/var/folders/t3/q65lvbm53q512hywfh2_z7xr0000gn/T/opencode/review-findings.md` (~200 findings)
-**Deploy:** `serveit-admin-66lrw-psap-fire-athena-5844fbfb55-trwcw` ns `inftune` port 5000 (image `quay.io/bbenshab/serveit-studio:server-68a222e` rolled via `oc set image`, `2.36GB` `User:1001` UID `1001120000` on OpenShift, `/healthz` 200) (Route `serveit-admin-66lrw-psap-fire-athena-ui-inftune.apps.ocp4.intlab.redhat.com`; `/healthz` only via `oc exec`)
+**Deploy:** `serveit-admin-66lrw-psap-fire-athena-56c8dd55f7-hh897` ns `inftune` port 5000 (image `quay.io/bbenshab/serveit-studio:server-336c2b3` rolled via `oc set image`, `2.36GB` `User:1001` UID `1001120000` on OpenShift, `/healthz` 200) (Route `serveit-admin-66lrw-psap-fire-athena-ui-inftune.apps.ocp4.intlab.redhat.com`; `/healthz` only via `oc exec`)
 
 This doc is the durable `fixed vs deferred-with-reason` artifact for the "entire night, no permissions needed" P1/P2 loop. Only entries here are authoritative for close-out.
 
