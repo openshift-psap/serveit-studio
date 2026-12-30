@@ -8,7 +8,7 @@ import logging
 import os
 import time
 from typing import Optional, Dict
-from .k8s_utils import KubectlRunner
+from .k8s_utils import KubectlRunner, require_k8s_name
 from .template_manager import TemplateManager
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -1872,7 +1872,7 @@ class PrereqManager:
         for node in gpu_nodes:
             # Prefer the scan-time entries (UI writes suffix+sc_name there);
             # fall back to the node-name suffix. Never fabricate a class.
-            suffix = next((s for s in sorted(entries_by_suffix) if s in node), None)
+            suffix = next((s for s in sorted(entries_by_suffix) if node_suffix(node) == s), None)
             if not suffix:
                 suffix = node_suffix(node)
             entry = entries_by_suffix.get(suffix) or {}
@@ -1881,6 +1881,9 @@ class PrereqManager:
                   or storage_class
                   or find_rwx_class(self.kubectl, suffix,
                                     [node_suffix(n) for n in gpu_nodes]))
+            require_k8s_name(suffix)
+            require_k8s_name(pvc_name)
+            require_k8s_name(sc)
             if not sc:
                 log(f"   ❌ Node {node}: no RWX storage class for the per-node cache "
                     f"(need an nfs-{suffix} class or a shared RWX class such as nfs-rwx)")
@@ -2005,8 +2008,8 @@ class PrereqManager:
                 for k in ["uid", "resourceVersion", "creationTimestamp", "managedFields"]:
                     sc_obj.get("metadata", {}).pop(k, None)
                 sc_obj.pop("status", None)
-                self.kubectl.run(["delete", "sc", sc_name], check=False)
-                self.kubectl.run(["apply", "-f", "-"], input_data=_json.dumps(sc_obj), check=False)
+                # P2-11: use patch instead of delete+apply (non-destructive, rollback-safe)
+                self.kubectl.run(["patch", "sc", sc_name, "--type=merge", "-p", _json.dumps({"mountOptions": ["vers=3"]})], check=False)
                 if log:
                     log(f"   🔧 Patched {sc_name} with mountOptions: [vers=3]")
 

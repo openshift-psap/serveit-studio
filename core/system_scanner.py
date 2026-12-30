@@ -1046,7 +1046,7 @@ class SystemScanner:
                 for pv in pv_data.get('items', []):
                     sc_name = pv.get('spec', {}).get('storageClassName', '')
                     phase = pv.get('status', {}).get('phase', '')
-                    if phase not in ('Available', 'Bound'):
+                    if phase != 'Available':
                         continue
                     # Extract node from nodeAffinity
                     na = pv.get('spec', {}).get('nodeAffinity', {})

@@ -292,11 +292,15 @@ class PDSearchMixin:
 
         total_cost = prefill_cost + decode_cost
 
-        max_throughput_pct = (prefill_cost / total_cost) * 100
-        self.max_throughput_pct = max_throughput_pct
-
         total_gpus = self.config.total_gpus
-        sustainable_qps = total_gpus / total_cost / self.config.headroom
+        if total_cost == 0:
+            self.log('⚠️  Total GPU cost per request is 0 — isl/osl or TPSG may be 0; capacity analysis skipped', 'warning')
+            self.max_throughput_pct = 0
+            sustainable_qps = 0
+        else:
+            max_throughput_pct = (prefill_cost / total_cost) * 100
+            self.max_throughput_pct = max_throughput_pct
+            sustainable_qps = total_gpus / total_cost / (self.config.headroom or 1)
         concurrency = self.config.qps
 
         self.log("Step 4: Cluster Capacity Analysis", 'info')

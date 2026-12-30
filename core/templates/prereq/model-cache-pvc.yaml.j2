@@ -12,7 +12,9 @@ metadata:
 spec:
   accessModes:
     - {{ pvc_access_mode | default('ReadWriteMany') | tojson }}
+{% if storage_class %}
   storageClassName: {{ storage_class | tojson }}
+{% endif %}
   resources:
     requests:
-      storage: {{ (storage_size | string if 'Gi' in (storage_size | string) else (storage_size | string ~ 'Gi')) | tojson }}
+      storage: {{ (storage_size | string if (storage_size | string).endswith('Gi') or (storage_size | string).endswith('Mi') or (storage_size | string).endswith('Ti') else (storage_size | string ~ 'Gi')) | tojson }}

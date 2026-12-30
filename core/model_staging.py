@@ -167,7 +167,8 @@ def download_job_pin(kc: KubectlRunner) -> Dict[str, Any]:
 RWX_PROVISIONERS = ('cephfs', 'nfs', 'efs', 'azurefile', 'filestore')
 _NODE_LOCAL_PROVISIONERS = ('topolvm.io', 'rancher.io/local-path',
                             'kubernetes.io/no-provisioner',
-                            'ebs.csi', 'disk.csi', 'vpc.block')
+                            'ebs.csi', 'disk.csi', 'vpc.block',
+                            'pd.csi', 'cinder.csi', 'rbd.csi')
 
 
 def node_suffix(node: str) -> str:

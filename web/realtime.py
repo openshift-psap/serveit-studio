@@ -1362,7 +1362,7 @@ def _detect_node_nfs_classes(scanner, resources):
         matched = set()
         remaining = []
         for node in sorted(gpu_nodes):
-            hit = next((s for s in sorted(nfs_classes) if s in node), None)
+            hit = next((s for s in sorted(nfs_classes) if node.split('.')[0].split('-')[-1] == s), None)
             if hit:
                 chosen[node] = (nfs_classes[hit], 'nfs-dedicated')
                 matched.add(hit)
@@ -2089,7 +2089,8 @@ def _detect_pvc_access_mode(storage_class):
         return 'ReadWriteMany'
     rwo_provisioners = ('topolvm.io', 'rancher.io/local-path',
                         'kubernetes.io/no-provisioner',
-                        'ebs.csi', 'disk.csi', 'vpc.block')
+                        'ebs.csi', 'disk.csi', 'vpc.block',
+                        'pd.csi', 'cinder.csi', 'rbd.csi')
     try:
         r = KubectlRunner(namespace=TARGET_NAMESPACE).run(
             ['get', 'sc', storage_class, '-o', 'jsonpath={.provisioner}'],
@@ -3888,7 +3889,7 @@ def handle_setup_storage(data):
 
         existing_pvc = data.get('existing_pvc') if data.get('use_existing_pvc') else None
         storage_class = data.get('storage_class')
-        pvc_size = int(data.get('pvc_size', 256))
+        pvc_size = _normalize_pvc_size(data.get('pvc_size', 256))
         model = data.get('model')
 
         # Calculate minimum PVC size from model size estimate (skip for local disk — no PVC needed)
@@ -4288,7 +4289,7 @@ def handle_setup_storage(data):
                 pm = PrereqManager(namespace=namespace, kubectl_runner=prereq_kubectl)
                 class _PvcCfg:
                     per_node_storage = True
-                    node_nfs_pvcs = []
+                    node_nfs_pvcs = node_nfs_pvcs
                 _pvc_cfg = _PvcCfg()
                 _pvc_cfg.pvc_size = str(pvc_size) + 'Gi' if str(pvc_size).isdigit() else str(pvc_size)
                 _pvc_cfg.storage_class = storage_class
