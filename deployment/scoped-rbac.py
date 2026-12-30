@@ -21,6 +21,21 @@ def main():
     if len(args.namespace) > 63 or not re.fullmatch(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?', args.namespace):
         parser.error('namespace must be a Kubernetes DNS label')
     manifest = scoped_rbac_manifest(args.user, args.namespace)
+    # P1-D2 RBAC scope-down warning: deployment templates now use minimal ClusterRole
+    # (nodes/storageclasses/deviceclasses/sriovnetworknodepolicies/customresourcedefinitions get/list only).
+    # This manifest retains broader scoped permissions for backward compat. If the
+    # deployment ClusterRole is too restrictive for local instance provisioning
+    # (e.g. namespaces create, SCC use), use this scoped manifest or the launcher
+    # --allow-local-provisioning flag. Documented minimal set is in
+    # deployment/templates/rbac.yaml.j2 and rbac-launcher.yaml.j2 comments.
+    print(
+        "WARNING: deployment RBAC has been scoped to minimal cluster reads "
+        "(nodes/storageclasses/deviceclasses/sriovnetworknodepolicies/customresourcedefinitions get/list only); "
+        "secrets/SCCs/persistentvolumes with create/delete removed. "
+        "If local provisioning fails, extend ClusterRole or use launcher mode with "
+        "--allow-local-provisioning. See docs/security/serveit-scoped-rbac-example.yaml.",
+        file=sys.stderr,
+    )
     if args.enable_inference_prereqs:
         namespace = args.namespace
         suffix = manifest['items'][0]['metadata']['name'].removeprefix('serveit-scoped-')

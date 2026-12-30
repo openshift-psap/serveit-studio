@@ -65,35 +65,32 @@ roleRef:
   name: serveit-optimizer-pod-manager
   apiGroup: rbac.authorization.k8s.io
 ---
+# P1-D2 RBAC scope-down: This ClusterRole is now intentionally minimal.
+# It retains ONLY truly cluster-scoped, read-only resources needed for
+# scheduling and discovery. All namespaced mutations (pods, secrets,
+# services, PVCs, deployments, jobs, LWS, inferencepools, gateways,
+# destinationrules, resourceclaims, NADs, podmonitors, roles/bindings)
+# are granted via the namespaced Role above, NOT here.
+#
+# Intended minimal set per security review:
+#   - nodes (get/list)
+#   - storageclasses (get/list)
+#   - deviceclasses (get/list)
+#   - sriovnetworknodepolicies (get/list)
+#   - customresourcedefinitions (get/list)
+# Secrets, SCCs, persistentvolumes, clusterroles/clusterrolebindings with
+# create/delete/patch/use/bind/escalate are deliberately excluded.
+# If local instance provisioning requires per-instance namespace creation
+# (namespaces create/delete/patch) or SCC use, extend this ClusterRole
+# explicitly or use launcher mode with --allow-local-provisioning.
+# See docs/security/serveit-scoped-rbac-example.yaml and launcher/cluster_permissions.py
+# for the scoped alternative. Preserve ServiceAccount name `default` for
+# existing tests and local installs.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: serveit-optimizer-cluster-manager
 rules:
-- apiGroups: ["rbac.authorization.k8s.io"]
-  resources: ["clusterroles", "clusterrolebindings"]
-  verbs: ["get", "list", "create", "delete", "patch"]
-- apiGroups: ["authentication.k8s.io"]
-  resources: ["tokenreviews"]
-  verbs: ["create"]
-- apiGroups: ["authorization.k8s.io"]
-  resources: ["subjectaccessreviews"]
-  verbs: ["create"]
-- nonResourceURLs: ["/metrics"]
-  verbs: ["get"]
-- apiGroups: ["route.openshift.io"]
-  resources: ["routes"]
-  verbs: ["get", "list"]
-  resourceNames: ["thanos-querier"]
-- apiGroups: [""]
-  resources: ["services", "endpoints"]
-  verbs: ["get", "list"]
-- apiGroups: [""]
-  resources: ["pods"]
-  verbs: ["get", "list"]
-- apiGroups: ["config.openshift.io"]
-  resources: ["infrastructures"]
-  verbs: ["get", "list"]
 - apiGroups: ["resource.k8s.io"]
   resources: ["deviceclasses"]
   verbs: ["get", "list"]
@@ -103,58 +100,11 @@ rules:
 - apiGroups: ["storage.k8s.io"]
   resources: ["storageclasses"]
   verbs: ["get", "list"]
-- apiGroups: [""]
-  resources: ["namespaces"]
-  verbs: ["get", "list", "create", "delete", "patch"]
-# Instance namespace management (launcher creates resources in per-instance namespaces)
-# Must include ALL permissions granted by instance Roles (K8s RBAC escalation prevention)
-- apiGroups: ["rbac.authorization.k8s.io"]
-  resources: ["roles", "rolebindings"]
-  verbs: ["get", "list", "create", "delete", "patch"]
-- apiGroups: [""]
-  resources: ["pods", "pods/log", "pods/exec"]
-  verbs: ["get", "list", "create", "delete", "patch", "watch"]
-- apiGroups: [""]
-  resources: ["secrets", "services", "persistentvolumeclaims", "serviceaccounts", "configmaps"]
-  verbs: ["get", "list", "create", "delete", "patch", "watch"]
-- apiGroups: ["apps"]
-  resources: ["deployments", "statefulsets"]
-  verbs: ["get", "list", "create", "delete", "patch", "update"]
-- apiGroups: ["batch"]
-  resources: ["jobs"]
-  verbs: ["get", "list", "create", "delete", "patch", "watch"]
-- apiGroups: ["leaderworkerset.x-k8s.io"]
-  resources: ["leaderworkersets"]
-  verbs: ["get", "list", "create", "delete", "patch", "update"]
-- apiGroups: ["inference.networking.k8s.io"]
-  resources: ["inferencepools"]
-  verbs: ["get", "list", "create", "delete", "patch", "watch"]
-- apiGroups: ["gateway.networking.k8s.io"]
-  resources: ["gateways", "httproutes"]
-  verbs: ["get", "list", "create", "delete", "patch"]
-- apiGroups: ["networking.istio.io"]
-  resources: ["destinationrules"]
-  verbs: ["get", "list", "create", "delete", "patch"]
-- apiGroups: ["resource.k8s.io"]
-  resources: ["resourceclaimtemplates", "resourceclaims"]
-  verbs: ["get", "list", "create", "delete", "patch", "update"]
-- apiGroups: ["k8s.cni.cncf.io"]
-  resources: ["network-attachment-definitions"]
-  verbs: ["get", "list", "create", "delete", "patch", "update"]
-- apiGroups: ["monitoring.coreos.com"]
-  resources: ["podmonitors", "servicemonitors"]
-  verbs: ["get", "list", "create", "delete", "patch"]
-- apiGroups: ["security.openshift.io"]
-  resources: ["securitycontextconstraints"]
-  verbs: ["get", "list", "create", "delete", "patch", "use"]
 - apiGroups: ["apiextensions.k8s.io"]
   resources: ["customresourcedefinitions"]
   verbs: ["get", "list"]
 - apiGroups: ["sriov.openshift.io"]
   resources: ["sriovnetworknodepolicies"]
-  verbs: ["get", "list"]
-- apiGroups: [""]
-  resources: ["persistentvolumes"]
   verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -170,6 +120,11 @@ roleRef:
   name: serveit-optimizer-cluster-manager
   apiGroup: rbac.authorization.k8s.io
 ---
+# Monitoring grant is separate from workload permissions. It binds the same
+# ServiceAccount to the cluster's prometheus-k8s ClusterRole for metrics
+# collection only. Scope-down review flagged this as cluster-scoped; it is
+# retained for local installs but could be moved to a namespaced Role in
+# openshift-monitoring (see scoped_rbac_manifest) if desired.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:

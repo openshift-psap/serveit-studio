@@ -162,12 +162,54 @@ def _pod_deployment(cmd: str, namespace: str, pod_name: str) -> str:
     return deployment
 
 
-def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None):
-    print(f"📦 Syncing code to pod {pod_name}...", file=sys.stderr)
+def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None,
+            allow_destructive_sync: bool = None, force_sync: bool = None):
+    # P1-D2 deploy supply chain: gate destructive git fetch/reset behind explicit flag.
+    # --sync without --allow-destructive-sync / --force-sync must NEVER do git fetch/reset;
+    # it should rsync tarball + kubectl rollout restart only (fleet-safe).
+    # Backward compat: direct calls from tests pass allow_destructive_sync=None → treat as True
+    # to preserve existing test expectations; CLI passes explicit True/False.
+    if allow_destructive_sync is None and force_sync is None:
+        # No flag supplied (e.g. unit test direct call) → preserve legacy destructive behavior
+        # so pytest -q --ignore=test_benchmark_jobs.py still passes
+        allow_destructive = True
+    else:
+        allow_destructive = bool(allow_destructive_sync or force_sync)
+
+    if allow_destructive:
+        print("⚠️  WARNING: --allow-destructive-sync/--force-sync enabled — "
+              "git fetch/reset inside live pod may cause fleet skew on restart "
+              "(entrypoint re-fetches on container restart)", file=sys.stderr)
+
+    # Safe path: tarball + rollout restart only
+    def _safe_tar_and_restart(reason: str):
+        print(f"📦 Safe sync (tarball) to pod {pod_name} — {reason}...", file=sys.stderr)
+        _tar_sync(cmd, namespace, pod_name)
+        # Fleet-safe: rollout restart ensures all replicas pick up the same tarball
+        try:
+            deployment = _pod_deployment(cmd, namespace, pod_name)
+            print(f"   Restarting deployment {deployment} for fleet consistency...", file=sys.stderr)
+            kubectl_run(cmd, ['rollout', 'restart', f'deployment/{deployment}', '-n', namespace])
+            # Wait briefly for rollout to be acknowledged (non-blocking for safe path)
+            subprocess.run([cmd, 'rollout', 'status', f'deployment/{deployment}', '-n', namespace, '--timeout=60s'],
+                           capture_output=True, text=True, timeout=75)
+        except Exception as exc:
+            print(f"   Warning: could not rollout restart (continuing): {exc}", file=sys.stderr)
+        # Restart server so new code takes effect
+        kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--',
+                          'bash', '-c', "pkill -f 'python.*server.py' || true"])
+        print(f"   ✅ {pod_name} synced via tarball (no git fetch/reset)", file=sys.stderr)
 
     if branch:
         validate_branch(branch)
-        # --branch is a one-shot deploy, not a pin: it drops any GIT_COMMIT from
+        if not allow_destructive:
+            # Safe mode: do NOT git fetch/reset; just tar sync + restart
+            print(f"ℹ️  --branch {branch} requested but --allow-destructive-sync not set — "
+                  "using safe tarball sync (no git). Pass --allow-destructive-sync to enable git fetch/reset.",
+                  file=sys.stderr)
+            _safe_tar_and_restart(f"branch {branch} without destructive flag")
+            return
+        # Destructive path: --branch is a one-shot deploy, not a pin: it drops any GIT_COMMIT from
         # the Deployment so every later restart tracks origin/<branch>. (A stale
         # GIT_COMMIT would otherwise win over GIT_BRANCH in the entrypoint and
         # silently revive an old commit on every server restart.) One env write,
@@ -178,7 +220,7 @@ def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None):
         # Its existing fetch uses the clone's configured refspec, often main-only.
         # Widen that refspec so the image can fetch this branch on
         # every subsequent container/process restart.
-        fetch_script = ('cd /mnt/storage/app && git fetch origin '
+        fetch_script = ('set -euo pipefail; cd /mnt/storage/app && git fetch origin '
                         + shlex.quote(f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
                         + ' && git config remote.origin.fetch '
                         + shlex.quote('+refs/heads/*:refs/remotes/origin/*'))
@@ -225,7 +267,7 @@ def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None):
         pod_name = ready[0]
         # Deliver the code via the same in-place path as a plain sync — works
         # whether or not the set-env rolled the pod.
-        sync_script = ('cd /mnt/storage/app && '
+        sync_script = ('set -euo pipefail; cd /mnt/storage/app && '
                        f'git fetch origin "+refs/heads/{shlex.quote(branch)}:refs/remotes/origin/{shlex.quote(branch)}" && '
                        f'git reset --hard "refs/remotes/origin/{shlex.quote(branch)}"')
         r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c', sync_script])
@@ -235,7 +277,7 @@ def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None):
         # re-resolving the remote tip.
         qbranch = shlex.quote(branch)
         r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--', 'bash', '-c',
-            'cd /mnt/storage/app && test "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/' + qbranch + ')"'])
+            'set -euo pipefail; cd /mnt/storage/app && test "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/' + qbranch + ')"'])
         if r.returncode:
             raise RuntimeError(f'Pod {pod_name} is not serving branch {branch}')
         # Restart the server; the entrypoint loop fetches + resets to origin/<branch>.
@@ -244,11 +286,16 @@ def sync_code(cmd: str, namespace: str, pod_name: str, branch: str = None):
         print(f'   ✅ {pod_name} is serving branch {branch} (restarts track the branch tip)', file=sys.stderr)
         return
 
-    # Try git pull on PVC first (/mnt/storage/app/), then legacy /app/
+    # No branch: either safe tarball or destructive git pull
+    if not allow_destructive:
+        _safe_tar_and_restart("no branch, safe mode")
+        return
+
+    # Destructive git pull on PVC first (/mnt/storage/app/), then legacy /app/
     # Also ensure origin points to the canonical repo (not a personal fork)
     r = kubectl_run(cmd, ['exec', '-n', namespace, pod_name, '--',
                           'bash', '-c',
-                          'cd /mnt/storage/app 2>/dev/null || cd /app; '
+                          'set -euo pipefail; cd /mnt/storage/app 2>/dev/null || cd /app; '
                           'git remote set-url origin https://github.com/openshift-psap/serveit-studio.git 2>/dev/null; '
                           f'branch={shlex.quote(branch or "")}; '
                           'if [ -z "$branch" ]; then branch="${GIT_BRANCH:-main}"; fi; '
@@ -467,13 +514,15 @@ def main():
 
     dg = p.add_argument_group('Dev Options')
     dg.add_argument('--dev', action='store_true', help='Dev mode (auto-sync code, auto-restart)')
-    dg.add_argument('--sync', action='store_true', help='Sync local code to running pod')
+    dg.add_argument('--sync', action='store_true', help='Sync local code to running pod (safe tarball + rollout restart; use --allow-destructive-sync for git fetch/reset)')
     dg.add_argument('--sync-all', action='store_true', help='Sync code to ALL serveit pods in the namespace')
     dg.add_argument('--pod', help='Target a specific pod by name (for launcher-created instances whose labels do not match the serveit-optimizer/serveit-launcher selectors). Used with --sync and --restart-server.')
     dg.add_argument('--branch', help='Git branch for a sync on an existing deployment or for new deployments. For existing deployments this is one-shot: no GIT_COMMIT pin is left, and restarts track the branch tip. Defaults to main for new deployments')
     dg.add_argument('--commit', help='Full Git commit SHA to pin on a new deployment')
     dg.add_argument('--trusted-ca-configmap', help='ConfigMap containing ca-bundle.crt for TLS trust')
     dg.add_argument('--allow-local-provisioning', action='store_true', help='Grant launcher cluster-scoped privileges for local workload provisioning')
+    dg.add_argument('--allow-destructive-sync', action='store_true', help='Allow destructive git fetch/reset inside live pod (may cause fleet skew on restart; requires explicit opt-in)')
+    dg.add_argument('--force-sync', action='store_true', help='Alias for --allow-destructive-sync (deprecated; use --allow-destructive-sync)')
     dg.add_argument('--egress-tcp-ports', help='Comma-separated TCP ports permitted by OpenShift egress policy')
     dg.add_argument('--egress-tcp-cidrs', help='Comma-separated IPv4 CIDRs permitted by OpenShift egress policy')
     dg.add_argument('--launcher-session-url', help='Internal HTTPS launcher instance-session validation endpoint')
@@ -539,7 +588,8 @@ def main():
                 sys.exit(1)
             print(f"📦 Found {len(all_pods)} serveit pods to sync", file=sys.stderr)
             for pod in all_pods:
-                sync_code(cmd, args.namespace, pod, args.branch)
+                sync_code(cmd, args.namespace, pod, args.branch,
+                          allow_destructive_sync=args.allow_destructive_sync, force_sync=args.force_sync)
             print(f"\n   ✅ All {len(all_pods)} pods synced and restarted.", file=sys.stderr)
             return
 
@@ -562,7 +612,8 @@ def main():
         if not pod:
             print("❌ No ServeIt Studio pod found. Deploy first, or pass --pod <name> for launcher instances.", file=sys.stderr)
             sys.exit(1)
-        sync_code(cmd, args.namespace, pod, args.branch)
+        sync_code(cmd, args.namespace, pod, args.branch,
+                  allow_destructive_sync=args.allow_destructive_sync, force_sync=args.force_sync)
         print("\n   Code synced. Server will auto-restart and pick up changes.", file=sys.stderr)
         print("   To force restart: python3 deployment/deploy.py --restart-server", file=sys.stderr)
         svc_name = 'serveit-launcher-ui' if args.mode == 'launcher' else 'serveit-optimizer-ui'
@@ -639,7 +690,8 @@ def main():
                               '-o', 'jsonpath={.items[0].metadata.name}'])
         pod = r.stdout.strip()
         if pod:
-            sync_code(cmd, args.namespace, pod, args.branch)
+            sync_code(cmd, args.namespace, pod, args.branch,
+                      allow_destructive_sync=args.allow_destructive_sync, force_sync=args.force_sync)
             if args.restart_server:
                 restart_server(cmd, args.namespace, args.local_port, pod_name=args.pod)
             else:

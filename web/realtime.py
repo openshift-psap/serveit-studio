@@ -110,9 +110,10 @@ def handle_connect():
     """Handle client connection — enforce single active UI tab."""
     import time as _time
     from flask import request as flask_request
-    from web.auth import AUTH_DISABLED, instance_session_valid
+    from web.auth import _auth_bypass_effective, instance_session_valid
     proxy_identity = request.environ.get('serveit.proxy_identity')
-    if not AUTH_DISABLED and not proxy_identity and (not session.get('user') or not instance_session_valid()):
+    # Use bypass helper: AUTH_DISABLED alone does not bypass if sensitive env present
+    if not _auth_bypass_effective() and not proxy_identity and (not session.get('user') or not instance_session_valid()):
         return False
     sid = flask_request.sid
     username = proxy_identity['user'] if proxy_identity else session.get('user', 'unknown')
@@ -467,6 +468,17 @@ def handle_load_config():
 def _kill_existing_run():
     """Kill any running optimization greenlet and clean up state.
     NOTE: caller must NOT hold state_lock when calling this."""
+    # Fleet leak fix: label-based cleanup of ALL ServeIt workloads via DeploymentManager
+    # This ensures half-deployed or previous-step workloads do not leak when a new run kills the old one.
+    try:
+        from core.deployment_manager import DeploymentManager
+        from web.app_context import TARGET_NAMESPACE as _NS
+        # Use namespace from state if present, fallback to TARGET_NAMESPACE
+        ns = (state.get('current_config') or {}).get('namespace') or _NS
+        DeploymentManager(namespace=ns).cleanup_all_serveit_workloads(
+            log_callback=lambda msg: emit('console_log', {'type': 'info', 'message': msg}) if 'emit' in globals() else None)
+    except Exception:
+        pass
     greenlet = state.get('_optimization_greenlet')
     if not greenlet or greenlet.dead:
         state['optimization_running'] = False
@@ -1135,12 +1147,21 @@ def handle_stop_optimization():
                 capture_output=True, timeout=10, check=False)
     except Exception:
         pass
-    # Test pods (LWS deployments) are intentionally LEFT RUNNING: a resume
-    # reuses them when all pods are serving (runner Step 1a reuse logic) and
-    # cleans them up only when the same test redeploys with not-ready pods.
-    # This preserves expensive model loads (13+ min each) and scarce GPU
-    # scheduling across stop/resume cycles.
-
+    # Fleet leak fix: on explicit user Stop (via Socket.IO), delete ALL ServeIt workloads
+    # by label so previous steps do not remain running. This is distinct from _kill_existing_run
+    # which is used for preemption; the user's explicit stop should leave no fleet running.
+    try:
+        from core.deployment_manager import DeploymentManager
+        DeploymentManager(namespace=ns).cleanup_all_serveit_workloads(
+            log_callback=lambda msg: emit('console_log', {'type': 'info', 'message': msg}) if 'emit' in globals() else log_to_ui(msg, 'info'))
+    except Exception as _e:
+        # Fallback direct kubectl label cleanup
+        try:
+            subprocess.run(['kubectl', 'delete', 'leaderworkerset', '-l', 'app=serveit-workload', '-n', ns, '--ignore-not-found=true'],
+                           capture_output=True, timeout=15, check=False)
+        except Exception:
+            pass
+    # Previous comment about leaving pods running is now superseded by fleet cleanup above.
     # 3. Kill local kubectl subprocesses (except port-forward)
     def _kill_kubectl():
         try:
@@ -4108,21 +4129,26 @@ def handle_setup_storage(data):
             proc = KubectlRunner(namespace=namespace).run(
                 ['get', 'pvc', 'serveit-cache'], check=False, timeout=10)
             if proc.returncode != 0:
-                _tm = TemplateManager()
-                _pvc_yaml = _tm.render_template(
-                    'prereq/model-cache-pvc.yaml.j2',
-                    pvc_name='serveit-cache', namespace=namespace,
-                    test_id='serveit-cache', model_name=model,
-                    storage_class=storage_class or '',
-                    storage_size=50,
-                    pvc_access_mode=_detect_pvc_access_mode(storage_class),
-                )
-                _rc = KubectlRunner(namespace=namespace).run(
-                    ['apply', '-f', '-'], input_data=_pvc_yaml, check=False, timeout=30)
-                if _rc.returncode != 0:
-                    log_to_ui(f'   ❌ Benchmark results PVC serveit-cache apply failed: {_rc.stderr.strip()[:150]}', 'error')
+                if not namespace or not str(namespace).strip():
+                    log_to_ui('   ⚠️ Benchmark results PVC not created: namespace is empty — skipping stray PVC', 'warning')
+                elif not storage_class or not str(storage_class).strip():
+                    log_to_ui('   ⚠️ Benchmark results PVC not created: no storage class known — Stage will re-create it via the shared path', 'info')
                 else:
-                    log_to_ui('   ✅ Created serveit-cache PVC (benchmark results)', 'info')
+                    _tm = TemplateManager()
+                    _pvc_yaml = _tm.render_template(
+                        'prereq/model-cache-pvc.yaml.j2',
+                        pvc_name='serveit-cache', namespace=namespace,
+                        test_id='serveit-cache', model_name=model,
+                        storage_class=storage_class,
+                        storage_size=50,
+                        pvc_access_mode=_detect_pvc_access_mode(storage_class),
+                    )
+                    _rc = KubectlRunner(namespace=namespace).run(
+                        ['apply', '-f', '-'], input_data=_pvc_yaml, check=False, timeout=30)
+                    if _rc.returncode != 0:
+                        log_to_ui(f'   ❌ Benchmark results PVC serveit-cache apply failed: {_rc.stderr.strip()[:150]}', 'error')
+                    else:
+                        log_to_ui('   ✅ Created serveit-cache PVC (benchmark results)', 'info')
 
             timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
             test_id = f'serveit-setup-{timestamp}'
@@ -4424,6 +4450,12 @@ def handle_setup_storage(data):
         # Create new PVC and download model
         pvc_name = saved.get('pvc_name') or 'serveit-cache'
         if _verified:
+            if not _wait_for_pvc_bound(pvc_name, namespace, timeout_s=10, poll_s=1):
+                log_to_ui(f'❌ PVC {pvc_name} is missing or not Bound — it cannot hold the model until Ready; fix it or pick other storage in Step 2', 'error')
+                _emit_staging_failure('shared', [pvc_name], [],
+                                      'shared cache PVC is missing or not Bound — fix storage and retry')
+                reset_optimization_state('Shared PVC not Bound')
+                return
             _ok_extras, _err_extras, _failed_extras = _ensure_staged_extras(
                 model, [pvc_name], namespace, hf_token, lora_gen, _draft,
                 dest_desc='the shared cache', mode='shared')
@@ -4481,9 +4513,17 @@ def handle_setup_storage(data):
             if proc.returncode != 0:
                 raise Exception(f"PVC creation failed: {proc.stderr[:200]}")
 
-            log_to_ui(f'✅ PVC {pvc_name} created', 'success')
+            if not _wait_for_pvc_bound(pvc_name, namespace, timeout_s=60, poll_s=3):
+                raise Exception(f"PVC {pvc_name} did not become Bound within 60s — download jobs would sit Pending")
+            log_to_ui(f'✅ PVC {pvc_name} created and Bound', 'success')
         else:
-            log_to_ui(f'✅ PVC {pvc_name} already exists (reusing)', 'success')
+            if not _wait_for_pvc_bound(pvc_name, namespace, timeout_s=10, poll_s=1):
+                log_to_ui(f'❌ PVC {pvc_name} exists but is not Bound — it cannot hold the model until Ready; fix it or pick other storage in Step 2', 'error')
+                _emit_staging_failure('shared', [pvc_name], [],
+                                      'shared cache PVC is not Bound — fix storage and retry')
+                reset_optimization_state('Shared PVC not Bound')
+                return
+            log_to_ui(f'✅ PVC {pvc_name} already exists and is Bound (reusing)', 'success')
 
         # Determine if a draft model also needs downloading (e.g. DSpark)
         _draft_model = _pick_draft_model(saved, model)

@@ -865,7 +865,7 @@ class SystemScanner:
         if gpu_count > 0:
             logger.warning(f"Unrecognized GPU product {node_labels.get('nvidia.com/gpu.product')!r}; "
                            f"assuming 80GB per GPU")
-        return 80000 * gpu_count
+        return 81920 * gpu_count
 
     def scan_nodes(self) -> List[NodeResources]:
         """
@@ -1020,6 +1020,7 @@ class SystemScanner:
             'kubernetes.io/no-provisioner', 'rancher.io/local-path',
             'microk8s.io/hostpath', 'openebs.io/local', 'local.csi.k8s.io',
             'kubevirt.io.hostpath-provisioner', 'kubevirt.io/hostpath-provisioner',
+            'topolvm.io', 'topolvm.cybozu.com', 'topolvm.io/topolvm',
         }
 
         try:
@@ -1069,7 +1070,7 @@ class SystemScanner:
                     # HPP PVC names contain the node name
                     pvc_name = pvc['metadata']['name']
                     for node in gpu_nodes:
-                        short = node.split('.')[-1] if '.' in node else node
+                        short = node.split('.', 1)[0] if '.' in node else node
                         if short in pvc_name or node in pvc_name:
                             # Find which SC this HPP pool serves
                             for sc_item in sc_data.get('items', []):

@@ -401,7 +401,9 @@ class PrerequisiteGenerator:
         resources.append(self._generate_gateway(namespace, config))
         resources.extend(self._generate_gaie(namespace, config))
         resources.append(self._generate_hardware_discovery(namespace))
-        resources.append(self._generate_model_cache_pvc(namespace, config))
+        pvc = self._generate_model_cache_pvc(namespace, config)
+        if pvc is not None:
+            resources.append(pvc)
         self.logger.info(f"Generated {len(resources)} prerequisite resources")
         return resources
 
@@ -554,14 +556,30 @@ class PrerequisiteGenerator:
             },
         }
 
-    def _generate_model_cache_pvc(self, namespace: str, config: Dict) -> Dict:
+    def _generate_model_cache_pvc(self, namespace: str, config: Dict) -> Optional[Dict]:
+        pvc_name = (config.get('pvc_name') or config.get('cache_pvc_name') or '').strip() if isinstance(config, dict) else ''
+        # Only emit when a PVC name is explicitly requested; stray serveit-cache
+        # without namespace/storageClassName would create an orphaned PVC.
+        if not pvc_name:
+            # Fall back to legacy cache_pvc behaviour only when explicitly set;
+            # otherwise skip to avoid stray PVC.
+            if not config.get('cache_size') and not config.get('cache_pvc_name'):
+                # No explicit PVC request — do not emit stray PVC
+                return None
+            pvc_name = 'serveit-cache'
+        if not namespace or not str(namespace).strip():
+            return None
+        spec: Dict[str, Any] = {
+            'accessModes': ['ReadWriteMany'],
+            'resources': {'requests': {'storage': config.get('cache_size', '500Gi')}},
+        }
+        sc = (config.get('storage_class') or config.get('storageClassName') or '').strip() if isinstance(config, dict) else ''
+        if sc:
+            spec['storageClassName'] = sc
         return {
             'apiVersion': 'v1', 'kind': 'PersistentVolumeClaim',
-            'metadata': {'name': 'serveit-cache', 'namespace': namespace},
-            'spec': {
-                'accessModes': ['ReadWriteMany'],
-                'resources': {'requests': {'storage': config.get('cache_size', '500Gi')}},
-            },
+            'metadata': {'name': pvc_name, 'namespace': namespace},
+            'spec': spec,
         }
 
 

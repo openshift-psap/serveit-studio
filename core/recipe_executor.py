@@ -310,6 +310,18 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _sanitize_hardware_summary(hw: Dict[str, Any]) -> Dict[str, Any]:
+    """Strip node names/IPs from hardware summary for dry-run exfiltration protection."""
+    if not isinstance(hw, dict):
+        return hw
+    allowed = {'total_gpus', 'gpu_node_count', 'gpu_memory_per_gpu_mb', 'gpu_model', 'has_rdma', 'gpus_available', 'total_gpus_available'}
+    sanitized = {k: v for k, v in hw.items() if k in allowed}
+    # Redact any remaining topology-like keys
+    for k in list(sanitized.keys()):
+        if any(x in k.lower() for x in ('node', 'ip', 'address', 'hostname', 'host')) and k not in allowed:
+            sanitized.pop(k, None)
+    return sanitized
+
 def _dry_run_report(request: RecipeRequest, kubeconfig: Optional[str]) -> Dict[str, Any]:
     resources, error = scan_target(request.target, kubeconfig=kubeconfig)
     if error:
@@ -317,12 +329,23 @@ def _dry_run_report(request: RecipeRequest, kubeconfig: Optional[str]) -> Dict[s
                 'stage': 'scan', 'error': error}
     _attach_gpu_occupancy(resources, request.target, kubeconfig)
     blockers = check_feasibility(request, resources)
+    hw = _sanitize_hardware_summary(_hw_summary(resources))
+    # Also sanitize blocker evidence to remove node names/IPs
+    sanitized_blockers = []
+    for b in blockers:
+        d = b.to_dict()
+        ev = d.get('evidence')
+        if isinstance(ev, dict):
+            for lk in list(ev.keys()):
+                if any(x in lk.lower() for x in ('node', 'ip', 'address', 'hostname')):
+                    ev[lk] = '[redacted]'
+        sanitized_blockers.append(d)
     return {
         'status': 'ok' if not blockers else 'blocked',
         'request_id': request.request_id,
         'dry_run': True,
-        'blockers': [b.to_dict() for b in blockers],
-        'hardware': _hw_summary(resources),
+        'blockers': sanitized_blockers,
+        'hardware': hw,
         'warnings': list(request.warnings),
     }
 

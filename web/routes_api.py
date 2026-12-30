@@ -18,6 +18,72 @@ from core.config_redaction import redact_config
 logger = logging.getLogger(__name__)
 
 
+def _is_allowed_kubeconfig_path(path: str) -> bool:
+    """Allowlist for kubeconfig paths accepted from session users.
+
+    Only launcher-managed paths (tmp, mnt/storage, var/run, explicit
+    KUBECONFIG_ALLOWLIST) are permitted. Arbitrary local paths like
+    /etc/shadow are rejected with 403.
+    """
+    if not isinstance(path, str) or not path:
+        return False
+    if '\n' in path or '\r' in path or 'apiVersion' in path or path.lstrip().startswith('{'):
+        return False
+    if not os.path.isabs(path):
+        return False
+    normalized = os.path.normpath(path)
+    if '..' in normalized.split(os.sep):
+        return False
+    allowlist_raw = os.environ.get('KUBECONFIG_ALLOWLIST', '')
+    allowed_prefixes = [p.strip() for p in allowlist_raw.split(',') if p.strip()] if allowlist_raw else []
+    kubeconfig_env = os.environ.get('KUBECONFIG', '')
+    if kubeconfig_env:
+        allowed_prefixes.append(kubeconfig_env)
+        allowed_prefixes.append(os.path.dirname(kubeconfig_env) + '/')
+    default_prefixes = ['/tmp/', '/var/run/', '/mnt/storage/', os.path.expanduser('~/.kube/')]
+    allowed_prefixes.extend(default_prefixes)
+    for prefix in allowed_prefixes:
+        if not prefix:
+            continue
+        pref_n = os.path.normpath(prefix)
+        # Directory prefix (ends with /) or exact file
+        if normalized == pref_n or normalized.startswith(pref_n.rstrip('/') + '/') or normalized.startswith(prefix):
+            return True
+    logger.warning("kubeconfig path not allowlisted: %s (allowed prefixes: %s)", path, allowed_prefixes)
+    return False
+
+
+def _sanitize_dry_run_report(report: dict) -> dict:
+    """Strip node names/IPs from dry_run report to prevent topology exfiltration.
+
+    Returns a new dict with only sanitized summary fields. If report already
+    contains only totals, this is a no-op; if it contains node details, they
+    are removed.
+    """
+    if not isinstance(report, dict):
+        return report
+    sanitized = dict(report)
+    hw = sanitized.get('hardware')
+    if isinstance(hw, dict):
+        allowed_hw_keys = {'total_gpus', 'gpu_node_count', 'gpu_memory_per_gpu_mb', 'gpu_model', 'has_rdma', 'gpus_available', 'total_gpus_available'}
+        sanitized['hardware'] = {k: v for k, v in hw.items() if k in allowed_hw_keys}
+        # Also scrub any keys that look like topology
+        for leak in list(sanitized['hardware'].keys()):
+            if any(x in leak.lower() for x in ('node', 'ip', 'address', 'hostname', 'host')) and leak not in allowed_hw_keys:
+                sanitized['hardware'].pop(leak, None)
+    # Scrub blockers evidence similarly
+    blockers = sanitized.get('blockers')
+    if isinstance(blockers, list):
+        for b in blockers:
+            ev = b.get('evidence') if isinstance(b, dict) else None
+            if isinstance(ev, dict):
+                for leak in list(ev.keys()):
+                    if any(x in leak.lower() for x in ('node', 'ip', 'address', 'hostname')):
+                        # Keep but redact value to count/summary
+                        ev[leak] = '[redacted]'
+    return sanitized
+
+
 @app.get('/healthz')
 def healthz():
     return jsonify({'ok': True})
@@ -481,6 +547,22 @@ def api_stop_optimization():
     with state_lock:
         state['_optimization_greenlet'] = None
 
+    # Fleet leak fix: delete ALL ServeIt workloads by label (not just current step)
+    # Uses label-based cleanup so stop does not leave previous steps running.
+    try:
+        from core.deployment_manager import DeploymentManager
+        DeploymentManager(namespace=ns).cleanup_all_serveit_workloads(
+            log_callback=lambda msg: socketio.emit('console_log', {'type': 'info', 'message': msg}) if 'socketio' in globals() else None)
+    except Exception:
+        # Fallback: direct kubectl label deletes if manager unavailable
+        try:
+            subprocess.run(['kubectl', 'delete', 'leaderworkerset', '-l', 'app=serveit-workload', '-n', ns, '--ignore-not-found=true'],
+                           capture_output=True, timeout=15, check=False)
+            subprocess.run(['kubectl', 'delete', 'service', '-l', 'app=serveit-workload', '-n', ns, '--ignore-not-found=true'],
+                           capture_output=True, timeout=15, check=False)
+        except Exception:
+            pass
+
     # Update DB
     try:
         with get_db() as conn:
@@ -674,9 +756,14 @@ def api_recipe_apply():
     if kubeconfig_path and getattr(g, 'mcp_scope', None):
         return jsonify({'error': 'target.kubeconfig is not available to API-scoped credentials; '
                                   "omit target.kubeconfig to run against this instance's cluster"}), 403
+    if kubeconfig_path:
+        if not _is_allowed_kubeconfig_path(kubeconfig_path):
+            logger.warning("recipe kubeconfig path rejected (not allowlisted): %s", kubeconfig_path)
+            return jsonify({'error': 'target.kubeconfig path not allowlisted — use launcher-managed path or omit to use instance cluster'}), 403
 
     if recipe.dry_run:
         report = recipe_executor._dry_run_report(recipe, kubeconfig_path)
+        report = _sanitize_dry_run_report(report)
         return jsonify(report)
 
     with state_lock:

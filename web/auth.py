@@ -15,10 +15,52 @@ from core.login_throttle import LoginThrottle, request_client_address
 # When managed by the launcher, auth is disabled
 AUTH_DISABLED = os.environ.get('AUTH_DISABLED', 'false').lower() == 'true'
 
+# Env vars whose presence means the instance is security-sensitive:
+# bypassing auth would expose launcher tokens or OIDC to anonymous callers.
+_SENSITIVE_AUTH_ENVS = (
+    'LAUNCHER_TOKEN',
+    'OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_DISCOVERY_URL',
+    'OAUTH_ISSUER', 'OAUTH_CLIENT_ID', 'KEYCLOAK_URL',
+    'SERVEIT_LAUNCHER_SESSION_URL', 'AUTO_LOGIN_TOKEN',
+    'SERVEIT_MCP_TOKEN', 'SERVEIT_TARGET_ONLY',
+)
+
+def _auth_bypass_effective() -> bool:
+    """True only if AUTH_DISABLED is allowed to bypass auth.
+
+    If any sensitive auth env is set (launcher token, OIDC, etc.),
+    bypass requires explicit ALLOW_UNAUTH=true; otherwise we fail closed
+    with a warning and 401 so local dev is not silently open.
+    """
+    if not AUTH_DISABLED:
+        return False
+    # If no sensitive env is present, legacy local-dev bypass is OK.
+    sensitive_present = any(os.environ.get(k) for k in _SENSITIVE_AUTH_ENVS)
+    if not sensitive_present:
+        return True
+    allow_unauth = os.environ.get('ALLOW_UNAUTH', '').lower() == 'true'
+    if not allow_unauth:
+        logger = __import__('logging').getLogger(__name__)
+        logger.warning(
+            "AUTH_DISABLED=true but sensitive env present (%s) — "
+            "bypass denied; set ALLOW_UNAUTH=true to explicitly permit unauthenticated access",
+            ", ".join(k for k in _SENSITIVE_AUTH_ENVS if os.environ.get(k)),
+        )
+        return False
+    return True
+
+
 def instance_session_valid():
     """Recheck launcher-granted access on every HTTP or Socket.IO request."""
     if not session.get('launcher_session_token'):
-        return not os.environ.get('SERVEIT_LAUNCHER_SESSION_URL') or not session.get('launcher_user_id')
+        # Fail-closed: when the instance is launcher-managed, missing token is NOT valid.
+        if not os.environ.get('SERVEIT_LAUNCHER_SESSION_URL'):
+            return True
+        # Launcher-managed but no token — deny, do not fall open.
+        # Also require launcher_user_id to be present; missing user_id with a URL is not valid.
+        logger = __import__('logging').getLogger(__name__)
+        logger.warning("instance_session_valid: launcher-managed but no session token — denying")
+        return False
     import requests
     url = os.environ.get('SERVEIT_LAUNCHER_SESSION_URL', '')
     key = os.environ.get('AUTO_LOGIN_TOKEN', '')
@@ -206,8 +248,14 @@ def register_auth_routes():
                 return jsonify({'error': 'invalid_or_insufficient_credential'}), 403
         if request.environ.get('serveit.proxy_identity'):
             return
-        if AUTH_DISABLED:
+        if _auth_bypass_effective():
             return
+        # Fail-closed: AUTH_DISABLED was requested but denied due to sensitive env.
+        if AUTH_DISABLED:
+            # Log already emitted in _auth_bypass_effective(); enforce auth.
+            if request.path.startswith('/api/'):
+                return jsonify({'error': 'authentication_required', 'reason': 'AUTH_DISABLED denied — set ALLOW_UNAUTH=true to permit'}), 401
+            return redirect(url_for('login'))
         if request.endpoint in ('login', 'setup', 'auto_login', 'static', 'proxy_mcp', 'healthz'):
             return
         if not _has_any_users():

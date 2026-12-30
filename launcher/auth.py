@@ -9,6 +9,59 @@ from launcher.database import DB_PATH
 from core.security_audit import audit
 from core.login_throttle import LoginThrottle, request_client_address
 from core.session_lifetime import DEFAULT_LIFETIME, UNLIMITED, parse_lifetime, set_session_lifetime
+import os
+import logging
+import hmac
+
+logger = logging.getLogger(__name__)
+
+# Launcher AUTH_DISABLED handling — mirrors web/auth.py _auth_bypass_effective.
+# If AUTH_DISABLED would bypass but sensitive envs are present, require ALLOW_UNAUTH.
+_SENSITIVE_AUTH_ENVS = (
+    'LAUNCHER_TOKEN',
+    'OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_DISCOVERY_URL',
+    'OAUTH_ISSUER', 'OAUTH_CLIENT_ID', 'KEYCLOAK_URL',
+    'SERVEIT_LAUNCHER_SESSION_URL', 'AUTO_LOGIN_TOKEN',
+    'SERVEIT_MCP_TOKEN', 'SERVEIT_TARGET_ONLY',
+    'AUTH_DISABLED',
+)
+
+def _launcher_auth_bypass_effective() -> bool:
+    if os.environ.get('AUTH_DISABLED', 'false').lower() != 'true':
+        return False
+    sensitive_present = any(os.environ.get(k) for k in _SENSITIVE_AUTH_ENVS if k != 'AUTH_DISABLED')
+    # Also consider LAUNCHER_TOKEN / OIDC presence even if AUTH_DISABLED itself set
+    if not sensitive_present:
+        return True
+    allow_unauth = os.environ.get('ALLOW_UNAUTH', '').lower() == 'true'
+    if not allow_unauth:
+        logger.warning(
+            "AUTH_DISABLED=true but sensitive env present (%s) — bypass denied; set ALLOW_UNAUTH=true to explicitly permit",
+            ", ".join(k for k in _SENSITIVE_AUTH_ENVS if os.environ.get(k)),
+        )
+        return False
+    return True
+
+
+def _launcher_bearer_valid() -> bool:
+    """Check Authorization Bearer against known launcher tokens when auth would otherwise be bypassed."""
+    expected_tokens = [
+        os.environ.get('LAUNCHER_TOKEN', ''),
+        os.environ.get('AUTO_LOGIN_TOKEN', ''),
+        os.environ.get('SERVEIT_MCP_TOKEN', ''),
+        os.environ.get('SERVEIT_BACKUP_TOKEN', ''),
+    ]
+    expected_tokens = [t for t in expected_tokens if t]
+    if not expected_tokens:
+        return False
+    from flask import request as flask_request
+    auth = flask_request.authorization
+    if not auth or auth.type.lower() != 'bearer' or not auth.token:
+        return False
+    for exp in expected_tokens:
+        if hmac.compare_digest(auth.token.encode(), exp.encode()):
+            return True
+    return False
 
 def _allowed_attempt(username):
     return LoginThrottle(DB_PATH, current_app.secret_key).reserve(request_client_address(request), username)
@@ -229,6 +282,42 @@ def register_auth_routes(app):
             return
         if request.endpoint in ('login', 'setup', 'reset_password_page', 'logout', 'static', 'proxy_mcp', 'api_session', 'validate_instance_session', 'healthz'):
             return
+        # Launcher instances unauthenticated direct: when AUTH_DISABLED would bypass
+        # but instances exist, enforce Bearer token check. Fail-closed with 401 + log.
+        if request.path.startswith('/api/instances'):
+            # If no session, check if bypass would be allowed; if not, require token.
+            if 'user_id' not in session:
+                # Check if there are any instances — if none, allow setup flow; if some, enforce.
+                try:
+                    conn = sqlite3.connect(DB_PATH)
+                    cnt = conn.execute('SELECT COUNT(*) FROM instances').fetchone()[0]
+                    conn.close()
+                except Exception:
+                    cnt = 0
+                if cnt > 0:
+                    # If AUTH_DISABLED bypass would be effective, we would have returned already.
+                    # Here we are in the no-session path: check bearer token.
+                    if _launcher_bearer_valid():
+                        return
+                    # If launcher is in bypass mode (ALLOW_UNAUTH), still require token for instances
+                    if _launcher_auth_bypass_effective():
+                        # Bypass explicitly allowed — but task says instances still need token.
+                        # So even with ALLOW_UNAUTH, instances endpoints require bearer unless log says otherwise.
+                        # We enforce token anyway and log.
+                        if not _launcher_bearer_valid():
+                            logger.warning("launcher /api/instances access denied — AUTH_DISABLED but instances exist; bearer token required")
+                            return jsonify({'error': 'authentication_required', 'reason': 'launcher token required for /api/instances'}), 401
+                        return
+                    logger.warning("launcher /api/instances unauthenticated access denied — bearer token required")
+                    return jsonify({'error': 'authentication_required'}), 401
+        # Honor explicit ALLOW_UNAUTH bypass for non-instance routes (fail-closed elsewhere handles)
+        if _launcher_auth_bypass_effective():
+            return
+        if os.environ.get('AUTH_DISABLED', 'false').lower() == 'true' and not _launcher_auth_bypass_effective():
+            # AUTH_DISABLED requested but denied — enforce auth with clear message
+            if request.path.startswith('/api/'):
+                return jsonify({'error': 'authentication_required', 'reason': 'AUTH_DISABLED denied — set ALLOW_UNAUTH=true to permit'}), 401
+            return redirect(url_for('login'))
         if not has_any_users():
             if request.path.startswith('/api/'):
                 return jsonify({'error': 'setup_required'}), 401

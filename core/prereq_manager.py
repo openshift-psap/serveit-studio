@@ -1901,13 +1901,28 @@ class PrereqManager:
             if "nfs" in provisioner.lower():
                 self._ensure_nfs_mount_options(sc, log)
 
-            # Check if PVC already exists
+            # Check if PVC already exists — validate it is usable before reuse
             r = self.kubectl.run(["get", "pvc", pvc_name, "-n", self.namespace,
-                                  "-o", "jsonpath={.spec.storageClassName}"], check=False)
-            if r.returncode == 0:
-                existing_sc = (r.stdout or "").strip()
+                                  "-o", "jsonpath={.status.phase}:{.spec.storageClassName}:{.spec.accessModes}"], check=False)
+            if r.returncode == 0 and r.stdout.strip():
+                parts = (r.stdout or "").strip().split(":")
+                phase = parts[0].strip() if len(parts) > 0 else ""
+                existing_sc = parts[1].strip() if len(parts) > 1 else ""
+                access_modes = parts[2] if len(parts) > 2 else ""
                 reported = existing_sc or sc
-                log(f"   ✓ PVC {pvc_name} already exists (class: {reported})")
+                if phase != "Bound":
+                    log(f"   ❌ PVC {pvc_name} exists but is {phase or 'not Bound'} — it cannot hold the model until Ready; delete it or fix storage (class: {reported})")
+                    _rollback_created()
+                    return []
+                if existing_sc and existing_sc != sc:
+                    log(f"   ❌ PVC {pvc_name} exists with storageClass {existing_sc} but run requests {sc} — delete it or align the class")
+                    _rollback_created()
+                    return []
+                if "ReadWriteMany" not in access_modes and "ReadWriteOnce" not in access_modes:
+                    log(f"   ❌ PVC {pvc_name} exists but accessMode is {access_modes!r} — need RWX or RWO; delete it or fix")
+                    _rollback_created()
+                    return []
+                log(f"   ✓ PVC {pvc_name} already exists (class: {reported}, phase: {phase})")
                 node_nfs_pvcs.append({"suffix": suffix, "pvc_name": pvc_name,
                                       "sc_name": reported, "storage_class": reported})
                 continue
@@ -1933,7 +1948,21 @@ class PrereqManager:
                 log(f"   ❌ Failed to create PVC {pvc_name} ({sc}): {r.stderr}")
                 _rollback_created()
                 return []
-            log(f"   ✅ Created PVC {pvc_name} ({sc})")
+            log(f"   ✅ Created PVC {pvc_name} ({sc}) — waiting for Bound…")
+            # Poll up to 60s for Bound before proceeding (otherwise jobs sit Pending)
+            bound = False
+            for _ in range(20):
+                time.sleep(3)
+                rb = self.kubectl.run(["get", "pvc", pvc_name, "-n", self.namespace,
+                                      "-o", "jsonpath={.status.phase}"], check=False)
+                if (rb.stdout or "").strip() == "Bound":
+                    bound = True
+                    break
+            if not bound:
+                log(f"   ❌ PVC {pvc_name} did not become Bound within 60s — download jobs would sit Pending")
+                _rollback_created()
+                return []
+            log(f"   ✅ PVC {pvc_name} is Bound")
             created_pvcs.append(pvc_name)
             node_nfs_pvcs.append({"suffix": suffix, "pvc_name": pvc_name,
                                   "sc_name": sc, "storage_class": sc})

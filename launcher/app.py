@@ -9,6 +9,56 @@ from flask import Flask, render_template, jsonify, request, Response, session
 
 logger = logging.getLogger(__name__)
 
+# Dry-run sanitization helper — mirrors web/routes_api sanitization
+def _sanitize_dry_run_report(report: dict) -> dict:
+    if not isinstance(report, dict):
+        return report
+    sanitized = dict(report)
+    hw = sanitized.get('hardware')
+    if isinstance(hw, dict):
+        allowed_hw_keys = {'total_gpus', 'gpu_node_count', 'gpu_memory_per_gpu_mb', 'gpu_model', 'has_rdma', 'gpus_available'}
+        sanitized['hardware'] = {k: v for k, v in hw.items() if k in allowed_hw_keys}
+        for leak in list(sanitized['hardware'].keys()):
+            if any(x in leak.lower() for x in ('node', 'ip', 'address', 'hostname', 'host')) and leak not in allowed_hw_keys:
+                sanitized['hardware'].pop(leak, None)
+    blockers = sanitized.get('blockers')
+    if isinstance(blockers, list):
+        for b in blockers:
+            ev = b.get('evidence') if isinstance(b, dict) else None
+            if isinstance(ev, dict):
+                for leak in list(ev.keys()):
+                    if any(x in leak.lower() for x in ('node', 'ip', 'address', 'hostname')):
+                        ev[leak] = '[redacted]'
+    return sanitized
+
+# Kubeconfig allowlist for session users (launcher-managed only)
+def _is_allowed_kubeconfig_path(path: str) -> bool:
+    if not isinstance(path, str) or not path:
+        return False
+    if '\n' in path or '\r' in path or 'apiVersion' in path or path.lstrip().startswith('{'):
+        return False
+    if not os.path.isabs(path):
+        return False
+    normalized = os.path.normpath(path)
+    if '..' in normalized.split(os.sep):
+        return False
+    allowlist_raw = os.environ.get('KUBECONFIG_ALLOWLIST', '')
+    allowed_prefixes = [p.strip() for p in allowlist_raw.split(',') if p.strip()] if allowlist_raw else []
+    kubeconfig_env = os.environ.get('KUBECONFIG', '')
+    if kubeconfig_env:
+        allowed_prefixes.append(kubeconfig_env)
+        allowed_prefixes.append(os.path.dirname(kubeconfig_env) + '/')
+    default_prefixes = ['/tmp/', '/var/run/', '/mnt/storage/', os.path.expanduser('~/.kube/')]
+    allowed_prefixes.extend(default_prefixes)
+    for prefix in allowed_prefixes:
+        if not prefix:
+            continue
+        pref_n = os.path.normpath(prefix)
+        if normalized == pref_n or normalized.startswith(pref_n.rstrip('/') + '/') or normalized.startswith(prefix):
+            return True
+    logger.warning("kubeconfig path not allowlisted: %s (allowed prefixes: %s)", path, allowed_prefixes)
+    return False
+
 from launcher.database import init_db, get_db
 from launcher.auth import register_auth_routes, get_user_id, get_username, is_admin, create_user, reset_password, credential_lifetime
 from launcher import instance_manager
@@ -402,10 +452,23 @@ def create_app():
                 os.unlink(kubeconfig_path)
                 return jsonify({'error': f'permission check failed: {exc}'}), 403
 
+        # If request carried a kubeconfig path (should not happen — launcher resolves via cluster), enforce allowlist
+        _req_kube = recipe.target.get('kubeconfig')
+        if _req_kube:
+            if not _is_allowed_kubeconfig_path(_req_kube):
+                if kubeconfig_path:
+                    try:
+                        os.unlink(kubeconfig_path)
+                    except Exception:
+                        pass
+                logger.warning("launcher recipe kubeconfig path rejected (not allowlisted): %s", _req_kube)
+                return jsonify({'error': 'target.kubeconfig path not allowlisted'}), 403
+
         if recipe.dry_run:
             from core.recipe_executor import _dry_run_report
             try:
                 report = _dry_run_report(recipe, kubeconfig_path)
+                report = _sanitize_dry_run_report(report)
             finally:
                 if kubeconfig_path:
                     os.unlink(kubeconfig_path)
@@ -920,6 +983,8 @@ def create_app():
 
     @app.route('/api/storage_classes', methods=['GET'])
     def api_storage_classes():
+        # Storage class listing is cluster-sensitive — require auth unless bypass explicitly allowed
+        # The global before_request handles AUTH_DISABLED; this ensures direct access is not silent open.
         import subprocess
         try:
             cmd = 'oc' if os.path.exists('/usr/local/bin/oc') else 'kubectl'

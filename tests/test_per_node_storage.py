@@ -228,6 +228,7 @@ def test_prereq_creates_pvcs_on_shared_rwx_class(monkeypatch):
     monkeypatch.setattr(pm.PrereqManager, '_detect_gateway_class', lambda self: 'egw')
     monkeypatch.setattr(pm.PrereqManager, '_ensure_nfs_mount_options',
                         lambda self, sc, log=None: None)
+    monkeypatch.setattr(pm.time, 'sleep', lambda s: None)
     created = []
 
     def handler(args, input_data=None):
@@ -239,6 +240,11 @@ def test_prereq_creates_pvcs_on_shared_rwx_class(monkeypatch):
             if 'jsonpath={.provisioner}' in args:
                 return FakeResult(0, 'example.com/nfs')
             return FakeResult(0, 'storageclass.storage.k8s.io/nfs-rwx')
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}:{.spec.storageClassName}' in str(args):
+            return FakeResult(1)   # existence check: not exists
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}' in str(args):
+            # poll after create — simulate immediate Bound
+            return FakeResult(0, 'Bound')
         if args[:2] == ['get', 'pvc']:
             return FakeResult(1)   # neither PVC exists yet
         if args[:2] == ['apply', '-f'] and input_data and 'PersistentVolumeClaim' in input_data:
@@ -296,9 +302,12 @@ def test_prereq_existing_pvc_is_reused_and_reported():
         if args[:2] == ['get', 'sc'] and 'json' in args:
             return FakeResult(0, _sc_json('nfs-rwx'))
         if args[:2] == ['get', 'sc'] and args[2] == 'nfs-rwx':
+            if 'jsonpath={.provisioner}' in args:
+                return FakeResult(0, 'example.com/nfs')
             return FakeResult(0, 'storageclass.storage.k8s.io/nfs-rwx')
         if args[:2] == ['get', 'pvc']:
-            return FakeResult(0, 'nfs-rwx')  # exists, Bound
+            # new code checks phase:sc:accessModes
+            return FakeResult(0, 'Bound:nfs-rwx:ReadWriteMany')
         raise AssertionError(f'unexpected call: {args}')
 
     monkey = pm.PrereqManager
@@ -406,6 +415,7 @@ def test_prereq_rolls_back_pvcs_created_earlier_in_the_same_call(monkeypatch):
     monkeypatch.setattr(pm.PrereqManager, '_detect_gateway_class', lambda self: 'egw')
     monkeypatch.setattr(pm.PrereqManager, '_ensure_nfs_mount_options',
                         lambda self, sc, log=None: None)
+    monkeypatch.setattr(pm.time, 'sleep', lambda s: None)
 
     def handler(args, input_data=None):
         if args[:2] == ['get', 'nodes']:
@@ -418,6 +428,10 @@ def test_prereq_rolls_back_pvcs_created_earlier_in_the_same_call(monkeypatch):
                 return FakeResult(0, 'example.com/nfs' if sc.startswith('nfs-') else '')
             # class exists only for nfs-rwx (66lrw backs via shared); nfs-k6qsd does NOT
             return FakeResult(0 if sc == 'nfs-rwx' else 1, 'x' if sc == 'nfs-rwx' else '')
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}:{.spec.storageClassName}' in str(args):
+            return FakeResult(1)
+        if args[:2] == ['get', 'pvc'] and 'jsonpath={.status.phase}' in str(args):
+            return FakeResult(0, 'Bound')
         if args[:2] == ['get', 'pvc']:
             return FakeResult(1)
         if args[:2] == ['apply', '-f'] and input_data and 'PersistentVolumeClaim' in input_data:

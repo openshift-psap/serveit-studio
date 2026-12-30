@@ -385,8 +385,11 @@ class BlisRunner:
             return _run_stoppable(cmd, None, False, timeout, None, stop_check)
         return subprocess.run(cmd, capture_output=True,
                               text=True, timeout=timeout)
-    def _exec(self, args, timeout=600):
+    def _exec(self, args, timeout=600, stop_check=None):
         cmd = [self.binary] + args
+        if stop_check is not None:
+            from core.k8s_utils import _run_stoppable
+            return _run_stoppable(cmd, None, False, timeout, None, stop_check)
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
     def ensure_default_router(self):
@@ -1262,7 +1265,8 @@ pools:
 
     def run_replay(self, scenario_path: str, scenario_name: str,
                             trace_header: str, trace_data: str, timeout: int = 1800,
-                            instances: int = None, slo_ttft_ms: int = None):
+                            instances: int = None, slo_ttft_ms: int = None,
+                            stop_check=None):
         """Replay a TraceV2 file through the scenario (blis replay)."""
         if not scenario_name.endswith(".yaml"):
             scenario_name += ".yaml"
@@ -1303,7 +1307,7 @@ pools:
         self._record_scenario_epp(scenario_path)
         self.last_command = " ".join(str(a) for a in args)
         try:
-            r = self._exec(args, timeout=timeout)
+            r = self._exec(args, timeout=timeout, stop_check=stop_check)
         except subprocess.TimeoutExpired:
             self._log(f"BLIS: replay timed out after {timeout}s", "warn")
             return None

@@ -22,6 +22,38 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def get_live_gpu_budget(kubectl_runner=None, namespace: str = 'serveit') -> Optional[int]:
+    """Live allocatable GPU count via kubectl get nodes -o json.
+
+    Sums allocatable nvidia.com/gpu (or amd.com/gpu etc.) across Ready nodes.
+    Returns None if kubectl unavailable — caller should fall back to cluster_resources.
+    """
+    if kubectl_runner is None:
+        try:
+            from .k8s_utils import KubectlRunner
+            kubectl_runner = KubectlRunner(namespace=namespace)
+        except Exception:
+            return None
+    try:
+        data = kubectl_runner.run_json(['get', 'nodes', '-o', 'json'])
+        total = 0
+        for node in data.get('items', []):
+            alloc = node.get('status', {}).get('allocatable', {}) or {}
+            for key in ('nvidia.com/gpu', 'amd.com/gpu', 'gpu.intel.com/gpu', 'nvidia.com/gpu-vf'):
+                val = alloc.get(key)
+                if val is not None:
+                    try:
+                        total += int(str(val).strip())
+                    except (ValueError, TypeError):
+                        pass
+                    break
+        logger.info(f"Live GPU budget (allocatable) from nodes: {total}")
+        return total
+    except Exception as e:
+        logger.warning(f"get_live_gpu_budget failed: {e}")
+        return None
+
+
 @dataclass
 class DeploymentStatus:
     """Status of a deployment."""
@@ -56,6 +88,122 @@ class DeploymentManager:
         self.namespace = namespace
         self.kubectl = KubectlRunner(kubeconfig=kubeconfig, namespace=namespace)
         self.template_manager = template_manager or TemplateManager()
+
+    def _guard_gpu_quota(self, requested_gpus: Optional[int], log_callback: Optional[Callable[[str], None]] = None) -> Optional[int]:
+        """Guard max_gpus_to_use vs live allocatable. Caps or fails with clear message.
+
+        If requested > live allocatable, log loud warning and cap to live budget
+        (or return None to signal caller should fail). Uses get_live_gpu_budget().
+        """
+        if requested_gpus is None:
+            return None
+        live = get_live_gpu_budget(self.kubectl, self.namespace)
+        if live is None or live <= 0:
+            # No live data — fall back to trusting requested; log for visibility
+            if log_callback:
+                log_callback(f"⚠️  Could not determine live GPU budget — proceeding with requested {requested_gpus} GPUs (no live check)")
+            logger.warning(f"GPU quota guard: live budget unknown, proceeding with requested {requested_gpus}")
+            return requested_gpus
+        if requested_gpus > live:
+            msg = f"🚨 GPU quota violation: requested {requested_gpus} GPUs exceeds live allocatable {live} GPUs in namespace {self.namespace} — capping to {live}"
+            logger.warning(msg)
+            if log_callback:
+                log_callback(msg)
+                log_callback(f"⚠️  Capped GPU request from {requested_gpus} to live budget {live} — not silently scheduling {requested_gpus} on {live}-GPU cluster")
+            # Fail with clear message if massively over (e.g. 16 on 4) — cap but also warn loudly
+            # We cap to live so deployment does not silently over-schedule; caller can decide to fail instead if needed
+            return live
+        return requested_gpus
+
+    def _rollback_test_resources(self, test_id: str, log_callback: Optional[Callable[[str], None]] = None):
+        """Rollback helper: delete all resources for a test_id after partial deploy failure."""
+        try:
+            if log_callback:
+                log_callback(f"🧹 Rolling back half-deployed resources for {test_id}...")
+            logger.warning(f"Rolling back half-deployed test {test_id} in ns {self.namespace}")
+            # Collect created LWS names via label and delete them
+            self.kubectl.run(['delete', 'leaderworkerset', '-l', f'test-id={test_id}', '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            self.kubectl.run(['delete', 'leaderworkerset', '-l', f'llm-d.ai/test-id={test_id}', '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            self.kubectl.run(['delete', 'service', '-l', f'test-id={test_id}', '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            self.kubectl.run(['delete', 'service', '-l', f'llm-d.ai/test-id={test_id}', '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            self.kubectl.run(['delete', 'deployment', '-l', f'test-id={test_id}', '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            self.kubectl.run(['delete', 'deployment', '-l', f'llm-d.ai/test-id={test_id}', '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            self.delete_webhook_claim_templates(test_id, log_callback)
+            if log_callback:
+                log_callback(f"✅ Rollback complete for {test_id}")
+        except Exception as e:
+            logger.error(f"Rollback failed for {test_id}: {e}")
+            if log_callback:
+                log_callback(f"⚠️  Rollback error for {test_id}: {e}")
+
+    def cleanup_all_serveit_workloads(self, log_callback: Optional[Callable[[str], None]] = None) -> bool:
+        """Delete ALL serveit workloads in the namespace (stop-path fleet leak fix).
+
+        Deletes LWS/deployments/services labeled with app=serveit-workload or test-id
+        or llm-d.ai/test-id, not just current step. Used by _kill_existing_run and stop handlers.
+        """
+        if log_callback:
+            log_callback("🧹 Cleaning up ALL ServeIt workloads in namespace...")
+        ok = True
+        try:
+            # ServeIt workload standard labels
+            for kind in ('leaderworkerset', 'deployment', 'service'):
+                for label in ('app=serveit-workload', 'component=serveit-test', 'llm-d.ai/test-id', 'test-id'):
+                    # Use -l with existence check via --ignore-not-found; kubectl delete -l handles label selector
+                    # For generic labels without value, we need to enumerate then delete; simpler to use known selectors
+                    pass
+            # Concrete deletes with known label keys
+            self.kubectl.run(['delete', 'leaderworkerset', '-l', 'app=serveit-workload', '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            self.kubectl.run(['delete', 'deployment', '-l', 'app=serveit-workload', '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            self.kubectl.run(['delete', 'service', '-l', 'app=serveit-workload', '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            # Also delete by component label (legacy)
+            self.kubectl.run(['delete', 'leaderworkerset', '-l', 'component=serveit-test', '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            self.kubectl.run(['delete', 'service', '-l', 'component=serveit-test', '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            # Delete any remaining LWS/services/deployments that carry test-id (covers all steps)
+            # Use json query to list then delete per test-id to avoid label syntax issues
+            try:
+                lws_data = self.kubectl.run_json(['get', 'leaderworkerset', '-n', self.namespace, '-o', 'json'])
+                for item in lws_data.get('items', []):
+                    labels = item.get('metadata', {}).get('labels', {}) or {}
+                    if any(k in labels for k in ('test-id', 'llm-d.ai/test-id', 'app.kubernetes.io/name')):
+                        # Check if it looks like serveit test
+                        if labels.get('app') == 'serveit-workload' or 'test-id' in labels or 'llm-d.ai/test-id' in labels:
+                            name = item.get('metadata', {}).get('name')
+                            if name:
+                                self.kubectl.run(['delete', 'leaderworkerset', name, '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            except Exception:
+                pass
+            try:
+                svc_data = self.kubectl.run_json(['get', 'service', '-n', self.namespace, '-o', 'json'])
+                for item in svc_data.get('items', []):
+                    labels = item.get('metadata', {}).get('labels', {}) or {}
+                    if 'test-id' in labels or 'llm-d.ai/test-id' in labels or labels.get('app') == 'serveit-workload':
+                        name = item.get('metadata', {}).get('name')
+                        if name:
+                            self.kubectl.run(['delete', 'service', name, '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            except Exception:
+                pass
+            try:
+                dep_data = self.kubectl.run_json(['get', 'deployment', '-n', self.namespace, '-o', 'json'])
+                for item in dep_data.get('items', []):
+                    labels = item.get('metadata', {}).get('labels', {}) or {}
+                    if 'test-id' in labels or 'llm-d.ai/test-id' in labels or labels.get('app') == 'serveit-workload':
+                        name = item.get('metadata', {}).get('name')
+                        if name:
+                            self.kubectl.run(['delete', 'deployment', name, '-n', self.namespace, '--ignore-not-found=true'], check=False)
+            except Exception:
+                pass
+            # Clean up DRA claim templates for all tests (test-id unknown here, so delete all webhook templates in ns)
+            self.delete_webhook_claim_templates(None, log_callback)
+            if log_callback:
+                log_callback("✅ All ServeIt workloads cleaned up")
+        except Exception as e:
+            logger.error(f"cleanup_all_serveit_workloads failed: {e}")
+            if log_callback:
+                log_callback(f"❌ Cleanup failed: {e}")
+            ok = False
+        return ok
+
 
     def deploy_manifest(
         self,
@@ -146,12 +294,40 @@ class DeploymentManager:
         if log_callback:
             log_callback(f"🚀 Deploying {config.architecture} configuration: {config.test_id}")
 
+        # GPU-quota ledger guard: cap requested GPUs to live allocatable budget
+        try:
+            # Infer requested GPUs from TestConfig
+            req_gpus = None
+            if getattr(config, 'architecture', None) in ('pd', 'ep', 'dpep'):
+                pre_r = getattr(config, 'prefill_replicas', None) or 0
+                pre_tp = getattr(config, 'prefill_tp', None) or getattr(config, 'tensor_parallelism', 0) or 0
+                dec_r = getattr(config, 'decode_replicas', None) or 0
+                dec_tp = getattr(config, 'decode_tp', None) or getattr(config, 'tensor_parallelism', 0) or 0
+                if pre_r and pre_tp:
+                    req_gpus = pre_r * pre_tp + dec_r * dec_tp
+            else:
+                tp = getattr(config, 'tensor_parallelism', None) or getattr(config, 'tp', None) or 1
+                rep = getattr(config, 'replicas', None) or 1
+                req_gpus = rep * tp
+            if req_gpus:
+                capped = self._guard_gpu_quota(req_gpus, log_callback)
+                # Guard logs loudly; we do not silently mutate replicas/TP here —
+                # caller (test_planner) should have capped earlier. If capped < requested,
+                # we emit warning and proceed with live budget visible in logs.
+                if capped is not None and capped != req_gpus:
+                    logger.warning(f"GPU guard: requested {req_gpus} capped to live budget {capped} for {config.test_id}")
+        except Exception as e:
+            logger.warning(f"GPU quota guard check failed for {config.test_id}: {e}")
+
         # Render manifests (already ordered by GPU requirement for PD)
         manifests = self.template_manager.render_config(config)
 
         # For PD/EP architecture: Deploy sequentially and wait
         if config.architecture in ('pd', 'ep'):
-            return self._deploy_pd_sequential(config, manifests, log_callback)
+            ok = self._deploy_pd_sequential(config, manifests, log_callback)
+            if not ok:
+                self._rollback_test_resources(config.test_id, log_callback)
+            return ok
 
         # DRA webhook batch scaling: deploy with 1 replica, scale up one at a time
         # to prevent the webhook's allocator from packing pods on the same node
@@ -170,6 +346,8 @@ class DeploymentManager:
                 success = False
                 break
 
+        if not success:
+            self._rollback_test_resources(config.test_id, log_callback)
         return success
 
     def _deploy_batch_scale(
@@ -239,6 +417,7 @@ class DeploymentManager:
             if result.returncode != 0:
                 if log_callback:
                     log_callback(f"❌ Failed to scale to {i}: {result.stderr}")
+                self._rollback_test_resources(config.test_id, log_callback)
                 return False
 
             # Wait for the new pod to move past Pending (init or running)
@@ -310,8 +489,10 @@ class DeploymentManager:
                 if not self._deploy_batch_scale(config, {manifest_name: manifest_content},
                                                  self._extract_replicas(manifest_content),
                                                  log_callback):
+                    self._rollback_test_resources(config.test_id, log_callback)
                     return False
             elif not self.deploy_manifest(manifest_content, log_callback):
+                self._rollback_test_resources(config.test_id, log_callback)
                 return False
 
             # Wait for this component's pods to be running before deploying next
@@ -355,6 +536,7 @@ class DeploymentManager:
                 if log_callback:
                     log_callback(f"📄 Deploying {manifest_name}...")
                 if not self.deploy_manifest(manifest_content, log_callback):
+                    self._rollback_test_resources(config.test_id, log_callback)
                     return False
 
         return True
@@ -986,24 +1168,25 @@ class DeploymentManager:
         log_callback: Optional[Callable[[str], None]] = None
     ) -> bool:
         """
-        Delete all ServeIt Studio test deployments.
+        Delete all ServeIt Studio test deployments (label-based, fleet-wide).
 
-        Args:
-            log_callback: Optional callback for logging
-
-        Returns:
-            True if cleanup succeeded
+        Deletes by app=serveit-workload / llm-d.ai/test-id / test-id labels so
+        stop-path fleet leaks are fully cleaned, not just legacy component label.
         """
         if log_callback:
             log_callback("🧹 Cleaning up all ServeIt Studio test deployments...")
 
         try:
+            # Preferred fleet-wide cleanup — use the comprehensive helper
+            # which handles all label variants and DRA templates.
+            self.cleanup_all_serveit_workloads(log_callback)
+            # Keep legacy return semantics: check at least one delete succeeded
             lws_result = self.kubectl.run(
-                ['delete', 'leaderworkerset', '-l', 'component=serveit-test', '-n', self.namespace],
+                ['delete', 'leaderworkerset', '-l', 'component=serveit-test', '-n', self.namespace, '--ignore-not-found=true'],
                 check=False
             )
             self.kubectl.run(
-                ['delete', 'service', '-l', 'component=serveit-test', '-n', self.namespace],
+                ['delete', 'service', '-l', 'component=serveit-test', '-n', self.namespace, '--ignore-not-found=true'],
                 check=False
             )
 

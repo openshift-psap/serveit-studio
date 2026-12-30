@@ -465,6 +465,30 @@ def check_feasibility(request: RecipeRequest, resources) -> List[Blocker]:
         blockers.append(Blocker('max_gpus_exceeds_cluster',
                                 f'run.max_gpus={max_gpus} exceeds the cluster total ({total_gpus})',
                                 {'max_gpus': max_gpus, 'total_gpus': total_gpus}))
+    # Live GPU-quota ledger guard: if kubectl is available, compare max_gpus to live allocatable
+    if max_gpus is not None:
+        try:
+            from core.deployment_manager import get_live_gpu_budget
+            # Use target's namespace/kubeconfig if present; fall back to default
+            ns = request.target.get('namespace') or request.namespace or 'serveit'
+            kc = request.target.get('kubeconfig')
+            # Try to get live budget via KubectlRunner (may fail gracefully to None)
+            from core.k8s_utils import KubectlRunner
+            live = None
+            try:
+                runner = KubectlRunner(namespace=ns, kubeconfig=kc)
+                live = get_live_gpu_budget(runner, namespace=ns)
+            except Exception:
+                live = None
+            if live is not None and live > 0 and max_gpus > live:
+                blockers.append(Blocker('max_gpus_exceeds_live_budget',
+                                        f'run.max_gpus={max_gpus} exceeds live allocatable GPUs ({live}) in namespace {ns} — '
+                                        f'capped to {live} or choose smaller max_gpus',
+                                        {'max_gpus': max_gpus, 'live_budget': live, 'namespace': ns}))
+                logger.warning(f"GPU quota ledger: requested max_gpus {max_gpus} exceeds live budget {live} in ns {ns} — blocker added")
+        except Exception as _e:
+            # Live check is best-effort; never block on failure
+            pass
     min_gpus = requires.get('min_gpus')
     if min_gpus and budget < min_gpus:
         blockers.append(Blocker('insufficient_gpus',

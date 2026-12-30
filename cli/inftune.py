@@ -647,9 +647,45 @@ def ensure_model_ready(config, log_fn):
         log_fn(f'Creating model cache PVC: {pvc_name}', 'info')
         tmgr = TemplateManager()
 
-        sc_r = _run.run(['get', 'sc', '-o', 'jsonpath={.items[0].metadata.name}'],
-                         check=False, timeout=10)
-        storage_class = sc_r.stdout.strip() if sc_r.returncode == 0 else 'shared-vast'
+        # Prefer the cluster's default StorageClass; fail loudly if ambiguous
+        storage_class = getattr(config, 'storage_class', None) or ''
+        if not storage_class:
+            sc_r = _run.run(['get', 'sc', '-o', 'json'], check=False, timeout=10)
+            if sc_r.returncode == 0:
+                try:
+                    import json as _json
+                    sc_data = _json.loads(sc_r.stdout or '{}')
+                    items = sc_data.get('items') or []
+                    defaults = []
+                    for sc_item in items:
+                        ann = (sc_item.get('metadata', {}).get('annotations') or {})
+                        if ann.get('storageclass.kubernetes.io/is-default-class') == 'true' or \
+                           ann.get('storageclass.beta.kubernetes.io/is-default-class') == 'true':
+                            defaults.append(sc_item.get('metadata', {}).get('name'))
+                    if len(defaults) == 1:
+                        storage_class = defaults[0]
+                    elif len(defaults) > 1:
+                        log_fn(f'❌ Multiple default StorageClasses found: {defaults} — pass --storage-class explicitly', 'error')
+                        return False
+                    elif items:
+                        if len(items) == 1:
+                            storage_class = items[0].get('metadata', {}).get('name', '')
+                        else:
+                            names = [it.get('metadata', {}).get('name') for it in items]
+                            log_fn(f'❌ No default StorageClass and {len(items)} classes available {names} — pass --storage-class explicitly', 'error')
+                            return False
+                    else:
+                        log_fn('❌ No StorageClasses found in cluster — pass --storage-class explicitly or create one', 'error')
+                        return False
+                except Exception as e:
+                    log_fn(f'❌ Could not parse StorageClasses: {e} — pass --storage-class explicitly', 'error')
+                    return False
+            else:
+                log_fn('❌ Could not list StorageClasses — pass --storage-class explicitly', 'error')
+                return False
+        if not storage_class:
+            log_fn('❌ No storage class resolved — pass --storage-class explicitly', 'error')
+            return False
 
         pvc_yaml = tmgr.render_template('prereq/model-cache-pvc.yaml.j2',
             pvc_name=pvc_name, namespace=namespace,

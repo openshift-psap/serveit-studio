@@ -2325,7 +2325,9 @@ class RecipeOptimizer(
         self.log(f"BLIS cluster: hardware={profile['hardware']} gpus_per_node={profile['gpus_per_node']} "
                  f"host_memory_gib={profile['host_memory_gib']} fabric={profile['fabric']}", 'info')
 
-        run_dir = f"/mnt/storage/blis/runs/{self.run_id or 'adhoc'}"
+        import re as _re_run
+        _safe_run = _re_run.sub(r'[^A-Za-z0-9_-]', '_', str(self.run_id)) if self.run_id else 'adhoc'
+        run_dir = f"/mnt/storage/blis/runs/{_safe_run}"
         name = (test_config.test_id or "blis-test").replace("/", "-")
         scenario = runner_scenario = BlisRunner(log=self.log)
         scenario = runner_scenario.generate_scenario(
@@ -2419,7 +2421,8 @@ class RecipeOptimizer(
                     _slo = int(getattr(self.config, "latency_constraint_ms", 0) or 0)
                 try:
                     sim = runner_scenario.run_replay(scenario, name, th, td,
-                                                     instances=_rep, slo_ttft_ms=_slo)
+                                                     instances=_rep, slo_ttft_ms=_slo,
+                                                     stop_check=stop_check)
                 except ValueError as exc:
                     self.log(f'BLIS: replay failed: {exc}', 'warning')
                     return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
@@ -2750,8 +2753,11 @@ class RecipeOptimizer(
             _prompt_rate = None
             _ec_tok = ((sim or {}).get("reports") or {}).get("engine", {}).get("cluster") or {}
             if _ec_tok.get("total_input_tokens") is not None:
-                _dur_sim = _ec_tok.get("simulated_duration_s") or duration or 1
-                _prompt_rate = _ec_tok["total_input_tokens"] / _dur_sim
+                _dur_sim = _ec_tok.get("simulated_duration_s") or duration
+                if not _dur_sim:
+                    self.log('BLIS: simulated_duration_s is falsy — skipping prompt token rate (would divide by zero)', 'warning')
+                else:
+                    _prompt_rate = _ec_tok["total_input_tokens"] / _dur_sim
             result.tokens_per_second = (_prompt_rate or 0) + _otps["value"]
             # The simulator exposes one output_tok_s value (a mean), not a
             # percentile distribution — do not masquerade it as p50/p90/p95/p99.
