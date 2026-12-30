@@ -70,7 +70,12 @@
 
         body {
             font-family: var(--font-body);
-            background: var(--rh-white);
+            background-color: #f2faff;
+            background-image:
+                radial-gradient(circle at 88% 6%, rgba(14, 165, 233, 0.16), transparent 50%),
+                radial-gradient(circle at 12% 92%, rgba(14, 165, 233, 0.07), transparent 44%),
+                linear-gradient(165deg, #eef8ff 0%, #ffffff 78%);
+            background-attachment: fixed;
             min-height: 100vh;
             margin: 0;
             padding: 0;
@@ -85,6 +90,7 @@
             max-width: 100vw;
             margin: 0;
             animation: fadeInUp 0.6s ease-out;
+            background: transparent;
         }
 
         /* .header styles removed - repurposed into sidebar */
@@ -109,8 +115,10 @@
             gap: 12px;
             padding: 0 16px;
             height: 80px;
-            background: var(--rh-white);
-            border-bottom: 1px solid var(--rh-gray-300);
+            background: rgba(255, 255, 255, 0.72);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border-bottom: 1px solid #e0f2fe;
             font-size: 1.1em;
             font-weight: 600;
             color: var(--rh-gray-500);
@@ -219,7 +227,7 @@
         }
 
         .panel {
-            background: #F5F5F5;
+            background: transparent;
             border: none;
             border-radius: 0;
             box-shadow: none;
@@ -234,7 +242,8 @@
             flex: 1;
             min-height: 0;
             overflow-y: auto;
-            background: #F5F5F5;
+            background: transparent;
+            background-image: none;
         }
 
         .panel-content .step-section {
@@ -1703,7 +1712,7 @@
 
         /* Console */
         .console-window {
-            background: #F5F5F5;
+            background: transparent;
             border: none;
             border-radius: 0;
             overflow: hidden;
@@ -1724,15 +1733,10 @@
             color: var(--rh-black);
             overflow-y: auto;
             flex: 1;
-            background:
-                repeating-linear-gradient(
-                    0deg,
-                    transparent,
-                    transparent 24px,
-                    #ECECEC 24px,
-                    #ECECEC 26px
-                ),
-                #F5F5F5;
+            background: rgba(255, 255, 255, 0.78);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            border-left: 1px solid #e0f2fe;
         }
 
         .console-line {
@@ -2086,8 +2090,11 @@
     width: 280px;
     min-width: 280px;
     height: 100vh;
-    background: var(--rh-white);
-    border-right: 1px solid var(--rh-gray-300);
+    background: rgba(255, 255, 255, 0.82);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-right: 1px solid #bae6fd;
+    box-shadow: 4px 0 24px rgba(14, 165, 233, 0.06);
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
@@ -2096,19 +2103,24 @@
 }
 
 .sidebar-header {
-    padding: 14px 12px;
-    border-bottom: 1px solid var(--rh-gray-200);
+    padding: 12px 12px;
+    border-bottom: 1px solid rgba(186, 230, 253, 0.7);
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
     height: 80px;
+    background: transparent;
 }
 
 .sidebar-header img {
-    max-height: 60px;
+    max-height: 58px;
     width: auto;
     max-width: 100%;
+    background: transparent;
+    border-radius: 10px;
+    padding: 4px;
+    filter: drop-shadow(0 2px 8px rgba(2, 132, 199, 0.10));
 }
 
 .sidebar-header::before {
@@ -2177,13 +2189,17 @@
     flex-direction: column;
     overflow: hidden;
     min-width: 0;
+    background: transparent;
 }
 
 .breadcrumb-bar {
-    background: var(--rh-white);
+    background: rgba(255, 255, 255, 0.72);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
     padding: 0 32px;
     height: 80px;
-    border-bottom: 1px solid var(--rh-gray-300);
+    border-bottom: 1px solid #e0f2fe;
+    border-right: 1px solid #e0f2fe !important;
     font-size: 1.15em;
     font-weight: 600;
     color: var(--rh-gray-900);
@@ -2794,12 +2810,18 @@
 
 ::selection { background: rgba(91, 184, 199, 0.35); }
 
-/* ── Sidebar: white (classic) with refreshed accents ── */
-.sidebar { background: var(--rh-white); border-right: 1px solid var(--rh-gray-300); }
-.sidebar-header { border-bottom: 1px solid var(--rh-gray-200); }
+/* ── Sidebar: translucent sky to match body, glass effect ── */
+.sidebar { background: rgba(255, 255, 255, 0.82) !important; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-right: 1px solid #bae6fd !important; box-shadow: 4px 0 24px rgba(14, 165, 233, 0.06); }
+.sidebar-header { border-bottom: 1px solid rgba(186, 230, 253, 0.7) !important; background: transparent !important; }
 .sidebar-header::before {
     height: 2px;
-    background: linear-gradient(90deg, transparent, rgba(42, 123, 136, 0.55) 30%, rgba(42, 123, 136, 0.55) 70%, transparent);
+    background: linear-gradient(90deg, transparent, rgba(14, 165, 233, 0.55) 30%, rgba(14, 165, 233, 0.55) 70%, transparent);
+}
+.sidebar-header img {
+    background: transparent !important;
+    border-radius: 10px !important;
+    padding: 4px !important;
+    filter: drop-shadow(0 2px 8px rgba(2, 132, 199, 0.10)) !important;
 }
 .sidebar-nav::-webkit-scrollbar { width: 8px; }
 .sidebar-nav::-webkit-scrollbar-track { background: transparent; }
@@ -2838,19 +2860,19 @@
 .step-indicator.completed .step-label { color: #267A2E; }
 
 /* ── Breadcrumb / console toolbar: slimmer accent line, hairline borders ── */
-.breadcrumb-bar { border-bottom: 1px solid #E2E8F0; border-right: 1px solid #E2E8F0 !important; }
-.console-toolbar { border-bottom: 1px solid #E2E8F0; background: #FFFFFF; }
+.breadcrumb-bar { border-bottom: 1px solid #e0f2fe; border-right: 1px solid #e0f2fe !important; background: rgba(255,255,255,0.72) !important; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.console-toolbar { border-bottom: 1px solid #e0f2fe; background: rgba(255,255,255,0.72) !important; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .breadcrumb-bar::before,
 .console-toolbar::before {
     height: 2px;
-    background: linear-gradient(90deg, transparent, rgba(42, 123, 136, 0.45), transparent);
+    background: linear-gradient(90deg, transparent, rgba(14, 165, 233, 0.45), transparent);
 }
 
-/* ── Wizard content: faint dot grid + cooler panel tone ── */
+/* ── Wizard content: transparent so body sky gradient shows ── */
 .panel,
-.panel-content { background: #F2F5F7; }
+.panel-content { background: transparent !important; }
 .panel-content {
-    background-image: none;
+    background-image: none !important;
 }
 .panel-content::-webkit-scrollbar { width: 10px; }
 .panel-content::-webkit-scrollbar-track { background: transparent; }
