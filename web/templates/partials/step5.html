@@ -7,101 +7,101 @@
 
                         <!-- Workload Presets Card -->
                         <div style="border:2px solid #6366f1;border-radius:12px;overflow:hidden;margin-bottom:20px;">
-                            <div style="background:linear-gradient(135deg,#eef2ff,#e0e7ff);padding:14px 20px;">
-                                <div style="font-weight:700;color:#3730a3;font-size:1.05em;">🎯 Workload Presets</div>
-                                <div style="color:#4338ca;font-size:0.92em;margin-top:4px;">Quick-fill all workload settings for common use cases. You can customize any value after selecting a preset.</div>
+                            <div style="background:linear-gradient(135deg,#eef2ff,#e0e7ff);padding:16px 22px;">
+                                <div style="font-weight:700;color:#3730a3;font-size:1.15em;">🎯 Workload Presets</div>
+                                <div style="color:#4338ca;font-size:1.04em;margin-top:4px;">Quick-fill all workload settings for common use cases. You can customize any value after selecting a preset.</div>
                             </div>
-                            <div style="padding:16px 20px;">
+                            <div style="padding:18px 22px;">
                                 <details class="preset-group" style="border:1.5px solid #e0e7ff;border-radius:10px;margin-bottom:8px;overflow:hidden;background:white;">
-                                    <summary style="padding:10px 14px;cursor:pointer;font-size:0.78em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">💬 Chat &amp; Copilots <span style="font-weight:700;color:#94a3b8;font-size:0.85em;"> · 7</span></summary>
-                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:10px 12px;">
-                                    <button type="button" onclick="applyWorkloadPreset('chat')" title="FAQ bot — multi-turn (5 replies), ~300 in / ~250 out per turn, 500-token system prompt, 50 sessions" style="padding:8px 16px;font-size:12px;background:#f0fdf4;border:1.5px solid #86efac;border-radius:8px;cursor:pointer;color:#15803d;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#dcfce7'" onmouseout="this.style.background='#f0fdf4'">💬 Quick Chat</button>
-                                    <button type="button" onclick="applyWorkloadPreset('support')" title="Troubleshooting with history + 1.2K company prompt — multi-turn (6 replies), ~300 in / ~400 out per turn, 60 sessions" style="padding:8px 16px;font-size:12px;background:#fef3c7;border:1.5px solid #fcd34d;border-radius:8px;cursor:pointer;color:#92400e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fde68a'" onmouseout="this.style.background='#fef3c7'">👥 Customer Support</button>
-                                    <button type="button" onclick="applyWorkloadPreset('multiturn_chat')" title="8-turn chat with history (BurstGPT-style) — 1.5K in / 600 out per turn, 50 users" style="padding:8px 16px;font-size:12px;background:#ecfdf5;border:1.5px solid #6ee7b7;border-radius:8px;cursor:pointer;color:#047857;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#d1fae5'" onmouseout="this.style.background='#ecfdf5'">🔄 Multi-turn Chat</button>
-                                    <button type="button" onclick="applyWorkloadPreset('tutoring')" title="10-turn Socratic tutoring — 2K in / 700 out per turn, 2K lesson-plan prefix, 30 students" style="padding:8px 16px;font-size:12px;background:#f0fdfa;border:1.5px solid #5eead4;border-radius:8px;cursor:pointer;color:#0f766e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ccfbf1'" onmouseout="this.style.background='#f0fdfa'">🧑‍🎓 Tutoring</button>
-                                    <button type="button" onclick="applyWorkloadPreset('voice')" title="Mic assistant, sub-second SLO — 300 in / 120 out, 100 users" style="padding:8px 16px;font-size:12px;background:#f0f9ff;border:1.5px solid #7dd3fc;border-radius:8px;cursor:pointer;color:#0369a1;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e0f2fe'" onmouseout="this.style.background='#f0f9ff'">🎙️ Voice Assistant</button>
-                                    <button type="button" onclick="applyWorkloadPreset('code_complete')" title="Fill-in-the-middle, repo context — 2.5K in / 150 out, 150 users, 60% cache hit" style="padding:8px 16px;font-size:12px;background:#eff6ff;border:1.5px solid #93c5fd;border-radius:8px;cursor:pointer;color:#1d4ed8;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#dbeafe'" onmouseout="this.style.background='#eff6ff'">⌨️ Code Completion</button>
-                                    <button type="button" onclick="applyWorkloadPreset('moderation')" title="Content filtering — 2K in / ~10 out, 300 concurrent requests" style="padding:8px 16px;font-size:12px;background:#fef2f2;border:1.5px solid #fca5a5;border-radius:8px;cursor:pointer;color:#b91c1c;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fee2e2'" onmouseout="this.style.background='#fef2f2'">🛡️ Safety / Moderation</button>
+                                    <summary style="padding:12px 16px;cursor:pointer;font-size:0.92em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">💬 Chat &amp; Copilots <span style="font-weight:700;color:#94a3b8;font-size:0.98em;"> · 7</span></summary>
+                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:12px 14px;">
+                                    <button type="button" onclick="applyWorkloadPreset('chat')" title="FAQ bot — multi-turn (5 replies), ~300 in / ~250 out per turn, 500-token system prompt, 50 sessions" style="padding:10px 18px;font-size:14px;background:#f0fdf4;border:1.5px solid #86efac;border-radius:8px;cursor:pointer;color:#15803d;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#dcfce7'" onmouseout="this.style.background='#f0fdf4'">💬 Quick Chat</button>
+                                    <button type="button" onclick="applyWorkloadPreset('support')" title="Troubleshooting with history + 1.2K company prompt — multi-turn (6 replies), ~300 in / ~400 out per turn, 60 sessions" style="padding:10px 18px;font-size:14px;background:#fef3c7;border:1.5px solid #fcd34d;border-radius:8px;cursor:pointer;color:#92400e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fde68a'" onmouseout="this.style.background='#fef3c7'">👥 Customer Support</button>
+                                    <button type="button" onclick="applyWorkloadPreset('multiturn_chat')" title="8-turn chat with history (BurstGPT-style) — 1.5K in / 600 out per turn, 50 users" style="padding:10px 18px;font-size:14px;background:#ecfdf5;border:1.5px solid #6ee7b7;border-radius:8px;cursor:pointer;color:#047857;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#d1fae5'" onmouseout="this.style.background='#ecfdf5'">🔄 Multi-turn Chat</button>
+                                    <button type="button" onclick="applyWorkloadPreset('tutoring')" title="10-turn Socratic tutoring — 2K in / 700 out per turn, 2K lesson-plan prefix, 30 students" style="padding:10px 18px;font-size:14px;background:#f0fdfa;border:1.5px solid #5eead4;border-radius:8px;cursor:pointer;color:#0f766e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ccfbf1'" onmouseout="this.style.background='#f0fdfa'">🧑‍🎓 Tutoring</button>
+                                    <button type="button" onclick="applyWorkloadPreset('voice')" title="Mic assistant, sub-second SLO — 300 in / 120 out, 100 users" style="padding:10px 18px;font-size:14px;background:#f0f9ff;border:1.5px solid #7dd3fc;border-radius:8px;cursor:pointer;color:#0369a1;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e0f2fe'" onmouseout="this.style.background='#f0f9ff'">🎙️ Voice Assistant</button>
+                                    <button type="button" onclick="applyWorkloadPreset('code_complete')" title="Fill-in-the-middle, repo context — 2.5K in / 150 out, 150 users, 60% cache hit" style="padding:10px 18px;font-size:14px;background:#eff6ff;border:1.5px solid #93c5fd;border-radius:8px;cursor:pointer;color:#1d4ed8;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#dbeafe'" onmouseout="this.style.background='#eff6ff'">⌨️ Code Completion</button>
+                                    <button type="button" onclick="applyWorkloadPreset('moderation')" title="Content filtering — 2K in / ~10 out, 300 concurrent requests" style="padding:10px 18px;font-size:14px;background:#fef2f2;border:1.5px solid #fca5a5;border-radius:8px;cursor:pointer;color:#b91c1c;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fee2e2'" onmouseout="this.style.background='#fef2f2'">🛡️ Safety / Moderation</button>
                                     </div>
                                 </details>
                                 <details class="preset-group" style="border:1.5px solid #e0e7ff;border-radius:10px;margin-bottom:8px;overflow:hidden;background:white;">
-                                    <summary style="padding:10px 14px;cursor:pointer;font-size:0.78em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">📚 Knowledge &amp; Documents <span style="font-weight:700;color:#94a3b8;font-size:0.85em;"> · 5</span></summary>
-                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:10px 12px;">
-                                    <button type="button" onclick="applyWorkloadPreset('rag')" title="Retrieved docs + question — 12K in / 1.2K out, 60% cache across 5 groups, 60 users" style="padding:8px 16px;font-size:12px;background:#fefce8;border:1.5px solid #fde047;border-radius:8px;cursor:pointer;color:#854d0e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fef9c3'" onmouseout="this.style.background='#fefce8'">📄 RAG / Doc QA</button>
-                                    <button type="button" onclick="applyWorkloadPreset('rag_hot')" title="Same KB prefix — 8K in / 800 out, 80% cache reuse, 80 users" style="padding:8px 16px;font-size:12px;background:#fefce8;border:1.5px solid #fde047;border-radius:8px;cursor:pointer;color:#854d0e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fef9c3'" onmouseout="this.style.background='#fefce8'">🔥 RAG (Hot Cache)</button>
-                                    <button type="button" onclick="applyWorkloadPreset('summarize')" title="Condense long reports/threads — 20K in / 2.5K out, 20 users" style="padding:8px 16px;font-size:12px;background:#ecfdf5;border:1.5px solid #a7f3d0;border-radius:8px;cursor:pointer;color:#065f46;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#d1fae5'" onmouseout="this.style.background='#ecfdf5'">📝 Summarization</button>
-                                    <button type="button" onclick="applyWorkloadPreset('longdoc')" title="Reports / manuals — 40K in / 1K out, 10 users" style="padding:8px 16px;font-size:12px;background:#fdf2f8;border:1.5px solid #f9a8d4;border-radius:8px;cursor:pointer;color:#9d174d;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fce7f3'" onmouseout="this.style.background='#fdf2f8'">📚 Long Doc QA (64K)</button>
-                                    <button type="button" onclick="applyWorkloadPreset('long_context')" title="Repo dumps / book-scale docs — 90K in / 2K out, 10 users" style="padding:8px 16px;font-size:12px;background:#fff7ed;border:1.5px solid #fdba74;border-radius:8px;cursor:pointer;color:#9a3412;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ffedd5'" onmouseout="this.style.background='#fff7ed'">📜 Long Context (100K)</button>
+                                    <summary style="padding:12px 16px;cursor:pointer;font-size:0.92em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">📚 Knowledge &amp; Documents <span style="font-weight:700;color:#94a3b8;font-size:0.98em;"> · 5</span></summary>
+                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:12px 14px;">
+                                    <button type="button" onclick="applyWorkloadPreset('rag')" title="Retrieved docs + question — 12K in / 1.2K out, 60% cache across 5 groups, 60 users" style="padding:10px 18px;font-size:14px;background:#fefce8;border:1.5px solid #fde047;border-radius:8px;cursor:pointer;color:#854d0e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fef9c3'" onmouseout="this.style.background='#fefce8'">📄 RAG / Doc QA</button>
+                                    <button type="button" onclick="applyWorkloadPreset('rag_hot')" title="Same KB prefix — 8K in / 800 out, 80% cache reuse, 80 users" style="padding:10px 18px;font-size:14px;background:#fefce8;border:1.5px solid #fde047;border-radius:8px;cursor:pointer;color:#854d0e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fef9c3'" onmouseout="this.style.background='#fefce8'">🔥 RAG (Hot Cache)</button>
+                                    <button type="button" onclick="applyWorkloadPreset('summarize')" title="Condense long reports/threads — 20K in / 2.5K out, 20 users" style="padding:10px 18px;font-size:14px;background:#ecfdf5;border:1.5px solid #a7f3d0;border-radius:8px;cursor:pointer;color:#065f46;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#d1fae5'" onmouseout="this.style.background='#ecfdf5'">📝 Summarization</button>
+                                    <button type="button" onclick="applyWorkloadPreset('longdoc')" title="Reports / manuals — 40K in / 1K out, 10 users" style="padding:10px 18px;font-size:14px;background:#fdf2f8;border:1.5px solid #f9a8d4;border-radius:8px;cursor:pointer;color:#9d174d;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fce7f3'" onmouseout="this.style.background='#fdf2f8'">📚 Long Doc QA (64K)</button>
+                                    <button type="button" onclick="applyWorkloadPreset('long_context')" title="Repo dumps / book-scale docs — 90K in / 2K out, 10 users" style="padding:10px 18px;font-size:14px;background:#fff7ed;border:1.5px solid #fdba74;border-radius:8px;cursor:pointer;color:#9a3412;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ffedd5'" onmouseout="this.style.background='#fff7ed'">📜 Long Context (100K)</button>
                                     </div>
                                 </details>
                                 <details class="preset-group" style="border:1.5px solid #e0e7ff;border-radius:10px;margin-bottom:8px;overflow:hidden;background:white;">
-                                    <summary style="padding:10px 14px;cursor:pointer;font-size:0.78em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">💻 Code &amp; Agentic <span style="font-weight:700;color:#94a3b8;font-size:0.85em;"> · 7</span></summary>
-                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:10px 12px;">
-                                    <button type="button" onclick="applyWorkloadPreset('code')" title="IDE copilot with repo context — 6K in / 1.5K out, 30 users, 50% prefix cache" style="padding:8px 16px;font-size:12px;background:#f0f9ff;border:1.5px solid #7dd3fc;border-radius:8px;cursor:pointer;color:#0369a1;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e0f2fe'" onmouseout="this.style.background='#f0f9ff'">💻 Code Assistant</button>
-                                    <button type="button" onclick="applyWorkloadPreset('agentic_light')" title="Tool-calling agent, 30 turns — 2K in / 800 out per turn, ~16K first-turn context, 20 sessions" style="padding:8px 16px;font-size:12px;background:#fdf4ff;border:1.5px solid #e879f9;border-radius:8px;cursor:pointer;color:#86198f;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fae8ff'" onmouseout="this.style.background='#fdf4ff'">🤖 Agentic (Light)</button>
-                                    <button type="button" onclick="applyWorkloadPreset('agentic_full')" title="Nemotron-style: 300 turns, 160K first-turn context (repo/tools), 15s tool latency, 15 sessions" style="padding:8px 16px;font-size:12px;background:#fdf2f8;border:1.5px solid #f472b6;border-radius:8px;cursor:pointer;color:#9d174d;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fce7f3'" onmouseout="this.style.background='#fdf2f8'">🧠 Agentic (Full)</button>
-                                    <button type="button" onclick="applyWorkloadPreset('agentic_coding')" title="Repo-context loops, ~100 turns — 8K in / 1.5K out, ~64K first-turn context, 15 sessions" style="padding:8px 16px;font-size:12px;background:#fdf2f8;border:1.5px solid #f472b6;border-radius:8px;cursor:pointer;color:#9d174d;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fce7f3'" onmouseout="this.style.background='#fdf2f8'">👩‍💻 Agentic Coding</button>
-                                    <button type="button" onclick="applyWorkloadPreset('agentx')" title="393 real Claude Code sessions — SemiAnalysis Weka trace, multi-turn ISL growth, native session timing" style="padding:8px 16px;font-size:12px;background:#f0fdfa;border:1.5px solid #5eead4;border-radius:8px;cursor:pointer;color:#0f766e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ccfbf1'" onmouseout="this.style.background='#f0fdfa'">🪃 AgentX (Trace Replay)</button>
-                                    <button type="button" onclick="applyWorkloadPreset('code_review')" title="Full file + diff review — 10K in / 2.5K out, 70% prefix cache, 25 reviewers" style="padding:8px 16px;font-size:12px;background:#fef3c7;border:1.5px solid #fcd34d;border-radius:8px;cursor:pointer;color:#92400e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fde68a'" onmouseout="this.style.background='#fef3c7'">🛠️ Code Review</button>
-                                    <button type="button" onclick="applyWorkloadPreset('bug_triage')" title="Logs + stack trace + code — 15K in / 1.5K out, 50% cache, 20 engineers" style="padding:8px 16px;font-size:12px;background:#fef3c7;border:1.5px solid #fcd34d;border-radius:8px;cursor:pointer;color:#92400e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fde68a'" onmouseout="this.style.background='#fef3c7'">🐛 Bug Triage</button>
+                                    <summary style="padding:12px 16px;cursor:pointer;font-size:0.92em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">💻 Code &amp; Agentic <span style="font-weight:700;color:#94a3b8;font-size:0.98em;"> · 7</span></summary>
+                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:12px 14px;">
+                                    <button type="button" onclick="applyWorkloadPreset('code')" title="IDE copilot with repo context — 6K in / 1.5K out, 30 users, 50% prefix cache" style="padding:10px 18px;font-size:14px;background:#f0f9ff;border:1.5px solid #7dd3fc;border-radius:8px;cursor:pointer;color:#0369a1;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e0f2fe'" onmouseout="this.style.background='#f0f9ff'">💻 Code Assistant</button>
+                                    <button type="button" onclick="applyWorkloadPreset('agentic_light')" title="Tool-calling agent, 30 turns — 2K in / 800 out per turn, ~16K first-turn context, 20 sessions" style="padding:10px 18px;font-size:14px;background:#fdf4ff;border:1.5px solid #e879f9;border-radius:8px;cursor:pointer;color:#86198f;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fae8ff'" onmouseout="this.style.background='#fdf4ff'">🤖 Agentic (Light)</button>
+                                    <button type="button" onclick="applyWorkloadPreset('agentic_full')" title="Nemotron-style: 300 turns, 160K first-turn context (repo/tools), 15s tool latency, 15 sessions" style="padding:10px 18px;font-size:14px;background:#fdf2f8;border:1.5px solid #f472b6;border-radius:8px;cursor:pointer;color:#9d174d;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fce7f3'" onmouseout="this.style.background='#fdf2f8'">🧠 Agentic (Full)</button>
+                                    <button type="button" onclick="applyWorkloadPreset('agentic_coding')" title="Repo-context loops, ~100 turns — 8K in / 1.5K out, ~64K first-turn context, 15 sessions" style="padding:10px 18px;font-size:14px;background:#fdf2f8;border:1.5px solid #f472b6;border-radius:8px;cursor:pointer;color:#9d174d;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fce7f3'" onmouseout="this.style.background='#fdf2f8'">👩‍💻 Agentic Coding</button>
+                                    <button type="button" onclick="applyWorkloadPreset('agentx')" title="393 real Claude Code sessions — SemiAnalysis Weka trace, multi-turn ISL growth, native session timing" style="padding:10px 18px;font-size:14px;background:#f0fdfa;border:1.5px solid #5eead4;border-radius:8px;cursor:pointer;color:#0f766e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ccfbf1'" onmouseout="this.style.background='#f0fdfa'">🪃 AgentX (Trace Replay)</button>
+                                    <button type="button" onclick="applyWorkloadPreset('code_review')" title="Full file + diff review — 10K in / 2.5K out, 70% prefix cache, 25 reviewers" style="padding:10px 18px;font-size:14px;background:#fef3c7;border:1.5px solid #fcd34d;border-radius:8px;cursor:pointer;color:#92400e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fde68a'" onmouseout="this.style.background='#fef3c7'">🛠️ Code Review</button>
+                                    <button type="button" onclick="applyWorkloadPreset('bug_triage')" title="Logs + stack trace + code — 15K in / 1.5K out, 50% cache, 20 engineers" style="padding:10px 18px;font-size:14px;background:#fef3c7;border:1.5px solid #fcd34d;border-radius:8px;cursor:pointer;color:#92400e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fde68a'" onmouseout="this.style.background='#fef3c7'">🐛 Bug Triage</button>
                                     </div>
                                 </details>
                                 <details class="preset-group" style="border:1.5px solid #e0e7ff;border-radius:10px;margin-bottom:8px;overflow:hidden;background:white;">
-                                    <summary style="padding:10px 14px;cursor:pointer;font-size:0.78em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">🏗️ Domain &amp; Industry <span style="font-weight:700;color:#94a3b8;font-size:0.85em;"> · 5</span></summary>
-                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:10px 12px;">
-                                    <button type="button" onclick="applyWorkloadPreset('legal')" title="Clause extraction & risk flags — 30K in / 1.5K out, 8 reviewers" style="padding:8px 16px;font-size:12px;background:#fbf7ff;border:1.5px solid #ddd6fe;border-radius:8px;cursor:pointer;color:#5b21b6;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ede9fe'" onmouseout="this.style.background='#fbf7ff'">⚖️ Legal Contract Review</button>
-                                    <button type="button" onclick="applyWorkloadPreset('medical_scribe')" title="Transcripts → SOAP notes — 5K in / 800 out, 50% template cache, 20 clinicians" style="padding:8px 16px;font-size:12px;background:#f0f9ff;border:1.5px solid #7dd3fc;border-radius:8px;cursor:pointer;color:#0369a1;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e0f2fe'" onmouseout="this.style.background='#f0f9ff'">🏥 Medical Scribe</button>
-                                    <button type="button" onclick="applyWorkloadPreset('financial')" title="Filings + KPI extraction — 15K in / 1.2K out, 60% cache, 20 analysts" style="padding:8px 16px;font-size:12px;background:#fefce8;border:1.5px solid #fde047;border-radius:8px;cursor:pointer;color:#854d0e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fef9c3'" onmouseout="this.style.background='#fefce8'">💰 Financial Analysis</button>
-                                    <button type="button" onclick="applyWorkloadPreset('compliance')" title="Policy vs evidence review — 25K in / 2K out, 40% cache, 10 auditors" style="padding:8px 16px;font-size:12px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;cursor:pointer;color:#5b21b6;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ede9fe'" onmouseout="this.style.background='#f5f3ff'">🪪 Compliance & Audit</button>
-                                    <button type="button" onclick="applyWorkloadPreset('fraud_decision')" title="Alert + case context → decision — 8K in / 600 out, 30 agents" style="padding:8px 16px;font-size:12px;background:#fef2f2;border:1.5px solid #fca5a5;border-radius:8px;cursor:pointer;color:#b91c1c;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fee2e2'" onmouseout="this.style.background='#fef2f2'">🚨 Fraud Decisioning</button>
+                                    <summary style="padding:12px 16px;cursor:pointer;font-size:0.92em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">🏗️ Domain &amp; Industry <span style="font-weight:700;color:#94a3b8;font-size:0.98em;"> · 5</span></summary>
+                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:12px 14px;">
+                                    <button type="button" onclick="applyWorkloadPreset('legal')" title="Clause extraction & risk flags — 30K in / 1.5K out, 8 reviewers" style="padding:10px 18px;font-size:14px;background:#fbf7ff;border:1.5px solid #ddd6fe;border-radius:8px;cursor:pointer;color:#5b21b6;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ede9fe'" onmouseout="this.style.background='#fbf7ff'">⚖️ Legal Contract Review</button>
+                                    <button type="button" onclick="applyWorkloadPreset('medical_scribe')" title="Transcripts → SOAP notes — 5K in / 800 out, 50% template cache, 20 clinicians" style="padding:10px 18px;font-size:14px;background:#f0f9ff;border:1.5px solid #7dd3fc;border-radius:8px;cursor:pointer;color:#0369a1;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e0f2fe'" onmouseout="this.style.background='#f0f9ff'">🏥 Medical Scribe</button>
+                                    <button type="button" onclick="applyWorkloadPreset('financial')" title="Filings + KPI extraction — 15K in / 1.2K out, 60% cache, 20 analysts" style="padding:10px 18px;font-size:14px;background:#fefce8;border:1.5px solid #fde047;border-radius:8px;cursor:pointer;color:#854d0e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fef9c3'" onmouseout="this.style.background='#fefce8'">💰 Financial Analysis</button>
+                                    <button type="button" onclick="applyWorkloadPreset('compliance')" title="Policy vs evidence review — 25K in / 2K out, 40% cache, 10 auditors" style="padding:10px 18px;font-size:14px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;cursor:pointer;color:#5b21b6;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ede9fe'" onmouseout="this.style.background='#f5f3ff'">🪪 Compliance & Audit</button>
+                                    <button type="button" onclick="applyWorkloadPreset('fraud_decision')" title="Alert + case context → decision — 8K in / 600 out, 30 agents" style="padding:10px 18px;font-size:14px;background:#fef2f2;border:1.5px solid #fca5a5;border-radius:8px;cursor:pointer;color:#b91c1c;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fee2e2'" onmouseout="this.style.background='#fef2f2'">🚨 Fraud Decisioning</button>
                                     </div>
                                 </details>
                                 <details class="preset-group" style="border:1.5px solid #e0e7ff;border-radius:10px;margin-bottom:8px;overflow:hidden;background:white;">
-                                    <summary style="padding:10px 14px;cursor:pointer;font-size:0.78em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">🛠️ Engineering &amp; Data <span style="font-weight:700;color:#94a3b8;font-size:0.85em;"> · 3</span></summary>
-                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:10px 12px;">
-                                    <button type="button" onclick="applyWorkloadPreset('bi_sql')" title="Schema + question → SQL — 3K in / 1.2K out, 60% cache, 40 analysts" style="padding:8px 16px;font-size:12px;background:#f0fdfa;border:1.5px solid #5eead4;border-radius:8px;cursor:pointer;color:#0f766e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ccfbf1'" onmouseout="this.style.background='#f0fdfa'">📊 BI / SQL Assistant</button>
-                                    <button type="button" onclick="applyWorkloadPreset('synthetic_data')" title="Instructions → records (2× output) — 1.5K in / 2K out, 300 requests" style="padding:8px 16px;font-size:12px;background:#fdf4ff;border:1.5px solid #e879f9;border-radius:8px;cursor:pointer;color:#86198f;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fae8ff'" onmouseout="this.style.background='#fdf4ff'">🧪 Synthetic Data Gen</button>
-                                    <button type="button" onclick="applyWorkloadPreset('translation')" title="Document-level, near-equal in/out — 2.5K in / 2.5K out, 200 requests" style="padding:8px 16px;font-size:12px;background:#eff6ff;border:1.5px solid #93c5fd;border-radius:8px;cursor:pointer;color:#1d4ed8;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#dbeafe'" onmouseout="this.style.background='#eff6ff'">🔤 Translation</button>
+                                    <summary style="padding:12px 16px;cursor:pointer;font-size:0.92em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">🛠️ Engineering &amp; Data <span style="font-weight:700;color:#94a3b8;font-size:0.98em;"> · 3</span></summary>
+                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:12px 14px;">
+                                    <button type="button" onclick="applyWorkloadPreset('bi_sql')" title="Schema + question → SQL — 3K in / 1.2K out, 60% cache, 40 analysts" style="padding:10px 18px;font-size:14px;background:#f0fdfa;border:1.5px solid #5eead4;border-radius:8px;cursor:pointer;color:#0f766e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ccfbf1'" onmouseout="this.style.background='#f0fdfa'">📊 BI / SQL Assistant</button>
+                                    <button type="button" onclick="applyWorkloadPreset('synthetic_data')" title="Instructions → records (2× output) — 1.5K in / 2K out, 300 requests" style="padding:10px 18px;font-size:14px;background:#fdf4ff;border:1.5px solid #e879f9;border-radius:8px;cursor:pointer;color:#86198f;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fae8ff'" onmouseout="this.style.background='#fdf4ff'">🧪 Synthetic Data Gen</button>
+                                    <button type="button" onclick="applyWorkloadPreset('translation')" title="Document-level, near-equal in/out — 2.5K in / 2.5K out, 200 requests" style="padding:10px 18px;font-size:14px;background:#eff6ff;border:1.5px solid #93c5fd;border-radius:8px;cursor:pointer;color:#1d4ed8;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#dbeafe'" onmouseout="this.style.background='#eff6ff'">🔤 Translation</button>
                                     </div>
                                 </details>
                                 <details class="preset-group" style="border:1.5px solid #e0e7ff;border-radius:10px;margin-bottom:8px;overflow:hidden;background:white;">
-                                    <summary style="padding:10px 14px;cursor:pointer;font-size:0.78em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">🔬 Research &amp; Multi-Agent <span style="font-weight:700;color:#94a3b8;font-size:0.85em;"> · 1</span></summary>
-                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:10px 12px;">
-                                    <button type="button" onclick="applyWorkloadPreset('deep_research')" title="Multi-agent fan-out: orchestrator + 2 parallel researchers + 1 synthesizer in parallel lanes (needs 128K+ context)" style="padding:8px 16px;font-size:12px;background:#eef2ff;border:1.5px solid #a5b4fc;border-radius:8px;cursor:pointer;color:#3730a3;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e0e7ff'" onmouseout="this.style.background='#eef2ff'">🔬 Deep Research</button>
+                                    <summary style="padding:12px 16px;cursor:pointer;font-size:0.92em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">🔬 Research &amp; Multi-Agent <span style="font-weight:700;color:#94a3b8;font-size:0.98em;"> · 1</span></summary>
+                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:12px 14px;">
+                                    <button type="button" onclick="applyWorkloadPreset('deep_research')" title="Multi-agent fan-out: orchestrator + 2 parallel researchers + 1 synthesizer in parallel lanes (needs 128K+ context)" style="padding:10px 18px;font-size:14px;background:#eef2ff;border:1.5px solid #a5b4fc;border-radius:8px;cursor:pointer;color:#3730a3;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e0e7ff'" onmouseout="this.style.background='#eef2ff'">🔬 Deep Research</button>
                                     </div>
                                 </details>
                                 <details class="preset-group" style="border:1.5px solid #e0e7ff;border-radius:10px;margin-bottom:8px;overflow:hidden;background:white;">
-                                    <summary style="padding:10px 14px;cursor:pointer;font-size:0.78em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">🏢 Enterprise Scale <span style="font-weight:700;color:#94a3b8;font-size:0.85em;"> · 6</span></summary>
-                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:10px 12px;">
-                                    <button type="button" onclick="applyWorkloadPreset('saas')" title="Shared system prompts per tenant — 2K in / 500 out, 100 users, 40% cache across 20 groups" style="padding:8px 16px;font-size:12px;background:#ecfdf5;border:1.5px solid #6ee7b7;border-radius:8px;cursor:pointer;color:#047857;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#d1fae5'" onmouseout="this.style.background='#ecfdf5'">🏢 Multi-tenant SaaS</button>
-                                    <button type="button" onclick="applyWorkloadPreset('email_triage')" title="Inbox thread → reply/route/flag — 1.5K in / 250 out, 40% cache, 100 users" style="padding:8px 16px;font-size:12px;background:#f0f9ff;border:1.5px solid #7dd3fc;border-radius:8px;cursor:pointer;color:#0369a1;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e0f2fe'" onmouseout="this.style.background='#f0f9ff'">📧 Email Triage</button>
-                                    <button type="button" onclick="applyWorkloadPreset('sales_copilot')" title="CRM history → outreach/talk tracks — 6K in / 800 out, 60% cache, 40 reps" style="padding:8px 16px;font-size:12px;background:#fefce8;border:1.5px solid #fde047;border-radius:8px;cursor:pointer;color:#854d0e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fef9c3'" onmouseout="this.style.background='#fefce8'">🎯 Sales Copilot</button>
-                                    <button type="button" onclick="applyWorkloadPreset('api')" title="BurstGPT-style machine traffic: bursty — 1.5K in / 400 out, 500 users" style="padding:8px 16px;font-size:12px;background:#f1f5f9;border:1.5px solid #cbd5e1;border-radius:8px;cursor:pointer;color:#334155;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e2e8f0'" onmouseout="this.style.background='#f1f5f9'">🌐 API (Automated)</button>
-                                    <button type="button" onclick="applyWorkloadPreset('batch')" title="Offline processing, big docs — 8K in / 2K out, 150 concurrent requests" style="padding:8px 16px;font-size:12px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;cursor:pointer;color:#5b21b6;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ede9fe'" onmouseout="this.style.background='#f5f3ff'">📦 Batch / Pipeline</button>
-                                    <button type="button" onclick="applyWorkloadPreset('batch_offline')" title="Maximum throughput, no SLO — 4K in / 1K out, 500 users" style="padding:8px 16px;font-size:12px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;cursor:pointer;color:#5b21b6;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ede9fe'" onmouseout="this.style.background='#f5f3ff'">🏭 Batch Offline ×500</button>
+                                    <summary style="padding:12px 16px;cursor:pointer;font-size:0.92em;font-weight:800;letter-spacing:.06em;color:#4338ca;text-transform:uppercase;background:#f8fafc;user-select:none;">🏢 Enterprise Scale <span style="font-weight:700;color:#94a3b8;font-size:0.98em;"> · 6</span></summary>
+                                    <div style="display:flex;gap:8px;flex-wrap:wrap;padding:12px 14px;">
+                                    <button type="button" onclick="applyWorkloadPreset('saas')" title="Shared system prompts per tenant — 2K in / 500 out, 100 users, 40% cache across 20 groups" style="padding:10px 18px;font-size:14px;background:#ecfdf5;border:1.5px solid #6ee7b7;border-radius:8px;cursor:pointer;color:#047857;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#d1fae5'" onmouseout="this.style.background='#ecfdf5'">🏢 Multi-tenant SaaS</button>
+                                    <button type="button" onclick="applyWorkloadPreset('email_triage')" title="Inbox thread → reply/route/flag — 1.5K in / 250 out, 40% cache, 100 users" style="padding:10px 18px;font-size:14px;background:#f0f9ff;border:1.5px solid #7dd3fc;border-radius:8px;cursor:pointer;color:#0369a1;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e0f2fe'" onmouseout="this.style.background='#f0f9ff'">📧 Email Triage</button>
+                                    <button type="button" onclick="applyWorkloadPreset('sales_copilot')" title="CRM history → outreach/talk tracks — 6K in / 800 out, 60% cache, 40 reps" style="padding:10px 18px;font-size:14px;background:#fefce8;border:1.5px solid #fde047;border-radius:8px;cursor:pointer;color:#854d0e;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#fef9c3'" onmouseout="this.style.background='#fefce8'">🎯 Sales Copilot</button>
+                                    <button type="button" onclick="applyWorkloadPreset('api')" title="BurstGPT-style machine traffic: bursty — 1.5K in / 400 out, 500 users" style="padding:10px 18px;font-size:14px;background:#f1f5f9;border:1.5px solid #cbd5e1;border-radius:8px;cursor:pointer;color:#334155;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#e2e8f0'" onmouseout="this.style.background='#f1f5f9'">🌐 API (Automated)</button>
+                                    <button type="button" onclick="applyWorkloadPreset('batch')" title="Offline processing, big docs — 8K in / 2K out, 150 concurrent requests" style="padding:10px 18px;font-size:14px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;cursor:pointer;color:#5b21b6;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ede9fe'" onmouseout="this.style.background='#f5f3ff'">📦 Batch / Pipeline</button>
+                                    <button type="button" onclick="applyWorkloadPreset('batch_offline')" title="Maximum throughput, no SLO — 4K in / 1K out, 500 users" style="padding:10px 18px;font-size:14px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;cursor:pointer;color:#5b21b6;font-weight:600;transition:all 0.15s;" onmouseover="this.style.background='#ede9fe'" onmouseout="this.style.background='#f5f3ff'">🏭 Batch Offline ×500</button>
                                     </div>
                                 </details>
-                                <div id="preset-description" style="margin-top:10px;padding:10px 14px;background:#f8fafc;border-radius:8px;font-size:0.85em;color:#475569;display:none;border-left:3px solid #6366f1;"></div>
+                                <div id="preset-description" style="margin-top:10px;padding:12px 16px;background:#f8fafc;border-radius:8px;font-size:0.98em;color:#475569;display:none;border-left:3px solid #6366f1;"></div>
                             </div>
                         </div>
 
                         <details class="advanced-section" id="workload-advanced" style="border:2px solid #e2e8f0;border-radius:12px;overflow:hidden;margin-bottom:20px;">
-                            <summary style="padding:14px 20px;background:#f1f5f9;cursor:pointer;font-weight:700;color:#334155;font-size:0.95em;">⚙️ Advanced settings — fine-tune ISL/OSL, workload type, variation, corpus &amp; prefix cache</summary>
+                            <summary style="padding:16px 22px;background:#f1f5f9;cursor:pointer;font-weight:700;color:#334155;font-size:1.08em;">⚙️ Advanced settings — fine-tune ISL/OSL, workload type, variation, corpus &amp; prefix cache</summary>
                             <div style="padding:4px 20px 20px;">
 
                         <!-- Seed Import — hidden under AgentX trace replay (seeds carry synthetic shape) -->
                         <div id="seed-import-card" style="border:2px solid #0ea5e9;border-radius:12px;overflow:hidden;margin-bottom:20px;">
-                            <div style="background:linear-gradient(135deg,#f0f9ff,#e0f2fe);padding:12px 20px;display:flex;align-items:center;justify-content:space-between;">
+                            <div style="background:linear-gradient(135deg,#f0f9ff,#e0f2fe);padding:14px 22px;display:flex;align-items:center;justify-content:space-between;">
                                 <div>
-                                    <div style="font-weight:700;color:#0369a1;font-size:0.95em;">🔑 Import from Seed</div>
-                                    <div style="color:#0284c7;font-size:0.82em;margin-top:2px;">Paste a dataset seed from a previous run to auto-fill all workload settings.</div>
+                                    <div style="font-weight:700;color:#0369a1;font-size:1.08em;">🔑 Import from Seed</div>
+                                    <div style="color:#0284c7;font-size:0.95em;margin-top:2px;">Paste a dataset seed from a previous run to auto-fill all workload settings.</div>
                                 </div>
                             </div>
-                            <div style="padding:12px 20px;display:flex;gap:8px;align-items:center;">
-                                <input type="text" id="seed-import-input" placeholder="e.g. 2000460915" style="flex:1;padding:8px 12px;border:2px solid #d1d5db;border-radius:8px;font-size:14px;font-family:monospace;">
-                                <button type="button" onclick="importFromSeed()" style="padding:8px 16px;background:#0ea5e9;color:white;border:none;border-radius:8px;font-weight:600;cursor:pointer;font-size:13px;white-space:nowrap;" onmouseover="this.style.background='#0284c7'" onmouseout="this.style.background='#0ea5e9'">Apply Seed</button>
+                            <div style="padding:14px 22px;display:flex;gap:8px;align-items:center;">
+                                <input type="text" id="seed-import-input" placeholder="e.g. 2000460915" style="flex:1;padding:8px 12px;border:2px solid #d1d5db;border-radius:8px;font-size:16px;font-family:monospace;">
+                                <button type="button" onclick="importFromSeed()" style="padding:10px 18px;background:#0ea5e9;color:white;border:none;border-radius:8px;font-weight:600;cursor:pointer;font-size:15px;white-space:nowrap;" onmouseover="this.style.background='#0284c7'" onmouseout="this.style.background='#0ea5e9'">Apply Seed</button>
                             </div>
-                            <div id="seed-import-status" style="display:none;padding:0 20px 12px;font-size:0.82em;"></div>
+                            <div id="seed-import-status" style="display:none;padding:0 20px 12px;font-size:0.95em;"></div>
                         </div>
                         <script>
                         function importFromSeed() {
@@ -166,16 +166,16 @@
 
                         <!-- Workload Type Selector (Continuous vs Multi-Turn) — hidden under AgentX trace replay (the trace drives session shape) -->
                         <div id="workload-type-card" style="border:2px solid #3b82f6;border-radius:12px;overflow:hidden;margin-bottom:20px;">
-                            <div style="background:linear-gradient(135deg,#eff6ff,#dbeafe);padding:16px 20px;">
-                                <div style="font-weight:700;color:#1e40af;font-size:1.05em;margin-bottom:8px;">🔄 Workload Type</div>
+                            <div style="background:linear-gradient(135deg,#eff6ff,#dbeafe);padding:18px 22px;">
+                                <div style="font-weight:700;color:#1e40af;font-size:1.15em;margin-bottom:8px;">🔄 Workload Type</div>
                                 <div style="display:flex;gap:12px;flex-wrap:wrap;">
-                                    <button type="button" id="workload-type-continuous" onclick="setWorkloadType('continuous')" onmouseover="workloadTypeHover(this, 'continuous')" onmouseout="workloadTypeOut(this, 'continuous')" style="flex:1;min-width:200px;padding:12px 16px;border:2px solid #3b82f6;border-radius:8px;background:#3b82f6;color:white;font-weight:600;cursor:pointer;font-size:0.95em;transition:all 0.15s;">
-                                        <div style="font-size:1.1em;margin-bottom:4px;">⚡ Continuous Workload</div>
-                                        <div style="font-size:0.8em;opacity:0.9;">Stateless requests with consistent or varied lengths</div>
+                                    <button type="button" id="workload-type-continuous" onclick="setWorkloadType('continuous')" onmouseover="workloadTypeHover(this, 'continuous')" onmouseout="workloadTypeOut(this, 'continuous')" style="flex:1;min-width:200px;padding:12px 16px;border:2px solid #3b82f6;border-radius:8px;background:#3b82f6;color:white;font-weight:600;cursor:pointer;font-size:1.08em;transition:all 0.15s;">
+                                        <div style="font-size:1.20em;margin-bottom:4px;">⚡ Continuous Workload</div>
+                                        <div style="font-size:0.94em;opacity:0.9;">Stateless requests with consistent or varied lengths</div>
                                     </button>
-                                    <button type="button" id="workload-type-multiturn" onclick="setWorkloadType('multiturn')" onmouseover="workloadTypeHover(this, 'multiturn')" onmouseout="workloadTypeOut(this, 'multiturn')" style="flex:1;min-width:200px;padding:12px 16px;border:2px solid #cbd5e1;border-radius:8px;background:#f3f4f6;color:#1f2937;font-weight:600;cursor:pointer;font-size:0.95em;transition:all 0.15s;">
-                                        <div style="font-size:1.1em;margin-bottom:4px;">💬 Multi-Turn Conversation</div>
-                                        <div style="font-size:0.8em;opacity:0.9;">Back-and-forth exchanges with full conversation history</div>
+                                    <button type="button" id="workload-type-multiturn" onclick="setWorkloadType('multiturn')" onmouseover="workloadTypeHover(this, 'multiturn')" onmouseout="workloadTypeOut(this, 'multiturn')" style="flex:1;min-width:200px;padding:12px 16px;border:2px solid #cbd5e1;border-radius:8px;background:#f3f4f6;color:#1f2937;font-weight:600;cursor:pointer;font-size:1.08em;transition:all 0.15s;">
+                                        <div style="font-size:1.20em;margin-bottom:4px;">💬 Multi-Turn Conversation</div>
+                                        <div style="font-size:0.94em;opacity:0.9;">Back-and-forth exchanges with full conversation history</div>
                                     </button>
                                 </div>
                             </div>
@@ -187,33 +187,33 @@
                                 <!-- Synthetic Workload (front) -->
                                 <div id="synthetic-workload-panel">
                                     <div style="border:2px solid #22c55e;border-radius:12px;overflow:hidden;">
-                                        <div style="background:linear-gradient(135deg,#f0fdf4,#dcfce7);padding:16px 20px;">
+                                        <div style="background:linear-gradient(135deg,#f0fdf4,#dcfce7);padding:18px 22px;">
                                             <div style="display:flex;align-items:center;justify-content:space-between;">
                                                 <div>
-                                                    <div style="font-weight:700;color:#15803d;font-size:1.05em;">⚡ Synthetic Workload</div>
-                                                    <div style="color:#166534;font-size:0.92em;margin-top:4px;">Generate fake test prompts with the sizes you specify, to simulate your real traffic.</div>
+                                                    <div style="font-weight:700;color:#15803d;font-size:1.15em;">⚡ Synthetic Workload</div>
+                                                    <div style="color:#166534;font-size:1.04em;margin-top:4px;">Generate fake test prompts with the sizes you specify, to simulate your real traffic.</div>
                                                 </div>
                                             </div>
                                         </div>
-                                        <div style="padding:16px 20px;">
+                                        <div style="padding:18px 22px;">
                                             <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">
-                                                <span style="font-size:0.85em;font-weight:600;color:#374151;">Length unit:</span>
-                                                <div id="length-unit-toggle" style="display:inline-flex;border:1px solid #d1d5db;border-radius:6px;overflow:hidden;font-size:0.82em;">
+                                                <span style="font-size:0.98em;font-weight:600;color:#374151;">Length unit:</span>
+                                                <div id="length-unit-toggle" style="display:inline-flex;border:1px solid #d1d5db;border-radius:6px;overflow:hidden;font-size:0.95em;">
                                                     <button type="button" data-unit="tokens" onclick="setLengthUnit('tokens')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:600;background:#059669;color:white;">Tokens</button>
                                                     <button type="button" data-unit="characters" onclick="setLengthUnit('characters')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:600;background:white;color:#6b7280;">Characters</button>
                                                 </div>
-                                                <span id="length-unit-hint" style="font-size:0.78em;color:#9ca3af;">1 token ≈ 4 characters</span>
+                                                <span id="length-unit-hint" style="font-size:0.92em;color:#9ca3af;">1 token ≈ 4 characters</span>
                                             </div>
 
                                             <div style="border:2px solid var(--rh-black);border-radius:8px;padding:16px;margin-bottom:16px;">
                                                 <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
-                                                    <span style="font-weight:800;color:var(--rh-black);font-size:1em;">Workload 1</span>
+                                                    <span style="font-weight:800;color:var(--rh-black);font-size:1.10em;">Workload 1</span>
                                                     <input type="text" id="workload1-name-input" placeholder="workload-1" style="padding:8px 12px;background:#FAFAFA;border:2px solid var(--rh-gray-300);border-radius:4px;font-family:var(--font-mono);font-weight:800;color:var(--rh-red-primary);max-width:240px;" onchange="setWorkload1Extra('name', this.value)">
                                                 </div>
 
                                             <!-- Continuous Workload Settings -->
                                             <div id="continuous-settings">
-                                                <div id="model-max-banner" style="display:none;background:#fef3c7;border:2px solid #f59e0b;border-radius:12px;padding:10px 16px;margin-bottom:12px;font-size:0.85em;color:#92400e;"></div>
+                                                <div id="model-max-banner" style="display:none;background:#fef3c7;border:2px solid #f59e0b;border-radius:12px;padding:12px 18px;margin-bottom:12px;font-size:0.98em;color:#92400e;"></div>
                                                 <div class="input-grid">
                                                     <div class="input-group">
                                                         <label id="isl-label">Input Length (ISL)</label>
@@ -243,11 +243,11 @@
                                                                 <label>Input Length Range</label>
                                                                 <div style="display:flex;gap:8px;align-items:center;">
                                                                     <div style="flex:1;">
-                                                                        <div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Minimum tokens</div>
+                                                                        <div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Minimum tokens</div>
                                                                         <input type="number" id="isl-min-input" value="" min="1" max="1000000" placeholder="e.g. 100" style="width:100%;" oninput="config.isl_min=this.value?parseInt(this.value):null;saveConfig();">
                                                                     </div>
                                                                     <div style="flex:1;">
-                                                                        <div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Maximum tokens</div>
+                                                                        <div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Maximum tokens</div>
                                                                         <input type="number" id="isl-max-input" value="" min="1" max="1000000" placeholder="e.g. 10000" style="width:100%;" oninput="config.isl_max=this.value?parseInt(this.value):null;saveConfig();">
                                                                     </div>
                                                                 </div>
@@ -257,11 +257,11 @@
                                                                 <label>Output Length Range</label>
                                                                 <div style="display:flex;gap:8px;align-items:center;">
                                                                     <div style="flex:1;">
-                                                                        <div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Minimum tokens</div>
+                                                                        <div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Minimum tokens</div>
                                                                         <input type="number" id="osl-min-input" value="" min="1" max="1000000" placeholder="e.g. 50" style="width:100%;" oninput="config.osl_min=this.value?parseInt(this.value):null;saveConfig();">
                                                                     </div>
                                                                     <div style="flex:1;">
-                                                                        <div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Maximum tokens</div>
+                                                                        <div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Maximum tokens</div>
                                                                         <input type="number" id="osl-max-input" value="" min="1" max="1000000" placeholder="e.g. 10000" style="width:100%;" oninput="config.osl_max=this.value?parseInt(this.value):null;saveConfig();">
                                                                     </div>
                                                                 </div>
@@ -306,9 +306,9 @@
                                                     <div class="input-group compact">
                                                         <label>Input Length Range</label>
                                                         <div style="display:flex;gap:8px;align-items:center;">
-                                                            <div style="flex:1;"><div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Minimum</div>
+                                                            <div style="flex:1;"><div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Minimum</div>
                                                                 <input type="number" id="isl-min-input-mt" value="" min="1" max="1000000" placeholder="—" style="width:100%;" oninput="config.isl_min=this.value?parseInt(this.value):null;saveConfig();"></div>
-                                                            <div style="flex:1;"><div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Maximum</div>
+                                                            <div style="flex:1;"><div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Maximum</div>
                                                                 <input type="number" id="isl-max-input-mt" value="" min="1" max="1000000" placeholder="—" style="width:100%;" oninput="config.isl_max=this.value?parseInt(this.value):null;saveConfig();"></div>
                                                         </div>
                                                         <div class="help-text">Hard limits on input tokens per turn. Empty = no extra limit; always clamped to the model max.</div>
@@ -316,9 +316,9 @@
                                                     <div class="input-group compact">
                                                         <label>Output Length Range</label>
                                                         <div style="display:flex;gap:8px;align-items:center;">
-                                                            <div style="flex:1;"><div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Minimum</div>
+                                                            <div style="flex:1;"><div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Minimum</div>
                                                                 <input type="number" id="osl-min-input-mt" value="" min="1" max="1000000" placeholder="—" style="width:100%;" oninput="config.osl_min=this.value?parseInt(this.value):null;saveConfig();"></div>
-                                                            <div style="flex:1;"><div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Maximum</div>
+                                                            <div style="flex:1;"><div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Maximum</div>
                                                                 <input type="number" id="osl-max-input-mt" value="" min="1" max="1000000" placeholder="—" style="width:100%;" oninput="config.osl_max=this.value?parseInt(this.value):null;saveConfig();"></div>
                                                         </div>
                                                         <div class="help-text">Hard limits on output tokens per turn. Empty = no extra limit; always clamped to the model max.</div>
@@ -372,20 +372,20 @@
                                                 <div id="extra-workloads-body" style="display:none;"></div>
                                                 <!-- Additional workloads -->
                                                 <div style="margin-top:12px;">
-                                                    <button type="button" onclick="addExtraWorkload()" style="padding:10px 18px;background:#F5F5F5;border:2px solid var(--rh-gray-300);border-radius:4px;cursor:pointer;color:var(--rh-black);font-weight:800;font-size:0.9em;transition:border-color 0.3s ease;" onmouseover="this.style.borderColor='var(--rh-red-primary)'" onmouseout="this.style.borderColor='var(--rh-gray-300)'">+ Add another workload</button>
+                                                    <button type="button" onclick="addExtraWorkload()" style="padding:10px 18px;background:#F5F5F5;border:2px solid var(--rh-gray-300);border-radius:4px;cursor:pointer;color:var(--rh-black);font-weight:800;font-size:1.02em;transition:border-color 0.3s ease;" onmouseover="this.style.borderColor='var(--rh-red-primary)'" onmouseout="this.style.borderColor='var(--rh-gray-300)'">+ Add another workload</button>
                                                 </div>
-                                                <div id="multi-workload-note" style="display:none;margin-top:8px;font-size:0.8em;color:#6b7280;">Each workload runs simultaneously against the same deployment with its own shape and concurrency. A workload that sets its own ISL/OSL does not inherit the global variation/prefix — set them per card. Remove all extra workloads to return to a single shape.</div>
+                                                <div id="multi-workload-note" style="display:none;margin-top:8px;font-size:0.94em;color:#6b7280;">Each workload runs simultaneously against the same deployment with its own shape and concurrency. A workload that sets its own ISL/OSL does not inherit the global variation/prefix — set them per card. Remove all extra workloads to return to a single shape.</div>
 
                                                 <!-- Global workload settings (always below the workloads) -->
                                                 <div id="globals-continuous">
                                                 <!-- Corpus Dataset toggle -->
                                                 <div style="border-top:1px solid #dcfce7;margin-top:16px;">
-                                                    <div style="padding:12px 20px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('use-corpus-enabled').checked;document.getElementById('use-corpus-enabled').checked=on;config.use_corpus=on;var sw=document.getElementById('use-corpus-switch');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';document.querySelectorAll('#structured-prefix-wrapper, #structured-prefix-wrapper-mt').forEach(el => el.style.display=on?'none':'flex');document.getElementById('corpus-source-section').style.display=on?'block':'none';saveConfig();updateAgentxPanelMode();">
-                                                        <div style="display:flex;align-items:center;gap:10px;padding:12px 20px;">
-                                                            <div style="font-size:1.3em;flex-shrink:0;">📖</div>
+                                                    <div style="padding:14px 22px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('use-corpus-enabled').checked;document.getElementById('use-corpus-enabled').checked=on;config.use_corpus=on;var sw=document.getElementById('use-corpus-switch');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';document.querySelectorAll('#structured-prefix-wrapper, #structured-prefix-wrapper-mt').forEach(el => el.style.display=on?'none':'flex');document.getElementById('corpus-source-section').style.display=on?'block':'none';saveConfig();updateAgentxPanelMode();">
+                                                        <div style="display:flex;align-items:center;gap:10px;padding:14px 22px;">
+                                                            <div style="font-size:1.40em;flex-shrink:0;">📖</div>
                                                             <div>
-                                                                <div style="font-weight:600;color:#15803d;font-size:0.95em;">Use Real Text Corpus</div>
-                                                                <div style="color:#166534;font-size:0.82em;margin-top:2px;">Use contiguous English prose instead of synthetic word salad. Required for meaningful speculative decoding acceptance rates.</div>
+                                                                <div style="font-weight:600;color:#15803d;font-size:1.08em;">Use Real Text Corpus</div>
+                                                                <div style="color:#166534;font-size:0.95em;margin-top:2px;">Use contiguous English prose instead of synthetic word salad. Required for meaningful speculative decoding acceptance rates.</div>
                                                             </div>
                                                         </div>
                                                         <input type="checkbox" id="use-corpus-enabled" style="display:none;">
@@ -397,24 +397,24 @@
 
                                                 <!-- Corpus Source selector -->
                                                 <div id="corpus-source-section" style="display:none;border-top:1px solid #dcfce7;padding:10px 20px;">
-                                                    <label style="font-weight:600;color:#15803d;font-size:0.88em;display:block;margin-bottom:6px;">Corpus Source:</label>
-                                                    <select id="corpus-source-select" onchange="config.dataset_source_mode=this.value;var n=document.getElementById('wekatrace-native-note');if(n)n.style.display=(this.value==='wekatrace')?'block':'none';saveConfig();updateAgentxPanelMode();" style="width:100%;padding:8px 12px;border:1.5px solid #86efac;border-radius:8px;font-size:0.9em;background:#f0fdf4;color:#166534;cursor:pointer;">
+                                                    <label style="font-weight:600;color:#15803d;font-size:1.00em;display:block;margin-bottom:6px;">Corpus Source:</label>
+                                                    <select id="corpus-source-select" onchange="config.dataset_source_mode=this.value;var n=document.getElementById('wekatrace-native-note');if(n)n.style.display=(this.value==='wekatrace')?'block':'none';saveConfig();updateAgentxPanelMode();" style="width:100%;padding:8px 12px;border:1.5px solid #86efac;border-radius:8px;font-size:1.02em;background:#f0fdf4;color:#166534;cursor:pointer;">
                                                         <option value="corpus">wikitext-103 — English prose for speculative decoding</option>
                                                         <option value="wekatrace">Agentic Traces (AgentX / WekaTrace) — 393 real Claude Code sessions, multi-turn ISL growth + hash-block cache sharing</option>
                                                     </select>
-                                                    <div id="wekatrace-native-note" style="display:none;margin-top:8px;padding:8px 10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;color:#1e3a8a;font-size:0.8em;line-height:1.45;">
+                                                    <div id="wekatrace-native-note" style="display:none;margin-top:8px;padding:8px 10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;color:#1e3a8a;font-size:0.94em;line-height:1.45;">
                                                         <strong>Native trace replay.</strong> Conversations, turn order, session timing and tool/subagent turns come from the corpus itself. Synthetic turn settings (turns, turn delays, first-prompt sizes) are ignored, and the trace is read directly from the workload pod.
                                                     </div>
                                                 </div>
 
                                                 <!-- Prefix Cache Simulation toggle (Continuous) -->
                                                 <div style="border-top:1px solid #dcfce7;margin-top:16px;">
-                                                    <div style="padding:12px 20px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('prefix-cache-enabled').checked;document.getElementById('prefix-cache-enabled').checked=on;document.getElementById('prefix-cache-body').style.display=on?'block':'none';document.getElementById('prefix-cache-inner').style.opacity=on?'1':'0.4';var sw=document.getElementById('prefix-cache-switch');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';if(!on){document.getElementById('prefix-cache-slider').value=0;document.getElementById('prefix-cache-value').textContent='0%';config.prefix_cache_hit_pct=0;saveConfig();}">
-                                                        <div style="display:flex;align-items:center;gap:10px;padding:12px 20px;">
-                                                            <div style="font-size:1.3em;flex-shrink:0;">🗂️</div>
+                                                    <div style="padding:14px 22px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('prefix-cache-enabled').checked;document.getElementById('prefix-cache-enabled').checked=on;document.getElementById('prefix-cache-body').style.display=on?'block':'none';document.getElementById('prefix-cache-inner').style.opacity=on?'1':'0.4';var sw=document.getElementById('prefix-cache-switch');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';if(!on){document.getElementById('prefix-cache-slider').value=0;document.getElementById('prefix-cache-value').textContent='0%';config.prefix_cache_hit_pct=0;saveConfig();}">
+                                                        <div style="display:flex;align-items:center;gap:10px;padding:14px 22px;">
+                                                            <div style="font-size:1.40em;flex-shrink:0;">🗂️</div>
                                                             <div>
-                                                                <div style="font-weight:600;color:#15803d;font-size:0.95em;">Prefix Cache Simulation</div>
-                                                                <div style="color:#166534;font-size:0.82em;margin-top:2px;">Simulate shared prompt prefixes (system prompts, repeated context). Works with all workload types and corpus modes.</div>
+                                                                <div style="font-weight:600;color:#15803d;font-size:1.08em;">Prefix Cache Simulation</div>
+                                                                <div style="color:#166534;font-size:0.95em;margin-top:2px;">Simulate shared prompt prefixes (system prompts, repeated context). Works with all workload types and corpus modes.</div>
                                                             </div>
                                                         </div>
                                                         <input type="checkbox" id="prefix-cache-enabled" style="display:none;">
@@ -427,20 +427,20 @@
                                                         <div class="input-group">
                                                             <label>Prefix Cache Hit Ratio: <span id="prefix-cache-value" style="font-weight:800;color:var(--rh-red-primary);">0%</span></label>
                                                             <input type="range" id="prefix-cache-slider" min="0" max="100" value="0" style="width:100%;accent-color:var(--rh-red-primary);" oninput="config.prefix_cache_hit_pct=parseInt(this.value);document.getElementById('prefix-cache-value').textContent=this.value+'%';saveConfig();updatePrefixCacheModeDesc();">
-                                                            <div style="display:flex;justify-content:space-between;font-size:0.75em;color:#94a3b8;margin-top:2px;"><span>0% — all unique prompts</span><span>100% — all identical</span></div>
+                                                            <div style="display:flex;justify-content:space-between;font-size:0.88em;color:#94a3b8;margin-top:2px;"><span>0% — all unique prompts</span><span>100% — all identical</span></div>
                                                             <div class="help-text" style="margin-top:8px;">Percentage of requests that can reuse KV cache from previous requests. How this plays out depends on your cache mode (see below). Examples: 0% = every request is fresh; 30% = roughly 3 in 10 requests hit cache; 100% = all requests are identical (full cache reuse).</div>
                                                         </div>
                                                         <div class="input-group" style="margin-top:12px;">
                                                             <label>Unique Prefixes: <span id="prefix-count-value" style="font-weight:700;">1</span></label>
                                                             <input type="range" id="prefix-count-slider" min="1" max="100" value="1" style="width:100%;accent-color:var(--rh-red-primary);" oninput="updatePrefixCount(this.value);">
-                                                            <div style="display:flex;justify-content:space-between;font-size:0.75em;color:#94a3b8;margin-top:2px;"><span>1 — max reuse</span><span>100 — many variants</span></div>
+                                                            <div style="display:flex;justify-content:space-between;font-size:0.88em;color:#94a3b8;margin-top:2px;"><span>1 — max reuse</span><span>100 — many variants</span></div>
                                                             <div class="help-text" style="margin-top:8px;">How many different prefix variations exist. Combined with hit ratio: if hit ratio is 30% and unique prefixes is 1, all 30% of cache hits use the same prefix. If unique prefixes is 100, those 30% hits are spread across 100 different prefixes (~0.3% per variant). Examples: Single bot = 1 prefix; Multi-tenant SaaS = 10-50 prefixes; Highly diverse workload = 100 prefixes.</div>
                                                         </div>
                                                         <!-- Structured prefix toggle -->
-                                                        <div id="structured-prefix-wrapper" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;cursor:pointer;margin-top:10px;" onclick="var on=!document.getElementById('structured-prefix-enabled').checked;document.getElementById('structured-prefix-enabled').checked=on;config.structured_prefix=on;var sw=document.getElementById('structured-prefix-switch');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';saveConfig();">
+                                                        <div id="structured-prefix-wrapper" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;cursor:pointer;margin-top:10px;" onclick="var on=!document.getElementById('structured-prefix-enabled').checked;document.getElementById('structured-prefix-enabled').checked=on;config.structured_prefix=on;var sw=document.getElementById('structured-prefix-switch');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';saveConfig();">
                                                             <div>
-                                                                <div style="font-weight:600;font-size:0.88em;color:#15803d;">Structured Prefix Prompts</div>
-                                                                <div style="font-size:0.78em;color:#166534;margin-top:2px;">Instead of random tokens, generate prompts with a shared system-prompt prefix + unique question suffix per request. The hit ratio controls the prefix/suffix split (e.g., 43% = first 43% of tokens are the shared prefix, rest is a unique question). Better simulates real agentic and chat workloads.</div>
+                                                                <div style="font-weight:600;font-size:1.00em;color:#15803d;">Structured Prefix Prompts</div>
+                                                                <div style="font-size:0.92em;color:#166534;margin-top:2px;">Instead of random tokens, generate prompts with a shared system-prompt prefix + unique question suffix per request. The hit ratio controls the prefix/suffix split (e.g., 43% = first 43% of tokens are the shared prefix, rest is a unique question). Better simulates real agentic and chat workloads.</div>
                                                             </div>
                                                             <input type="checkbox" id="structured-prefix-enabled" style="display:none;">
                                                             <div id="structured-prefix-switch" style="width:40px;height:22px;background:#ccc;border-radius:11px;position:relative;transition:background-color 0.2s;flex-shrink:0;margin-left:16px;">
@@ -450,16 +450,16 @@
                                                         <div class="input-group" style="margin-top:12px;">
                                                             <label style="font-weight:700;margin-bottom:8px;">Cache Simulation Mode</label>
                                                             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px;">
-                                                                <button type="button" id="pcm-identical" onclick="setPrefixCacheMode('identical')" style="padding:12px 0;border:2px solid var(--rh-red-primary);border-radius:6px;background:var(--rh-red-primary);color:white;font-weight:700;cursor:pointer;font-size:0.9em;text-align:center;">Identical Prompts</button>
-                                                                <button type="button" id="pcm-shared" onclick="setPrefixCacheMode('shared_prefix')" style="padding:12px 0;border:2px solid #cbd5e1;border-radius:6px;background:#FAFAFA;color:#475569;font-weight:700;cursor:pointer;font-size:0.9em;text-align:center;">Shared Prefix</button>
-                                                                <button type="button" id="pcm-multi" onclick="setPrefixCacheMode('multi_group')" style="padding:12px 0;border:2px solid #cbd5e1;border-radius:6px;background:#FAFAFA;color:#475569;font-weight:700;cursor:pointer;font-size:0.9em;text-align:center;">Multi-Group</button>
+                                                                <button type="button" id="pcm-identical" onclick="setPrefixCacheMode('identical')" style="padding:12px 0;border:2px solid var(--rh-red-primary);border-radius:6px;background:var(--rh-red-primary);color:white;font-weight:700;cursor:pointer;font-size:1.02em;text-align:center;">Identical Prompts</button>
+                                                                <button type="button" id="pcm-shared" onclick="setPrefixCacheMode('shared_prefix')" style="padding:12px 0;border:2px solid #cbd5e1;border-radius:6px;background:#FAFAFA;color:#475569;font-weight:700;cursor:pointer;font-size:1.02em;text-align:center;">Shared Prefix</button>
+                                                                <button type="button" id="pcm-multi" onclick="setPrefixCacheMode('multi_group')" style="padding:12px 0;border:2px solid #cbd5e1;border-radius:6px;background:#FAFAFA;color:#475569;font-weight:700;cursor:pointer;font-size:1.02em;text-align:center;">Multi-Group</button>
                                                             </div>
                                                             <div id="prefix-cache-groups-wrap" style="display:none;margin-bottom:10px;">
-                                                                <label style="font-size:0.85em;color:#475569;">Number of distinct prompt groups: <strong id="prefix-cache-groups-value">5</strong></label>
+                                                                <label style="font-size:0.98em;color:#475569;">Number of distinct prompt groups: <strong id="prefix-cache-groups-value">5</strong></label>
                                                                 <input type="range" id="prefix-cache-groups-slider" min="2" max="20" value="5" style="width:100%;accent-color:var(--rh-red-primary);" oninput="config.prefix_cache_groups=parseInt(this.value);document.getElementById('prefix-cache-groups-value').textContent=this.value;updatePrefixCacheModeDesc();saveConfig();">
-                                                                <div style="display:flex;justify-content:space-between;font-size:0.75em;color:#94a3b8;margin-top:2px;"><span>2 groups</span><span>20 groups</span></div>
+                                                                <div style="display:flex;justify-content:space-between;font-size:0.88em;color:#94a3b8;margin-top:2px;"><span>2 groups</span><span>20 groups</span></div>
                                                             </div>
-                                                            <div id="prefix-cache-mode-desc" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:12px;font-size:0.8em;color:#475569;line-height:1.6;"></div>
+                                                            <div id="prefix-cache-mode-desc" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:12px;font-size:0.94em;color:#475569;line-height:1.6;"></div>
                                                         </div>
                                                         </div>
                                                     </div>
@@ -469,12 +469,12 @@
                                                 <div id="globals-multiturn" style="display:none;">
                                                 <!-- Number of Turns toggle -->
                                                 <div style="border-top:1px solid #dcfce7;margin-top:16px;">
-                                                    <div style="padding:12px 20px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('turns-enabled-mt').checked;document.getElementById('turns-enabled-mt').checked=on;document.getElementById('turns-mt-body').style.display=on?'block':'none';var sw=document.getElementById('turns-mt-switch');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';">
-                                                        <div style="display:flex;align-items:center;gap:10px;padding:12px 20px;">
-                                                            <div style="font-size:1.3em;flex-shrink:0;">🔄</div>
+                                                    <div style="padding:14px 22px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('turns-enabled-mt').checked;document.getElementById('turns-enabled-mt').checked=on;document.getElementById('turns-mt-body').style.display=on?'block':'none';var sw=document.getElementById('turns-mt-switch');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';">
+                                                        <div style="display:flex;align-items:center;gap:10px;padding:14px 22px;">
+                                                            <div style="font-size:1.40em;flex-shrink:0;">🔄</div>
                                                             <div>
-                                                                <div style="font-weight:600;color:#15803d;font-size:0.95em;">Number of Turns</div>
-                                                                <div style="color:#166534;font-size:0.82em;margin-top:2px;">Configure conversation exchanges</div>
+                                                                <div style="font-weight:600;color:#15803d;font-size:1.08em;">Number of Turns</div>
+                                                                <div style="color:#166534;font-size:0.95em;margin-top:2px;">Configure conversation exchanges</div>
                                                             </div>
                                                         </div>
                                                         <input type="checkbox" id="turns-enabled-mt" style="display:none;">
@@ -485,7 +485,7 @@
                                                     <div id="turns-mt-body" style="display:block;padding-top:12px;">
                                                         <div style="padding:0 20px 16px;transition:all 0.2s;">
                                                         <div class="input-group" style="margin-bottom:0;">
-                                                            <label style="font-size: 0.85em; margin-bottom: 6px; display: block;">How many back-and-forth exchanges?</label>
+                                                            <label style="font-size:0.98em; margin-bottom: 6px; display: block;">How many back-and-forth exchanges?</label>
                                                             <input type="number" id="turns-input-mt" value="10" min="2" max="540" style="max-width:320px;margin:0 auto;display:block;" oninput="config.turns=parseInt(this.value);saveConfig();">
                                                             <div class="help-text">E.g., 3 = user asks, AI replies, user follows up, AI replies, user asks again, AI replies.</div>
                                                         </div>
@@ -498,12 +498,12 @@
 
                                                 <!-- Inter-Turn Delay toggle -->
                                                 <div style="border-top:1px solid #dcfce7;margin-top:16px;">
-                                                    <div style="padding:12px 20px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('turn-delay-enabled-mt').checked;document.getElementById('turn-delay-enabled-mt').checked=on;document.getElementById('turn-delay-mt-body').style.display=on?'block':'none';var sw=document.getElementById('turn-delay-mt-switch');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';">
-                                                        <div style="display:flex;align-items:center;gap:10px;padding:12px 20px;">
-                                                            <div style="font-size:1.3em;flex-shrink:0;">⏱️</div>
+                                                    <div style="padding:14px 22px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('turn-delay-enabled-mt').checked;document.getElementById('turn-delay-enabled-mt').checked=on;document.getElementById('turn-delay-mt-body').style.display=on?'block':'none';var sw=document.getElementById('turn-delay-mt-switch');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';">
+                                                        <div style="display:flex;align-items:center;gap:10px;padding:14px 22px;">
+                                                            <div style="font-size:1.40em;flex-shrink:0;">⏱️</div>
                                                             <div>
-                                                                <div style="font-weight:600;color:#15803d;font-size:0.95em;">Inter-Turn Delay — Tool Call Latency</div>
-                                                                <div style="color:#166534;font-size:0.82em;margin-top:2px;">Pause between tool execution and next turn</div>
+                                                                <div style="font-weight:600;color:#15803d;font-size:1.08em;">Inter-Turn Delay — Tool Call Latency</div>
+                                                                <div style="color:#166534;font-size:0.95em;margin-top:2px;">Pause between tool execution and next turn</div>
                                                             </div>
                                                         </div>
                                                         <input type="checkbox" id="turn-delay-enabled-mt" style="display:none;">
@@ -514,22 +514,22 @@
                                                     <div id="turn-delay-mt-body" style="display:none;padding-top:12px;">
                                                         <div style="padding:0 20px 16px;">
                                                         <div class="input-group">
-                                                            <label style="font-size:0.85em;margin-bottom:6px;display:block;">Delay (seconds)</label>
+                                                            <label style="font-size:0.98em;margin-bottom:6px;display:block;">Delay (seconds)</label>
                                                             <div style="display:flex;gap:8px;align-items:flex-start;">
                                                                 <div style="flex:1;">
-                                                                    <div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Average</div>
+                                                                    <div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Average</div>
                                                                     <input type="number" id="turn-delay-input-mt" value="" min="0" max="600" step="0.5" placeholder="e.g. 15" style="width:100%;" oninput="config.turn_delay=this.value?parseFloat(this.value):null;saveConfig();">
                                                                 </div>
                                                                 <div style="flex:1;">
-                                                                    <div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Std dev</div>
+                                                                    <div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Std dev</div>
                                                                     <input type="number" id="turn-delay-stdev-input-mt" value="" min="0" max="600" step="0.5" placeholder="e.g. 5" style="width:100%;" oninput="config.turn_delay_stdev=this.value?parseFloat(this.value):null;saveConfig();">
                                                                 </div>
                                                                 <div style="flex:1;">
-                                                                    <div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Min</div>
+                                                                    <div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Min</div>
                                                                     <input type="number" id="turn-delay-min-input-mt" value="" min="0" max="600" step="0.5" placeholder="e.g. 1" style="width:100%;" oninput="config.turn_delay_min=this.value?parseFloat(this.value):null;saveConfig();">
                                                                 </div>
                                                                 <div style="flex:1;">
-                                                                    <div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Max</div>
+                                                                    <div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Max</div>
                                                                     <input type="number" id="turn-delay-max-input-mt" value="" min="0" max="600" step="0.5" placeholder="e.g. 30" style="width:100%;" oninput="config.turn_delay_max=this.value?parseFloat(this.value):null;saveConfig();">
                                                                 </div>
                                                             </div>
@@ -541,12 +541,12 @@
 
                                                 <!-- First Turn Prompt Override toggle -->
                                                 <div style="border-top:1px solid #dcfce7;margin-top:16px;">
-                                                    <div style="padding:12px 20px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('first-prompt-enabled-mt').checked;document.getElementById('first-prompt-enabled-mt').checked=on;document.getElementById('first-prompt-mt-body').style.display=on?'block':'none';var sw=document.getElementById('first-prompt-mt-switch');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';">
-                                                        <div style="display:flex;align-items:center;gap:10px;padding:12px 20px;">
-                                                            <div style="font-size:1.3em;flex-shrink:0;">📄</div>
+                                                    <div style="padding:14px 22px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('first-prompt-enabled-mt').checked;document.getElementById('first-prompt-enabled-mt').checked=on;document.getElementById('first-prompt-mt-body').style.display=on?'block':'none';var sw=document.getElementById('first-prompt-mt-switch');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';">
+                                                        <div style="display:flex;align-items:center;gap:10px;padding:14px 22px;">
+                                                            <div style="font-size:1.40em;flex-shrink:0;">📄</div>
                                                             <div>
-                                                                <div style="font-weight:600;color:#15803d;font-size:0.95em;">First Turn Prompt Override (Agentic Context)</div>
-                                                                <div style="color:#166534;font-size:0.82em;margin-top:2px;">Large initial context injection (repo code, indexes)</div>
+                                                                <div style="font-weight:600;color:#15803d;font-size:1.08em;">First Turn Prompt Override (Agentic Context)</div>
+                                                                <div style="color:#166534;font-size:0.95em;margin-top:2px;">Large initial context injection (repo code, indexes)</div>
                                                             </div>
                                                         </div>
                                                         <input type="checkbox" id="first-prompt-enabled-mt" style="display:none;">
@@ -557,22 +557,22 @@
                                                     <div id="first-prompt-mt-body" style="display:none;padding-top:12px;">
                                                         <div style="padding:0 20px 16px;">
                                                         <div class="input-group">
-                                                            <label style="font-size:0.85em;margin-bottom:6px;display:block;">Prompt Length Distribution (tokens)</label>
+                                                            <label style="font-size:0.98em;margin-bottom:6px;display:block;">Prompt Length Distribution (tokens)</label>
                                                             <div style="display:flex;gap:8px;align-items:flex-start;">
                                                                 <div style="flex:1;">
-                                                                    <div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Average</div>
+                                                                    <div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Average</div>
                                                                     <input type="number" id="first-prompt-tokens-input-mt" value="" min="0" max="1000000" placeholder="e.g. 5000" style="width:100%;" oninput="config.first_prompt_tokens=this.value?parseInt(this.value):null;saveConfig();">
                                                                 </div>
                                                                 <div style="flex:1;">
-                                                                    <div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Std dev</div>
+                                                                    <div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Std dev</div>
                                                                     <input type="number" id="first-prompt-tokens-stdev-input-mt" value="" min="0" max="1000000" placeholder="e.g. 500" style="width:100%;" oninput="config.first_prompt_tokens_stdev=this.value?parseInt(this.value):null;saveConfig();">
                                                                 </div>
                                                                 <div style="flex:1;">
-                                                                    <div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Min</div>
+                                                                    <div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Min</div>
                                                                     <input type="number" id="first-prompt-tokens-min-input-mt" value="" min="0" max="1000000" placeholder="e.g. 1000" style="width:100%;" oninput="config.first_prompt_tokens_min=this.value?parseInt(this.value):null;saveConfig();">
                                                                 </div>
                                                                 <div style="flex:1;">
-                                                                    <div style="font-size:0.75em;color:#64748b;margin-bottom:2px;">Max</div>
+                                                                    <div style="font-size:0.88em;color:#64748b;margin-bottom:2px;">Max</div>
                                                                     <input type="number" id="first-prompt-tokens-max-input-mt" value="" min="0" max="1000000" placeholder="e.g. 10000" style="width:100%;" oninput="config.first_prompt_tokens_max=this.value?parseInt(this.value):null;saveConfig();">
                                                                 </div>
                                                             </div>
@@ -584,12 +584,12 @@
 
                                                 <!-- Corpus Dataset toggle (Multi-Turn) -->
                                                 <div style="border-top:1px solid #dcfce7;margin-top:16px;">
-                                                    <div style="padding:12px 20px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('use-corpus-enabled-mt').checked;document.getElementById('use-corpus-enabled-mt').checked=on;config.use_corpus=on;var sw=document.getElementById('use-corpus-switch-mt');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';document.querySelectorAll('#structured-prefix-wrapper-mt').forEach(el => el.style.display=on?'none':'flex');saveConfig();updateAgentxPanelMode();">
-                                                        <div style="display:flex;align-items:center;gap:10px;padding:12px 20px;">
-                                                            <div style="font-size:1.3em;flex-shrink:0;">📖</div>
+                                                    <div style="padding:14px 22px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('use-corpus-enabled-mt').checked;document.getElementById('use-corpus-enabled-mt').checked=on;config.use_corpus=on;var sw=document.getElementById('use-corpus-switch-mt');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';document.querySelectorAll('#structured-prefix-wrapper-mt').forEach(el => el.style.display=on?'none':'flex');saveConfig();updateAgentxPanelMode();">
+                                                        <div style="display:flex;align-items:center;gap:10px;padding:14px 22px;">
+                                                            <div style="font-size:1.40em;flex-shrink:0;">📖</div>
                                                             <div>
-                                                                <div style="font-weight:600;color:#15803d;font-size:0.95em;">Use Real Text Corpus</div>
-                                                                <div style="color:#166534;font-size:0.82em;margin-top:2px;">Use contiguous English prose instead of synthetic word salad. Required for meaningful speculative decoding acceptance rates.</div>
+                                                                <div style="font-weight:600;color:#15803d;font-size:1.08em;">Use Real Text Corpus</div>
+                                                                <div style="color:#166534;font-size:0.95em;margin-top:2px;">Use contiguous English prose instead of synthetic word salad. Required for meaningful speculative decoding acceptance rates.</div>
                                                             </div>
                                                         </div>
                                                         <input type="checkbox" id="use-corpus-enabled-mt" style="display:none;">
@@ -601,12 +601,12 @@
 
                                                 <!-- Prefix Cache Simulation toggle (Multi-Turn) -->
                                                 <div style="border-top:1px solid #dcfce7;margin-top:16px;">
-                                                    <div style="padding:12px 20px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('prefix-cache-enabled-mt').checked;document.getElementById('prefix-cache-enabled-mt').checked=on;document.getElementById('prefix-cache-body-mt').style.display=on?'block':'none';document.getElementById('prefix-cache-inner-mt').style.opacity=on?'1':'0.4';var sw=document.getElementById('prefix-cache-switch-mt');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';if(!on){document.getElementById('prefix-cache-slider-mt').value=0;document.getElementById('prefix-cache-value-mt').textContent='0%';config.prefix_cache_hit_pct=0;saveConfig();}">
-                                                        <div style="display:flex;align-items:center;gap:10px;padding:12px 20px;">
-                                                            <div style="font-size:1.3em;flex-shrink:0;">🗂️</div>
+                                                    <div style="padding:14px 22px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;margin:-16px -20px 0 -20px;" onclick="var on=!document.getElementById('prefix-cache-enabled-mt').checked;document.getElementById('prefix-cache-enabled-mt').checked=on;document.getElementById('prefix-cache-body-mt').style.display=on?'block':'none';document.getElementById('prefix-cache-inner-mt').style.opacity=on?'1':'0.4';var sw=document.getElementById('prefix-cache-switch-mt');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';if(!on){document.getElementById('prefix-cache-slider-mt').value=0;document.getElementById('prefix-cache-value-mt').textContent='0%';config.prefix_cache_hit_pct=0;saveConfig();}">
+                                                        <div style="display:flex;align-items:center;gap:10px;padding:14px 22px;">
+                                                            <div style="font-size:1.40em;flex-shrink:0;">🗂️</div>
                                                             <div>
-                                                                <div style="font-weight:600;color:#15803d;font-size:0.95em;">Prefix Cache Simulation</div>
-                                                                <div style="color:#166534;font-size:0.82em;margin-top:2px;">Simulate shared prompt prefixes (system prompts, repeated context). Works with all workload types and corpus modes.</div>
+                                                                <div style="font-weight:600;color:#15803d;font-size:1.08em;">Prefix Cache Simulation</div>
+                                                                <div style="color:#166534;font-size:0.95em;margin-top:2px;">Simulate shared prompt prefixes (system prompts, repeated context). Works with all workload types and corpus modes.</div>
                                                             </div>
                                                         </div>
                                                         <input type="checkbox" id="prefix-cache-enabled-mt" style="display:none;">
@@ -619,20 +619,20 @@
                                                         <div class="input-group">
                                                             <label>Prefix Cache Hit Ratio: <span id="prefix-cache-value-mt" style="font-weight:800;color:var(--rh-red-primary);">0%</span></label>
                                                             <input type="range" id="prefix-cache-slider-mt" min="0" max="100" value="0" style="width:100%;accent-color:var(--rh-red-primary);" oninput="config.prefix_cache_hit_pct=parseInt(this.value);document.getElementById('prefix-cache-value-mt').textContent=this.value+'%';saveConfig();updatePrefixCacheModeDesc();">
-                                                            <div style="display:flex;justify-content:space-between;font-size:0.75em;color:#94a3b8;margin-top:2px;"><span>0% — all unique prompts</span><span>100% — all identical</span></div>
+                                                            <div style="display:flex;justify-content:space-between;font-size:0.88em;color:#94a3b8;margin-top:2px;"><span>0% — all unique prompts</span><span>100% — all identical</span></div>
                                                             <div class="help-text" style="margin-top:8px;">Percentage of requests that can reuse KV cache from previous requests. How this plays out depends on your cache mode (see below). Examples: 0% = every request is fresh; 30% = roughly 3 in 10 requests hit cache; 100% = all requests are identical (full cache reuse).</div>
                                                         </div>
                                                         <div class="input-group" style="margin-top:12px;">
                                                             <label>Unique Prefixes: <span id="prefix-count-value-mt" style="font-weight:700;">1</span></label>
                                                             <input type="range" id="prefix-count-slider-mt" min="1" max="100" value="1" style="width:100%;accent-color:var(--rh-red-primary);" oninput="updatePrefixCountMT(this.value);">
-                                                            <div style="display:flex;justify-content:space-between;font-size:0.75em;color:#94a3b8;margin-top:2px;"><span>1 — max reuse</span><span>100 — many variants</span></div>
+                                                            <div style="display:flex;justify-content:space-between;font-size:0.88em;color:#94a3b8;margin-top:2px;"><span>1 — max reuse</span><span>100 — many variants</span></div>
                                                             <div class="help-text" style="margin-top:8px;">How many different prefix variations exist. Combined with hit ratio: if hit ratio is 30% and unique prefixes is 1, all 30% of cache hits use the same prefix. If unique prefixes is 100, those 30% hits are spread across 100 different prefixes (~0.3% per variant). Examples: Single bot = 1 prefix; Multi-tenant SaaS = 10-50 prefixes; Highly diverse workload = 100 prefixes.</div>
                                                         </div>
                                                         <!-- Structured prefix toggle -->
-                                                        <div id="structured-prefix-wrapper-mt" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;cursor:pointer;margin-top:10px;" onclick="var on=!document.getElementById('structured-prefix-enabled-mt').checked;document.getElementById('structured-prefix-enabled-mt').checked=on;config.structured_prefix=on;var sw=document.getElementById('structured-prefix-switch-mt');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';saveConfig();">
+                                                        <div id="structured-prefix-wrapper-mt" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;cursor:pointer;margin-top:10px;" onclick="var on=!document.getElementById('structured-prefix-enabled-mt').checked;document.getElementById('structured-prefix-enabled-mt').checked=on;config.structured_prefix=on;var sw=document.getElementById('structured-prefix-switch-mt');sw.style.background=on?'#15803d':'#ccc';sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';saveConfig();">
                                                             <div>
-                                                                <div style="font-weight:600;font-size:0.88em;color:#15803d;">Structured Prefix Prompts</div>
-                                                                <div style="font-size:0.78em;color:#166534;margin-top:2px;">Instead of random tokens, generate prompts with a shared system-prompt prefix + unique question suffix per request. The hit ratio controls the prefix/suffix split (e.g., 43% = first 43% of tokens are the shared prefix, rest is a unique question). Better simulates real agentic and chat workloads.</div>
+                                                                <div style="font-weight:600;font-size:1.00em;color:#15803d;">Structured Prefix Prompts</div>
+                                                                <div style="font-size:0.92em;color:#166534;margin-top:2px;">Instead of random tokens, generate prompts with a shared system-prompt prefix + unique question suffix per request. The hit ratio controls the prefix/suffix split (e.g., 43% = first 43% of tokens are the shared prefix, rest is a unique question). Better simulates real agentic and chat workloads.</div>
                                                             </div>
                                                             <input type="checkbox" id="structured-prefix-enabled-mt" style="display:none;">
                                                             <div id="structured-prefix-switch-mt" style="width:40px;height:22px;background:#ccc;border-radius:11px;position:relative;transition:background-color 0.2s;flex-shrink:0;margin-left:16px;">
@@ -642,16 +642,16 @@
                                                         <div class="input-group" style="margin-top:12px;">
                                                             <label style="font-weight:700;margin-bottom:8px;">Cache Simulation Mode</label>
                                                             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px;">
-                                                                <button type="button" id="pcm-identical-mt" onclick="setPrefixCacheMode('identical')" style="padding:12px 0;border:2px solid var(--rh-red-primary);border-radius:6px;background:var(--rh-red-primary);color:white;font-weight:700;cursor:pointer;font-size:0.9em;text-align:center;">Identical Prompts</button>
-                                                                <button type="button" id="pcm-shared-mt" onclick="setPrefixCacheMode('shared_prefix')" style="padding:12px 0;border:2px solid #cbd5e1;border-radius:6px;background:#FAFAFA;color:#475569;font-weight:700;cursor:pointer;font-size:0.9em;text-align:center;">Shared Prefix</button>
-                                                                <button type="button" id="pcm-multi-mt" onclick="setPrefixCacheMode('multi_group')" style="padding:12px 0;border:2px solid #cbd5e1;border-radius:6px;background:#FAFAFA;color:#475569;font-weight:700;cursor:pointer;font-size:0.9em;text-align:center;">Multi-Group</button>
+                                                                <button type="button" id="pcm-identical-mt" onclick="setPrefixCacheMode('identical')" style="padding:12px 0;border:2px solid var(--rh-red-primary);border-radius:6px;background:var(--rh-red-primary);color:white;font-weight:700;cursor:pointer;font-size:1.02em;text-align:center;">Identical Prompts</button>
+                                                                <button type="button" id="pcm-shared-mt" onclick="setPrefixCacheMode('shared_prefix')" style="padding:12px 0;border:2px solid #cbd5e1;border-radius:6px;background:#FAFAFA;color:#475569;font-weight:700;cursor:pointer;font-size:1.02em;text-align:center;">Shared Prefix</button>
+                                                                <button type="button" id="pcm-multi-mt" onclick="setPrefixCacheMode('multi_group')" style="padding:12px 0;border:2px solid #cbd5e1;border-radius:6px;background:#FAFAFA;color:#475569;font-weight:700;cursor:pointer;font-size:1.02em;text-align:center;">Multi-Group</button>
                                                             </div>
                                                             <div id="prefix-cache-groups-wrap-mt" style="display:none;margin-bottom:10px;">
-                                                                <label style="font-size:0.85em;color:#475569;">Number of distinct prompt groups: <strong id="prefix-cache-groups-value-mt">5</strong></label>
+                                                                <label style="font-size:0.98em;color:#475569;">Number of distinct prompt groups: <strong id="prefix-cache-groups-value-mt">5</strong></label>
                                                                 <input type="range" id="prefix-cache-groups-slider-mt" min="2" max="20" value="5" style="width:100%;accent-color:var(--rh-red-primary);" oninput="config.prefix_cache_groups=parseInt(this.value);document.getElementById('prefix-cache-groups-value-mt').textContent=this.value;updatePrefixCacheModeDesc();saveConfig();">
-                                                                <div style="display:flex;justify-content:space-between;font-size:0.75em;color:#94a3b8;margin-top:2px;"><span>2 groups</span><span>20 groups</span></div>
+                                                                <div style="display:flex;justify-content:space-between;font-size:0.88em;color:#94a3b8;margin-top:2px;"><span>2 groups</span><span>20 groups</span></div>
                                                             </div>
-                                                            <div id="prefix-cache-mode-desc-mt" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:12px;font-size:0.8em;color:#475569;line-height:1.6;"></div>
+                                                            <div id="prefix-cache-mode-desc-mt" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:12px;font-size:0.94em;color:#475569;line-height:1.6;"></div>
                                                         </div>
                                                         </div>
                                                     </div>
@@ -665,19 +665,19 @@
                                 <!-- AgentX Trace Replay — replaces the synthetic panel when the trace drives the run -->
                                 <div id="agentx-trace-panel" style="display:none;">
                                     <div style="border:2px solid #a78bfa;border-radius:12px;overflow:hidden;">
-                                        <div style="background:linear-gradient(135deg,#f5f3ff,#ede9fe);padding:16px 20px;">
-                                            <div style="font-weight:700;color:#6d28d9;font-size:1.05em;">🪃 AgentX — Trace Replay</div>
-                                            <div style="color:#5b21b6;font-size:0.92em;margin-top:4px;">393 real Claude Code sessions (SemiAnalysis Weka trace). Nothing here is synthetic — the trace is the workload.</div>
+                                        <div style="background:linear-gradient(135deg,#f5f3ff,#ede9fe);padding:18px 22px;">
+                                            <div style="font-weight:700;color:#6d28d9;font-size:1.15em;">🪃 AgentX — Trace Replay</div>
+                                            <div style="color:#5b21b6;font-size:1.04em;margin-top:4px;">393 real Claude Code sessions (SemiAnalysis Weka trace). Nothing here is synthetic — the trace is the workload.</div>
                                         </div>
-                                        <div style="padding:16px 20px;">
-                                            <div style="font-size:0.9em;color:#374151;margin-bottom:10px;">The benchmark replays real agent sessions against your deployment:</div>
-                                            <ul style="margin:0 0 14px;padding-left:22px;color:#374151;font-size:0.9em;line-height:1.8;">
+                                        <div style="padding:18px 22px;">
+                                            <div style="font-size:1.02em;color:#374151;margin-bottom:10px;">The benchmark replays real agent sessions against your deployment:</div>
+                                            <ul style="margin:0 0 14px;padding-left:22px;color:#374151;font-size:1.02em;line-height:1.8;">
                                                 <li><strong>Conversation shape &amp; turn order</strong> — multi-turn ISL growth (p50 ~142K cumulative tokens), tool calls and subagent chains interleaved</li>
                                                 <li><strong>Session timing</strong> — native think-time between turns, replayed at idle-gap cadence</li>
                                                 <li><strong>Hash-block cache sharing</strong> — the trace&rsquo;s block hashes drive KV prefix-cache reuse, exactly as production saw it</li>
                                             </ul>
-                                            <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 12px;color:#1e3a8a;font-size:0.85em;line-height:1.6;margin-bottom:16px;"><strong>Synthetic settings are ignored.</strong> ISL/OSL, length variation, session count, turns, prefix-cache simulation and structured prefixes no longer apply — the trace carries all of it. Context stays capped by the model&rsquo;s max (or a <em>wekatrace_max_context_len</em> override).</div>
-                                            <button type="button" onclick="switchFromAgentxToSynthetic()" style="padding:10px 18px;background:#ede9fe;border:1.5px solid #c4b5fd;border-radius:8px;color:#6d28d9;font-weight:600;font-size:0.88em;cursor:pointer;transition:all 0.15s;" onmouseover="this.style.background='#ddd6fe'" onmouseout="this.style.background='#ede9fe'">← Switch back to Synthetic Workload</button>
+                                            <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:12px 14px;color:#1e3a8a;font-size:0.98em;line-height:1.6;margin-bottom:16px;"><strong>Synthetic settings are ignored.</strong> ISL/OSL, length variation, session count, turns, prefix-cache simulation and structured prefixes no longer apply — the trace carries all of it. Context stays capped by the model&rsquo;s max (or a <em>wekatrace_max_context_len</em> override).</div>
+                                            <button type="button" onclick="switchFromAgentxToSynthetic()" style="padding:10px 18px;background:#ede9fe;border:1.5px solid #c4b5fd;border-radius:8px;color:#6d28d9;font-weight:600;font-size:1.00em;cursor:pointer;transition:all 0.15s;" onmouseover="this.style.background='#ddd6fe'" onmouseout="this.style.background='#ede9fe'">← Switch back to Synthetic Workload</button>
                                         </div>
                                     </div>
                                 </div>
