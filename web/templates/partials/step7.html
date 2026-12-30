@@ -215,10 +215,11 @@
                                         <tr style="background:#f1f5f9;"><td style="padding:6px 8px;font-weight:600;">3. Weight</td><td style="padding:6px 8px;">Coordinate-descent on the top scorer weights (or affinity threshold / load weight for filter compositions), informed by measured metrics</td></tr>
                                         <tr><td style="padding:6px 8px;font-weight:600;">4. Validate</td><td style="padding:6px 8px;">Re-run the best variant at full duration for an apples-to-apples comparison against the baseline</td></tr>
                                     </table>
-                                    <div style="margin-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                                        <label style="font-weight:600;color:#92400e;">Eval budget per architecture:</label>
-                                        <input type="number" id="epp-max-evals" min="4" max="30" step="1" style="width:70px;padding:4px 8px;border:1px solid #d97706;border-radius:4px;" onchange="config.epp_max_evals=parseInt(this.value)||12;saveConfig();">
-                                        <span style="color:#a16207;">benchmark evals (default 12 — each short run &asymp;2-3 min, final validation at full duration)</span>
+                                    <div style="margin-top:10px;">
+                                        <div style="font-weight:600;color:#92400e;margin-bottom:6px;">Eval budget per architecture: <span id="epp-max-evals-value" style="font-weight:800;color:#92400e;">12</span> <span style="font-weight:400;color:#a16207;">benchmark evals</span></div>
+                                        <input type="range" id="epp-max-evals" min="4" max="30" step="1" value="12" style="width:100%;accent-color:#d97706;" oninput="config.epp_max_evals=parseInt(this.value);document.getElementById('epp-max-evals-value').textContent=this.value;saveConfig();">
+                                        <div style="display:flex;justify-content:space-between;font-size:0.75em;color:#94a3b8;margin-top:2px;"><span>4 — quick screen</span><span>30 — thorough search</span></div>
+                                        <div style="color:#a16207;font-size:0.82em;margin-top:6px;">default 12 — each short run ≈2-3 min, final validation at full duration</div>
                                     </div>
                                     <div style="margin-top:10px;padding:8px 12px;background:#fffbeb;border-left:3px solid #d97706;border-radius:4px;color:#92400e;font-size:0.95em;">
                                         <strong>Note:</strong> On OpenShift with Prometheus, weights are derived from actual measured cache hit rates and per-pod KV/queue metrics — highest accuracy. On vanilla Kubernetes without Prometheus, weights are estimated from the configured prefix cache percentage — still better than preset guessing, but less precise.

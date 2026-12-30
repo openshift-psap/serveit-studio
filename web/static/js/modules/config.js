@@ -669,6 +669,8 @@ function updateUIFromConfig() {
         if (eppInner) eppInner.style.opacity = eppCb.checked ? '1' : '0.5';
         var eppBudget = document.getElementById('epp-max-evals');
         if (eppBudget) eppBudget.value = config.epp_max_evals || 12;
+        var eppBudgetVal = document.getElementById('epp-max-evals-value');
+        if (eppBudgetVal) eppBudgetVal.textContent = config.epp_max_evals || 12;
         if (typeof restoreWorkloadsUI === 'function') restoreWorkloadsUI();
         var eppTuned = document.getElementById('epp-apply-tuned');
         if (eppTuned) {
