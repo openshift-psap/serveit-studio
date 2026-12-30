@@ -86,8 +86,11 @@ function showModelsError() {
 // when the saved config arrives after the initial gallery render.
 window._lastGalleryBlisMode = window._lastGalleryBlisMode ?? null;
 function loadModelGallery() {
+    // Capture the intended mode for this fetch — if the user flips BLIS
+    // while the request is in flight, the response is stale.
+    var _fetchBlisMode = !!config.use_blis;
     // Static asset: guaranteed to load (no launcher-proxy allowlist dependency).
-    var url = config.use_blis ? '/static/blis-models.json' : '/api/models';
+    var url = _fetchBlisMode ? '/static/blis-models.json' : '/api/models';
     var subtitle = document.getElementById('model-gallery-subtitle');
     if (subtitle) {
         subtitle.textContent = config.use_blis
@@ -111,8 +114,14 @@ function loadModelGallery() {
             return response.json();
         })
         .then(models => {
+            // Discard stale fetch if BLIS mode flipped while waiting
+            if (!!config.use_blis !== _fetchBlisMode) {
+                // Re-fetch with the current mode instead of rendering stale data
+                if (window._lastGalleryBlisMode !== !!config.use_blis) loadModelGallery();
+                return;
+            }
             if (!Array.isArray(models)) throw new Error('bad model list');
-            window._lastGalleryBlisMode = !!config.use_blis;
+            window._lastGalleryBlisMode = _fetchBlisMode;
             allModels = models;
             buildCategoryFilters();
             renderModels(models);

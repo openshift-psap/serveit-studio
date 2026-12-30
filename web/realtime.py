@@ -358,6 +358,29 @@ def handle_save_config(data):
             return
 
         with get_db() as conn:
+            # BLIS guard: never persist a stale model that the simulator can't price.
+            # A previous non-BLIS gallery (695 models) can leave quantized/FP8-dynamic
+            # ids like RedHatAI/Llama-3.2-1B-Instruct-FP8-dynamic in the saved config;
+            # when the user flips to BLIS mode without re-picking, the stale id
+            # would otherwise travel to the optimizer and spam "can't simulate".
+            # Clear it server-side so the wizard forces a gallery pick.
+            if config.get('use_blis') and config.get('model'):
+                try:
+                    _blis_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web', 'static', 'blis-models.json')
+                    if not os.path.isfile(_blis_path):
+                        _blis_path = os.path.join(APP_PATH, 'web', 'static', 'blis-models.json')
+                    if os.path.isfile(_blis_path):
+                        with open(_blis_path) as _bf:
+                            _blis_ids = {m.get('id') for m in json.load(_bf)}
+                        if config.get('model') not in _blis_ids:
+                            print(f"BLIS guard: clearing stale model {config.get('model')!r} not in {len(_blis_ids)} simulatable models")
+                            config['model'] = None
+                            config['model_cache_verified'] = False
+                            config['model_cache_verified_for'] = None
+                            config['model_cache_verified_dest'] = None
+                            config['model_cache_ready'] = False
+                except Exception as e:
+                    print(f"BLIS guard check failed: {e}")
             # Preserve a server-persisted verified flag against stale client
             # overwrites: a download that just succeeded persists verified=true
             # server-side; a concurrent save_config from a tab that still has
