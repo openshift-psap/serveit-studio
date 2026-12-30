@@ -6,6 +6,9 @@ import threading
 from contextvars import ContextVar
 from typing import Any
 
+# Ensure repo root is on sys.path for `python core/mcp/launcher_server.py` script mode.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
 import requests
 from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse

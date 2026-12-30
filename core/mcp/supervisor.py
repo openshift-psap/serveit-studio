@@ -52,6 +52,15 @@ def start_mcp_supervisor(kind: str):
     module = 'core.mcp.launcher_server' if kind == 'launcher' else 'core.mcp.server'
     env = os.environ.copy()
     env['SERVEIT_MCP_TRANSPORT'] = 'streamable-http'
+    # Ensure the bundled/venv Python can find `core.mcp` when launched via `python -m`.
+    # App lives at /mnt/storage/app or /app; derive repo root from this file's location
+    # (…/core/mcp/supervisor.py → parents[2]).
+    try:
+        repo_root = str(Path(__file__).resolve().parents[2])
+        existing = env.get('PYTHONPATH', '')
+        env['PYTHONPATH'] = f'{repo_root}:{existing}' if existing else repo_root
+    except Exception:
+        pass
     holder = {}
 
     def supervise():
