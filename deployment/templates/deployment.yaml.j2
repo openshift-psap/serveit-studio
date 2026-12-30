@@ -26,7 +26,7 @@ spec:
       initContainers:
         - name: fix-permissions
           image: registry.access.redhat.com/ubi9/ubi-minimal:9.4
-          command: ["sh", "-c", "set -euo pipefail; chmod 775 /mnt/storage"]
+          command: ["sh", "-c", "chmod 777 /mnt/storage"]
           volumeMounts:
             - name: storage-volume
               mountPath: /mnt/storage
@@ -49,15 +49,11 @@ spec:
         - name: runner
           image: {{ image }}
           imagePullPolicy: Always
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1001
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-            seccompProfile:
-              type: RuntimeDefault
+{% if git_commit is defined and git_commit %}
+          command: ["/bin/bash", "-c", "set -e; git clone --no-checkout https://github.com/openshift-psap/serveit-studio.git /mnt/storage/app 2>/dev/null || test -d /mnt/storage/app/.git; cd /mnt/storage/app; git config --global --add safe.directory /mnt/storage/app; git cat-file -e {{ git_commit }}^{commit} || git fetch origin {{ git_commit }}; git reset --hard {{ git_commit }}; exec bash docker/entrypoint.sh"]
+{% else %}
           command: ["/usr/local/bin/entrypoint.sh"]
+{% endif %}
           env:
             - name: GIT_BRANCH
               value: "{{ git_branch | default('main') }}"

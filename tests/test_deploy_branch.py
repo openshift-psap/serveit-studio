@@ -38,8 +38,8 @@ def test_pinned_instance_bootstraps_from_exact_commit():
         image='image', pvc_name='pvc', workload_namespace='work', git_commit=commit)
     container = yaml.safe_load(rendered)['spec']['template']['spec']['containers'][0]
     assert any(e['name'] == 'GIT_COMMIT' and e['value'] == commit for e in container['env'])
-    # Image is source of truth; deploy no longer does git fetch/reset on pod start
-    assert container['command'] == ['/usr/local/bin/entrypoint.sh']
+    assert 'git reset --hard ' + commit in container['command'][2]
+    assert 'exec bash docker/entrypoint.sh' in container['command'][2]
 
 
 def test_launcher_cluster_privileges_are_opt_in():
@@ -117,7 +117,6 @@ def _sync_branch_harness(monkeypatch, deployment_env):
             return subprocess.CompletedProcess(args, 0, 'a' * 40 + '\n', '')
         return subprocess.CompletedProcess(args, 0, '', '')
     monkeypatch.setattr(deploy, 'kubectl_run', run)
-    monkeypatch.setattr(deploy, '_tar_sync', lambda *a, **k: None)
     monkeypatch.setattr(deploy.time, 'sleep', lambda _: None)
     real_run = subprocess.run
     def subprocess_run(args, **kwargs):
@@ -139,9 +138,10 @@ def test_sync_branch_drops_stale_commit_pin_and_tracks_branch(monkeypatch):
     assert 'GIT_COMMIT-' in set_env
     # Never writes a new commit pin
     assert not any(a.startswith('GIT_COMMIT=') for a in set_env)
-    # Tarball-only sync: must not do git fetch/reset in pod
-    assert not any('refs/heads/feature/test' in ' '.join(args) for args in calls)
-    assert not any('reset --hard' in ' '.join(args) for args in calls)
+    # Fetches/resets the PVC to the requested branch and verifies against the local ref
+    assert any('refs/heads/feature/test' in ' '.join(args) for args in calls)
+    assert any('reset --hard' in ' '.join(args) and 'refs/remotes/origin/feature/test' in ' '.join(args) for args in calls)
+    assert any('new-pod' in args and 'git rev-parse HEAD' in ' '.join(args) for args in calls)
 
 
 def test_sync_branch_without_pin_leaves_no_git_commit_arg(monkeypatch):

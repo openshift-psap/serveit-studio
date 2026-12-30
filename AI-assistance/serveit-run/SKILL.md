@@ -1,7 +1,7 @@
 ---
 name: serveit-run
 description: Deploy ServeIt Studio and run a full LLM inference optimization on a Kubernetes cluster
-allowed-tools: Bash(curl *), Bash(kubectl *), Bash(oc *), Bash(python3 deployment/deploy.py *)
+allowed-tools: Bash(curl *), Bash(kubectl *), Bash(oc *), Bash(python3 *), Bash(git *), Bash(jq *), Bash(tar *)
 ---
 
 # ServeIt Studio — Run Optimization
@@ -991,7 +991,7 @@ Explain the options based on what the scan found:
   For large models on NFS, initial model loading can take 20-40 minutes per pod as each pod reads the full model over the network.
 - **Block storage** (e.g., `ibmc-vpc-block`, `gp3`, LVMS) — cloud or local block devices. Usually RWO (one pod at a time). **Can only support single-node deployments** — each PVC can only be mounted on one node, so multi-node inference won't work with RWO alone.
 
-**If no local disk is available and the model is large (30B+)**, suggest: "For the best performance with large models, I'd recommend setting up local NVMe storage using the HostPath Provisioner (HPP). This gives each node direct access to its NVMe drives — a 70B model loads in ~2 minutes vs 30+ minutes on NFS. See `docs/local-nvme-hostpath-setup.md` for setup instructions."
+**If no local disk is available and the model is large (30B+)**, suggest: "For the best performance with large models, I'd recommend setting up local NVMe storage using the HostPath Provisioner (HPP). This gives each node direct access to its NVMe drives — a 70B model loads in ~2 minutes vs 30+ minutes on NFS. See `docs/cluster-setup/README.md` for setup instructions."
 
 If the scan found a local disk SC with `is_local: true` and `gpu_nodes_covered >= gpu_node_count`, suggest it:
 
@@ -1003,7 +1003,7 @@ If local disk is available but doesn't cover all GPU nodes, warn:
 
 If no local disk is available and the model is large (30B+), suggest:
 
-**"This is a large model (~XGB). With network-based storage (NFS), each pod will need to download the full model over the network, which can take 20-40 minutes. If you're able to set up local disk storage using the HostPath Provisioner (HPP) or a similar solution, it would significantly speed up model loading. See `docs/local-nvme-hostpath-setup.md` for setup instructions."**
+**"This is a large model (~XGB). With network-based storage (NFS), each pod will need to download the full model over the network, which can take 20-40 minutes. If you're able to set up local disk storage using the HostPath Provisioner (HPP) or a similar solution, it would significantly speed up model loading. See `docs/cluster-setup/README.md` for setup instructions."**
 
 Set the chosen SC in the config:
 - If local disk: set `storage_class`, `per_node_storage: true`, `local_disk_path` from the SC's `local_path` field
