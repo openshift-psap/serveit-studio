@@ -675,18 +675,24 @@ function setEppDefaultVersion(ver) {
 function restoreEppDefaultVersion() {
     setEppDefaultVersion(config.epp_default_version || 'auto');
 }
-// Fallback delegate in case inline onclick is blocked (CSP/proxy overlay)
+// Fallback delegates in case inline onclick is blocked (CSP/proxy overlay)
 document.addEventListener('click', function(e) {
     var card = e.target.closest && e.target.closest('[data-epp-default]');
     if (card && card.dataset.eppDefault) {
         setEppDefaultVersion(card.dataset.eppDefault);
+        return;
+    }
+    var eppCard = e.target.closest && e.target.closest('[data-epp]');
+    if (eppCard && eppCard.dataset.epp) {
+        setEppPreset(eppCard.dataset.epp);
     }
 });
 
 function setEppPreset(preset) {
     config.epp_preset = preset;
-    document.querySelectorAll('[data-epp]').forEach(el => {
-        if (el.dataset.epp === preset) {
+    document.querySelectorAll('[data-epp]').forEach(function(el) {
+        var on = el.dataset.epp === preset;
+        if (on) {
             if (preset === 'auto') {
                 el.style.borderColor = '#7c3aed';
                 el.style.background = 'linear-gradient(135deg,#faf5ff,#f3e8ff)';
@@ -694,11 +700,17 @@ function setEppPreset(preset) {
                 el.style.borderColor = 'var(--rh-red-primary)';
                 el.style.background = 'linear-gradient(135deg,#fef2f2,#fee2e2)';
             }
+            el.classList.add('selected');
         } else {
             el.style.borderColor = '#cbd5e1';
             el.style.background = '#fafafa';
+            el.classList.remove('selected');
         }
     });
+    if (typeof logToConsole === 'function') {
+        var _eppLabels = {auto: 'Auto (Workload-Aware)', balanced: 'Balanced', cache_optimized: 'Cache Optimized', queue_balanced: 'Queue Balanced', latency_aware: 'Latency Aware', custom: 'Custom'};
+        logToConsole('EPP preset: ' + (_eppLabels[preset] || preset), 'info');
+    }
     var editor = document.getElementById('epp-custom-editor');
     if (editor) editor.style.display = preset === 'custom' ? 'block' : 'none';
     if (preset === 'custom') populateCustomFromAuto();
