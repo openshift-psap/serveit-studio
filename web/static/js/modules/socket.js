@@ -194,6 +194,7 @@ var config = {
     epp_calibrate_affinity: true,
     epp_preset: 'balanced',
     epp_benchmark: false,
+    epp_apply_tuned: true,
     epp_config: null,
     epp_max_evals: 12,
     parallel_workloads: null,

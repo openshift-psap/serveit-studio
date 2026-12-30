@@ -328,35 +328,106 @@
                                     <span style="font-size:0.82em;color:#92400e;font-weight:600;">On</span>
                                 </div>
                             </div>
-                            <div id="epp-benchmark-inner" style="padding:12px 20px;display:none;border-top:1px solid #fde68a;">
-                                <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:12px;font-size:0.82em;color:#475569;line-height:1.6;">
-                                    Explores three routing philosophies and refines the winner: the llm-d optimized-baseline composition (prefix-cache-affinity-filter + single load scorer), the weighted multi-scorer stack with deterministic or probabilistic picking, and your preset as control. Producers are wired automatically from each scorer's dependencies, and the affinity filter's <code>peakPrefillThroughput</code> is measured from your deployment's prefill throughput.
-                                    <br><br>
-                                    <strong>How it works:</strong>
-                                    <table style="width:100%;margin-top:8px;font-size:0.95em;border-collapse:collapse;">
-                                        <tr style="background:#f1f5f9;"><td style="padding:6px 8px;font-weight:600;">1. Screen</td><td style="padding:6px 8px;">Benchmark the routing archetypes on short runs (~2 min each, gateway configmap swap only — pods stay up)</td></tr>
-                                        <tr><td style="padding:6px 8px;font-weight:600;">2. Ablate</td><td style="padding:6px 8px;">Add/remove workload-relevant scorers on the winner: session-affinity for multi-turn, no-hit-lru for cache reuse, kv-cache distribution, LoRA-affinity A/B</td></tr>
-                                        <tr style="background:#f1f5f9;"><td style="padding:6px 8px;font-weight:600;">3. Weight</td><td style="padding:6px 8px;">Coordinate-descent on the top scorer weights (or affinity threshold / load weight for filter compositions), informed by measured metrics</td></tr>
-                                        <tr><td style="padding:6px 8px;font-weight:600;">4. Validate</td><td style="padding:6px 8px;">Re-run the best variant at full duration for an apples-to-apples comparison against the baseline</td></tr>
-                                    </table>
-                                    <div style="margin-top:10px;">
-                                        <div style="font-weight:600;color:#92400e;margin-bottom:6px;">Eval budget per architecture: <span id="epp-max-evals-value" style="font-weight:800;color:#92400e;">12</span> <span style="font-weight:400;color:#a16207;">benchmark evals</span></div>
-                                        <input type="range" id="epp-max-evals" min="4" max="30" step="1" value="12" style="width:100%;accent-color:#d97706;" oninput="config.epp_max_evals=parseInt(this.value);document.getElementById('epp-max-evals-value').textContent=this.value;saveConfig();">
-                                        <div style="display:flex;justify-content:space-between;font-size:0.75em;color:#94a3b8;margin-top:2px;"><span>4 — quick screen</span><span>30 — thorough search</span></div>
-                                        <div style="color:#a16207;font-size:0.82em;margin-top:6px;">default 12 — each short run ≈2-3 min, final validation at full duration</div>
+                            <div id="epp-benchmark-inner" style="padding:14px 16px;display:none;border-top:1px solid #fde68a;background:#ffffff;">
+                                <!-- Intro: what it explores -->
+                                <div style="background:linear-gradient(135deg,#f8fafc,#fffbeb);border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin-bottom:12px;">
+                                    <div style="display:flex;align-items:center;gap:8px;">
+                                        <span style="font-size:1.1em;">🧭</span>
+                                        <span style="font-weight:700;color:#334155;font-size:0.88em;">What it explores</span>
+                                        <span style="background:#fef3c7;color:#92400e;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">gateway ConfigMap only — pods stay up</span>
                                     </div>
-                                    <div style="margin-top:10px;padding:8px 12px;background:#fffbeb;border-left:3px solid #d97706;border-radius:4px;color:#92400e;font-size:0.95em;">
-                                        <strong>Note:</strong> On OpenShift with Prometheus, weights are derived from actual measured cache hit rates and per-pod KV/queue metrics — highest accuracy. On vanilla Kubernetes without Prometheus, weights are estimated from the configured prefix cache percentage — still better than preset guessing, but less precise.
+                                    <div style="color:#475569;font-size:0.82em;margin-top:6px;line-height:1.5;">Three routing philosophies compete and the winner is refined. Producers are wired automatically from each scorer's dependencies, and the affinity filter's <code style="background:#fff;padding:1px 4px;border-radius:4px;border:1px solid #e2e8f0;">peakPrefillThroughput</code> is measured from your deployment's prefill throughput.</div>
+                                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+                                        <span style="background:#e0f2fe;color:#0369a1;font-size:0.7em;font-weight:700;padding:4px 8px;border-radius:999px;border:1px solid #7dd3fc;">● Optimized baseline — prefix-cache-affinity-filter + single load scorer</span>
+                                        <span style="background:#eef2ff;color:#4338ca;font-size:0.7em;font-weight:700;padding:4px 8px;border-radius:999px;border:1px solid #c7d2fe;">● Multi-scorer stack — deterministic / probabilistic picking</span>
+                                        <span style="background:#f3e8ff;color:#7c3aed;font-size:0.7em;font-weight:700;padding:4px 8px;border-radius:999px;border:1px solid #d8b4fe;">● Your preset as control</span>
                                     </div>
-                                    <div style="margin-top:8px;color:#92400e;">The winning configuration is automatically applied before the latency search (Step 10) so throughput results reflect optimal routing.</div>
-                                    <div style="margin-top:10px;padding:8px 12px;background:#f0fdf4;border-left:3px solid #059669;border-radius:4px;">
-                                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-                                            <input type="checkbox" id="epp-apply-tuned" style="width:16px;height:16px;cursor:pointer;" onchange="config.epp_apply_tuned=this.checked;saveConfig();" checked>
-                                            <span style="font-size:0.95em;color:#166534;"><strong>Use tuned profile for subsequent tests</strong> — persist the winning EPP configuration as the run's routing profile, so the LoRA sweep and calibrated load tests run with optimal routing instead of re-deriving from workload inputs. Uncheck to keep the auto-derived profile for all tests.</span>
-                                        </label>
+                                </div>
+
+                                <!-- How it works — 4 cards -->
+                                <div style="margin-bottom:12px;">
+                                    <div style="font-weight:700;color:#334155;font-size:0.82em;letter-spacing:0.04em;margin-bottom:6px;">HOW IT WORKS</div>
+                                    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+                                        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                                            <div style="display:flex;align-items:center;gap:8px;">
+                                                <span style="width:22px;height:22px;border-radius:999px;background:#6366f1;color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.72em;font-weight:800;flex-shrink:0;">1</span>
+                                                <span style="font-weight:700;color:#1e293b;font-size:0.85em;">Screen</span>
+                                                <span style="margin-left:auto;background:#f1f5f9;color:#475569;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #e2e8f0;">~2 min each</span>
+                                            </div>
+                                            <div style="color:#64748b;font-size:0.78em;margin-top:6px;line-height:1.45;">Benchmark routing archetypes on short runs. Gateway ConfigMap swap only — pods stay up.</div>
+                                        </div>
+                                        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                                            <div style="display:flex;align-items:center;gap:8px;">
+                                                <span style="width:22px;height:22px;border-radius:999px;background:#059669;color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.72em;font-weight:800;flex-shrink:0;">2</span>
+                                                <span style="font-weight:700;color:#1e293b;font-size:0.85em;">Ablate</span>
+                                            </div>
+                                            <div style="color:#64748b;font-size:0.78em;margin-top:6px;line-height:1.45;">Add/remove workload scorers on winner: session-affinity (multi-turn), no-hit-lru (cache reuse), kv-cache, LoRA-affinity.</div>
+                                        </div>
+                                        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                                            <div style="display:flex;align-items:center;gap:8px;">
+                                                <span style="width:22px;height:22px;border-radius:999px;background:#d97706;color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.72em;font-weight:800;flex-shrink:0;">3</span>
+                                                <span style="font-weight:700;color:#1e293b;font-size:0.85em;">Weight</span>
+                                            </div>
+                                            <div style="color:#64748b;font-size:0.78em;margin-top:6px;line-height:1.45;">Coordinate-descent on scorer weights (or affinity threshold / load weight) informed by measured metrics.</div>
+                                        </div>
+                                        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                                            <div style="display:flex;align-items:center;gap:8px;">
+                                                <span style="width:22px;height:22px;border-radius:999px;background:#0ea5e9;color:#fff;display:flex;align-items:center;justify-content:center;font-size:0.72em;font-weight:800;flex-shrink:0;">4</span>
+                                                <span style="font-weight:700;color:#1e293b;font-size:0.85em;">Validate</span>
+                                                <span style="margin-left:auto;background:#ecfeff;color:#155e75;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #a5f3fc;">full duration</span>
+                                            </div>
+                                            <div style="color:#64748b;font-size:0.78em;margin-top:6px;line-height:1.45;">Re-run best variant at full duration for apples-to-apples comparison vs baseline.</div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Eval budget -->
+                                <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin-bottom:12px;">
+                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                                        <div style="font-weight:700;color:#92400e;font-size:0.85em;">Eval budget per architecture</div>
+                                        <div style="background:#fff;border:1px solid #fde68a;border-radius:999px;padding:4px 10px;font-weight:800;color:#92400e;font-size:0.85em;box-shadow:0 1px 2px rgba(0,0,0,0.05);"><span id="epp-max-evals-value">12</span> <span style="font-weight:600;color:#a16207;">evals</span></div>
+                                    </div>
+                                    <input type="range" id="epp-max-evals" min="4" max="30" step="1" value="12" style="width:100%;accent-color:#d97706;margin-top:8px;" oninput="config.epp_max_evals=parseInt(this.value);document.getElementById('epp-max-evals-value').textContent=this.value;saveConfig();">
+                                    <div style="display:flex;justify-content:space-between;font-size:0.7em;color:#94a3b8;margin-top:4px;"><span>4 — quick screen</span><span>30 — thorough search</span></div>
+                                    <div style="color:#a16207;font-size:0.75em;margin-top:6px;text-align:center;">Default 12 · each short run ≈2–3 min · final validation at full duration</div>
+                                </div>
+
+                                <!-- Notes -->
+                                <div style="display:grid;gap:8px;margin-bottom:12px;">
+                                    <div style="display:flex;gap:10px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 12px;">
+                                        <span style="font-size:1.05em;flex-shrink:0;">💡</span>
+                                        <div style="flex:1;">
+                                            <div style="font-weight:700;color:#92400e;font-size:0.8em;">Accuracy note</div>
+                                            <div style="color:#92400e;font-size:0.78em;line-height:1.5;margin-top:2px;"><strong>OpenShift + Prometheus:</strong> weights from measured cache hit rates & per-pod KV/queue metrics — highest accuracy.<br><strong>Vanilla K8s:</strong> estimated from prefix-cache % — still better than preset guessing.</div>
+                                        </div>
+                                    </div>
+                                    <div style="display:flex;gap:10px;background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:10px 12px;">
+                                        <span style="font-size:1.05em;flex-shrink:0;">✅</span>
+                                        <div style="flex:1;">
+                                            <div style="color:#166534;font-size:0.8em;line-height:1.5;">Winner auto-applied before <strong>Step 10 Latency Search</strong> — throughput results reflect optimal routing.</div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Use tuned profile — knob -->
+                                <div style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:#fff;">
+                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;">
+                                        <div style="flex:1;min-width:0;">
+                                            <div style="font-weight:700;color:#1e293b;font-size:0.88em;">Use tuned profile for subsequent tests</div>
+                                            <div style="color:#64748b;font-size:0.78em;margin-top:3px;line-height:1.4;">Persist winning EPP config for LoRA sweep & calibrated load. When off, those steps re-derive from workload inputs.</div>
+                                        </div>
+                                        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                            <span style="font-size:0.78em;color:#64748b;font-weight:600;">Off</span>
+                                            <div class="vllm-toggle active" id="epp-apply-tuned-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');var cb=document.getElementById('epp-apply-tuned');cb.checked=on;toggleEppApplyTuned(on);" style="margin:0;padding:8px 10px;min-width:64px;justify-content:center;background:#fff;">
+                                                <input type="checkbox" id="epp-apply-tuned" style="display:none;" checked>
+                                                <div class="tgl-sw"></div>
+                                            </div>
+                                            <span style="font-size:0.78em;color:#64748b;font-weight:600;">On</span>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
+
                         </div>
 
                         <div class="vllm-toggle testing-only" id="epp-calibrate-toggle" onclick="var t=this;var on=!t.classList.contains('active');if(on)t.classList.add('active');else t.classList.remove('active');document.getElementById('epp-calibrate-enabled').checked=on;config.epp_calibrate_affinity=on;saveConfig();" style="margin-bottom:20px;">

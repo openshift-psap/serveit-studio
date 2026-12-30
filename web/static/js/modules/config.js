@@ -675,11 +675,12 @@ function updateUIFromConfig() {
         if (eppBudgetVal) eppBudgetVal.textContent = config.epp_max_evals || 12;
         if (typeof restoreWorkloadsUI === 'function') restoreWorkloadsUI();
         var eppTuned = document.getElementById('epp-apply-tuned');
-        if (eppTuned) {
-            eppTuned.checked = (config.epp_apply_tuned !== undefined && config.epp_apply_tuned !== null)
+        var eppTunedToggle = document.getElementById('epp-apply-tuned-toggle');
+        var _tunedOn = (config.epp_apply_tuned !== undefined && config.epp_apply_tuned !== null)
                 ? !!config.epp_apply_tuned
                 : (config.concurrency_sweep_use_epp_tuned !== false);
-        }
+        if (eppTuned) eppTuned.checked = _tunedOn;
+        if (eppTunedToggle) { if (_tunedOn) eppTunedToggle.classList.add('active'); else eppTunedToggle.classList.remove('active'); }
     }
     if (config.epp_config && document.getElementById('epp-plugin-prefix-cache')) {
         var ec = config.epp_config;

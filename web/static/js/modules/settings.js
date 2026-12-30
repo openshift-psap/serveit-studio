@@ -667,6 +667,15 @@ function toggleEppBenchmark(enabled) {
     saveConfig();
 }
 
+function toggleEppApplyTuned(enabled) {
+    config.epp_apply_tuned = enabled;
+    var cb = document.getElementById('epp-apply-tuned');
+    if (cb) cb.checked = enabled;
+    var toggle = document.getElementById('epp-apply-tuned-toggle');
+    if (toggle) { if (enabled) toggle.classList.add('active'); else toggle.classList.remove('active'); }
+    saveConfig();
+}
+
 function setEppDefaultVersion(ver) {
     if (ver === 'auto' || !ver) ver = '3.6';
     config.epp_default_version = ver;
