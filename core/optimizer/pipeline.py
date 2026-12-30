@@ -2364,12 +2364,11 @@ class RecipeOptimizer(
                 clamped = requested_fabric.replace('-800g', '-400g')
                 self.log(f'BLIS fabric {requested_fabric!r}: 800G exceeds vendor 400G per-port max — clamping to {clamped!r}', 'warning')
                 requested_fabric = clamped
+            # Eth0 (TCP) vs fabric mismatch is irrelevant for BLIS simulation:
+            # the simulated fabric prices inter-node bandwidth regardless of the
+            # k8s pod network. Warn but do not block.
             if network == 'eth0' and not requested_fabric.startswith('ethernet-'):
-                msg = f'BLIS: fabric {requested_fabric} is incompatible with selected pod network eth0'
-                return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
-                                  deployment_success=False, deployment_ready=False,
-                                  guidellm_success=False, metrics_collected=False,
-                                  deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
+                self.log(f"BLIS: fabric {requested_fabric} overrides eth0 pod network — simulating {requested_fabric} anyway", 'warning')
             fabric_type = profile.get('fabric_type')
             incompatible = (
                 (fabric_type == 'roce' and not requested_fabric.startswith('roce-'))
@@ -2396,7 +2395,6 @@ class RecipeOptimizer(
         # Without a fallback every multi-node scenario fails as fabric=None.
         if not profile.get('fabric') and (cluster_nodes or 0) > 1:
             profile['fabric'] = 'roce-400g'
-            # Remove the noisy unknown-fabric warning — we now have a synthetic default.
             profile['warnings'] = [w for w in profile.get('warnings', []) if 'network fabric or link speed is unknown' not in (w or '')]
             self.log(f"BLIS: fabric unknown for multi-node simulation — defaulting to {profile['fabric']} (set blis_fabric to override)", 'warning')
         for warning in profile['warnings']:
