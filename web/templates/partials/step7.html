@@ -96,93 +96,216 @@
                                 </div>
 
                                 <!-- Custom mode: Plugin & Weight editor -->
-                                <div id="epp-custom-editor" style="display:none;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:16px;">
-                                    <div style="font-weight:600;font-size:0.9em;color:#1e293b;margin-bottom:12px;">Scoring Plugins</div>
-                                    <table style="width:100%;font-size:0.88em;border-collapse:collapse;">
-                                        <tr style="background:#f8fafc;"><th style="text-align:left;padding:8px;">Plugin</th><th style="text-align:center;padding:8px;width:60px;">Enable</th><th style="text-align:center;padding:8px;width:100px;">Weight</th></tr>
-                                        <tr style="border-bottom:1px solid #f1f5f9;">
-                                            <td style="padding:8px;"><strong>prefix-cache-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Routes to pods that already have parts of the prompt cached in GPU memory.</span></td>
-                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-prefix-cache" checked onchange="updateEppCustom()"></td>
-                                            <td style="text-align:center;"><input type="number" id="epp-weight-prefix-cache" value="3" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
-                                        </tr>
-                                        <tr style="border-bottom:1px solid #f1f5f9;">
-                                            <td style="padding:8px;"><strong>kv-cache-utilization-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Favors pods with more free GPU memory for KV cache (can handle longer sequences).</span></td>
-                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-kv-cache" checked onchange="updateEppCustom()"></td>
-                                            <td style="text-align:center;"><input type="number" id="epp-weight-kv-cache" value="2" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
-                                        </tr>
-                                        <tr style="border-bottom:1px solid #f1f5f9;">
-                                            <td style="padding:8px;"><strong>queue-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Favors pods with shorter request queues. Prevents overloading a single pod.</span></td>
-                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-queue" checked onchange="updateEppCustom()"></td>
-                                            <td style="text-align:center;"><input type="number" id="epp-weight-queue" value="2" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
-                                        </tr>
-                                        <tr style="border-bottom:1px solid #f1f5f9;">
-                                            <td style="padding:8px;"><strong>latency-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Uses predicted latency to route requests to pods that can meet the SLO target. Requires latency SLA to be enabled.</span></td>
-                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-slo" onchange="updateEppCustom()"></td>
-                                            <td style="text-align:center;"><input type="number" id="epp-weight-slo" value="3" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
-                                        </tr>
-                                        <tr style="border-bottom:1px solid #f1f5f9;">
-                                            <td style="padding:8px;"><strong>precise-prefix-cache-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Tracks KV cache state in real time for exact prefix match scoring. More accurate than approximate prefix-cache-scorer but higher overhead.</span></td>
-                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-precise-prefix-cache" onchange="updateEppCustom()"></td>
-                                            <td style="text-align:center;"><input type="number" id="epp-weight-precise-prefix-cache" value="3" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
-                                        </tr>
-                                        <tr style="border-bottom:1px solid #f1f5f9;">
-                                            <td style="padding:8px;"><strong>active-request-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Scores pods by number of in-flight requests. Load-aware alternative to queue-scorer that tracks actively processing requests.</span></td>
-                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-active-request" onchange="updateEppCustom()"></td>
-                                            <td style="text-align:center;"><input type="number" id="epp-weight-active-request" value="2" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
-                                        </tr>
-                                        <tr style="border-bottom:1px solid #f1f5f9;">
-                                            <td style="padding:8px;"><strong>no-hit-lru-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">For cold requests with no cache hits, ranks pods by least-recently-used to spread load across underutilized pods.</span></td>
-                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-no-hit-lru" onchange="updateEppCustom()"></td>
-                                            <td style="text-align:center;"><input type="number" id="epp-weight-no-hit-lru" value="1" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
-                                        </tr>
-                                        <tr style="border-bottom:1px solid #f1f5f9;">
-                                            <td style="padding:8px;"><strong>session-affinity</strong><br><span style="color:#64748b;font-size:0.85em;">Routes requests from the same session to the same pod. For LoRA: keeps adapter requests on their home pod.<br><strong style="color:#7c3aed;">Filter</strong> = hard pin (100% locality, no load deflection) · <strong style="color:#0891b2;">Scorer</strong> = soft preference (load-aware, allows deflection under pressure)</span></td>
-                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-session-aware" onchange="updateEppCustom()"></td>
-                                            <td style="text-align:center;">
-                                                <select id="epp-session-affinity-mode" onchange="updateEppCustom()" style="padding:4px;border:1px solid #d1d5db;border-radius:4px;font-size:0.85em;">
-                                                    <option value="filter" selected>Filter (force)</option>
-                                                    <option value="scorer">Scorer (load-aware)</option>
-                                                </select><br>
-                                                <input type="number" id="epp-weight-session-aware" value="2" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;margin-top:4px;" onchange="updateEppCustom()">
-                                            </td>
-                                        </tr>
-                                        <tr style="border-bottom:1px solid #f1f5f9;">
-                                            <td style="padding:8px;"><strong>header-label-affinity-scorer</strong> <span style="color:#7c3aed;font-size:0.8em;">NEW</span><br><span style="color:#64748b;font-size:0.85em;">Routes requests by a request header's label value. For LoRA: routes by the <code>x-llm-d-adapter</code> header (adapter name) so requests for the same adapter land on the same pod — the RFE-2527 mechanism.</span></td>
-                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-header-label-affinity" onchange="updateEppCustom()"></td>
-                                            <td style="text-align:center;"><input type="number" id="epp-weight-header-label-affinity" value="3" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
-                                        </tr>
-                                        <tr style="border-bottom:1px solid #f1f5f9;">
-                                            <td style="padding:8px;"><strong>load-aware-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Composite load scorer (upstream minimal default). Only tracks queue depth — simpler than the granular trio but less signal. Pairs 1:1 with prefix-cache in the upstream "estimate" config. Redundant with queue-scorer; use one or the other.</span></td>
-                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-load-aware" onchange="updateEppCustom()"></td>
-                                            <td style="text-align:center;"><input type="number" id="epp-weight-load-aware" value="1" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
-                                        </tr>
-                                        <tr style="border-bottom:1px solid #f1f5f9;">
-                                            <td style="padding:8px;"><strong>token-load-scorer</strong><br><span style="color:#64748b;font-size:0.85em;">Scores pods by total token load (prefill + decode). Used in disagg-aware routing for prefill scheduling.</span></td>
-                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-token-load" onchange="updateEppCustom()"></td>
-                                            <td style="text-align:center;"><input type="number" id="epp-weight-token-load" value="1" min="0" max="10" step="0.5" style="width:60px;text-align:center;padding:4px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()"></td>
-                                        </tr>
-                                        <tr style="border-bottom:1px solid #f1f5f9;">
-                                            <td style="padding:8px;"><strong>prefix-cache-affinity-filter</strong><br><span style="color:#64748b;font-size:0.85em;">Routes requests to pods with the best prefix cache match. Breaks stickiness when the cached pod's estimated TTFT exceeds the best cold pod's by maxTTFTPenaltyMs. A fraction (explorationProbability) of requests skips the affinity gate entirely; the load scorer then routes those requests to the least-loaded pod, which warms cold pods.</span>
-                                                <div style="margin-top:6px;padding:8px;background:#f8fafc;border-radius:6px;font-size:0.85em;">
-                                                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;">
-                                                        <label style="display:flex;align-items:center;gap:6px;"><span style="color:#3730a3;font-weight:600;min-width:115px;">peakPrefill</span><input type="number" id="epp-param-peak-prefill-throughput" value="9866" min="0" max="100000" step="1" style="width:70px;padding:3px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()" title="Peak prefill throughput (tokens/sec). TTFT estimate = inFlightTokens / this. Default 15928 = Qwen-32B on 2x H100."><span style="color:#94a3b8;">tok/s</span></label>
-                                                        <label style="display:flex;align-items:center;gap:6px;"><span style="color:#3730a3;font-weight:600;min-width:115px;">maxTTFTPenalty</span><input type="number" id="epp-param-max-ttft-penalty" value="18000" min="0" max="60000" step="100" style="width:70px;padding:3px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()" title="Break stickiness when cached pod's TTFT exceeds best cold pod's by this many ms. Default 18000 = 18s (never fires at moderate concurrency). Workload-aware: ISL / peakPrefill * 1000."><span style="color:#94a3b8;">ms</span></label>
-                                                        <label style="display:flex;align-items:center;gap:6px;"><span style="color:#3730a3;font-weight:600;min-width:115px;">explorationProb</span><input type="number" id="epp-param-exploration-probability" value="0" min="0" max="1" step="0.05" style="width:70px;padding:3px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()" title="Fraction of requests that skip the affinity gate and are routed by the load scorer (least-loaded pod, warms cold pods). 0.10 = ~10% of requests explore. Keeps p90 clean at ≤0.10; p95/p99 pay one cold prefill each."><span style="color:#94a3b8;">0-1</span></label>
-                                                        <label style="display:flex;align-items:center;gap:6px;"><span style="color:#3730a3;font-weight:600;min-width:115px;">affinityThreshold</span><input type="number" id="epp-param-affinity-threshold" value="0.8" min="0" max="1" step="0.05" style="width:70px;padding:3px;border:1px solid #d1d5db;border-radius:4px;" onchange="updateEppCustom()" title="Prefix cache score threshold above which a pod is considered sticky. Default 0.80."><span style="color:#94a3b8;">0-1</span></label>
+                                <div id="epp-custom-editor" style="display:none;">
+                                    <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+                                        <div style="padding:16px 18px;border-bottom:1px solid #f1f5f9;background:linear-gradient(135deg,#fafaff,#f8fafc);">
+                                            <div style="font-weight:700;color:#1e293b;font-size:0.95em;">Scoring Plugins</div>
+                                            <div style="color:#64748b;font-size:0.82em;margin-top:4px;">Pick which signals the gateway uses to score each pod. Enable a plugin to include it in the score, then tune its weight — higher = more influence on routing.</div>
+                                        </div>
+                                        <div style="padding:14px 14px 16px;background:#f8fafc;">
+
+                                            <!-- Group: Cache & Prefix -->
+                                            <div style="font-size:0.7em;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin:2px 0 8px;">Cache &amp; Prefix</div>
+                                            <div style="display:grid;gap:8px;margin-bottom:14px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;transition:border-color 0.15s;">
+                                                    <input type="checkbox" id="epp-plugin-prefix-cache" checked onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                    <div style="flex:1;min-width:0;">
+                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">prefix-cache-scorer <span style="background:#eef2ff;color:#4338ca;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #c7d2fe;">PRIMARY</span></div>
+                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Routes to pods that already have parts of the prompt cached in GPU memory.</div>
+                                                    </div>
+                                                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-prefix-cache" value="3" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
                                                     </div>
                                                 </div>
-                                            </td>
-                                            <td style="text-align:center;"><input type="checkbox" id="epp-plugin-prefix-cache-affinity" onchange="updateEppCustom()"></td>
-                                            <td style="text-align:center;">—</td>
-                                        </tr>
-                                    </table>
-                                    <div style="margin-top:12px;padding:10px;background:#f8fafc;border-radius:6px;display:flex;align-items:center;gap:8px;">
-                                        <input type="checkbox" id="epp-param-lru-capacity-enabled" onchange="updateEppCustom()" style="width:16px;height:16px;cursor:pointer;">
-                                        <label style="font-weight:600;font-size:0.85em;color:#374151;cursor:pointer;" for="epp-param-lru-capacity-enabled">LRU Capacity Per Server</label>
-                                        <input type="number" id="epp-param-lru-capacity" value="4000000" min="1000" max="100000000" step="1000" style="width:120px;margin-left:4px;padding:4px 8px;border:1px solid #d1d5db;border-radius:4px;font-size:0.9em;" onchange="updateEppCustom()">
-                                        <span style="font-size:0.8em;color:#64748b;">blocks (approx-prefix-cache-producer)</span>
+                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                    <input type="checkbox" id="epp-plugin-precise-prefix-cache" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                    <div style="flex:1;min-width:0;">
+                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">precise-prefix-cache-scorer <span style="background:#fef3c7;color:#92400e;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fcd34d;">PRECISE</span></div>
+                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Tracks KV cache state in real time for exact prefix match scoring. More accurate but higher overhead.</div>
+                                                    </div>
+                                                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-precise-prefix-cache" value="3" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                    </div>
+                                                </div>
+                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                    <input type="checkbox" id="epp-plugin-kv-cache" checked onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                    <div style="flex:1;min-width:0;">
+                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">kv-cache-utilization-scorer</div>
+                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Favors pods with more free KV cache — can handle longer sequences.</div>
+                                                    </div>
+                                                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-kv-cache" value="2" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                    </div>
+                                                </div>
+                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                    <input type="checkbox" id="epp-plugin-no-hit-lru" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                    <div style="flex:1;min-width:0;">
+                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">no-hit-lru-scorer</div>
+                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">For cold requests with no cache hits, spreads load by least-recently-used.</div>
+                                                    </div>
+                                                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-no-hit-lru" value="1" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <!-- Group: Load & Queue -->
+                                            <div style="font-size:0.7em;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin:2px 0 8px;">Load &amp; Queue</div>
+                                            <div style="display:grid;gap:8px;margin-bottom:14px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                    <input type="checkbox" id="epp-plugin-queue" checked onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                    <div style="flex:1;min-width:0;">
+                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">queue-scorer <span style="background:#f0fdf4;color:#15803d;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #86efac;">RECOMMENDED</span></div>
+                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Favors pods with shorter request queues. Prevents overloading a single pod.</div>
+                                                    </div>
+                                                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-queue" value="2" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                    </div>
+                                                </div>
+                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                    <input type="checkbox" id="epp-plugin-active-request" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                    <div style="flex:1;min-width:0;">
+                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">active-request-scorer</div>
+                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Scores by in-flight requests. Load-aware alternative to queue-scorer.</div>
+                                                    </div>
+                                                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-active-request" value="2" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                    </div>
+                                                </div>
+                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                    <input type="checkbox" id="epp-plugin-token-load" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                    <div style="flex:1;min-width:0;">
+                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">token-load-scorer</div>
+                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Scores by total token load (prefill + decode). For disaggregated prefill scheduling.</div>
+                                                    </div>
+                                                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-token-load" value="1" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                    </div>
+                                                </div>
+                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                    <input type="checkbox" id="epp-plugin-load-aware" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                    <div style="flex:1;min-width:0;">
+                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">load-aware-scorer <span style="background:#fef2f2;color:#991b1b;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fecaca;">LEGACY</span></div>
+                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Composite legacy scorer — only queue depth. Redundant with queue-scorer; use one or the other.</div>
+                                                    </div>
+                                                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-load-aware" value="1" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                    </div>
+                                                </div>
+                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                    <input type="checkbox" id="epp-plugin-slo" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                    <div style="flex:1;min-width:0;">
+                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">latency-scorer <span style="background:#fffbeb;color:#92400e;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fcd34d;">SLO</span></div>
+                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Uses predicted latency to meet SLO. Requires latency SLA enabled.</div>
+                                                    </div>
+                                                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-slo" value="3" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <!-- Group: Session & LoRA -->
+                                            <div style="font-size:0.7em;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin:2px 0 8px;">Session &amp; LoRA</div>
+                                            <div style="display:grid;gap:8px;margin-bottom:14px;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                    <input type="checkbox" id="epp-plugin-session-aware" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                    <div style="flex:1;min-width:0;">
+                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">session-affinity</div>
+                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Keeps same-session requests on the same pod. For LoRA: adapter requests stay on their home pod. <span style="color:#7c3aed;font-weight:600;">Filter</span>=hard pin · <span style="color:#0891b2;font-weight:600;">Scorer</span>=soft preference.</div>
+                                                    </div>
+                                                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;max-width:220px;">
+                                                        <select id="epp-session-affinity-mode" onchange="updateEppCustom()" style="padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font-size:0.82em;font-weight:600;color:#334155;">
+                                                            <option value="filter" selected>Filter (force)</option>
+                                                            <option value="scorer">Scorer (load-aware)</option>
+                                                        </select>
+                                                        <div style="display:flex;align-items:center;gap:6px;">
+                                                            <span style="font-size:0.7em;color:#94a3b8;font-weight:700;">WEIGHT</span>
+                                                            <input type="number" id="epp-weight-session-aware" value="2" min="0" max="10" step="0.5" style="width:56px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+                                                    <input type="checkbox" id="epp-plugin-header-label-affinity" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                    <div style="flex:1;min-width:0;">
+                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">header-label-affinity-scorer <span style="background:#faf5ff;color:#7c3aed;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #d8b4fe;">NEW</span></div>
+                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Routes by <code style="background:#f1f5f9;padding:1px 4px;border-radius:4px;">x-llm-d-adapter</code> header — same adapter lands on same pod (RFE-2527).</div>
+                                                    </div>
+                                                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                                        <span style="font-size:0.7em;color:#94a3b8;font-weight:700;letter-spacing:0.04em;">WEIGHT</span>
+                                                        <input type="number" id="epp-weight-header-label-affinity" value="3" min="0" max="10" step="0.5" style="width:64px;text-align:center;padding:7px 6px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-weight:600;font-size:0.88em;" onchange="updateEppCustom()">
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <!-- Group: Affinity Filter -->
+                                            <div style="font-size:0.7em;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin:2px 0 8px;">Affinity Filter</div>
+                                            <div style="background:#fff;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;">
+                                                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;">
+                                                    <input type="checkbox" id="epp-plugin-prefix-cache-affinity" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                    <div style="flex:1;min-width:0;">
+                                                        <div style="font-weight:600;color:#1e293b;font-size:0.87em;">prefix-cache-affinity-filter <span style="background:#e0f2fe;color:#0369a1;font-size:0.65em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">FILTER</span></div>
+                                                        <div style="color:#64748b;font-size:0.78em;margin-top:2px;line-height:1.4;">Sticky prefix-cache routing. Breaks stickiness when TTFT penalty exceeds threshold; exploration warms cold pods.</div>
+                                                    </div>
+                                                    <span style="font-size:0.72em;color:#94a3b8;font-weight:600;background:#f1f5f9;padding:4px 8px;border-radius:999px;border:1px solid #e2e8f0;white-space:nowrap;">no weight — filter</span>
+                                                </div>
+                                                <div style="padding:12px 14px;background:#f8fafc;border-top:1px solid #f1f5f9;">
+                                                    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">
+                                                        <label style="display:flex;flex-direction:column;gap:4px;">
+                                                            <span style="font-size:0.72em;font-weight:700;letter-spacing:0.04em;color:#334155;">PEAK PREFILL</span>
+                                                            <div style="display:flex;align-items:center;gap:6px;">
+                                                                <input type="number" id="epp-param-peak-prefill-throughput" value="9866" min="0" max="100000" step="1" style="flex:1;padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;font-weight:600;" onchange="updateEppCustom()" title="Peak prefill throughput (tokens/sec)">
+                                                                <span style="font-size:0.75em;color:#64748b;font-weight:600;">tok/s</span>
+                                                            </div>
+                                                        </label>
+                                                        <label style="display:flex;flex-direction:column;gap:4px;">
+                                                            <span style="font-size:0.72em;font-weight:700;letter-spacing:0.04em;color:#334155;">MAX TTFT PENALTY</span>
+                                                            <div style="display:flex;align-items:center;gap:6px;">
+                                                                <input type="number" id="epp-param-max-ttft-penalty" value="18000" min="0" max="60000" step="100" style="flex:1;padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;font-weight:600;" onchange="updateEppCustom()" title="Break stickiness when cached pod TTFT exceeds cold pod by this">
+                                                                <span style="font-size:0.75em;color:#64748b;font-weight:600;">ms</span>
+                                                            </div>
+                                                        </label>
+                                                        <label style="display:flex;flex-direction:column;gap:4px;">
+                                                            <span style="font-size:0.72em;font-weight:700;letter-spacing:0.04em;color:#334155;">EXPLORATION PROB</span>
+                                                            <div style="display:flex;align-items:center;gap:6px;">
+                                                                <input type="number" id="epp-param-exploration-probability" value="0" min="0" max="1" step="0.05" style="flex:1;padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;font-weight:600;" onchange="updateEppCustom()" title="Fraction that skips affinity gate">
+                                                                <span style="font-size:0.75em;color:#64748b;font-weight:600;">0–1</span>
+                                                            </div>
+                                                        </label>
+                                                        <label style="display:flex;flex-direction:column;gap:4px;">
+                                                            <span style="font-size:0.72em;font-weight:700;letter-spacing:0.04em;color:#334155;">AFFINITY THRESHOLD</span>
+                                                            <div style="display:flex;align-items:center;gap:6px;">
+                                                                <input type="number" id="epp-param-affinity-threshold" value="0.8" min="0" max="1" step="0.05" style="flex:1;padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;font-weight:600;" onchange="updateEppCustom()" title="Score above which pod is considered sticky">
+                                                                <span style="font-size:0.75em;color:#64748b;font-weight:600;">0–1</span>
+                                                            </div>
+                                                        </label>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <!-- LRU Capacity -->
+                                            <div style="margin-top:12px;display:flex;align-items:center;gap:10px;padding:12px 14px;background:#fff;border:1px dashed #cbd5e1;border-radius:10px;">
+                                                <input type="checkbox" id="epp-param-lru-capacity-enabled" onchange="updateEppCustom()" style="width:18px;height:18px;accent-color:#6366f1;flex-shrink:0;cursor:pointer;">
+                                                <div style="flex:1;">
+                                                    <div style="font-weight:600;color:#1e293b;font-size:0.87em;">LRU Capacity Per Server</div>
+                                                    <div style="color:#64748b;font-size:0.75em;margin-top:1px;">Approx-prefix-cache producer — blocks per server</div>
+                                                </div>
+                                                <input type="number" id="epp-param-lru-capacity" value="4000000" min="1000" max="100000000" step="1000" style="width:120px;padding:7px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;text-align:center;font-weight:600;" onchange="updateEppCustom()">
+                                                <span style="font-size:0.75em;color:#64748b;font-weight:600;">blocks</span>
+                                            </div>
+
+                                        </div>
                                     </div>
                                 </div>
+
                             </div>
                         </div>
 
