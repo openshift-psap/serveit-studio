@@ -3092,8 +3092,14 @@
 .input-group input:focus, .input-group select:focus, .custom-input-box input:focus, .search-box:focus{
   border-color:var(--teal-600) !important; box-shadow:var(--focus-ring) !important;
 }
-.input-group input{ padding:10px 12px !important; font-size:.92em !important; font-weight:500 !important; text-align:left !important; color:var(--slate-900) !important; }
-.input-group.compact input, .input-group.compact select{ padding:8px 10px !important; font-size:.86em !important; }
+.input-group input{ padding:10px 12px !important; font-size:.92em !important; font-weight:500 !important; text-align:center !important; color:var(--slate-900) !important; line-height:1.3 !important; }
+.input-group input::placeholder{ text-align:center !important; }
+.input-group select{ text-align:center !important; text-align-last:center !important; }
+.input-group.compact input, .input-group.compact select{ padding:8px 10px !important; font-size:.86em !important; text-align:center !important; text-align-last:center !important; }
+.estimator-input-wrap input{ text-align:center !important; }
+/* Global fallback: any numeric input in wizard should be centered (catches stray inline-styled ones like pvc-size-input, sweep counts, etc.) */
+.panel-content input[type="number"]{ text-align:center !important; text-align-last:center !important; }
+.panel-content input[type="number"]::placeholder{ text-align:center !important; }
 .input-group .help-text{ font-size:.78em !important; color:var(--slate-500) !important; line-height:1.45 !important; margin-top:6px !important; }
 .search-box{ padding:10px 14px !important; font-size:.92em !important; }
 .custom-input-box{ padding:16px !important; background:#fff !important; }
