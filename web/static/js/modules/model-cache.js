@@ -373,13 +373,17 @@
             _setModelStepLocked(false);
             var model = (config.model || '').trim();
             if (model && !config.use_blis && typeof window.onModelSelectionChanged === 'function') {
-                window.onModelSelectionChanged();
+                // Defer one tick so the caller (goToStep) has finished its
+                // own DOM updates; otherwise the gate re-derives against a
+                // half-rotated step and emits the spurious "already in
+                // progress" warning.
+                setTimeout(function () { window.onModelSelectionChanged(); }, 0);
             } else {
                 _setNextEnabled(true);
             }
         };
         try {
-            fetch('/api/status')
+            return fetch('/api/status')
                 .then(function (r) { return r.ok ? r.json() : null; })
                 .then(function (st) {
                     if (st && st.model_download_in_flight === true) return; // real download — keep the lock
@@ -388,6 +392,7 @@
                 .catch(function () { release(); }); // server arbitrates regardless — unlock rather than strand
         } catch (e) {
             release();
+            return Promise.resolve();
         }
     };
 

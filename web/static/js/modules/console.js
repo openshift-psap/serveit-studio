@@ -1,6 +1,15 @@
 // console.js — Console log display, save, restore, clear
 
+var _lastConsoleLogKey = null;
+var _lastConsoleLogAt = 0;
 function logToConsole(message, type = 'info') {
+    // Deduplicate identical Step-Complete banners fired within 1s (back→forward
+    // re-clicks and config_updated replays otherwise double-print "Step 1/2 Complete")
+    var _key = (type || 'info') + '|' + (message || '');
+    var _now = Date.now();
+    if (_key === _lastConsoleLogKey && (_now - _lastConsoleLogAt) < 1500) return;
+    _lastConsoleLogKey = _key;
+    _lastConsoleLogAt = _now;
     const line = document.createElement('div');
     line.className = `console-line ${type}`;
     line.textContent = message;

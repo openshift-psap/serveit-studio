@@ -358,6 +358,29 @@ def handle_save_config(data):
             return
 
         with get_db() as conn:
+            # Preserve a server-persisted verified flag against stale client
+            # overwrites: a download that just succeeded persists verified=true
+            # server-side; a concurrent save_config from a tab that still has
+            # verified=false must not clobber it (otherwise Step 3 wedges with
+            # "Download the model to continue" even though the PVC already has
+            # the files). Only preserve when the model and storage destination
+            # haven't changed — an intentional storage change must invalidate.
+            try:
+                _existing_row = conn.execute('SELECT config_json FROM ui_session_state WHERE id = 1').fetchone()
+                _existing = json.loads(_existing_row['config_json']) if _existing_row and _existing_row['config_json'] else {}
+                if _existing.get('model_cache_verified') and not config.get('model_cache_verified'):
+                    if _existing.get('model_cache_verified_for') == config.get('model') and _existing.get('model_cache_verified_dest'):
+                        _storage_keys = ('pvc_name', 'pvc_size', 'storage_class', 'use_existing_pvc',
+                                         'existing_pvc_name', 'existing_pvc', 'per_node_storage',
+                                         'node_nfs_pvcs', 'local_disk_path')
+                        _same_storage = all(_existing.get(k) == config.get(k) for k in _storage_keys)
+                        if _same_storage:
+                            config['model_cache_verified'] = True
+                            config['model_cache_verified_for'] = _existing['model_cache_verified_for']
+                            config['model_cache_verified_dest'] = _existing['model_cache_verified_dest']
+                            config['model_cache_ready'] = True
+            except Exception:
+                pass
             conn.execute('''
                 INSERT INTO ui_session_state (id, config_json, current_step, optimization_running, updated_at)
                 VALUES (1, ?, ?, 0, ?)
@@ -773,11 +796,51 @@ def _download_model_now_inner(data):
                                 mode=mode, pvcs=failed_list,
                                 jobs=[_job_name(p) for p in failed_list])
         return
+    # Build dest from the PVCs we just staged (not a re-query of saved_cfg
+    # which may be stale or carry a different mode); retry the uid fetch
+    # so a transient apiserver hiccup doesn't wedge the wizard on Step 3.
     try:
-        dest = _dest_key({**saved_cfg, **data})
+        # Prefer the pvcs/mode we already resolved; fall back to _dest_key
+        # for local-disk and edge cases where pvcs is synthetic.
+        if mode in ('shared', 'existing', 'per_node') and pvcs:
+            # Direct uid-keyed dest from the staged pvcs
+            dest_parts = []
+            for pvc in sorted(pvcs):
+                uid = _pvc_uid(pvc, TARGET_NAMESPACE)
+                if not uid:
+                    raise ValueError(f'destination PVC uid unresolvable for {pvc} — treat as unverifiable')
+                # per_node dest encodes pvc:uid per entry, shared/existing just uid
+                if mode == 'per_node':
+                    dest_parts.append(f'{pvc}:{uid}')
+                else:
+                    dest_parts.append(uid)
+            dest = f"{mode}:{','.join(dest_parts)}"
+        else:
+            dest = _dest_key({**saved_cfg, **data})
     except Exception:
         logger.warning('dest-key resolution failed after a successful download — client will re-stage at storage setup', exc_info=True)
         dest = None
+    # Persist verified flag server-side so a disconnected client or a stale
+    # save_config overwrite cannot wedge the wizard on Step 3 with validated
+    # files already on the PVC.
+    if dest:
+        try:
+            with get_db() as conn:
+                row = conn.execute('SELECT config_json, current_step FROM ui_session_state WHERE id = 1').fetchone()
+                cur_cfg = json.loads(row['config_json']) if row and row['config_json'] else dict(saved_cfg)
+                cur_step = row['current_step'] if row and row['current_step'] is not None else 3
+                cur_cfg['model_cache_verified'] = True
+                cur_cfg['model_cache_verified_for'] = model
+                cur_cfg['model_cache_verified_dest'] = dest
+                cur_cfg['model_cache_ready'] = True
+                cur_cfg['wizard_step_schema'] = WIZARD_SCHEMA
+                conn.execute('UPDATE ui_session_state SET config_json = ?, updated_at = ? WHERE id = 1',
+                             (json.dumps(redact_config(cur_cfg)), datetime.now().isoformat()))
+                # Broadcast to all clients so the UI re-derives without waiting
+                # for the downloading tab's save_config round-trip.
+                socketio.emit('config_updated', {'config': redact_config(cur_cfg), 'current_step': cur_step})
+        except Exception:
+            logger.warning('failed to persist verified flag server-side', exc_info=True)
     socketio.emit('model_download_result', {'model': model, 'success': True, 'pvcs': pvcs, 'mode': mode, 'dest': dest,
                                             **({'warning': _draft_warning} if _draft_warning else {})})
 
@@ -1841,14 +1904,23 @@ def _pvc_uid(name, namespace):
     None is returned (not a sentinel string) so an unresolved destination can
     never masquerade as a stable verified one — callers treat None as
     'unverifiable' and refuse to reuse a staged flag.
+
+    Retries 3× with 1s backoff to tolerate transient apiserver hiccups
+    (the download-success path depends on this; a fleeting timeout must
+    not wedge the wizard on Step 3 with dest:null).
     """
     from core.k8s_utils import require_k8s_name
     require_k8s_name(name, kind='PVC name', subdomain=True)
     require_k8s_name(namespace, kind='namespace')
-    r = KubectlRunner(namespace=namespace).run(
-        ['get', 'pvc', name, '-o', 'jsonpath={.metadata.uid}'], check=False, timeout=10)
-    uid = (r.stdout or '').strip()
-    return uid or None
+    for attempt in range(3):
+        r = KubectlRunner(namespace=namespace).run(
+            ['get', 'pvc', name, '-o', 'jsonpath={.metadata.uid}'], check=False, timeout=10)
+        uid = (r.stdout or '').strip()
+        if uid:
+            return uid
+        if attempt < 2:
+            gsleep(1)
+    return None
 
 
 _MODEL_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$')
@@ -3589,10 +3661,13 @@ def _download_model_to_pvcs_once(model, pvcs, namespace, hf_token, mode=None, st
                 # Literal NotFound only — a vanished job never reaches
                 # Succeeded, so streak to a fail-fast instead of spinning to
                 # the 60-min deadline with no WHY. Transient API/RBAC errors
-                # keep polling without counting.
+                # keep polling without counting. 60 consecutive misses (5 min)
+                # tolerates brief apiserver blips while still failing fast on
+                # a job that was never created (e.g. TTL already reaped it or
+                # apply truly failed).
                 not_found[job_name] = not_found.get(job_name, 0) + 1
-                if not_found[job_name] >= 24:
-                    log_to_ui(f'❌ {job_name} does not exist (its apply likely failed) — stopping the wait for it', 'error')
+                if not_found[job_name] >= 60:
+                    log_to_ui(f'❌ {job_name} does not exist (its apply likely failed or it was GC’d) — stopping the wait for it', 'error')
                     abandoned = _abandon_remaining_jobs(namespace, remaining - {job_name})
                     return False, [job_pvc.get(j, j) for j in [job_name] + abandoned]
             elif r.returncode == 0:
