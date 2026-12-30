@@ -143,8 +143,7 @@ def build_optimizer_config(request: RecipeRequest,
     if goal == 'single_test' and _use_blis_val:
         _pp_val = _gi(wizard, 'single_test_pipeline_parallelism')
         if _pp_val and _pp_val > 1:
-            logger.warning('single_test with BLIS and PP=%s not simulatable — disabling BLIS for this run', _pp_val)
-            _use_blis_val = False
+            logger.warning('single_test with BLIS and PP=%s not simulatable — the run will report an error result (pipeline parallelism is not modeled)', _pp_val)
         else:
             logger.warning('single_test with BLIS enabled — ensure configuration is simulatable (PP>1 not supported)')
     if goal == 'config_gen':

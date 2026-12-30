@@ -156,6 +156,10 @@ def resolve_cluster_profile(resources, selected_nodes=None, network_type=None, s
                       ('roce', 800): 'roce-800g', ('infiniband', 400): 'ib-400g',
                       ('infiniband', 800): 'ib-800g', ('ethernet', 100): 'ethernet-100gbe'}
         fabric = candidates.get((kind, speed))
+    if fabric and fabric.endswith('-800g'):
+        clamped = fabric.replace('-800g', '-400g')
+        warnings.append(f'fabric {fabric!r} exceeds vendor 400G max — clamped to {clamped!r} for simulation')
+        fabric = clamped
     if not fabric:
         warnings.append('network fabric or link speed is unknown, heterogeneous, or not in the BLIS catalog')
     fabric_type = next(iter(types)) if len(types) == 1 else None

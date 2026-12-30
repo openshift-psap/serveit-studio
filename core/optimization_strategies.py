@@ -1003,10 +1003,7 @@ class SingleTestStrategy(OptimizationStrategy):
         # Without RDMA, PD and EP are not valid (KV transfer / expert routing
         # fall back to slow eth0) — only aggregated configs are tested.
         has_rdma = bool(self.opt.cluster_resources and self.opt.cluster_resources.has_rdma)
-        if not has_rdma and arch in ('pd', 'ep'):
-            if getattr(cfg, 'use_blis', False):
-                self.opt.log(f"⛔ No RDMA detected — cannot run requested {arch.upper()} simulation", 'error')
-                return
+        if not has_rdma and arch in ('pd', 'ep') and not getattr(cfg, 'use_blis', False):
             self.opt.log(f"⛔ No RDMA detected — architecture '{arch}' is not valid "
                          f"without RDMA; forcing aggregated instead", 'warning')
             arch = 'aggregated'
@@ -1045,6 +1042,41 @@ class SingleTestStrategy(OptimizationStrategy):
         else:
             self.opt.log(f"❌ Unknown architecture: {arch}", 'error')
             return
+
+        # BLIS guards — infeasible configs must produce a failed TestResult,
+        # not an empty run (so the DB/report can surface why 0 tests ran).
+        if getattr(cfg, 'use_blis', False):
+            try:
+                _pp_check = int(getattr(test_config, 'pipeline_parallel_size', 0)
+                                or getattr(cfg, 'single_test_pipeline_parallelism', 1) or 1)
+            except Exception:
+                _pp_check = 1
+            if _pp_check and _pp_check > 1:
+                msg = f"BLIS: single_test with PP={_pp_check} not simulatable — pipeline parallelism is not modeled by the simulator"
+                self.opt.log(f"⛔ {msg}", 'error')
+                import datetime as _dt
+                from core.orchestrator.result import TestResult
+                result = TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                                    deployment_success=False, deployment_ready=False,
+                                    guidellm_success=False, metrics_collected=False,
+                                    deployment_start_time=_dt.datetime.now().isoformat(),
+                                    error_message=msg)
+                self.opt._save_test_to_database(test_config, result)
+                self.opt.all_test_results.append((test_config, result))
+                return
+            if not has_rdma and arch in ('pd', 'ep'):
+                msg = f"BLIS: No RDMA detected — cannot run requested {arch.upper()} simulation (KV / expert fabric requires RDMA)"
+                self.opt.log(f"⛔ {msg}", 'error')
+                import datetime as _dt2
+                from core.orchestrator.result import TestResult
+                result = TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
+                                    deployment_success=False, deployment_ready=False,
+                                    guidellm_success=False, metrics_collected=False,
+                                    deployment_start_time=_dt2.datetime.now().isoformat(),
+                                    error_message=msg)
+                self.opt._save_test_to_database(test_config, result)
+                self.opt.all_test_results.append((test_config, result))
+                return
 
         self.opt.log("", 'info')
         sweep_after = (cfg.calibrated_load_enabled
@@ -1815,10 +1847,7 @@ class LongRunStrategy(OptimizationStrategy):
 
         arch = cfg.single_test_architecture or 'aggregated'
         has_rdma = bool(self.opt.cluster_resources and self.opt.cluster_resources.has_rdma)
-        if not has_rdma and arch in ('pd', 'ep'):
-            if getattr(cfg, 'use_blis', False):
-                self.opt.log(f"⛔ No RDMA detected — cannot run requested {arch.upper()} simulation", 'error')
-                return
+        if not has_rdma and arch in ('pd', 'ep') and not getattr(cfg, 'use_blis', False):
             self.opt.log(f"⛔ No RDMA — architecture '{arch}' not valid; forcing aggregated", 'warning')
             arch = 'aggregated'
             cfg.single_test_architecture = 'aggregated'
@@ -1842,6 +1871,40 @@ class LongRunStrategy(OptimizationStrategy):
         else:
             self.opt.log(f"❌ Unknown architecture: {arch}", 'error')
             return
+
+        # BLIS guards — infeasible long-run configs produce a failed TestResult, not empty
+        if getattr(cfg, 'use_blis', False):
+            try:
+                _pp_lr = int(getattr(base, 'pipeline_parallel_size', 0)
+                             or getattr(cfg, 'single_test_pipeline_parallelism', 1) or 1)
+            except Exception:
+                _pp_lr = 1
+            if _pp_lr and _pp_lr > 1:
+                msg = f"BLIS: long_run with PP={_pp_lr} not simulatable — pipeline parallelism is not modeled by the simulator"
+                self.opt.log(f"⛔ {msg}", 'error')
+                import datetime as _dt_lr
+                from core.orchestrator.result import TestResult
+                result = TestResult(test_id=base.test_id, architecture=base.architecture,
+                                    deployment_success=False, deployment_ready=False,
+                                    guidellm_success=False, metrics_collected=False,
+                                    deployment_start_time=_dt_lr.datetime.now().isoformat(),
+                                    error_message=msg)
+                self.opt._save_test_to_database(base, result)
+                self.opt.all_test_results.append((base, result))
+                return
+            if not has_rdma and arch in ('pd', 'ep'):
+                msg = f"BLIS: No RDMA detected — cannot run requested {arch.upper()} simulation (KV / expert fabric requires RDMA)"
+                self.opt.log(f"⛔ {msg}", 'error')
+                import datetime as _dt_lr2
+                from core.orchestrator.result import TestResult
+                result = TestResult(test_id=base.test_id, architecture=base.architecture,
+                                    deployment_success=False, deployment_ready=False,
+                                    guidellm_success=False, metrics_collected=False,
+                                    deployment_start_time=_dt_lr2.datetime.now().isoformat(),
+                                    error_message=msg)
+                self.opt._save_test_to_database(base, result)
+                self.opt.all_test_results.append((base, result))
+                return
 
         # All cycles share one deployment identity
         base.deploy_key = base.test_id

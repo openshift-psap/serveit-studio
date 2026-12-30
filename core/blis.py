@@ -133,9 +133,12 @@ def _quantization_of(model_name: str) -> str:
 # vLLM 0.31 OpenAI-server batch defaults by device memory (arg_utils
 # get_batch_defaults): the deployment passes neither flag, so these are the
 # values it EFFECTIVELY runs with and the scenario must mirror.
+# Keep in sync with core/gpu_catalog.py (single source for VRAM) — GB200 186
+# GiB (190464 MiB), GB300/B300 288 GiB (294912 MiB) from vendor datasheets;
+# _VLLM_DEVICE_GB is used only for batch-size defaults, not for VRAM accounting.
 _VLLM_DEVICE_GB = {
-    "b200": 192, "b300": 288, "gb200": 186, "gb200-nvl72": 186, "gb300": 288, "h200": 141, "h100": 80,
-    "h800": 80, "a100": 80, "l40s": 45, "l4": 24, "mi300x": 192, "rtx6000pro-server": 96,
+    "b200": 192, "b300": 288, "gb200": 186, "gb200-nvl72": 186, "gb300": 288, "gb300-nvl72": 288,
+    "h200": 141, "h100": 80, "h800": 80, "a100": 80, "l40s": 45, "l4": 24, "mi300x": 192, "rtx6000pro-server": 96,
 }
 
 

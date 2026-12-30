@@ -31,15 +31,6 @@ def _synthetic_blis_resources(config):
     from core.system_scanner import ClusterResources, NodeResources, NetworkInterface, CloudProvider
 
     model = getattr(config, 'blis_gpu_model', None) or 'h200'
-    _raw_gpus = getattr(config, 'blis_gpus_per_node', None)
-    gpus = int(_raw_gpus) if _raw_gpus else 8
-    if not _raw_gpus:
-        logger.warning(
-            'blis_gpus_per_node not set — simulating 8 GPUs/node (H200-class '
-            'default). Set it explicitly in the wizard to match your cluster.')
-    nodes_req = int(getattr(config, 'blis_cluster_nodes', 0) or 0)
-    if not nodes_req:
-        logger.warning('blis_cluster_nodes not set — simulating a single node.')
     mem_gb = int(getattr(config, 'blis_host_memory_gb', 0) or 0)
     chip = str(model).lower().replace('_', '-').replace(' ', '-')
     # VRAM comes from the GPU catalog (single source of truth). Unknown
@@ -57,6 +48,28 @@ def _synthetic_blis_resources(config):
             'GPU catalog — simulating 80 GB per GPU. Select a known SKU for '
             'accurate simulation.')
         vram = 81920
+    # gpus_per_node: prefer explicit user value, otherwise catalog default,
+    # otherwise 8-GPU H200-class fallback (warn loudly so mismatch is visible).
+    _raw_gpus = getattr(config, 'blis_gpus_per_node', None)
+    if _raw_gpus not in (None, '', 0, '0'):
+        try:
+            gpus = int(_raw_gpus)
+        except (TypeError, ValueError):
+            gpus = 8
+            logger.warning(f'blis_gpus_per_node {_raw_gpus!r} invalid — simulating 8 GPUs/node')
+    elif _sku is not None and getattr(_sku, 'gpus_per_node', None):
+        gpus = int(_sku.gpus_per_node)
+        logger.warning(
+            f'blis_gpus_per_node not set — using catalog default {gpus} GPUs/node for {model!r}. '
+            f'Set it explicitly in the wizard if this does not match your cluster.')
+    else:
+        gpus = 8
+        logger.warning(
+            'blis_gpus_per_node not set — simulating 8 GPUs/node (H200-class '
+            'default). Set it explicitly in the wizard to match your cluster.')
+    nodes_req = int(getattr(config, 'blis_cluster_nodes', 0) or 0)
+    if not nodes_req:
+        logger.warning('blis_cluster_nodes not set — simulating a single node.')
     fab = (getattr(config, 'blis_fabric', None) or '').lower()
     nic = None
     if fab:
@@ -65,8 +78,16 @@ def _synthetic_blis_resources(config):
         speed = int(rest_clean) if rest_clean.isdigit() else 0
         if speed <= 0:
             logger.warning(f'BLIS fabric {fab!r}: could not parse link speed; simulated fabric will carry 0 Gb/s — pick a listed fabric.')
+        # Vendor max per-port is 400G (NDR400 / Quantum-2 XDR). 800G in the UI
+        # is a 2×-fabric shorthand; clamp to 400G so cost-model-fabric is not
+        # priced at double bandwidth. Keep model names consistent with clamped speed.
+        if speed >= 800:
+            logger.warning(f'BLIS fabric {fab!r}: 800G exceeds vendor 400G per-port max — clamping to 400G (NDR400/ConnectX-7)')
+            speed = 400
         if kind == 'roce':
             _roce_model = 'ConnectX-8' if speed >= 800 else 'ConnectX-7'
+            # Note: speed is now clamped to 400, so ConnectX-8 branch never taken;
+            # kept for forward compatibility if real 800G NICs appear.
             nic = NetworkInterface(name='efa0', type='roce', vendor='Mellanox', model=_roce_model, count=8, speed_gbps=float(speed))
         elif kind == 'ib':
             _ib_model = 'Quantum-X800 (XDR)' if speed >= 800 else 'Quantum-2 (NDR)'
@@ -2312,6 +2333,11 @@ class RecipeOptimizer(
                                   deployment_success=False, deployment_ready=False,
                                   guidellm_success=False, metrics_collected=False,
                                   deployment_start_time=datetime.datetime.now().isoformat(), error_message=msg)
+            # Vendor max per-port is 400G — 800G is 2× shorthand, clamp to 400G for accurate pricing.
+            if requested_fabric.endswith('-800g'):
+                clamped = requested_fabric.replace('-800g', '-400g')
+                self.log(f'BLIS fabric {requested_fabric!r}: 800G exceeds vendor 400G per-port max — clamping to {clamped!r}', 'warning')
+                requested_fabric = clamped
             if network == 'eth0' and not requested_fabric.startswith('ethernet-'):
                 msg = f'BLIS: fabric {requested_fabric} is incompatible with selected pod network eth0'
                 return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,

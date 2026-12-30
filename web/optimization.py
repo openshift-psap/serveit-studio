@@ -891,15 +891,16 @@ def run_optimization_background(data):
         except (TypeError, ValueError):
             max_model_len = 8192
         max_model_len = max(1, min(max_model_len, 131072))
-        # GG5: BLIS leak guard for single_test — PP>1 not simulatable
+        # GG5: BLIS leak guard for single_test — PP>1 not simulatable.
+        # Do not silently flip to a real GPU run; let the optimizer emit a
+        # failed TestResult with an explanatory error_message (auditable).
         if optimization_goal == "single_test" and _use_blis_eff:
             try:
                 _pp_g = int(float(_get("single_test_pipeline_parallelism", 1) or 1))
             except (TypeError, ValueError):
                 _pp_g = 1
             if _pp_g and _pp_g > 1:
-                log_to_ui(f"⚠️ single_test with BLIS and PP={_pp_g} not simulatable — disabling BLIS for this run", "warning")
-                _use_blis_eff = False
+                log_to_ui(f"⚠️ single_test with BLIS and PP={_pp_g} not simulatable — the run will report an error result (pipeline parallelism is not modeled)", "warning")
         use_achievable_qps = _get("use_achievable_qps", False)
         latency_constraint_enabled = _get("latency_constraint_enabled", False)
         try:
