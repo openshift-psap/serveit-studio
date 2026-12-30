@@ -38,57 +38,91 @@
                         </div>
                         <div id="epp-custom-section" style="display:none;">
                         <!-- EPP Preset Selection -->
-                        <div style="border:2px solid #6366f1;border-radius:12px;overflow:hidden;margin-bottom:20px;">
-                            <div style="background:linear-gradient(135deg,#eef2ff,#e0e7ff);padding:16px 20px;">
-                                <div style="font-weight:700;color:#3730a3;font-size:1.05em;">Scoring Strategy</div>
-                                <div style="color:#4338ca;font-size:0.92em;margin-top:4px;">Choose how the gateway picks which pod gets each request. Each strategy uses different weights for cache hits, queue depth, and memory utilization.</div>
+                        <div style="border:2px solid #6366f1;border-radius:12px;overflow:hidden;margin-bottom:12px;background:#fff;">
+                            <div style="background:linear-gradient(135deg,#eef2ff,#e0e7ff);padding:14px 18px;">
+                                <div style="font-weight:700;color:#3730a3;font-size:1em;">Scoring Strategy</div>
+                                <div style="color:#4338ca;font-size:0.82em;margin-top:3px;line-height:1.4;">How the gateway scores each pod. Pick a preset or tune manually — <strong>Auto</strong> looks at <em>your</em> workload shape (ISL/OSL, cache %, turns, LoRA).</div>
                             </div>
-                            <div style="padding:16px 20px;">
-                                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;">
-                                    <div class="arch-card" data-epp="auto" onclick="setEppPreset('auto')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('auto');}" style="border:2px solid #7c3aed;background:linear-gradient(135deg,#faf5ff,#f3e8ff);padding:14px;border-radius:8px;cursor:pointer;text-align:center;user-select:none;">
-                                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;">🧮 Auto (Workload-Aware)</div>
-                                        <div style="font-size:0.78em;color:#64748b;margin-top:4px;">Derives weights from YOUR inputs</div>
-                                        <div style="font-size:0.75em;color:#7c3aed;margin-top:4px;">ISL/OSL + cache % + mode + groups + turns + LoRA</div>
+                            <div style="padding:14px;">
+                                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px;">
+                                    <div class="arch-card" data-epp="auto" onclick="setEppPreset('auto')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('auto');}" style="border:2px solid #7c3aed;background:linear-gradient(135deg,#faf5ff,#f3e8ff);padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
+                                        <div style="display:flex;align-items:center;gap:6px;justify-content:center;flex-wrap:wrap;">
+                                            <span style="font-size:1.05em;">🧮</span>
+                                            <span style="font-weight:700;color:#1e293b;font-size:0.92em;">Auto</span>
+                                            <span style="background:#7c3aed;color:#fff;font-size:0.6em;font-weight:700;padding:2px 6px;border-radius:999px;">WORKLOAD-AWARE</span>
+                                        </div>
+                                        <div style="font-size:0.72em;color:#7c3aed;margin-top:5px;font-weight:600;">Tailored to ISL/OSL, cache & LoRA</div>
+                                        <div style="margin-top:8px;display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
+                                            <span style="background:#ede9fe;color:#6d28d9;font-size:0.63em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #d8b4fe;">dynamic weights</span>
+                                        </div>
                                     </div>
-                                    <div class="arch-card" data-epp="balanced" onclick="setEppPreset('balanced')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('balanced');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:8px;cursor:pointer;text-align:center;user-select:none;">
-                                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;">Balanced</div>
-                                        <div style="font-size:0.78em;color:#64748b;margin-top:4px;">Cache(3) + KV(2) + Queue(2) + Active(2)</div>
-                                        <div style="font-size:0.75em;color:#0369a1;margin-top:4px;">Recommended for most workloads</div>
+                                    <div class="arch-card" data-epp="balanced" onclick="setEppPreset('balanced')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('balanced');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:0.9em;">Balanced</div>
+                                        <div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
+                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">cache 3</span>
+                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">kv 2</span>
+                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">queue 2</span>
+                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">active 2</span>
+                                        </div>
+                                        <div style="font-size:0.68em;color:#059669;margin-top:6px;font-weight:600;">✓ Recommended — most workloads</div>
                                     </div>
-                                    <div class="arch-card" data-epp="cache_optimized" onclick="setEppPreset('cache_optimized')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('cache_optimized');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:8px;cursor:pointer;text-align:center;user-select:none;">
-                                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;">Cache Optimized</div>
-                                        <div style="font-size:0.78em;color:#64748b;margin-top:4px;">Cache(5) + KV(1) + Queue(2) + Active(1)</div>
-                                        <div style="font-size:0.75em;color:#0369a1;margin-top:4px;">Best with prefix cache enabled</div>
+                                    <div class="arch-card" data-epp="cache_optimized" onclick="setEppPreset('cache_optimized')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('cache_optimized');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:0.9em;">Cache Optimized</div>
+                                        <div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
+                                            <span style="background:#fef3c7;color:#92400e;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">cache 5</span>
+                                            <span style="background:#fef3c7;color:#92400e;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">kv 1</span>
+                                            <span style="background:#fef3c7;color:#92400e;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">queue 2</span>
+                                            <span style="background:#fef3c7;color:#92400e;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">active 1</span>
+                                        </div>
+                                        <div style="font-size:0.68em;color:#64748b;margin-top:6px;">Prefix cache heavy</div>
                                     </div>
                                 </div>
-                                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px;">
-                                    <div class="arch-card" data-epp="queue_balanced" onclick="setEppPreset('queue_balanced')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('queue_balanced');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:8px;cursor:pointer;text-align:center;user-select:none;">
-                                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;">Queue Balanced</div>
-                                        <div style="font-size:0.78em;color:#64748b;margin-top:4px;">Cache(1) + KV(1) + Queue(3) + Active(3)</div>
-                                        <div style="font-size:0.75em;color:#0369a1;margin-top:4px;">Diverse prompts, low cache hits</div>
+                                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px;">
+                                    <div class="arch-card" data-epp="queue_balanced" onclick="setEppPreset('queue_balanced')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('queue_balanced');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:0.9em;">Queue Balanced</div>
+                                        <div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
+                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">cache 1</span>
+                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">kv 1</span>
+                                            <span style="background:#e0e7ff;color:#3730a3;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #c7d2fe;">queue 3</span>
+                                            <span style="background:#e0e7ff;color:#3730a3;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #c7d2fe;">active 3</span>
+                                        </div>
+                                        <div style="font-size:0.68em;color:#64748b;margin-top:6px;">Diverse prompts</div>
                                     </div>
-                                    <div class="arch-card" data-epp="latency_aware" onclick="setEppPreset('latency_aware')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('latency_aware');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:8px;cursor:pointer;text-align:center;user-select:none;">
-                                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;">Latency Aware</div>
-                                        <div style="font-size:0.78em;color:#64748b;margin-top:4px;">Cache(3) + KV(2) + Queue(2) + Active(2) + SLO(3)</div>
-                                        <div style="font-size:0.75em;color:#0369a1;margin-top:4px;">Pairs with latency SLA constraint</div>
+                                    <div class="arch-card" data-epp="latency_aware" onclick="setEppPreset('latency_aware')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('latency_aware');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:0.9em;">Latency Aware</div>
+                                        <div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
+                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">cache 3</span>
+                                            <span style="background:#e0f2fe;color:#0369a1;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #7dd3fc;">kv 2</span>
+                                            <span style="background:#fef3c7;color:#92400e;font-size:0.62em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #fde68a;">slo 3</span>
+                                        </div>
+                                        <div style="font-size:0.68em;color:#92400e;margin-top:6px;">With latency SLA</div>
                                     </div>
-                                    <div class="arch-card" data-epp="custom" onclick="setEppPreset('custom')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('custom');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:14px;border-radius:8px;cursor:pointer;text-align:center;user-select:none;">
-                                        <div style="font-weight:700;color:#1e293b;font-size:0.95em;">Custom</div>
-                                        <div style="font-size:0.78em;color:#64748b;margin-top:4px;">Pick your own plugins & weights</div>
-                                        <div style="font-size:0.75em;color:#0369a1;margin-top:4px;">Full manual control</div>
+                                    <div class="arch-card" data-epp="custom" onclick="setEppPreset('custom')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setEppPreset('custom');}" style="border:2px solid #cbd5e1;background:#fafafa;padding:12px;border-radius:10px;cursor:pointer;text-align:center;user-select:none;">
+                                        <div style="font-weight:700;color:#1e293b;font-size:0.9em;">🔧 Custom</div>
+                                        <div style="font-size:0.72em;color:#64748b;margin-top:4px;">Pick plugins & weights</div>
+                                        <div style="font-size:0.68em;color:#64748b;margin-top:4px;">Full manual control</div>
                                     </div>
                                 </div>
 
                                 <!-- Auto EPP weight derivation preview -->
-                                <div id="epp-auto-preview" style="display:none;background:#faf5ff;border:1px solid #d8b4fe;border-radius:8px;padding:12px 16px;margin-bottom:16px;font-size:0.82em;color:#581c87;">
-                                    <div style="font-weight:700;margin-bottom:6px;">🧮 Auto-Derived Weights (from your workload inputs)</div>
-                                    <div id="epp-auto-weights" style="font-family:monospace;font-size:0.85em;background:#f3e8ff;border-radius:4px;padding:6px 10px;margin-bottom:8px;"></div>
-                                    <div id="epp-auto-reasons" style="color:#7c3aed;font-size:0.78em;line-height:1.6;"></div>
+                                <div id="epp-auto-preview" style="display:none;background:#fff;border:1px solid #d8b4fe;border-radius:10px;overflow:hidden;margin-bottom:12px;">
+                                    <div style="padding:12px 14px;background:linear-gradient(135deg,#faf5ff,#f3e8ff);border-bottom:1px solid #e9d5ff;display:flex;align-items:center;gap:8px;">
+                                        <span style="font-size:1.05em;">✨</span>
+                                        <span style="font-weight:700;color:#581c87;font-size:0.88em;">Auto-Derived Weights</span>
+                                        <span style="margin-left:auto;background:#fff;color:#7c3aed;font-size:0.62em;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid #d8b4fe;">from workload inputs</span>
+                                    </div>
+                                    <div style="padding:12px 14px;background:#f8fafc;">
+                                        <div style="font-size:0.66em;font-weight:700;letter-spacing:0.07em;color:#475569;margin-bottom:6px;">WEIGHTS</div>
+                                        <div id="epp-auto-weights" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+                                        <div style="font-size:0.66em;font-weight:700;letter-spacing:0.07em;color:#475569;margin:12px 0 6px;">WHY THESE VALUES</div>
+                                        <div id="epp-auto-reasons" style="display:grid;gap:6px;"></div>
+                                    </div>
                                 </div>
 
                                 <!-- Auto-suggestion banner -->
-                                <div id="epp-auto-suggestion" style="display:none;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:12px 16px;margin-bottom:16px;font-size:0.85em;color:#166534;">
-                                    <strong>Auto-suggestion:</strong> <span id="epp-suggestion-text"></span>
+                                <div id="epp-auto-suggestion" style="display:none;background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:10px 12px;margin-bottom:12px;display:flex;gap:8px;align-items:flex-start;">
+                                    <span style="font-size:1em;flex-shrink:0;">💡</span>
+                                    <div style="flex:1;font-size:0.82em;color:#166534;line-height:1.4;"><strong>Suggestion:</strong> <span id="epp-suggestion-text"></span></div>
                                 </div>
 
                                 <!-- Custom mode: Plugin & Weight editor -->
