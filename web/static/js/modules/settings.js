@@ -867,27 +867,31 @@ function updateAutoEppPreview() {
         var w = d.weights;
         var weightsEl = document.getElementById('epp-auto-weights');
         if (weightsEl) {
-            var pills = [];
+            var items = [];
             var kvEnabled = (w.kv_cache_weight || 0) >= 1.5 || !!w.kv_cache_enabled;
             var activeEnabled = (w.active_request_weight || 0) >= 1.5 || !!w.active_request_enabled;
-            function pill(label, val, enabled, colorBg, colorFg, colorBd) {
+            function txt(label, val, enabled, color) {
                 if (enabled === false || val === 'off' || val === 0) {
-                    return '<span style="background:#f1f5f9;color:#94a3b8;font-size:0.72em;font-weight:700;padding:4px 8px;border-radius:999px;border:1px dashed #cbd5e1;">' + label + ' off</span>';
+                    return '<span style="color:#94a3b8;font-size:0.82em;font-weight:500;">' + label + ' <span style="font-weight:600;">off</span></span>';
                 }
-                return '<span style="background:' + colorBg + ';color:' + colorFg + ';font-size:0.72em;font-weight:700;padding:4px 8px;border-radius:999px;border:1px solid ' + colorBd + ';">' + label + ' ' + val + '</span>';
+                return '<span style="color:' + color + ';font-size:0.82em;font-weight:500;">' + label + ' <span style="font-weight:800;">' + val + '</span></span>';
             }
-            pills.push(pill('prefix', w.prefix_cache_weight, true, '#ede9fe', '#5b21b6', '#d8b4fe'));
-            pills.push(pill('kv-cache', kvEnabled ? w.kv_cache_weight : 'off', kvEnabled, '#e0f2fe', '#0369a1', '#7dd3fc'));
-            pills.push(pill('queue', w.queue_weight, true, '#e0e7ff', '#3730a3', '#c7d2fe'));
-            pills.push(pill('active', activeEnabled ? w.active_request_weight : 'off', activeEnabled, '#dcfce7', '#15803d', '#86efac'));
-            if (w.slo_enabled) pills.push(pill('slo', w.slo_weight, true, '#fef3c7', '#92400e', '#fde68a'));
+            items.push(txt('prefix', w.prefix_cache_weight, true, '#5b21b6'));
+            items.push(txt('kv-cache', kvEnabled ? w.kv_cache_weight : 'off', kvEnabled, '#0369a1'));
+            items.push(txt('queue', w.queue_weight, true, '#3730a3'));
+            items.push(txt('active', activeEnabled ? w.active_request_weight : 'off', activeEnabled, '#15803d'));
+            if (w.slo_enabled) items.push(txt('slo', w.slo_weight, true, '#92400e'));
             if (w.session_aware_enabled) {
                 var sVal = (w.session_affinity_mode === 'scorer') ? w.session_aware_weight : 'filter';
-                pills.push(pill('session', sVal, true, '#fce7f3', '#9d174d', '#f9a8d4'));
+                items.push(txt('session', sVal, true, '#9d174d'));
             }
-            if (w.lora_affinity_enabled) pills.push(pill('lora', w.lora_affinity_weight, true, '#f3e8ff', '#7c3aed', '#d8b4fe'));
-            if (w.no_hit_lru_enabled) pills.push(pill('no-hit-lru', w.no_hit_lru_weight, true, '#ffedd5', '#9a3412', '#fdba74'));
-            weightsEl.innerHTML = pills.join('');
+            if (w.lora_affinity_enabled) items.push(txt('lora', w.lora_affinity_weight, true, '#7c3aed'));
+            if (w.no_hit_lru_enabled) items.push(txt('no-hit-lru', w.no_hit_lru_weight, true, '#9a3412'));
+            weightsEl.innerHTML = items.join('<span style="color:#cbd5e1;margin:0 6px;">·</span>');
+            weightsEl.style.display = 'flex';
+            weightsEl.style.flexWrap = 'wrap';
+            weightsEl.style.alignItems = 'center';
+            weightsEl.style.gap = '2px';
         }
         var reasonsEl = document.getElementById('epp-auto-reasons');
         if (reasonsEl) {
