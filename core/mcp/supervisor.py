@@ -49,25 +49,22 @@ def start_mcp_supervisor(kind: str):
         return
     if kind not in ('instance', 'launcher'):
         raise ValueError('Unknown MCP server kind')
-    module = 'core.mcp.launcher_server' if kind == 'launcher' else 'core.mcp.server'
+    # Servers live at core/mcp/{server,launcher_server}.py relative to this file.
+    # Use file-path launch (not `python -m`) to avoid importing the heavy
+    # `core/__init__.py` (which needs jinja2) in the minimal MCP venv
+    # (/opt/serveit-mcp lacks jinja2). File launch uses the servers' own
+    # sys.path + importlib fallback to load only credentials.
+    script = Path(__file__).resolve().parent / (
+        'launcher_server.py' if kind == 'launcher' else 'server.py')
     env = os.environ.copy()
     env['SERVEIT_MCP_TRANSPORT'] = 'streamable-http'
-    # Ensure the bundled/venv Python can find `core.mcp` when launched via `python -m`.
-    # App lives at /mnt/storage/app or /app; derive repo root from this file's location
-    # (…/core/mcp/supervisor.py → parents[2]).
-    try:
-        repo_root = str(Path(__file__).resolve().parents[2])
-        existing = env.get('PYTHONPATH', '')
-        env['PYTHONPATH'] = f'{repo_root}:{existing}' if existing else repo_root
-    except Exception:
-        pass
     holder = {}
 
     def supervise():
         while True:
             try:
                 python = ensure_mcp_runtime(os.environ.get('SERVEIT_MCP_PYTHON'))
-                process = subprocess.Popen([python, '-m', module], env=env)
+                process = subprocess.Popen([python, str(script)], env=env)
                 holder['process'] = process
                 print(f'{kind} MCP server exited ({process.wait()}); retrying in 5s', flush=True)
             except Exception as exc:
