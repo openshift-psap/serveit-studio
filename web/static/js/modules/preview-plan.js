@@ -175,11 +175,21 @@
         var stagesEl = document.getElementById('preview-plan-stages');
         var emptyEl = document.getElementById('preview-plan-empty');
         var bannerEl = document.getElementById('preview-plan-banner');
+        var omittedEl = document.getElementById('preview-plan-omitted');
         var errorEl = document.getElementById('preview-plan-error');
         var totals = data.totals || {};
         var stages = data.stages || [];
 
         bannerEl.style.display = (totals.uses_estimates ? 'block' : 'none');
+        if (omittedEl) {
+            var omitted = data.omitted || [];
+            if (omitted.length) {
+                omittedEl.innerHTML = '<strong>Why some architectures are not in the plan:</strong><br>' + omitted.map(function (m) { return '• ' + escapeHtml(m); }).join('<br>');
+                omittedEl.style.display = 'block';
+            } else {
+                omittedEl.style.display = 'none';
+            }
+        }
         _setNextEnabled(true);
         errorEl.style.display = 'none';
         emptyEl.style.display = 'none';
@@ -236,7 +246,9 @@
         var emptyEl = document.getElementById('preview-plan-empty');
         var stagesEl = document.getElementById('preview-plan-stages');
         var bannerEl = document.getElementById('preview-plan-banner');
+        var omittedEl = document.getElementById('preview-plan-omitted');
         var errorEl = document.getElementById('preview-plan-error');
+        if (omittedEl) omittedEl.style.display = 'none';
         emptyEl.style.display = 'none';
         stagesEl.style.display = 'none';
         bannerEl.style.display = 'none';

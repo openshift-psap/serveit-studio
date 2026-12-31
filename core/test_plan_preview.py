@@ -533,16 +533,35 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                            'detail': (f'{len(items)} levels × ~2 candidate configurations (simulated)' if use_blis
                                       else f'{len(items)} levels × ~2 candidate configurations × {test_duration}s')})
 
+    # Explain why an enabled architecture is missing from the plan (common confusion: toggle says PD enabled but Goal/RDMA hides it)
+    omitted = []
+    pd_allowed_objectives = ('full_coverage', 'balanced', 'ttft', 'pd_only')
+    ep_allowed_objectives = ('full_coverage', 'balanced', 'throughput', 'ep_only', 'dpep_only')
+    if not bool(getattr(cfg, 'skip_pd', False)) and objective not in pd_allowed_objectives:
+        omitted.append(f"PD search hidden by Goal '{objective}' — use Full configuration sweep / Balanced / TTFT to include PD")
+    elif not bool(getattr(cfg, 'skip_pd', False)) and not has_rdma:
+        omitted.append("PD search hidden — cluster has no RDMA (needs RoCE or InfiniBand). Set BLIS fabric to RoCE/IB or use an RDMA-equipped cluster")
+    if is_moe and not bool(getattr(cfg, 'skip_ep', False)) and objective not in ep_allowed_objectives:
+        omitted.append(f"EP search hidden by Goal '{objective}' — use Full configuration sweep / Balanced / Throughput to include EP")
+    elif is_moe and not bool(getattr(cfg, 'skip_ep', False)) and not has_rdma:
+        omitted.append("EP search hidden — cluster has no RDMA")
+    # D-EP is a separate axis — only for DeepSeek-class MoE; explain when the model qualifies but is hidden by skip or Goal
+    if deepep_ok and bool(getattr(cfg, 'skip_dpep', False)):
+        omitted.append("D-EP search hidden — Data-Parallel+Expert-Parallel was unticked in 'What gets tested'")
+    if use_blis and not bool(getattr(cfg, 'skip_pp', False)):
+        omitted.append("Pipeline Parallelism excluded in BLIS simulation (not simulatable) — shown as 'Not simulatable in BLIS'")
+
     total_tests = sum(s['count'] for s in stages)
     total_duration = sum(s['est_duration_s'] for s in stages)
     return _payload(stages=stages, total_tests=total_tests, total_duration=total_duration,
                     est_gpu_hours=_weighted_gpus(stages, use_blis=use_blis),
-                    model_config=model_config, tp_options=tp_options)
+                    model_config=model_config, tp_options=tp_options, omitted=omitted)
 
 
-def _payload(*, stages, total_tests, total_duration, est_gpu_hours, model_config, tp_options):
+def _payload(*, stages, total_tests, total_duration, est_gpu_hours, model_config, tp_options, omitted=None):  # noqa: E501
     return {
         'stages': stages,
+        'omitted': list(omitted or []),
         'totals': {
             'tests': total_tests,
             'est_duration_s': total_duration,
