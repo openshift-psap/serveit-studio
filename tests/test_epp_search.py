@@ -600,13 +600,14 @@ class TestPhaseFlow(unittest.TestCase):
         self.assertAlmostEqual(peak, 36000.0, places=4)
 
     def test_peak_prefill_falls_back_to_tp_calibration(self):
+        # TP calibration fallback removed — only full-duration Prometheus is
+        # trusted for peakPrefillThroughput (screening TP estimates are stale).
         opt, base_cfg = self._make({})
         opt._get_best_result_prom = lambda arch: None
         opt.optimal_prefill_tp = type("T", (), {"tp": 2, "tpsg": 5000.0})()
         opt.aggregated_tp = 2
         peak = opt._measure_peak_prefill_throughput("aggregated", 8)
-        # 5000 tok/s/GPU × TP2 × 1.15 headroom
-        self.assertAlmostEqual(peak, 11500.0, places=4)
+        self.assertIsNone(peak)
 
     def test_peak_prefill_none_when_unmeasurable(self):
         opt, base_cfg = self._make({})

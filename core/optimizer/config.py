@@ -107,7 +107,7 @@ class RecipeOptimizerConfig:
     epp_calibrate_affinity: bool = True  # measure peakPrefillThroughput + set workload-aware maxTTFTPenaltyMs (recommended ON)
     epp_benchmark: bool = False  # Benchmark multiple EPP strategies
     epp_config: Optional[Dict] = None  # Custom plugin weights and parameters
-    epp_max_evals: int = 12  # EPP search budget: benchmark evals per architecture
+    epp_max_evals: int = 12  # EPP search budget: benchmark evals per architecture (auto-promoted to 16 when all archs active)
     epp_screen_seconds: int = 0  # Screening run duration (0 = auto: min(150, duration/2))
     epp_apply_tuned: bool = True  # Persist tuned EPP profile for subsequent tests (wizard toggle)
 

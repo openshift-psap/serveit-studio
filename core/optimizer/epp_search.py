@@ -612,7 +612,11 @@ def phase1_specs(ctx: SearchContext) -> List[EPPSpec]:
     # the groups it served — requests find their group's pods); in
     # identical/shared_prefix most pods are sticky so it gates little; with
     # no measured/configured reuse it would no_match to a no-op.
-    cache_relevant = ctx.cache_hit_pct > 0
+    # Threshold 10% avoids wasting an eval on negligible stickiness; the
+    # context's cache_hit_pct already folds prefix_tokens reuse (50% floor
+    # when prefix_tokens>0) so isolated identical prompts with no reuse stay
+    # below threshold and correctly skip the filter.
+    cache_relevant = ctx.cache_hit_pct >= 10
     if cache_relevant and ctx.num_pods > 1:
         specs.append(archetype_optimized_baseline(ctx))
 

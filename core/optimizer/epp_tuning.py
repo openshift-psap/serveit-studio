@@ -520,7 +520,11 @@ class EPPTuningMixin:
         Latency-constrained runs optimize the constrained percentile so the
         search targets what the SLO measures. LoRA runs optimize TTFT p99 —
         adapter swap-ins are a tail event (misrouted requests pay the
-        CPU→GPU swap-in tax) and vanish from the p90. Other runs keep p90.
+        CPU→GPU swap-in tax) and vanish from the p90.
+
+        Full-coverage (default) uses a composite 0.7×p90 + 0.3×p99 so a small
+        p90 win that destroys the tail (run 546: p90 +0.5ms, p99 +45ms) is
+        vetoed. Prometheus fallback applies per-percentile before blending.
 
         Guidellm's TTFT measurement is broken for some EPP configs (count=0,
         all zeros — the EPP's response handler batches chunks in a way that
@@ -546,7 +550,22 @@ class EPPTuningMixin:
             if not ttft or ttft <= 0:
                 ttft = self._prom_ttft_fallback(test_result, pct)
             return ttft or float("inf")
-        ttft = test_result.ttft_p90
+        # Full-coverage composite: 0.7×p90 + 0.3×p99 to veto tail regressions
+        if getattr(self.config, "objective", None) in (None, "", "full_coverage"):
+            p90 = getattr(test_result, "ttft_p90", None)
+            if not p90 or p90 <= 0:
+                p90 = self._prom_ttft_fallback(test_result, 'p90')
+            p99 = getattr(test_result, "ttft_p99", None)
+            if not p99 or p99 <= 0:
+                p99 = self._prom_ttft_fallback(test_result, 'p99')
+            if p90 and p90 > 0 and p99 and p99 > 0:
+                return 0.7 * float(p90) + 0.3 * float(p99)
+            if p90 and p90 > 0:
+                return float(p90)
+            if p99 and p99 > 0:
+                return float(p99)
+            return float("inf")
+        ttft = getattr(test_result, "ttft_p90", None)
         if not ttft or ttft <= 0:
             ttft = self._prom_ttft_fallback(test_result)
         return ttft or float("inf")
@@ -672,7 +691,21 @@ class EPPTuningMixin:
         return max(30, min(screen, full))
 
     def _epp_max_evals(self) -> int:
-        return int(getattr(self.config, "epp_max_evals", 0) or 0) or 12
+        raw = int(getattr(self.config, "epp_max_evals", 0) or 0) or 12
+        # Auto-promote when all three architectures are active — the 12-eval
+        # budget was sized for single-arch searches; full-coverage needs more
+        # headroom or phases get truncated (run 546 used 4 and never reached
+        # ablation/weight). Keep user override, but floor to 16 when all
+        # active and user didn't explicitly request a tiny budget.
+        try:
+            if raw < 16 and not getattr(self.config, "skip_aggregated", False) and not getattr(self.config, "skip_pd", False) and not getattr(self.config, "skip_ep", False):
+                # All three active → suggest 16, but respect explicit small
+                # budgets (<12 was intentional for smoke tests)
+                if raw >= 12:
+                    return 16
+        except Exception:
+            pass
+        return raw
 
     def _run_epp_spec(
         self,
@@ -954,14 +987,34 @@ class EPPTuningMixin:
         from core.optimizer.epp_search import SearchContext
 
         cfg = self.config
-        isl = int(getattr(cfg, "isl", 1000) or 1000)
-        osl = int(getattr(cfg, "osl", 100) or 100)
-        if isl > 4 * max(osl, 1):
-            bound = "prefill"
-        elif osl > 4 * max(isl, 1):
-            bound = "decode"
-        else:
-            bound = "balanced"
+        # Prefer Prometheus prefill/decode time split when available (full-
+        # duration Step 6/7 metrics) — token ratio mislabels long-prompt
+        # workloads where decode KV pressure still dominates.
+        bound = None
+        try:
+            _prom = self._get_best_result_prom(arch)
+            if _prom:
+                _pt = self._prom_avg(_prom, "vllm_prefill_time_rate")
+                _dt = self._prom_avg(_prom, "vllm_decode_time_rate")
+                if _pt is not None and _dt is not None and (_pt + _dt) > 0:
+                    _prefill_share = _pt / (_pt + _dt)
+                    if _prefill_share > 0.65:
+                        bound = "prefill"
+                    elif _prefill_share < 0.35:
+                        bound = "decode"
+                    else:
+                        bound = "balanced"
+        except Exception:
+            pass
+        if bound is None:
+            isl = int(getattr(cfg, "isl", 1000) or 1000)
+            osl = int(getattr(cfg, "osl", 100) or 100)
+            if isl > 4 * max(osl, 1):
+                bound = "prefill"
+            elif osl > 4 * max(isl, 1):
+                bound = "decode"
+            else:
+                bound = "balanced"
         base_epp = self._build_epp_config() or {}
         user_epp = getattr(cfg, "epp_config", None) or {}
         for k in ("maxPrefixBlocksToMatch", "lruCapacityPerServer", "nonCachedTokens"):
@@ -1051,27 +1104,12 @@ class EPPTuningMixin:
                 )
                 return est
 
-        # 2. TP calibration TPSG × deployment TP
-        tp_obj = getattr(self, "optimal_prefill_tp", None)
-        dep_tp = None
-        if arch == "aggregated" and getattr(self, "aggregated_tp", None):
-            dep_tp = self.aggregated_tp
-        elif tp_obj and tp_obj.tp:
-            dep_tp = tp_obj.tp
-        if tp_obj and getattr(tp_obj, "tpsg", None) and dep_tp:
-            # calibration runs below unloaded peak — small headroom
-            est = max(1000.0, min(100000.0, tp_obj.tpsg * dep_tp * 1.15))
-            self.log(
-                f"    peakPrefillThroughput ≈ {est:.0f} tok/s/pod "
-                f"(TP calibration {tp_obj.tpsg:.0f} tok/s/GPU × TP{dep_tp} × 1.15 headroom)",
-                "info",
-            )
-            return est
-
+        # No Prometheus data → do not fabricate from TP calibration (screening
+        # runs over-estimate; the EPP default 15928 is safer than a stale
+        # 1.15× headroom guess from a different concurrency).
         self.log(
-            "    ⚠️ peakPrefillThroughput not measurable (no benchmark metrics, "
-            "no TP calibration) — the EPP built-in default applies "
-            "(15928 tok/s, calibrated for other hardware)",
+            "    ⚠️ peakPrefillThroughput not measurable (no full-duration benchmark metrics) — "
+            "the EPP built-in default applies (15928 tok/s, calibrated for other hardware)",
             "warning",
         )
         return None
@@ -1369,7 +1407,8 @@ class EPPTuningMixin:
                     arch_results.append((final.name, final.legacy_weights(), final_result))
             else:
                 self.log(
-                    "  ⏩ Eval budget exhausted — keeping short-run result as the winner (not full-duration validated)",
+                    f"  ⏩ Eval budget exhausted ({evals}/{max_evals}) — keeping short-run result as the winner (not full-duration validated). "
+                    f"Increase epp_max_evals to {max_evals + 4} for a complete search",
                     "warning",
                 )
 
@@ -1706,6 +1745,21 @@ class EPPTuningMixin:
                 )
                 self.epp_benchmark_results[arch] = [("_skipped_few_pods", self._get_user_baseline_weights(), None)]
                 continue
+
+            # Aggregated with ≤2 pods and low cache reuse: routing overhead > benefit
+            # (run 546: 2×TP8 identical 0% hit — filter added 0.5ms p90 gain but +45ms p99)
+            if arch == "aggregated" and arch_pods <= 2:
+                cache_mode = getattr(self.config, "prefix_cache_mode", "identical") or "identical"
+                hit = float(getattr(self.config, "prefix_cache_hit_pct", 0) or 0)
+                if _has_prefix_reuse(self.config):
+                    hit = max(hit, 50.0)
+                if cache_mode == "identical" and hit < 20:
+                    self.log(
+                        f"  ⏩ Skipping {arch.upper()} EPP tuning — {arch_pods} pods, {cache_mode} {hit:.0f}% hit: routing overhead exceeds benefit",
+                        "info",
+                    )
+                    self.epp_benchmark_results[arch] = [("_skipped_low_value", self._get_user_baseline_weights(), None)]
+                    continue
 
             try:
                 self.epp_benchmark_results[arch] = self._run_epp_search(prereq_mgr, arch, base_cfg, concurrency, arch_pods)
