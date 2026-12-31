@@ -2130,23 +2130,48 @@ class RecipeOptimizer(
                     and getattr(self.config, 'use_corpus', False)
                     and not getattr(test_config, 'parallel_workloads', None)):
                 unsupported.append('corpus workload')
-            # BLIS can simulate cache-hit via workload-spec prefix groups (parallel
-            # shapes) and via EPP prefix_cache scorer; a single-shape
-            # synthetic workload with only a hit percentage has no explicit
-            # prefix length — run it without prefix sharing (conservative)
-            # rather than failing all 20+ optimization configs. The sizing
-            # estimate (Step 4) already cache-adjusts, so the plan is still
-            # valid; only the simulated hit rate is optimistic → warn once.
+            # BLIS: auto-translate prefix_cache_hit_pct (%) into prefix_tokens
+            # for single-shape synthetic runs. BLIS needs an explicit shared-
+            # prefix length; without it the simulation would run 0% reuse
+            # (conservative, pessimistic tails). We derive from ISL so the
+            # cache benefit is modelled:
+            #   prefix_tokens = isl * hit_pct / 100  (e.g. 2000×30% → 600)
+            # capped to isl-1 (BLIS requires prefix < prompt). Groups follow
+            # prefix_cache_mode: multi_group uses prefix_cache_groups buckets,
+            # otherwise one shared prefix.
             if (getattr(self.config, 'dataset_source_mode', '') != 'wekatrace'
                     and getattr(self.config, 'prefix_cache_hit_pct', 0)
                     and not getattr(test_config, 'parallel_workloads', None)):
-                if not getattr(self, '_blis_cache_hit_warned', False):
-                    self.log(
-                        f"BLIS: prefix_cache_hit_pct={self.config.prefix_cache_hit_pct}% "
-                        f"has no explicit prefix_tokens — simulating without "
-                        f"shared prefix (conservative); use parallel workloads "
-                        f"with prefix_tokens for exact cache modeling", "warning")
-                    self._blis_cache_hit_warned = True
+                if not getattr(test_config, 'prefix_tokens', None) and not getattr(self.config, 'prefix_tokens', None):
+                    _hit = int(getattr(self.config, 'prefix_cache_hit_pct', 0) or 0)
+                    _isl = int(getattr(test_config, 'isl', None) or getattr(self.config, 'isl', 0) or 0)
+                    if _isl and _hit:
+                        _derived = int(_isl * _hit / 100)
+                        # BLIS requires prefix < prompt; keep at least 1
+                        if _derived >= _isl:
+                            _derived = max(1, _isl - 1)
+                        if _derived < 1:
+                            _derived = 1
+                        _cache_mode = getattr(self.config, 'prefix_cache_mode', 'identical') or 'identical'
+                        _groups = int(getattr(self.config, 'prefix_cache_groups', 5) or 5) if _cache_mode == 'multi_group' else 1
+                        try:
+                            test_config.prefix_tokens = _derived
+                            test_config.prefix_count = _groups
+                        except Exception:
+                            pass
+                        if not getattr(self, '_blis_cache_hit_warned', False):
+                            self.log(
+                                f"BLIS: prefix_cache_hit_pct={_hit}% ({_cache_mode}) → "
+                                f"prefix_tokens={_derived} (auto from ISL {_isl})", "info")
+                            self._blis_cache_hit_warned = True
+                    elif not getattr(self, '_blis_cache_hit_warned', False):
+                        # Fallback: no ISL to derive from — keep conservative
+                        self.log(
+                            f"BLIS: prefix_cache_hit_pct={getattr(self.config, 'prefix_cache_hit_pct', 0)}% "
+                            f"has no explicit prefix_tokens — simulating without "
+                            f"shared prefix (conservative); use parallel workloads "
+                            f"with prefix_tokens for exact cache modeling", "warning")
+                        self._blis_cache_hit_warned = True
         if int(getattr(test_config, 'turns', 1) or 1) > 1:
             unsupported.append('multi-turn workload')
         if any(getattr(test_config, key, None) is not None for key in

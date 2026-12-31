@@ -83,16 +83,16 @@ class PDSearchMixin:
 
         if skipped:
             skipped_str = ', '.join(f'(PTP={p}, DTP={d})' for p, d in skipped)
-            self.log(f"  ⚠️  Skipped {len(skipped)} TP pairs", 'warning')
-            self.log(f"     Affected: [{skipped_str}]", 'warning')
+            self.log(f"  Skipped {len(skipped)} TP pairs", 'info')
+            self.log(f"     Affected: [{skipped_str}]", 'info')
             if is_mla and skip_asym_mla:
                 self.log("     Asymmetric pairs skipped for MLA model (kv_lora_rank): "
                          "upstream vLLM images crash the decode engine on the first "
                          "NIXL transfer. Disable 'skip-asymmetric-mla-tp' in Advanced "
                          "Settings when using an image with heterogeneous MLA TP "
-                         "support (e.g. quay.io/bbenshab/vllm:llm-d-cuda-asym-mla).", 'warning')
+                         "support (e.g. quay.io/bbenshab/vllm:llm-d-cuda-asym-mla).", 'info')
             self.log("     Pairs skipped by 'Skip TP16' or asymmetric TP filters "
-                     "(adjust in Test Config to override)", 'warning')
+                     "(adjust in Test Config to override)", 'info')
         if is_mla and not skip_asym_mla:
             self.log("  ℹ️  MLA model with asymmetric P/D TP pairs allowed — requires a "
                      "vLLM image with heterogeneous MLA TP support "
