@@ -127,9 +127,9 @@ function toggleSriovPolicy(resourceName, checked) {
     saveConfig();
 }
 
+window._optimizationRunning = window._optimizationRunning || false;
 function isOptimizationRunning() {
-    const stopBtn = document.getElementById('stop-optimization');
-    return stopBtn && stopBtn.style.display !== 'none';
+    return !!window._optimizationRunning;
 }
 
 function goToStep(step, skipSave) {
@@ -298,6 +298,7 @@ socket.on('console_log', function(data) {
 });
 
 socket.on('status_update', function(data) {
+    if (data.running !== undefined) window._optimizationRunning = !!data.running;
     if (data.running) {
         document.getElementById('start-optimization').style.display = 'none';
         document.getElementById('stop-optimization').style.display = 'block';
@@ -351,7 +352,8 @@ socket.on('load_config_result', function(data) {
         updateUIFromConfig();
         goToStep(currentStep, true);
 
-        // Sync button state with server optimization_running status
+        // Sync button + canonical running state with server
+        window._optimizationRunning = !!data.optimization_running;
         const startBtn = document.getElementById('start-optimization');
         const stopBtn = document.getElementById('stop-optimization');
         if (data.optimization_running) {
@@ -487,8 +489,8 @@ window.renderClusterResources = function(data, opts) {
             cardsHtml += '<span style="font-weight:700;font-size:0.95em;color:' + (disabled ? '#999' : '#1A1A1A') + ';">' + net.name + '</span>';
             if (net.rdma && net.available) cardsHtml += '<span style="font-size:0.7em;background:#E0F2F4;color:#2A7B88;padding:1px 6px;border-radius:4px;">RDMA</span>';
             cardsHtml += '</div>';
-            cardsHtml += '<div style="font-size:0.8em;color:#999;line-height:1.4;">' + net.description + '</div>';
-            if (!net.available && net.reason) cardsHtml += '<div style="font-size:0.75em;color:#dc2626;margin-top:4px;">' + net.reason + '</div>';
+            cardsHtml += '<div style="font-size:0.8em;color:#999;line-height:1.4;">' + escapeHtml(net.description) + '</div>';
+            if (!net.available && net.reason) cardsHtml += '<div style="font-size:0.75em;color:#dc2626;margin-top:4px;">' + escapeHtml(net.reason) + '</div>';
             cardsHtml += '</div>';
         });
         networkCards.innerHTML = cardsHtml;

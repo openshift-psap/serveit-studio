@@ -90,7 +90,11 @@ function _showConsoleNotice(message, type) {
     var color = colors[type] || colors.info;
     var toast = document.createElement('div');
     toast.id = 'console-notice-toast';
-    toast.innerHTML = '<span style="font-size:1.2em;margin-right:8px;">' + (icons[type] || '') + '</span>' + message;
+    var iconSpan = document.createElement('span');
+    iconSpan.style.cssText = 'font-size:1.2em;margin-right:8px;';
+    iconSpan.innerHTML = icons[type] || '';
+    toast.appendChild(iconSpan);
+    toast.appendChild(document.createTextNode(message));
     toast.style.cssText = 'position:fixed;bottom:24px;right:24px;z-index:10000;background:' + color + ';color:white;padding:12px 20px;border-radius:10px;font-size:0.92em;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,0.2);display:flex;align-items:center;animation:fadeIn 0.2s;';
     document.body.appendChild(toast);
     setTimeout(function() { toast.style.opacity = '0'; toast.style.transition = 'opacity 0.3s'; setTimeout(function() { toast.remove(); }, 300); }, 3000);

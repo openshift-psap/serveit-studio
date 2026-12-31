@@ -20,6 +20,64 @@ def _report_ranking_ok(row):
     return _report_row_usable(row)
 
 
+def _is_blis_truthy(v):
+    """Canonical BLIS truth check — accepts bool, int, str variants."""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return v == 1
+    if isinstance(v, str):
+        return v.strip().lower() in ('1', 'true', 'yes')
+    return False
+
+
+def _row_is_pp(row):
+    """PP variants are aggregated rows with pipeline_parallelism>1 or test_config.pp>1."""
+    for attr in ('pipeline_parallelism', 'pipeline_parallel_size'):
+        try:
+            v = getattr(row, attr, None) if hasattr(row, attr) else (row.get(attr) if isinstance(row, dict) else None)
+            if v and int(v) > 1:
+                return True
+        except Exception:
+            pass
+    tc = getattr(row, 'test_config_json', None)
+    if tc is None and isinstance(row, dict):
+        tc = row.get('test_config_json')
+    if tc:
+        try:
+            d = json.loads(tc) if isinstance(tc, str) else tc
+            if isinstance(d, dict):
+                for kk in ('pipeline_parallelism', 'pipeline_parallel_size', 'pipeline_parallel'):
+                    try:
+                        if d.get(kk) and int(d.get(kk)) > 1:
+                            return True
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+    return False
+
+
+def _row_is_dpep(row):
+    """D-EP is EP with enable_dbo truthy or config_name prefix."""
+    cfg = getattr(row, '_test_config_dict', None)
+    if cfg is None:
+        tc = getattr(row, 'test_config_json', None)
+        if tc is None and isinstance(row, dict):
+            tc = row.get('test_config_json')
+        if tc:
+            try:
+                cfg = json.loads(tc) if isinstance(tc, str) else tc
+            except Exception:
+                cfg = {}
+    if isinstance(cfg, dict) and _is_blis_truthy(cfg.get('enable_dbo')):
+        return True
+    cn = getattr(row, 'config_name', '') or (row.get('config_name') if isinstance(row, dict) else '')
+    if isinstance(cn, str) and 'dpep' in cn.lower():
+        return True
+    return False
+
+
 def _is_report_arch_skipped(row, run_config):
     """True when this row's architecture or TP was disabled for the run."""
     if not run_config:
@@ -40,6 +98,11 @@ def _is_report_arch_skipped(row, run_config):
         if arch == 'dpep' and run_config.get('skip_dpep'):
             return True
         if arch == 'pp' and run_config.get('skip_pp'):
+            return True
+        # PP / D-EP are stored as aggregated/ep rows with extra markers
+        if run_config.get('skip_pp') and _row_is_pp(row):
+            return True
+        if run_config.get('skip_dpep') and _row_is_dpep(row):
             return True
         if run_config.get('skip_tp16'):
             # Direct model fields (TestResult / dict)
@@ -85,13 +148,12 @@ def _report_row_usable(row):
                 cfg = {}
     except (ValueError, TypeError):
         cfg = {}
-    if isinstance(cfg, dict) and cfg.get('use_blis'):
+    if isinstance(cfg, dict) and _is_blis_truthy(cfg.get('use_blis')):
         from core.blis import blis_evidence_trusted
         arch = (cfg.get('architecture') or '').lower()
         is_ep = arch in ('ep', 'dpep')
-        if is_ep and cfg.get('enable_dbo') is not False:
-            return False
-        if not is_ep and cfg.get('enable_dbo'):
+        # Non-EP must not have DBO; EP may or may not (D-EP via enable_dbo)
+        if not is_ep and _is_blis_truthy(cfg.get('enable_dbo')):
             return False
         # Pass cached dicts to avoid re-parsing 400KB blobs
         m = getattr(row, '_metrics_dict', None)
@@ -1905,7 +1967,7 @@ class ReportAnalyzer:
         # config_gen rows carry no metrics — they are shown by the
         # Generated Configs tab from the embedded index, not as a results
         # table (rows would render with every metric null)
-        all_results = self.build_all_results_table(results)
+        all_results = self.build_all_results_table(_gated(results))
 
         # Embed generated configs so downloaded (offline) reports render too
         _generated_configs = []

@@ -30,13 +30,19 @@ function saveConfig() {
         current_step: currentStep
     });
 
-    // Also keep in localStorage as fallback
-    var localConfig = Object.assign({}, config);
-    delete localConfig.hf_token;
-    delete localConfig.kubeconfig;
-    delete localConfig.extra_env_vars;
-    localStorage.setItem('serveit-config', JSON.stringify(localConfig));
-    localStorage.setItem('serveit-step', currentStep.toString());
+    // Also keep in localStorage as fallback (quota may throw in private browsing)
+    try {
+        var localConfig = Object.assign({}, config);
+        delete localConfig.hf_token;
+        delete localConfig.kubeconfig;
+        delete localConfig.extra_env_vars;
+        localStorage.setItem('serveit-config', JSON.stringify(localConfig));
+        localStorage.setItem('serveit-step', currentStep.toString());
+    } catch (e) {
+        if (e && e.name === 'QuotaExceededError') {
+            try { localStorage.removeItem('serveit-console'); localStorage.setItem('serveit-config', JSON.stringify(localConfig)); localStorage.setItem('serveit-step', currentStep.toString()); } catch (_e2) {}
+        }
+    }
 }
 
 // The affinity-calibration toggle means different things in a simulation:
@@ -903,7 +909,7 @@ function loadConfig() {
         const saved = localStorage.getItem('serveit-config');
         const savedStep = localStorage.getItem('serveit-step');
         if (saved) {
-            const loadedConfig = JSON.parse(saved);
+            try { var loadedConfig = JSON.parse(saved); } catch (e) { try { localStorage.removeItem('serveit-config'); localStorage.removeItem('serveit-step'); } catch (_e) {} return; }
             config = { ...config, ...loadedConfig };
             // Mirror the server-side legacy 7→8 remap: marker absent means legacy
             if (loadedConfig.wizard_step_schema !== 8) {

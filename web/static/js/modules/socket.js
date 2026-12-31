@@ -111,6 +111,7 @@ function checkApiControlStatus() {
 socket.on('status_update', function(data) {
     setTimeout(checkApiControlStatus, 1000);
     if (data && data.running !== undefined) {
+        window._optimizationRunning = !!data.running;
         var startBtn = document.getElementById('start-optimization');
         var stopBtn = document.getElementById('stop-optimization');
         if (data.running) {
@@ -120,6 +121,7 @@ socket.on('status_update', function(data) {
         } else {
             if (startBtn) startBtn.style.display = 'block';
             if (stopBtn) stopBtn.style.display = 'none';
+            try { if (typeof _activeRunCache !== 'undefined') { _activeRunCache = null; _activeRunCacheTs = 0; if (typeof _hideActiveBadge === 'function') _hideActiveBadge(); } } catch(e2) {}
         }
     }
 });

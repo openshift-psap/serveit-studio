@@ -19,8 +19,13 @@ def resolve_kubeconfig(cluster: Dict, namespace: str):
         raise RuntimeError('Remote cluster credentials are unavailable; reconnect the cluster')
     if not secret_name:
         return None
-    # Secret lives in the launcher namespace, not the workload namespace.
-    launcher_ns = os.environ.get('TARGET_NAMESPACE', 'inftune')
+    # Secret lives in the launcher namespace — single source of truth is
+    # web.app_context.TARGET_NAMESPACE (defaults to serveit); fall back to env.
+    try:
+        from web.app_context import TARGET_NAMESPACE as _tns
+        launcher_ns = _tns
+    except Exception:
+        launcher_ns = os.environ.get('TARGET_NAMESPACE', 'serveit')
     cmd = 'oc' if _is_oc() else 'kubectl'
     r = subprocess.run(
         [cmd, 'get', 'secret', secret_name, '-n', launcher_ns,
@@ -182,4 +187,8 @@ def scan_cluster_resources(cluster: Dict, namespace: str = 'serveit', proxy: str
 
 
 def _is_oc() -> bool:
-    return False
+    try:
+        from launcher.instance_manager import _is_oc as _real_is_oc
+        return _real_is_oc()
+    except Exception:
+        return False

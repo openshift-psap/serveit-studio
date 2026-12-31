@@ -112,7 +112,10 @@ class KubectlRunner:
         self.namespace = namespace
         self.kubeconfig = kubeconfig or os.environ.get('KUBECONFIG')
         if not self.kubeconfig and not os.environ.get('KUBERNETES_SERVICE_HOST'):
-            self.kubeconfig = '~/.kube/kubeconfig'
+            # No explicit config and not in-cluster — let kubectl use its defaults
+            # (in-cluster token or default kubeconfig search). Don't synthesize ~/.kube.
+            self.kubeconfig = None
+            logger.warning("KubectlRunner: no kubeconfig and not in-cluster; using kubectl defaults")
         self.kubectl_cmd = 'kubectl'
 
         # Prepare environment once (avoid copying on every call)
@@ -150,10 +153,15 @@ class KubectlRunner:
             subprocess.CalledProcessError: If check=True and command fails
         """
         cmd = [self.kubectl_cmd] + list(args)
-        # Honor the runner's default namespace — every namespaced kubectl
-        # command needs an explicit -n when one wasn't passed positionally.
-        # Cluster-scoped resources (sc/pv/nodes/gatewayclass) silently ignore -n.
-        if self.namespace and '-n' not in cmd and '--namespace' not in cmd:
+        # Honor the runner's default namespace — append -n only for namespaced
+        # resources. Cluster-scoped resources (nodes/pv/sc/gatewayclass) must
+        # not get -n (breaks get_live_gpu_budget node listing on some kubectl).
+        _cluster_scoped = {'nodes', 'node', 'pv', 'persistentvolume', 'persistentvolumes',
+                           'sc', 'storageclass', 'storageclasses', 'gatewayclass', 'gatewayclasses',
+                           'clusterrole', 'clusterroles', 'clusterrolebinding', 'clusterrolebindings',
+                           'namespaces', 'namespace', 'cs', 'componentstatuses'}
+        _is_cluster_scoped = any(a.lower() in _cluster_scoped for a in args)
+        if self.namespace and '-n' not in cmd and '--namespace' not in cmd and not _is_cluster_scoped:
             cmd += ['-n', self.namespace]
         if stop_check is not None:
             return _run_stoppable(cmd, input_data, check, timeout, self._env, stop_check)

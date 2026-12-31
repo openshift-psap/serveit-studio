@@ -895,13 +895,15 @@ def handle_start_optimization(data):
     if active_handoff():
         emit('error', {'message': 'A benchmark handoff is already running'})
         return
+    # Snapshot running state under lock, kill outside lock (save_state() re-enters state_lock)
+    _need_kill = False
     with state_lock:
         _gl = state.get('_optimization_greenlet')
         if state['optimization_running'] or (_gl and not _gl.dead):
-            _kill_existing_run()
-            # Re-check inside the same critical section: _kill_existing_run
-            # re-enters state_lock via save_state(), so hold it and verify
-            # the kill actually cleared the flag/greenlet before continuing.
+            _need_kill = True
+    if _need_kill:
+        _kill_existing_run()
+        with state_lock:
             _gl2 = state.get('_optimization_greenlet')
             if state['optimization_running'] or (_gl2 and not _gl2.dead):
                 emit('error', {'message': 'Another optimization is still shutting down — retry in a moment'})
@@ -1034,10 +1036,14 @@ def handle_resume_optimization(data):
     if active_handoff():
         emit('error', {'message': 'A benchmark handoff is already running'})
         return
+    _need_kill = False
     with state_lock:
         _gl = state.get('_optimization_greenlet')
         if state['optimization_running'] or (_gl and not _gl.dead):
-            _kill_existing_run()
+            _need_kill = True
+    if _need_kill:
+        _kill_existing_run()
+        with state_lock:
             _gl2 = state.get('_optimization_greenlet')
             if state['optimization_running'] or (_gl2 and not _gl2.dead):
                 emit('error', {'message': 'Another optimization is still shutting down — retry in a moment'})

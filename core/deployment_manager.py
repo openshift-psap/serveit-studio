@@ -146,31 +146,22 @@ class DeploymentManager:
             log_callback("🧹 Cleaning up ALL ServeIt workloads in namespace...")
         ok = True
         try:
-            # ServeIt workload standard labels
-            for kind in ('leaderworkerset', 'deployment', 'service'):
-                for label in ('app=serveit-workload', 'component=serveit-test', 'llm-d.ai/test-id', 'test-id'):
-                    # Use -l with existence check via --ignore-not-found; kubectl delete -l handles label selector
-                    # For generic labels without value, we need to enumerate then delete; simpler to use known selectors
-                    pass
-            # Concrete deletes with known label keys
+            # Concrete deletes with known ServeIt labels (narrow — never match generic Helm labels)
             self.kubectl.run(['delete', 'leaderworkerset', '-l', 'app=serveit-workload', '-n', self.namespace, '--ignore-not-found=true'], check=False)
             self.kubectl.run(['delete', 'deployment', '-l', 'app=serveit-workload', '-n', self.namespace, '--ignore-not-found=true'], check=False)
             self.kubectl.run(['delete', 'service', '-l', 'app=serveit-workload', '-n', self.namespace, '--ignore-not-found=true'], check=False)
             # Also delete by component label (legacy)
             self.kubectl.run(['delete', 'leaderworkerset', '-l', 'component=serveit-test', '-n', self.namespace, '--ignore-not-found=true'], check=False)
             self.kubectl.run(['delete', 'service', '-l', 'component=serveit-test', '-n', self.namespace, '--ignore-not-found=true'], check=False)
-            # Delete any remaining LWS/services/deployments that carry test-id (covers all steps)
-            # Use json query to list then delete per test-id to avoid label syntax issues
+            # Delete any remaining workloads that carry serveit test-id labels
             try:
                 lws_data = self.kubectl.run_json(['get', 'leaderworkerset', '-n', self.namespace, '-o', 'json'])
                 for item in lws_data.get('items', []):
                     labels = item.get('metadata', {}).get('labels', {}) or {}
-                    if any(k in labels for k in ('test-id', 'llm-d.ai/test-id', 'app.kubernetes.io/name')):
-                        # Check if it looks like serveit test
-                        if labels.get('app') == 'serveit-workload' or 'test-id' in labels or 'llm-d.ai/test-id' in labels:
-                            name = item.get('metadata', {}).get('name')
-                            if name:
-                                self.kubectl.run(['delete', 'leaderworkerset', name, '-n', self.namespace, '--ignore-not-found=true'], check=False)
+                    if labels.get('app') == 'serveit-workload' or 'test-id' in labels or 'llm-d.ai/test-id' in labels:
+                        name = item.get('metadata', {}).get('name')
+                        if name:
+                            self.kubectl.run(['delete', 'leaderworkerset', name, '-n', self.namespace, '--ignore-not-found=true'], check=False)
             except Exception:
                 pass
             try:
@@ -193,6 +184,18 @@ class DeploymentManager:
                             self.kubectl.run(['delete', 'deployment', name, '-n', self.namespace, '--ignore-not-found=true'], check=False)
             except Exception:
                 pass
+            # Also clean up Jobs/Pods left by failed runs (test-id labeled)
+            for kind in ('job', 'pod'):
+                try:
+                    data = self.kubectl.run_json(['get', kind, '-n', self.namespace, '-o', 'json'])
+                    for item in data.get('items', []):
+                        labels = item.get('metadata', {}).get('labels', {}) or {}
+                        if 'test-id' in labels or 'llm-d.ai/test-id' in labels:
+                            name = item.get('metadata', {}).get('name')
+                            if name:
+                                self.kubectl.run(['delete', kind, name, '-n', self.namespace, '--ignore-not-found=true'], check=False)
+                except Exception:
+                    pass
             # Clean up DRA claim templates for all tests (test-id unknown here, so delete all webhook templates in ns)
             self.delete_webhook_claim_templates(None, log_callback)
             if log_callback:

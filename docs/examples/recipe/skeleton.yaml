@@ -1,5 +1,5 @@
 # Skeleton — every commonly used key of a serveit.recipe-request document.
-# Copy and edit. Unknown keys are rejected; see docs/recipe-request.md.
+# Copy and edit. Unknown keys are rejected; see docs/contracts.md#recipe-requests-serveitrecipe-request-v1.
 contract: serveit.recipe-request
 version: 1
 request_id: my-request-001                 # unique, [A-Za-z0-9._-], <= 128 chars
@@ -26,7 +26,7 @@ requires:                                  # all optional; checked before any de
   gpu_model: H100                          # substring
   network: [rdma]                          # only 'rdma' is supported
 
-recipe:                                    # wizard-payload keys (see docs/recipe-request.md)
+recipe:                                    # wizard-payload keys (see docs/contracts.md#recipe-requests-serveitrecipe-request-v1)
   model: org/model-id                      # required
   goal: single_test                        # mirrors run.objective for optimizer parity
   isl: 2048

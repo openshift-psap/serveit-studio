@@ -179,7 +179,7 @@ These endpoints are always up to date and should be preferred over hard-coded do
 > - A `{"mode": ..., "value": ...}` object is passed through unchanged (e.g. `{"mode":"auto"}`, `{"mode":"off"}`).
 > - Toggles accept booleans (`true` → `on`).
 > - `engine.raw_flags` (string or list of strings) appends flags verbatim to the container command — ServeIt does not validate these.
-> - `engine.simulator`: `aisim`|`blis`|`real` selects simulated vs real execution.
+> - `engine.simulator`: boolean `true`→BLIS simulation / `false`→real GPUs, or legacy string `aisim`|`blis`|`simulation`|`real`|`gpu`|`live`. Canonical in recipes is boolean (`simulator: true/false`, e.g. `docs/examples/recipe/skeleton.yaml:66`).
 > - Unknown keys are reported in `warnings` and ignored; known keys with the wrong type are rejected with HTTP 400.
 >
 > **Normalization:** hyphenated spellings are accepted and normalized (e.g. `max-model-len` == `max_model_len`). The API and MCP manifest always return `snake_case` keys.
@@ -308,7 +308,7 @@ Additional accepted keys not in the above 67 but handled specially:
 | Key | Description |
 |-----|-------------|
 | `raw_flags` | String or list of strings — appended verbatim to the container command. ServeIt does not validate these. |
-| `simulator` | `aisim` \| `blis` \| `real` — selects simulated vs real execution. |
+| `simulator` | `true`\|`false` (boolean) or `aisim`\|`blis`\|`simulation`\|`real`\|`gpu`\|`live` — selects simulated (`true`/`blis`) vs real execution (`false`/`real`). Boolean is canonical. |
 
 ---
 
@@ -730,7 +730,7 @@ Console logs with filtering. Scope: `read`.
 | `run_id` | int | — | Filter by run ID |
 | `job_name` | str | — | Filter by job name |
 | `since` | ISO timestamp | — | Only logs after this time |
-| `limit` | int | 100 | Max entries (up to 100000) |
+| `limit` | int | 100 | Max entries (up to 1000) |
 
 ```bash
 # Last 50 logs for run #42

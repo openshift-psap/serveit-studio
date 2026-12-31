@@ -1139,8 +1139,10 @@ def get_run_measurements(run_id):
 def update_run_notes(run_id):
     """Update the description/notes for a run."""
     try:
-        data = request.get_json()
-        notes = data.get('notes', '')
+        data = request.get_json() or {}
+        notes = str(data.get('notes', ''))[:5000]
+        # strip control chars except newline/tab
+        notes = ''.join(c for c in notes if c in ('\n', '\t') or ord(c) >= 32)
         with get_db() as conn:
             conn.execute('UPDATE optimization_runs SET notes = ? WHERE id = ?', (notes, run_id))
             conn.commit()
@@ -1154,7 +1156,7 @@ def get_run_pod_errors(run_id):
     try:
         with get_db() as conn:
             errors = conn.execute(
-                'SELECT * FROM pod_error_logs WHERE run_id = ? ORDER BY created_at DESC',
+                'SELECT * FROM pod_error_logs WHERE run_id = ? ORDER BY created_at DESC LIMIT 100',
                 (run_id,)
             ).fetchall()
             return jsonify([dict(e) for e in errors])
@@ -1542,7 +1544,7 @@ def get_console_logs():
         run_id = request.args.get('run_id', type=int)
         job_name = request.args.get('job_name')
         since = request.args.get('since')
-        limit = min(request.args.get('limit', default=100, type=int), 1000)
+        limit = max(1, min(request.args.get('limit', default=100, type=int) or 100, 1000))
 
         # Build query
         query = 'SELECT id, timestamp, log_type, message, run_id, job_name FROM console_logs WHERE 1=1'
@@ -1578,10 +1580,30 @@ def get_console_logs():
 
 # --- MLflow Integration ---
 
+def _safe_generated_configs_path(run_id, config_name=None):
+    """Canonicalize generated-configs path and guard traversal."""
+    import re
+    base = Path('/mnt/storage/generated-configs').resolve()
+    # run_id is int from URL converter — still validate canonicalization
+    p = (base / str(int(run_id))).resolve()
+    if not str(p).startswith(str(base)):
+        raise ValueError('invalid run_id path')
+    if config_name is not None:
+        if not re.fullmatch(r'[a-zA-Z0-9._-]{1,128}', config_name):
+            raise ValueError('invalid config_name')
+        p = (p / config_name).resolve()
+        if not str(p).startswith(str(base)):
+            raise ValueError('invalid config path traversal')
+    return str(p)
+
+
 @app.route('/api/runs/<int:run_id>/generated_configs')
 def get_generated_configs(run_id):
     """Index of generated configurations (config_gen goal) for the report tab."""
-    cfg_dir = f'/mnt/storage/generated-configs/{run_id}'
+    try:
+        cfg_dir = _safe_generated_configs_path(run_id)
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
     if not os.path.isdir(cfg_dir):
         return jsonify({'success': False, 'error': f'No generated configs for run {run_id}'}), 404
     configs = []
@@ -1624,9 +1646,10 @@ def _zip_directory(dir_path, include_subdirs=False):
 @app.route('/api/runs/<int:run_id>/configs/<config_name>')
 def download_run_config(run_id, config_name):
     """Download one generated configuration's YAMLs as a zip."""
-    # sanitize: no path traversal
-    config_name = config_name.replace('/', '').replace('..', '')
-    cfg_dir = f'/mnt/storage/generated-configs/{run_id}/{config_name}'
+    try:
+        cfg_dir = _safe_generated_configs_path(run_id, config_name)
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
     if not os.path.isdir(cfg_dir):
         return jsonify({'success': False, 'error': f'Config {config_name} not found'}), 404
     return send_file(_zip_directory(cfg_dir), mimetype='application/zip',
@@ -1636,7 +1659,10 @@ def download_run_config(run_id, config_name):
 @app.route('/api/runs/<int:run_id>/configs')
 def download_run_configs(run_id):
     """Download the generated configuration YAMLs (config-gen goal) as a zip."""
-    cfg_dir = f'/mnt/storage/generated-configs/{run_id}'
+    try:
+        cfg_dir = _safe_generated_configs_path(run_id)
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
     if not os.path.isdir(cfg_dir):
         return jsonify({'success': False, 'error': f'No generated configs for run {run_id}'}), 404
     return send_file(_zip_directory(cfg_dir, include_subdirs=True),
@@ -1907,6 +1933,8 @@ def restore_artifacts():
                 if total_bytes > 1024 * 1024 * 1024:
                     return jsonify({'success': False, 'error': 'Archive extracts to >1 GB — rejected'}), 413
                 for member in members:
+                    if member.issym() or member.islnk():
+                        return jsonify({'success': False, 'error': f'Archive contains symlink entry: {member.name}'}), 400
                     parts = Path(member.name).parts
                     if (not parts or parts[0] not in allowed_roots or '..' in parts
                             or not (member.isfile() or member.isdir())):

@@ -162,6 +162,11 @@ Any unsatisfied requirement → `blocked` with structured `blockers` (see **Bloc
 | `pd_search_mode` | string | `smart` | `smart` \| `exhaustive` |
 | `max_pd_splits` | int | 0 | 0 = full coverage |
 | `skip_tp16` | bool | true | skip TP16 (spans 2+ nodes on 8-GPU nodes) |
+| `skip_aggregated` | bool | false | omit Aggregated architecture from the search/report (`GET /api/runs/{id}/charts` omits its sections) |
+| `skip_pd` | bool | false | omit PD disaggregation |
+| `skip_ep` | bool | false | omit Expert Parallelism (EP) |
+| `skip_dpep` | bool | false | omit D-EP variant |
+| `skip_pp` | bool | false | omit Pipeline Parallelism (PP) |
 | `allow_intra_node_pp` | bool | false | same-node TP×PP candidates (whole pod fits one node, e.g. TP4×PP2) with or without RDMA; replaces the multi-node PP tier. PP test configs get speculative decoding stripped (vLLM cannot combine PP with speculative decoding). Ignored in BLIS mode — PP is excluded from the simulated plan |
 | `allow_asymmetric_tp` | bool | false | PD asymmetric TP (MLA builds only) |
 | `asymmetric_allow_decode_gt_prefill` / `asymmetric_allow_prefill_gt_decode` | bool | true |  |
@@ -219,13 +224,13 @@ Each vLLM knob is a `{mode, value}` pair: `mode: auto` (upstream default), `mode
 
 **Simulation (BLIS)**
 
-BLIS runs entirely in simulation — no GPU pods are created, no model staging occurs, and the measurement bundle is tagged `simulated`. Select the simulator with `simulator: blis` (alias `aisim`/`simulation`/`sim`); `simulator: real` forces live GPUs. The same toggle exists as top-level wizard keys `use_blis`/`blis_manual` and via the `engine.simulator` block (all three are normalized to `use_blis`).
+BLIS runs entirely in simulation — no GPU pods are created, no model staging occurs, and the measurement bundle is tagged `simulated`. Select the simulator with `simulator: true` (boolean, canonical) or `simulator: blis` (legacy string alias `aisim`/`simulation`/`sim`); `simulator: false` / `simulator: real` forces live GPUs. The same toggle exists as top-level wizard keys `use_blis`/`blis_manual` and via the `engine.simulator` block (all three are normalized to `use_blis`). See `docs/examples/recipe/skeleton.yaml:66` for the canonical boolean form.
 
 For capacity planning without access to the target hardware, set `blis_manual: true` (requires `use_blis: true` or `simulator: blis`) and describe the cluster manually — identical to the in-product wizard's **Describe a simulated cluster manually** checkbox. When `blis_manual` is true the recipe path **skips the live cluster scan** and builds a synthetic `ClusterResources` from the fields below; `requires` and `run.max_gpus` are then checked against that synthetic inventory, not the live cluster.
 
 | Key | Type | Default | Notes |
 |---|---|---|---|
-| `simulator` | string | — | `blis`/`aisim`/`sim` → BLIS; `real`/`gpu`/`live` → real GPUs. At `recipe` top level or in `engine.simulator` |
+| `simulator` | boolean / string | — | `true`/`blis`/`aisim`/`sim` → BLIS; `false`/`real`/`gpu`/`live` → real GPUs. Boolean is canonical. At `recipe` top level or in `engine.simulator` |
 | `use_blis` | bool | false | direct wizard toggle; `simulator` is sugar for this |
 | `blis_manual` | bool | false | **Manual simulated cluster**: skip live scan; describe the cluster with the rows below. Only honoured when `use_blis` is true |
 | `blis_gpu_model` | string | `h200` | GPU SKU for the simulated nodes (catalog identity, e.g. `h200`, `h100`, `b200`, `gb200-nvl72`, `l40s`, `a100-80`). VRAM is taken from the GPU catalog; unknown models warn and fall back to 80 GB |
