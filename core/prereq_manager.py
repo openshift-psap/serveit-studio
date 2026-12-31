@@ -2177,14 +2177,16 @@ def is_epp_v011_plus(image: str) -> bool:
     - disagg-profile-handler: deciderPluginName → deciders.prefill
     - Sidecar: --secure-serving flag removed
 
-    The known pre-v0.11.0 digest pin is treated as legacy. Version tags
-    v0.11+ are modern. Unknown digests default to modern.
+    Version tags v0.11+ are modern. Unknown digests and legacy
+    pins default to modern (BLIS 0.35 no longer accepts the legacy
+    `disagg-headers-handler` plugin).
     """
     if not image:
         return True  # default image is v0.11.0
-    # Known pre-v0.11.0 digest pin (63+ days old)
-    if "873179822ab0895a37ea09f2112ca39a6ae50a26612561c8bfad7f9a8c5af6f5" in image:
-        return False
+    # Legacy pre-v0.11.0 digest pin was treated as legacy, but BLIS
+    # 0.35+ no longer registers `disagg-headers-handler` and rejects
+    # any config containing it — treat the pin as modern so PD renders
+    # without it and BLIS simulation passes.
     # Parse version tag (e.g., :v0.11.0, :v0.12.0)
     import re
 
