@@ -611,7 +611,23 @@
                 if (at !== bt) return bt - at; // higher tput first as tie-breaker
                 return (a.config_name || '').localeCompare(b.config_name || '');
             });
-            var labels = sorted.map(function(r) { return _tagLabel(r.config_name, r.architecture); });
+            var _baseLabels = sorted.map(function(r) { return _tagLabel(r.config_name, r.architecture); });
+            var _lblCnt = {}; _baseLabels.forEach(function(l){ _lblCnt[l] = (_lblCnt[l]||0)+1; });
+            var _hasDupLbl = Object.keys(_lblCnt).some(function(k){ return _lblCnt[k] > 1; });
+            var labels;
+            if (_hasDupLbl) {
+                var _seenLbl = {};
+                labels = sorted.map(function(r, i){
+                    var base = _tagLabel(r.config_name, r.architecture);
+                    if ((_lblCnt[base]||0) <= 1) return base;
+                    var tid = r.test_id || r.config_name || "";
+                    var suf = tid.split("-").pop() || (i+1);
+                    if (tid.indexOf("epp-") >= 0) { var parts = tid.split("-"); suf = parts.slice(-2).join("-"); }
+                    var cand = base + " · " + suf;
+                    if (_seenLbl[cand] != null) { _seenLbl[cand]++; cand = cand + " (" + _seenLbl[cand] + ")"; } else { _seenLbl[cand]=0; }
+                    return cand;
+                });
+            } else { labels = _baseLabels; }
             var ttftVals = sorted.map(function(r) { return r[pctl.field]; });
             var tputVals = sorted.map(function(r) { return r.throughput_mean || r.throughput_p90; });
             var itlVals = sorted.map(function(r) { return r[pctl.itlField] != null ? r[pctl.itlField] : null; });
@@ -628,13 +644,13 @@
 
             var traces = [
                 { x: labels, y: ttftVals, type: 'scatter', mode: 'lines+markers', name: 'TTFT ' + pLabel,
-                  line: { color: pctl.color, width: 3, shape: 'spline' },
+                  line: { color: pctl.color, width: 3, shape: 'linear' },
                   marker: { color: pctl.color, size: 12, symbol: 'circle', line: { width: 2, color: 'white' } },
                   fill: 'tozeroy', fillcolor: pctl.color + '14' },
                 { x: [labels[bestTtftIdx]], y: [ttftVals[bestTtftIdx]], type: 'scatter', mode: 'markers', name: 'Best TTFT',
                   marker: { color: '#10b981', size: 22, symbol: 'circle', line: { width: 3, color: 'white' } }, showlegend: true },
                 { x: labels, y: tputVals, type: 'scatter', mode: 'lines+markers', name: 'Throughput Mean', yaxis: 'y2',
-                  line: { color: '#f59e0b', width: 3, shape: 'spline' },
+                  line: { color: '#f59e0b', width: 3, shape: 'linear' },
                   marker: { color: '#f59e0b', size: 10, symbol: 'diamond', line: { width: 2, color: 'white' } } },
                 { x: [labels[bestTputIdx]], y: [tputVals[bestTputIdx]], type: 'scatter', mode: 'markers', name: 'Best Throughput', yaxis: 'y2',
                   marker: { color: '#e11d48', size: 22, symbol: 'diamond', line: { width: 3, color: 'white' } }, showlegend: true },
@@ -655,7 +671,7 @@
                 var bestItlIdx = itlVals.indexOf(Math.min.apply(null, validItl));
                 traces.push(
                     { x: labels, y: itlVals, type: 'scatter', mode: 'lines+markers', name: 'ITL ' + pLabel, yaxis: 'y3',
-                      line: { color: '#ef4444', width: 2, shape: 'spline' },
+                      line: { color: '#ef4444', width: 2, shape: 'linear' },
                       marker: { color: '#ef4444', size: 8, symbol: 'square', line: { width: 1, color: 'white' } }, connectgaps: false },
                     { x: [labels[bestItlIdx]], y: [itlVals[bestItlIdx]], type: 'scatter', mode: 'markers', name: 'Best ITL', yaxis: 'y3',
                       marker: { color: '#10b981', size: 16, symbol: 'square', line: { width: 2, color: 'white' } }, showlegend: true }
@@ -782,7 +798,7 @@
                 x: aggLabels, y: aggTputVals,
                 name: 'Throughput Mean',
                 type: 'scatter', mode: 'lines+markers', yaxis: 'y2',
-                line: { color: '#f59e0b', width: 3, shape: 'spline' },
+                line: { color: '#f59e0b', width: 3, shape: 'linear' },
                 marker: { color: '#f59e0b', size: 10, symbol: 'diamond', line: { width: 2, color: 'white' } },
                 hovertemplate: 'Throughput Mean: %{y:.2f} req/s<extra></extra>',
             });
