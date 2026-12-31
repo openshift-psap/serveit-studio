@@ -2,7 +2,7 @@
 
 > **Sources:** This document consolidates the API, MCP, and engine-options surfaces. The engine-options table is generated from `core/engine_options.py` (see [Engine Options](#engine-options)).
 
-ServeIt Studio exposes two control planes — **Instance** (optimization workload, per-cluster) and **Launcher** (cluster registry and instance lifecycle) — each with a REST API and a streamable HTTP MCP endpoint. This document is the indexed reference for both surfaces, their authentication and scopes, live discovery, the 67 engine options, Socket.IO events, CLI, and end-to-end examples.
+ServeIt Studio exposes two control planes — **Instance** (optimization workload, per-cluster) and **Launcher** (cluster registry and instance lifecycle) — each with a REST API and a streamable HTTP MCP endpoint. This document is the indexed reference for both surfaces, their authentication and scopes, live discovery, the 67 engine options, Socket.IO events, CLI, and complete examples.
 
 **Base URLs**
 
@@ -53,7 +53,7 @@ Benchmark job handoff contracts: [Integration Contracts — Benchmark Job](contr
 8. [Launcher MCP](#launcher-mcp)
 9. [Socket.IO Events](#socketio-events)
 10. [CLI Reference](#cli-reference)
-11. [End-to-End Examples](#end-to-end-examples)
+11. [Complete Examples](#end-to-end-examples)
 
 ---
 
@@ -1816,7 +1816,7 @@ python3 -m cli.inftune run \
 
 ---
 
-## End-to-End Examples
+## Complete Examples
 
 ### Python: Full Optimization Flow
 

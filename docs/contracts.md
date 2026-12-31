@@ -710,7 +710,7 @@ All examples live in `docs/examples/recipe/` and are CI-validated (guaranteed to
 | File | Description |
 |---|---|
 | [`skeleton.yaml`](examples/recipe/skeleton.yaml) | Every commonly used key of a `serveit.recipe-request` document. Copy and edit. Covers `target`, `run`, `requires`, `recipe` workload, run control, `single_test_*`, optimization search space, `advanced_vllm`, EPP, networking/storage, and LoRA. Demonstrates `dry_run: true` starter pattern |
-| [`single-test-h100.yaml`](examples/recipe/single-test-h100.yaml) | Single aggregated deployment, one benchmark. Validates the whole path end-to-end before committing to a full optimization. Uses `single_test_architecture: aggregated`, `single_test_tp: 8`, `zai-org/GLM-5.3`, `H100`-class sizing, `warmup`/`advanced_vllm`/`epp_preset` |
+| [`single-test-h100.yaml`](examples/recipe/single-test-h100.yaml) | Single aggregated deployment, one benchmark. Validates the whole path before committing to a full optimization. Uses `single_test_architecture: aggregated`, `single_test_tp: 8`, `zai-org/GLM-5.3`, `H100`-class sizing, `warmup`/`advanced_vllm`/`epp_preset` |
 | [`pd-optimization.yaml`](examples/recipe/pd-optimization.yaml) | Prefill/Decode disaggregation, full optimization search (TP calibration → split search → winners). `mode: optimization`, `objective: pd_only`, `allow_asymmetric_tp`, `pd_search_mode: smart`, `speculative_preset: glm53`, prefix-cache realism, `shared_device` RDMA, per-node storage |
 | [`dpep-optimization.yaml`](examples/recipe/dpep-optimization.yaml) | DPEP (Data Parallel + Expert Parallel) optimization for MLA MoE models. `objective: dpep_only`, TP=1, DP per node, EP across nodes, `all2all_backend: deepep_low_latency`, `cpu_offload_gb`, per-node storage |
 

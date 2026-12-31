@@ -103,7 +103,7 @@ def proxy_mcp():
                    if k.lower() in ('content-type', 'mcp-session-id', 'mcp-protocol-version', 'www-authenticate')}
         return Response(upstream.content, status=upstream.status_code, headers=headers)
     except requests.RequestException:
-        return jsonify({'error': 'MCP service unavailable'}), 503
+        return jsonify({'error': 'MCP service unavailable — check the instance route and token, then retry (503)'}), 503
 
 # --- Flask Routes ---
 
@@ -350,7 +350,7 @@ def api_setup_storage():
     Progress is logged to console_logs — poll GET /api/logs and GET /api/status to track."""
     from web.benchmark_jobs import active_handoff
     if active_handoff():
-        return jsonify({'success': False, 'error': 'A benchmark handoff is already running'}), 409
+        return jsonify({'success': False, 'error': 'Another benchmark is still running — finish or stop it before starting a new one (409, avoids double-booking GPUs)'}), 409
     data = request.get_json() or {}
     from gevent import spawn as gspawn
     from web.realtime import handle_setup_storage
@@ -367,7 +367,7 @@ def api_start_optimization():
     """Start a new optimization run. Returns immediately, optimization runs async."""
     from web.benchmark_jobs import active_handoff
     if active_handoff():
-        return jsonify({'success': False, 'error': 'A benchmark handoff is already running'}), 409
+        return jsonify({'success': False, 'error': 'Another benchmark is still running — finish or stop it before starting a new one (409, avoids double-booking GPUs)'}), 409
     with state_lock:
         if state.get('optimization_running'):
             return jsonify({'success': False, 'message': 'Optimization already running'}), 409
@@ -390,7 +390,7 @@ def api_resume_optimization():
     """Resume a stopped optimization run."""
     from web.benchmark_jobs import active_handoff
     if active_handoff():
-        return jsonify({'success': False, 'error': 'A benchmark handoff is already running'}), 409
+        return jsonify({'success': False, 'error': 'Another benchmark is still running — finish or stop it before starting a new one (409, avoids double-booking GPUs)'}), 409
     data = request.get_json() or {}
     from gevent import spawn as gspawn
     from web.realtime import handle_resume_optimization
@@ -1116,7 +1116,7 @@ def get_run_config(run_id):
                 if 'objective' in rc: ui['goal'] = rc['objective']
                 if 'total_gpus' in rc: ui['max_gpus'] = rc['total_gpus']
                 return jsonify(redact_config(ui))
-            return jsonify({'error': 'No config saved for this run'}), 404
+            return jsonify({'error': 'No saved config for this run — it may not have been created yet. Try the latest run or re-save from the wizard'}), 404
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 

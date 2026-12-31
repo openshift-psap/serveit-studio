@@ -95,7 +95,7 @@ function loadModelGallery() {
     var subtitle = document.getElementById('model-gallery-subtitle');
     if (subtitle) {
         subtitle.textContent = config.use_blis
-            ? 'Models the BLIS simulator can price (embedded catalog + local overlay). Simulatable end-to-end without GPU pods.'
+            ? 'Models the BLIS simulator can price (embedded catalog + local overlay). Simulatable without GPU pods.'
             : 'Browse and select from popular open-source LLM models. Filter by category or search by name.';
     }
     // Custom-model entry makes no sense in simulation mode (arbitrary HF
