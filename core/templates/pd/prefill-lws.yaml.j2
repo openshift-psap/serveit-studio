@@ -447,6 +447,8 @@ spec:
 {% endif %}
               - name: NCCL_IB_HCA
                 value: "{{ nccl_ib_hca }}"
+              - name: UCX_RNDV_THRESH
+                value: "0"
               - name: HF_TOKEN
                 valueFrom:
                   secretKeyRef:

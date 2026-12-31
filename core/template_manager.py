@@ -173,6 +173,7 @@ def _fix_worker_template(yaml_str: str) -> str:
                     _ensure_container_env(lc, 'NCCL_ALGO', 'Ring')
                     _ensure_container_env(lc, 'NCCL_PROTO', 'Simple')
                     _ensure_container_env(lc, 'NCCL_IB_GDR', '0')
+                    _ensure_container_env(lc, 'UCX_RNDV_THRESH', '0')
 
                     # Leader memory floor (fix 4): the leader runs the same
                     # rank-per-GPU process tree as the worker.
@@ -211,6 +212,7 @@ def _fix_worker_template(yaml_str: str) -> str:
                 _ensure_container_env(container, 'NCCL_ALGO', 'Ring')
                 _ensure_container_env(container, 'NCCL_PROTO', 'Simple')
                 _ensure_container_env(container, 'NCCL_IB_GDR', '0')
+                _ensure_container_env(container, 'UCX_RNDV_THRESH', '0')
 
                 container['args'] = [
                     '# Worker node: headless distributed compute (no HTTP server)\n'
