@@ -3,6 +3,59 @@
     var _renders = [];
     var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
     var _escPath = function(v) { return encodeURIComponent(String(v == null ? '' : v)); };
+    // Human-readable EPP labels — mirrors core/optimizer/epp_search.py::epp_friendly_info
+    var _EPP_FRIENDLY = {
+        'opt-baseline': ['Cache-Sticky Balanced', 'Affinity filter gates to cache-warm pods, then a single load scorer picks the least-loaded survivor'],
+        'weighted-max': ['Weighted Stack — Max Pick', 'Multi-scorer weighted ranking with deterministic max-score picker'],
+        'weighted-rand': ['Weighted Stack — Randomized', 'Same weighted stack with probabilistic weighted-random picker to spread load'],
+        'preset': ['Your Preset (control)', 'Your selected preset as the control arm for the screening phase'],
+        'abl-filter-off': ['Ablation: Filter Off', 'Remove the affinity filter — does stickiness actually pay, or is the load scorer doing all the work?'],
+        'abl-session-off': ['Ablation: Session Affinity Off', 'Remove session pin — is it buying anything at this pod count?'],
+        'abl-session': ['Ablation: + Session Affinity', 'Add session-affinity filter for multi-turn / stateful workloads'],
+        'abl-nohit-lru': ['Ablation: + Cold-Request Spread', 'Add no-hit-lru scorer to spread cache growth from cold requests'],
+        'abl-kv': ['Ablation: + KV-Cache Balance', 'Add kv-cache-utilization signal to spread memory pressure'],
+        'abl-lora-half': ['Ablation: LoRA Affinity Halved', 'Halve the LoRA-affinity weight — adapter locality sensitivity test'],
+        'abl-lora-off': ['Ablation: LoRA Affinity Off', 'Disable LoRA-affinity — adapter locality sensitivity test'],
+        'abl-token-load': ['Ablation: + Token-Load Scorer', 'Prefill-bound: add token-load scorer for uncached token cost'],
+        'abl-active-req': ['Ablation: + Active-Request Scorer', 'Decode-bound: add active-request scorer for load spreading']
+    };
+    var _SCORER_PRETTY = {'prefix cache':'Prefix-Cache','prefix_cache':'Prefix-Cache','kv cache':'KV-Cache','kv_cache':'KV-Cache','kv':'KV-Cache','queue':'Queue Depth','active request':'Active Requests','active_request':'Active Requests','active-req':'Active Requests','token load':'Token Load','token_load':'Token Load','token-load':'Token Load','lora affinity':'LoRA Affinity','lora_affinity':'LoRA Affinity','no hit lru':'No-Hit LRU','no_hit_lru':'No-Hit LRU'};
+    function _eppFriendly(name) {
+        if (!name) return {label: '—', desc: '', code: name};
+        var raw = String(name).trim();
+        var low = raw.toLowerCase();
+        if (low.indexOf('baseline') === 0) return {label: 'Baseline (pre-tuning)', desc: 'Best deployment before EPP tuning — the reference row validated at full duration', code: raw};
+        if (low.indexOf('final-') === 0) {
+            var inner = raw.slice(6);
+            var inf = _eppFriendly(inner);
+            return {label: 'Final Validation: ' + inf.label, desc: 'Full-duration re-run of “' + inf.label + '” — apples-to-apples validation against the baseline', code: raw, inner: inner};
+        }
+        if (_EPP_FRIENDLY[low]) return {label: _EPP_FRIENDLY[low][0], desc: _EPP_FRIENDLY[low][1], code: raw};
+        if (low.indexOf('w-') === 0) {
+            if (low.indexOf('w-thr-') === 0) {
+                var v = raw.slice(6).replace(/p/g, '.');
+                return {label: 'Tuned: Affinity Threshold → ' + v, desc: 'Filter stickiness threshold adjusted to ' + v + ' (lower = looser, higher = stricter)', code: raw};
+            }
+            if (low.indexOf('w-load-') === 0) {
+                var vl = raw.slice(7).replace(/p/g, '.');
+                return {label: 'Tuned: Load Weight → ' + vl, desc: 'Filter composition load scorer weight tuned to ' + vl, code: raw};
+            }
+            var m = low.match(/^w-(.+)-([0-9]+p[0-9]+|[0-9.]+)$/);
+            if (m) {
+                var key = m[1].replace(/-/g, ' ').replace(/_/g, ' ');
+                var val = m[2].replace(/p/g, '.');
+                var pretty = _SCORER_PRETTY[key] || _SCORER_PRETTY[key.replace(/-/g,'_')] || key.replace(/\b\w/g, function(c){return c.toUpperCase();});
+                return {label: 'Tuned: ' + pretty + ' → ' + val, desc: 'Coordinate-descent move: ' + pretty + ' weight adjusted to ' + val, code: raw};
+            }
+            return {label: 'Tuned: ' + raw.slice(2).replace(/-/g,' ').replace(/\b\w/g, function(c){return c.toUpperCase();}), desc: 'Weight tuning move on the top scorer', code: raw};
+        }
+        var pretty = raw.replace(/[-_]/g,' ').replace(/\b\w/g, function(c){return c.toUpperCase();});
+        return {label: pretty, desc: '', code: raw};
+    }
+    function _eppFriendlyFromEntry(entry) {
+        if (entry && entry.display_name) return {label: entry.display_name, desc: entry.display_desc || '', code: entry.name};
+        return _eppFriendly(entry ? entry.name : '');
+    }
     function build(data, ctx) {
         var s = '';
         var _sfx = '';
@@ -26,13 +79,13 @@
             s += '<div style="padding:12px 20px 4px; color:#1e293b; font-size:0.95em;">Same deployment, different EPP routing configurations. Each test swapped only the gateway configmap (~10s) to isolate the impact of request routing.</div>';
             s += '<div style="padding:8px 20px 12px; font-size:0.82em; color:#64748b;">' +
                 '<table style="width:100%;border-collapse:collapse;font-size:1em;">' +
-                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">opt-baseline <span style="font-weight:400;color:#94a3b8;">(screen)</span></td><td style="padding:4px 0;color:#64748b;">llm-d optimized-baseline guide: prefix-cache-affinity-filter gates candidates to sticky endpoints, a single load scorer (token-load for prefill-bound, active-request for decode-bound) ranks the survivors.</td></tr>' +
-                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">weighted-max <span style="font-weight:400;color:#94a3b8;">(screen)</span></td><td style="padding:4px 0;color:#64748b;">Weighted multi-scorer stack with smart-derived weights and the deterministic max-score picker.</td></tr>' +
-                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">weighted-rand <span style="font-weight:400;color:#94a3b8;">(screen)</span></td><td style="padding:4px 0;color:#64748b;">Same weighted stack with the probabilistic weighted-random picker — spreads load instead of always picking the argmax.</td></tr>' +
-                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">preset <span style="font-weight:400;color:#94a3b8;">(screen)</span></td><td style="padding:4px 0;color:#64748b;">The user-selected preset structure — control arm for the screening phase.</td></tr>' +
-                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">abl-* <span style="font-weight:400;color:#94a3b8;">(ablate)</span></td><td style="padding:4px 0;color:#64748b;">One-at-a-time plugin add/remove on the screening winner. Removals come first (abl-filter-off, abl-session-off — does the winner\'s defining structure actually pay?); then additions (session-affinity, no-hit-lru, kv-cache, LoRA-affinity A/B).</td></tr>' +
-                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">w-* <span style="font-weight:400;color:#94a3b8;">(weight)</span></td><td style="padding:4px 0;color:#64748b;">Coordinate-descent moves: ±1 on the top scorer weights, or the affinity threshold / load weight for filter compositions.</td></tr>' +
-                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">final-* <span style="font-weight:400;color:#94a3b8;">(final)</span></td><td style="padding:4px 0;color:#64748b;">Full-duration validation of the best variant — the apples-to-apples comparison against the baseline.</td></tr>' +
+                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">Cache-Sticky Balanced <span style="font-weight:400;color:#94a3b8;">(opt-baseline · screen)</span></td><td style="padding:4px 0;color:#64748b;">llm-d optimized-baseline guide: affinity filter gates to <em>cache-warm</em> pods, then a single load scorer (token-load for prefill-bound, active-request for decode-bound) picks the least-loaded survivor.</td></tr>' +
+                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">Weighted Stack — Max Pick <span style="font-weight:400;color:#94a3b8;">(weighted-max · screen)</span></td><td style="padding:4px 0;color:#64748b;">Multi-scorer weighted ranking with smart-derived weights and the deterministic <em>max-score</em> picker.</td></tr>' +
+                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">Weighted Stack — Randomized <span style="font-weight:400;color:#94a3b8;">(weighted-rand · screen)</span></td><td style="padding:4px 0;color:#64748b;">Same weighted stack with the probabilistic <em>weighted-random</em> picker — spreads load instead of always picking the argmax.</td></tr>' +
+                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">Your Preset (control) <span style="font-weight:400;color:#94a3b8;">(preset · screen)</span></td><td style="padding:4px 0;color:#64748b;">The user-selected preset structure — control arm for the screening phase.</td></tr>' +
+                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">Ablations <span style="font-weight:400;color:#94a3b8;">(abl-* · ablate)</span></td><td style="padding:4px 0;color:#64748b;">One-at-a-time plugin add/remove on the screening winner. Removals first (Filter Off, Session Off — does the winner\'s structure actually pay?); then additions (session-affinity, no-hit-lru, kv-cache, LoRA-affinity A/B).</td></tr>' +
+                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">Weight Tuning <span style="font-weight:400;color:#94a3b8;">(w-* · weight)</span></td><td style="padding:4px 0;color:#64748b;">Coordinate-descent moves: ±1 on the top scorer weights, or the affinity threshold / load weight for filter compositions (e.g. <code>w-thr-0.6</code> → Affinity Threshold → 0.6).</td></tr>' +
+                '<tr><td style="padding:4px 12px 4px 0;vertical-align:top;white-space:nowrap;font-weight:600;color:#1e293b;">Final Validation <span style="font-weight:400;color:#94a3b8;">(final-* · final)</span></td><td style="padding:4px 0;color:#64748b;">Full-duration re-run of the best screening variant — the apples-to-apples comparison against the baseline (e.g. <code>final-opt-baseline</code> → Final Validation: Cache-Sticky Balanced).</td></tr>' +
                 '</table></div>';
 
             // Summary cards
@@ -47,7 +100,8 @@
                 : (_objectiveOf(a) <= _objectiveOf(b) ? a : b)) : null;
             if (bestTrial) {
             s += '<div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; padding:12px 20px;">';
-            s += `<div style="background:#f0fdf4; border-radius:10px; padding:16px; text-align:center; border:1px solid #bbf7d0;"><div style="font-size:1.5em; font-weight:800; color:#059669;">${_esc(bestTrial.name)}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Best Strategy</div></div>`;
+            var _bestF = _eppFriendlyFromEntry(bestTrial);
+            s += `<div style="background:#f0fdf4; border-radius:10px; padding:16px; text-align:center; border:1px solid #bbf7d0;" title="${_esc(_bestF.desc)}"><div style="font-size:1.25em; font-weight:800; color:#059669;">${_esc(_bestF.label)}</div><div style="color:#94a3b8; font-size:0.7em; margin-top:2px; font-family:monospace;">${_esc(_bestF.code)}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Best Strategy</div></div>`;
             s += `<div style="background:#f8fafc; border-radius:10px; padding:16px; text-align:center; border:1px solid #e2e8f0;"><div style="font-size:1.5em; font-weight:800; color:#1e293b;">${_esc(_objectiveOf(bestTrial) || 'N/A')} <span style="font-size:0.5em; color:#64748b;">${_isThroughput ? 'req/s' : 'ms'}</span></div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">${_isThroughput ? 'Throughput P90' : 'TTFT ' + _esc(String(_winnerPct).toUpperCase())}</div></div>`;
             s += `<div style="background:#f8fafc; border-radius:10px; padding:16px; text-align:center; border:1px solid #e2e8f0;"><div style="font-size:1.5em; font-weight:800; color:#1e293b;">${(bestTrial.structure && bestTrial.structure.tokens_per_second) ? Math.round(bestTrial.structure.tokens_per_second) + ' tok/s' : (bestTrial.throughput_p90 || 'N/A')}</div><div style="color:#64748b; font-size:0.82em; margin-top:4px;">Tokens/s</div></div>`;
             const bw = bestTrial.weights || {};
@@ -115,8 +169,10 @@
                     if (st.picker === 'weighted-random-picker') wStr += ' [wr]';
                     const durTag = t.duration ? ` <span style="color:#94a3b8;">(${_esc(t.duration)}s)</span>` : '';
                     const tokTag = t.structure && t.structure.tokens_per_second ? ` <span style="color:#059669;font-size:0.85em;">${Math.round(t.structure.tokens_per_second)} tok/s</span>` : '';
-const deltaTag = (t.delta_vs_baseline && !t.is_baseline) ? ` <span style="color:#7c3aed;font-size:0.85em;">[${_esc(t.delta_vs_baseline)}]</span>` : '';
-                    s += `<div>${icon} <strong>${_esc(t.name)}</strong> <span style="color:#94a3b8;font-size:0.85em;">[${_esc(t.phase || 'screen')}]</span> (${_esc(wStr)})${durTag}${deltaTag}: TTFT ${pctl.label}=${ttft}${ttftDelta}, ${(t.structure && t.structure.tokens_per_second) ? Math.round(t.structure.tokens_per_second) + ' tok/s' : tput + ' req/s'}${tputDelta}</div>`;
+                    const deltaTag = (t.delta_vs_baseline && !t.is_baseline) ? ` <span style="color:#7c3aed;font-size:0.85em;">[${_esc(t.delta_vs_baseline)}]</span>` : '';
+                    var _ff = _eppFriendlyFromEntry(t);
+                    var _codeSub = ` <span style="color:#94a3b8;font-family:monospace;font-size:0.78em;" title="${_esc(_ff.desc)}">(${_esc(_ff.code)})</span>`;
+                    s += `<div title="${_esc(_ff.desc)}">${icon} <strong>${_esc(_ff.label)}</strong>${_codeSub} <span style="color:#94a3b8;font-size:0.78em;">[${_esc(t.phase || 'screen')}]</span> <span style="color:#64748b;">(${_esc(wStr)})</span>${durTag}${deltaTag}: TTFT ${pctl.label}=${ttft}${ttftDelta}, ${(t.structure && t.structure.tokens_per_second) ? Math.round(t.structure.tokens_per_second) + ' tok/s' : tput + ' req/s'}${tputDelta}</div>`;
                 });
                 s += '</div>';
             });
@@ -147,14 +203,20 @@ const deltaTag = (t.delta_vs_baseline && !t.is_baseline) ? ` <span style="color:
                 if (e.manifest_types && e.manifest_types.length > 0) {
                     ml = e.manifest_types.map(t => `<a href="/api/run/${_escPath(ctx.runId)}/config/${_escPath(e.test_id)}/manifest/${_escPath(t)}" style="color:#7c3aed;text-decoration:none;font-size:11px;padding:2px 6px;background:#f5f3ff;border-radius:4px;border:1px solid #c4b5fd;display:inline-block;">${_esc(t)}</a>`).join(' ');
                 }
-                const label = isBase ? `<span style="color:#94a3b8;">${_esc(e.name)}</span>` : `<strong>${_esc(e.name)}</strong>`;
+                var _ef = _eppFriendlyFromEntry(e);
+                var _labelHtml;
+                if (isBase) {
+                    _labelHtml = `<div style="font-weight:600;color:#1e293b;" title="${_esc(_ef.desc)}">${_esc(_ef.label)}</div><div style="color:#94a3b8;font-size:0.72em;font-family:monospace;">${_esc(_ef.code)}</div>`;
+                } else {
+                    _labelHtml = `<div style="font-weight:700;color:#1e293b;" title="${_esc(_ef.desc)}">${_esc(_ef.label)}</div><div style="color:#94a3b8;font-size:0.72em;font-family:monospace;">${_esc(_ef.code)}</div>`;
+                }
                 const deltaStr = e.delta_vs_baseline
-                    ? `<span style="font-family:monospace;font-size:0.85em;color:#7c3aed;">${_esc(e.delta_vs_baseline)}</span>`
+                    ? `<span style="font-family:monospace;font-size:0.85em;color:#7c3aed;" title="What changed vs baseline">${_esc(e.delta_vs_baseline)}</span>`
                     : (isBase ? '<span style="color:#94a3b8;">—</span>' : '');
                 const tokCell = e.structure && e.structure.tokens_per_second
                     ? `<strong>${Math.round(e.structure.tokens_per_second)}</strong>`
                     : '—';
-                s += `<tr${cls}><td>${label}</td><td>${phaseBadge}</td><td>${_esc(wStr)}${pickerBadge}</td><td>${deltaStr}</td><td sort-num="${e.structure && e.structure.tokens_per_second || 0}">${tokCell}</td>`;
+                s += `<tr${cls}><td>${_labelHtml}</td><td>${phaseBadge}</td><td><span title="${_esc('Routing Composition: ' + wStr)}">${_esc(wStr)}</span>${pickerBadge}</td><td>${deltaStr}</td><td sort-num="${e.structure && e.structure.tokens_per_second || 0}">${tokCell}</td>`;
                 s += `<td sort-num="${e.ttft_p50 || 0}">${e.ttft_p50 ?? na}</td><td sort-num="${e.ttft_p90 || 0}">${e.ttft_p90 ?? na}</td><td sort-num="${e.ttft_p95 || 0}">${e.ttft_p95 ?? na}</td><td sort-num="${e.ttft_p99 || 0}">${e.ttft_p99 ?? na}</td>`;
                 s += `<td sort-num="${e.itl_p90 || 0}">${e.itl_p90 ?? na}</td><td>${ml}</td></tr>`;
             });
@@ -163,11 +225,12 @@ const deltaTag = (t.delta_vs_baseline && !t.is_baseline) ? ` <span style="color:
             // Legend — composition notation, icons, phases
             s += `<div style="padding:10px 16px; margin:0 20px 12px; font-size:0.78em; line-height:1.8; color:#64748b; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px;">
                 <div style="font-weight:600; color:#475569; margin-bottom:2px;">Legend</div>
-                <div><b>Icons:</b> 📊 your config as-run (reference row) &nbsp;·&nbsp; 🔧 search-generated variant &nbsp;·&nbsp; highlighted row = best variant (lowest objective TTFT, ${_winnerPct.toUpperCase()})</div>
-                <div><b>Phases:</b> screen = short ranking run &nbsp;·&nbsp; ablate = plugin added/removed from the winner &nbsp;·&nbsp; weight = scorer weight moved &nbsp;·&nbsp; final = full-duration validation of the winner</div>
-                <div><b>Composition:</b> "affinity-filter + scorer×W" — the prefix-cache-affinity-filter gates requests to cache-warm pods, then the scorer ranks survivors with weight W (omitted W = 1.0; "load" = token-load-scorer)</div>
-                <div><b>Picker</b> (final stage, chooses the pod): <b>max pick</b> = max-score-picker, always takes the highest-scored pod &nbsp;·&nbsp; <b>w-rand pick</b> = weighted-random-picker, random pick weighted by score</div>
-                <div><b>Weighted stack:</b> "a:b:c:d" = prefix-cache : kv-cache : queue : active-request scorer weights ("off" = disabled)</div>
+                <div><b>Strategy:</b> human label (e.g. “Cache-Sticky Balanced”) + muted <code>code</code> in monospace. Hover any strategy for its rationale (“why this variant exists”). The <code>code</code> is the internal id kept for logs and API correlation.</div>
+                <div><b>Routing Composition:</b> the actual EPP plugin wiring that ran. “affinity-filter + scorer×W” = prefix-cache-affinity-filter gates to cache-warm pods, then the scorer ranks survivors with weight W (omitted W = 1.0; “load” = token-load-scorer). “a:b:c:d” = prefix-cache : kv-cache : queue : active-request weights (“off” = disabled).</div>
+                <div><b>Δ vs Baseline:</b> compact diff of what changed relative to the baseline row (e.g. <code>+filter</code>, <code>kv-cache 2→3</code>, <code>picker max→w-rand</code>).</div>
+                <div><b>Phase:</b> <span style="background:#7c3aed;color:white;padding:1px 5px;border-radius:3px;font-size:0.85em;">screen</span> short ranking run &nbsp;·&nbsp; <span style="background:#d97706;color:white;padding:1px 5px;border-radius:3px;font-size:0.85em;">ablate</span> plugin added/removed from the winner &nbsp;·&nbsp; <span style="background:#0891b2;color:white;padding:1px 5px;border-radius:3px;font-size:0.85em;">weight</span> scorer weight moved &nbsp;·&nbsp; <span style="background:#059669;color:white;padding:1px 5px;border-radius:3px;font-size:0.85em;">final</span> full-duration validation of the winner</div>
+                <div><b>Picker</b> (final stage, chooses the pod): <b>max pick</b> = max-score-picker (always highest score) &nbsp;·&nbsp; <b>w-rand pick</b> = weighted-random-picker (random weighted by score)</div>
+                <div><b>Icons:</b> 📊 baseline reference &nbsp;·&nbsp; 🔧 search variant &nbsp;·&nbsp; highlighted row = best variant (lowest ${_winnerPct.toUpperCase()})</div>
                 <div><b>Tok/s:</b> total tokens (prompt+output) ÷ benchmark elapsed time — window-exact and comparable across all rows</div>
             </div>`;
 
@@ -179,7 +242,9 @@ const deltaTag = (t.delta_vs_baseline && !t.is_baseline) ? ` <span style="color:
                 pctls.forEach(pctl => {
                     const el = document.getElementById(`${eppCardId}-${pctl.key}${_sfx}`);
                     if (!el) return;
-                    const xLabels = trials.map(t => t.name);
+                    const xLabels = trials.map(t => _eppFriendlyFromEntry(t).label);
+                    const xCodes = trials.map(t => _eppFriendlyFromEntry(t).code);
+                    // keep mapping for hover: friendly label is x, code available via customdata
                     const latencies = trials.map(t => t[`ttft_${pctl.key}`]);
                     const throughputs = trials.map(t => (t.structure && t.structure.tokens_per_second) || t.throughput_mean || t.throughput_p90);
                     const bestIdx = bestTrial ? trials.indexOf(bestTrial) : -1;
@@ -194,11 +259,13 @@ const deltaTag = (t.delta_vs_baseline && !t.is_baseline) ? ` <span style="color:
                          line: {color: pctl.color, width: 3, shape: 'spline'},
                          marker: {color: markerColors, size: 12, symbol: 'circle', line: {width: 2, color: 'white'}},
                          text: latText, textposition: 'top center', textfont: {size: 14, color: pctl.color},
+                         customdata: xCodes, hovertemplate: `<b>%{x}</b><br><span style="font-family:monospace;font-size:0.85em;">%{customdata}</span><br>TTFT ${pctl.label}: %{y:.0f}ms<extra></extra>`,
                          fill: 'tozeroy', fillcolor: pctl.color + '14'},
                         {x: xLabels, y: throughputs, name: `Tokens/s`, type: 'scatter', mode: 'lines+markers+text', yaxis: 'y2',
                          line: {color: '#f59e0b', width: 3, shape: 'spline'},
                          marker: {color: '#f59e0b', size: 10, symbol: 'diamond', line: {width: 2, color: 'white'}},
-                         text: tputText, textposition: 'bottom center', textfont: {size: 13, color: '#f59e0b'}},
+                         text: tputText, textposition: 'bottom center', textfont: {size: 13, color: '#f59e0b'},
+                         customdata: xCodes, hovertemplate: `<b>%{x}</b><br><span style="font-family:monospace;font-size:0.85em;">%{customdata}</span><br>Tokens/s: %{y:.0f}<extra></extra>`},
                     ];
                     if (bestIdx >= 0) {
                         traces.push({x: [xLabels[bestIdx]], y: [latencies[bestIdx]], name: 'Best EPP', type: 'scatter', mode: 'markers',
@@ -251,13 +318,16 @@ const deltaTag = (t.delta_vs_baseline && !t.is_baseline) ? ` <span style="color:
                 const wlNames = [];
                 trials.forEach(t => (t.workloads || []).forEach(w => { if (!wlNames.includes(w.name)) wlNames.push(w.name); }));
                 const colors = ['#3b82f6', '#dc2626', '#059669', '#f59e0b', '#7c3aed'];
+                const _wlLabels = trials.map(t => _eppFriendlyFromEntry(t).label);
+                const _wlCodes = trials.map(t => _eppFriendlyFromEntry(t).code);
                 const traces = wlNames.map((wlName, i) => {
                     const vals = trials.map(t => {
                         const w = (t.workloads || []).find(w => w.name === wlName);
                         return w && w.e2e_latency_p90 != null ? w.e2e_latency_p90 : null;
                     });
                     return {
-                        x: trials.map(t => t.name), y: vals, name: wlName,
+                        x: _wlLabels, y: vals, name: wlName,
+                        customdata: _wlCodes, hovertemplate: `<b>%{x}</b><br><span style="font-family:monospace;font-size:0.85em;">%{customdata}</span><br>${wlName} E2E P90: %{y:.1f}s<extra></extra>`,
                         type: 'scatter', mode: 'lines+markers+text',
                         text: vals.map(v => v != null ? v.toFixed(1) + 's' : ''),
                         textposition: 'top center', textfont: {size: 11, color: colors[i % colors.length]},

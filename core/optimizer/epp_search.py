@@ -949,3 +949,128 @@ def describe_config_delta(base_weights: Dict, base_structure: Dict, var_weights:
         parts.append(f"picker {short(bp)}→{short(vp)}")
 
     return " ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Human-readable EPP strategy labels (report UX)
+# ---------------------------------------------------------------------------
+
+EPP_FRIENDLY_MAP = {
+    "opt-baseline": ("Cache-Sticky Balanced", "Affinity filter gates to cache-warm pods, then a single load scorer picks the least-loaded survivor", "screen"),
+    "weighted-max": ("Weighted Stack — Max Pick", "Multi-scorer weighted ranking with deterministic max-score picker", "screen"),
+    "weighted-rand": ("Weighted Stack — Randomized", "Same weighted stack with probabilistic weighted-random picker to spread load", "screen"),
+    "preset": ("Your Preset (control)", "Your selected preset as the control arm for the screening phase", "screen"),
+}
+
+EPP_ABLATION_MAP = {
+    "abl-filter-off": ("Ablation: Filter Off", "Remove the affinity filter — does stickiness actually pay, or is the load scorer doing all the work?"),
+    "abl-session-off": ("Ablation: Session Affinity Off", "Remove session pin — is it buying anything at this pod count?"),
+    "abl-session": ("Ablation: + Session Affinity", "Add session-affinity filter for multi-turn / stateful workloads"),
+    "abl-nohit-lru": ("Ablation: + Cold-Request Spread", "Add no-hit-lru scorer to spread cache growth from cold requests"),
+    "abl-kv": ("Ablation: + KV-Cache Balance", "Add kv-cache-utilization signal to spread memory pressure"),
+    "abl-lora-half": ("Ablation: LoRA Affinity Halved", "Halve the LoRA-affinity weight — adapter locality sensitivity test"),
+    "abl-lora-off": ("Ablation: LoRA Affinity Off", "Disable LoRA-affinity — adapter locality sensitivity test"),
+    "abl-token-load": ("Ablation: + Token-Load Scorer", "Prefill-bound: add token-load scorer for uncached token cost"),
+    "abl-active-req": ("Ablation: + Active-Request Scorer", "Decode-bound: add active-request scorer for load spreading"),
+}
+
+_SCORER_PRETTY = {
+    "prefix cache": "Prefix-Cache",
+    "prefix_cache": "Prefix-Cache",
+    "kv cache": "KV-Cache",
+    "kv_cache": "KV-Cache",
+    "kv": "KV-Cache",
+    "queue": "Queue Depth",
+    "active request": "Active Requests",
+    "active_request": "Active Requests",
+    "active-req": "Active Requests",
+    "token load": "Token Load",
+    "token_load": "Token Load",
+    "token-load": "Token Load",
+    "lora affinity": "LoRA Affinity",
+    "lora_affinity": "LoRA Affinity",
+    "lora-affinity": "LoRA Affinity",
+    "session affinity": "Session Affinity",
+    "session_affinity": "Session Affinity",
+    "no hit lru": "No-Hit LRU",
+    "no_hit_lru": "No-Hit LRU",
+    "load aware": "Load-Aware",
+}
+
+
+def epp_friendly_info(name: str) -> Dict[str, str]:
+    """Human-readable label for an EPP strategy code name.
+
+    Returns {label, desc, kind, code} where `code` is the original internal
+    id kept as a muted subtitle/tooltip. Covers all archetypes, ablations,
+    weight moves and final validations. Unknown names are prettified.
+    """
+    if not name:
+        return {"label": "—", "desc": "", "kind": "unknown", "code": name}
+    raw = str(name).strip()
+    low = raw.lower()
+
+    # baseline row (inserted by report_analysis — not a spec name)
+    if low.startswith("baseline"):
+        return {
+            "label": "Baseline (pre-tuning)",
+            "desc": "Best deployment before EPP tuning — the reference row validated at full duration",
+            "kind": "baseline",
+            "code": raw,
+        }
+
+    # final validation — recurse to the inner archetype
+    if low.startswith("final-"):
+        inner = raw[6:]
+        inner_info = epp_friendly_info(inner)
+        return {
+            "label": f"Final Validation: {inner_info['label']}",
+            "desc": f"Full-duration re-run of “{inner_info['label']}” — apples-to-apples validation against the baseline",
+            "kind": "final",
+            "code": raw,
+        }
+
+    if low in EPP_FRIENDLY_MAP:
+        label, desc, kind = EPP_FRIENDLY_MAP[low]
+        return {"label": label, "desc": desc, "kind": kind, "code": raw}
+
+    if low in EPP_ABLATION_MAP:
+        label, desc = EPP_ABLATION_MAP[low]
+        return {"label": label, "desc": desc, "kind": "ablate", "code": raw}
+
+    # weight moves: w-<scorer>-<val>, w-load-*, w-thr-*
+    if low.startswith("w-"):
+        if low.startswith("w-thr-"):
+            val = raw[6:].replace("p", ".")
+            return {
+                "label": f"Tuned: Affinity Threshold → {val}",
+                "desc": f"Filter stickiness threshold adjusted to {val} (lower = looser, higher = stricter)",
+                "kind": "weight",
+                "code": raw,
+            }
+        if low.startswith("w-load-"):
+            val = raw[7:].replace("p", ".")
+            return {
+                "label": f"Tuned: Load Weight → {val}",
+                "desc": f"Filter composition load scorer weight tuned to {val}",
+                "kind": "weight",
+                "code": raw,
+            }
+        # generic w-<key>-<value> e.g. w-prefix-cache-2p5
+        import re as _re
+        m = _re.match(r"^w-(.+)-([0-9]+p[0-9]+|[0-9.]+)$", low)
+        if m:
+            key_raw = m.group(1)
+            val = m.group(2).replace("p", ".")
+            pretty = _SCORER_PRETTY.get(key_raw) or _SCORER_PRETTY.get(key_raw.replace("-", "_")) or key_raw.replace("-", " ").replace("_", " ").title()
+            return {
+                "label": f"Tuned: {pretty} → {val}",
+                "desc": f"Coordinate-descent move: {pretty} weight adjusted to {val}",
+                "kind": "weight",
+                "code": raw,
+            }
+        return {"label": f"Tuned: {raw[2:].replace('-', ' ').title()}", "desc": "Weight tuning move on the top scorer", "kind": "weight", "code": raw}
+
+    # fallback: prettify the code name
+    pretty = raw.replace("-", " ").replace("_", " ").title()
+    return {"label": pretty, "desc": "", "kind": "unknown", "code": raw}

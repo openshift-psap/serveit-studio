@@ -2215,8 +2215,16 @@ class ReportAnalyzer:
                     return round(val * 1000, 2) if val and val > 0 else None
                 def _ttft(value, percentile):
                     return round(value, 2) if value else _prom_ttft_ms(percentile)
+                try:
+                    from core.optimizer.epp_search import epp_friendly_info as _epp_friendly
+                    _fi = _epp_friendly(name)
+                except Exception:
+                    _fi = {'label': name, 'desc': '', 'kind': phase, 'code': name}
                 entry = {
                     'name': name,
+                    'display_name': _fi.get('label', name),
+                    'display_desc': _fi.get('desc', ''),
+                    'display_kind': _fi.get('kind', phase),
                     'phase': phase,
                     'structure': structure,
                     'test_id': r.config_name,
@@ -2414,8 +2422,16 @@ class ReportAnalyzer:
                             _baseline_manifest_types = list(_bmj.loads(best.manifests_yaml).keys())
                         except Exception:
                             pass
+                    try:
+                        from core.optimizer.epp_search import epp_friendly_info as _epp_friendly2
+                        _bfi = _epp_friendly2(f'baseline ({weights_source})')
+                    except Exception:
+                        _bfi = {'label': f'Baseline ({weights_source})', 'desc': '', 'kind': 'baseline', 'code': f'baseline ({weights_source})'}
                     baseline_entry = {
                         'name': f'baseline ({weights_source})',
+                        'display_name': _bfi.get('label', 'Baseline'),
+                        'display_desc': _bfi.get('desc', ''),
+                        'display_kind': 'baseline',
                         'test_id': best.config_name,
                         'config_name': best.display_label,
                         'ttft_p50': round(best.ttft_p50, 2) if best.ttft_p50 else None,
