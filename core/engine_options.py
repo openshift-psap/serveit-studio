@@ -348,13 +348,16 @@ def normalize_engine_map(raw: Any) -> Dict[str, Any]:
             advanced['_raw_flags'] = list(advanced.get('_raw_flags', [])) + flags
             continue
         if key == 'simulator':
-            sim = str(value).strip().lower()
-            if sim in ('aisim', 'blis', 'simulation', 'sim'):
-                wizard['use_blis'] = True
-            elif sim in ('real', 'gpu', 'live'):
-                wizard['use_blis'] = False
+            if isinstance(value, bool):
+                wizard['use_blis'] = bool(value)
             else:
-                warnings.append(f'engine.simulator: unrecognized {value!r} (expected aisim|blis|real); ignored')
+                sim = str(value).strip().lower()
+                if sim in ('aisim', 'blis', 'simulation', 'sim', 'true', 'yes', '1'):
+                    wizard['use_blis'] = True
+                elif sim in ('real', 'gpu', 'live', 'false', 'no', '0'):
+                    wizard['use_blis'] = False
+                else:
+                    warnings.append(f'engine.simulator: unrecognized {value!r} (expected true/false or blis/real); ignored')
             continue
         spec = lookup(key)
         if spec is None:

@@ -301,13 +301,16 @@ def _validate_recipe(recipe):
     sim_top = recipe.pop('simulator', None)
     top_sim_warning = None
     if sim_top is not None:
-        sim_norm = str(sim_top).strip().lower()
-        if sim_norm in ('aisim', 'blis', 'simulation', 'sim'):
-            recipe['use_blis'] = True
-        elif sim_norm in ('real', 'gpu', 'live'):
-            recipe['use_blis'] = False
+        if isinstance(sim_top, bool):
+            recipe['use_blis'] = bool(sim_top)
         else:
-            top_sim_warning = f'recipe.simulator: unrecognized {sim_top!r} (expected aisim|blis|real); ignored'
+            sim_norm = str(sim_top).strip().lower()
+            if sim_norm in ('aisim', 'blis', 'simulation', 'sim', 'true', 'yes', '1'):
+                recipe['use_blis'] = True
+            elif sim_norm in ('real', 'gpu', 'live', 'false', 'no', '0'):
+                recipe['use_blis'] = False
+            else:
+                top_sim_warning = f'recipe.simulator: unrecognized {sim_top!r} (expected true/false or blis/real); ignored'
 
     # Structured engine block: expand onto advanced_vllm + wizard normalization.
     engine_raw = recipe.get('engine')

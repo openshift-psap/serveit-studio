@@ -63,8 +63,8 @@ recipe:                                    # wizard-payload keys (see docs/recip
   # storage_class: serveit-local
 
   # Simulation — run without GPUs via BLIS (cpu-only, fast capacity planning)
-  # simulator: blis                        # blis | aisim | sim → BLIS; real | gpu | live → live GPUs
-  # blis_manual: true                      # describe the cluster manually; skips live scan when simulator is blis
+  # simulator: true                        # true → BLIS simulation; false → live GPUs (legacy: blis/aisim vs real/gpu)
+  # blis_manual: true                      # describe the cluster manually; skips live scan when simulator is true
   # blis_gpu_model: h200                    # catalog SKU (h200, h100, b200, gb200-nvl72, l40s, ...); VRAM from catalog, unknown→80GB warning
   # blis_gpus_per_node: 8                  # GPUs per simulated node (omit → catalog default)
   # blis_cluster_nodes: 4                  # number of simulated nodes (1 when omitted); total = nodes × gpus_per_node
