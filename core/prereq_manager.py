@@ -733,7 +733,7 @@ class PrereqManager:
                 else:
                     suffix, era = "", "legacy"
                 ver_label = f"{sched_tag} ({era} defaults)"
-                if architecture == "pd":
+                if architecture in ("pd", "ep"):
                     resources.append(("ConfigMap", f"prereq/gaie-configmap-default-pd{suffix}.yaml.j2"))
                     log(f"   Using llm-d {ver_label} default PD EPP configuration")
                 else:

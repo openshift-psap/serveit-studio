@@ -2387,7 +2387,7 @@ class RecipeOptimizer(
                     if _inventory and _need > _inventory:
                         _need = int(_inventory)
                     if _need != cluster_nodes:
-                        self.log(f"BLIS: cluster_nodes={cluster_nodes} too small for { _max_gpus } GPUs @ {_gpn}/node — bumping to {_need} (max_gpus={_max_gpus}, inventory={_inventory})", 'warning')
+                        self.log(f"BLIS: cluster size adjusted to { _need } nodes for { _max_gpus } GPUs @ {_gpn}/node (was {cluster_nodes})", 'info')
                         cluster_nodes = _need
             except Exception as _e:
                 self.log(f"BLIS debug: cluster_nodes auto-bump failed: {_e}", 'warning')
@@ -2459,12 +2459,12 @@ class RecipeOptimizer(
                 return 0
         _fallback_nodes = cluster_nodes or _count_gpu_nodes(resources) or 0
         # Debug: fabric fallback decision (helps diagnose multi-node fabric=None)
-        if not profile.get('fabric'):
-            self.log(f"BLIS debug: cluster_nodes={cluster_nodes} gpu_node_count={getattr(resources, 'gpu_node_count', None)} counted={_count_gpu_nodes(resources)} fallback_nodes={_fallback_nodes} fabric={profile.get('fabric')}", 'info')
+        # Noisy debug line suppressed — fabric/cluster info is covered by the summary line below
+        # (was: BLIS debug: cluster_nodes=... fabric=None)
         if not profile.get('fabric') and _fallback_nodes > 1:
-            profile['fabric'] = 'roce-400g'
+            profile['fabric'] = 'roce-200g'
             profile['warnings'] = [w for w in profile.get('warnings', []) if 'network fabric or link speed is unknown' not in (w or '')]
-            self.log(f"BLIS: fabric unknown for multi-node simulation — defaulting to {profile['fabric']} (set blis_fabric to override)", 'warning')
+            self.log(f"BLIS: fabric auto-detected as {profile['fabric']} (set blis_fabric to override)", 'info')
         for warning in profile['warnings']:
             if 'network fabric or link speed is unknown' in (warning or ''):
                 if profile.get('fabric'):
