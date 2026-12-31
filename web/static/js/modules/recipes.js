@@ -1,8 +1,8 @@
 // recipes.js — Tested recipe library overlay
+const _escR = (typeof escapeHtml === 'function' ? escapeHtml : function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');});
 function loadRecipes() {
     const content = document.getElementById('recipes-content');
     content.innerHTML = '<div class="resume-empty">Loading recipes...</div>';
-    const _escR = (typeof escapeHtml === 'function' ? escapeHtml : function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');});
     fetch('/api/recipes')
         .then(r => r.json())
         .then(data => {
@@ -52,12 +52,12 @@ function renderRecipes(recipes) {
                     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
                         <span style="background:#eff6ff;color:#1d4ed8;border-radius:4px;padding:1px 8px;font-size:0.82em;">${_escR(r.model || '?')}</span>
                         <span style="background:#f5f3ff;color:#6d28d9;border-radius:4px;padding:1px 8px;font-size:0.82em;">goal: ${_escR(r.goal)}</span>
-                        ${r.min_gpus ? `<span style="background:#fff7ed;color:#c2410c;border-radius:4px;padding:1px 8px;font-size:0.82em;">≥${r.min_gpus} GPUs</span>` : ''}
+                        ${r.min_gpus ? `<span style="background:#fff7ed;color:#c2410c;border-radius:4px;padding:1px 8px;font-size:0.82em;">≥${_escR(r.min_gpus)} GPUs</span>` : ''}
                     </div>
                     ${evBits.length ? `<div style="color:#059669;font-size:0.82em;margin-top:6px;">${evBits.join(' · ')}</div>` : ''}
                     ${reasons}
                 </div>
-                <button class="apply-recipe-btn" data-recipe-id="${r.recipe_id}" ${r.available ? '' : 'disabled title="Cluster does not meet requirements"'}
+                <button class="apply-recipe-btn" data-recipe-id="${_escR(r.recipe_id)}" ${r.available ? '' : 'disabled title="Cluster does not meet requirements"'}
                     style="font-size:0.9em;padding:6px 16px;background:${r.available ? '#f0fdf4' : '#f5f5f5'};color:${r.available ? '#16a34a' : '#94a3b8'};border:1px solid ${r.available ? '#bbf7d0' : '#e2e8f0'};border-radius:6px;cursor:${r.available ? 'pointer' : 'not-allowed'};white-space:nowrap;">
                     ⚙️ Apply
                 </button>

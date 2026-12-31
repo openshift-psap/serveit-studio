@@ -201,6 +201,8 @@ def import_recipe_file(file_storage, hw=None) -> Dict:
     raw = file_storage.read()
     if not raw:
         raise ValueError('empty file')
+    if len(raw) > 512 * 1024:
+        raise ValueError('file exceeds 512KB limit')
     try:
         data = json.loads(raw)
     except Exception:
@@ -210,6 +212,10 @@ def import_recipe_file(file_storage, hw=None) -> Dict:
             raise ValueError(f'not valid JSON or YAML: {str(e)[:100]}')
     if not isinstance(data, dict):
         raise ValueError('file must contain a settings mapping')
+    # Hardening: reuse recipe-request guards for imported files (P1-1)
+    from core.recipe_request import _safe_content, _reject_sensitive
+    _safe_content(data)
+    _reject_sensitive(data)
     recipe = data if 'config' in data and isinstance(data['config'], dict) and data.get('recipe_id') else None
     config = dict(recipe['config']) if recipe else data
     if recipe and recipe.get('goal') and not config.get('goal') and not config.get('objective'):

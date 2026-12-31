@@ -178,8 +178,12 @@ def _validate_namespace(name):
 
 def _looks_inline_config(text: str) -> bool:
     """Detect an inline kubeconfig/credentials document smuggled into a path field."""
-    return ('\n' in text or '\r' in text or 'apiVersion' in text
-            or 'kind: Config' in text or text.lstrip().startswith('{'))
+    tl = text.lower()
+    return ('\n' in text or '\r' in text or 'apiversion' in tl
+            or 'kind:' in tl and 'config' in tl
+            or 'clusters:' in tl or 'users:' in tl or 'contexts:' in tl
+            or 'certificate-authority-data' in tl or 'client-key-data' in tl
+            or text.lstrip().startswith('{'))
 
 
 def _validate_target(target):

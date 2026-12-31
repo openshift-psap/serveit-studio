@@ -1,3 +1,4 @@
+var _escS = (typeof escapeHtml === 'function' ? escapeHtml : function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');});
 // settings.js — Advanced vLLM settings, TP pairs, PD search, EPP config, prefix cache
 
 // Max requests input
