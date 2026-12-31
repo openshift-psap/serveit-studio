@@ -1313,8 +1313,8 @@ function restoreConfigSummary() {
                         turns: active.turns, isl_stdev: active.isl_stdev, osl_stdev: active.osl_stdev,
                         use_blis: active.use_blis, skip_aggregated: active.skip_aggregated, skip_pd: active.skip_pd,
                         skip_ep: active.skip_ep, skip_dpep: active.skip_dpep, skip_pp: active.skip_pp, skip_tp16: active.skip_tp16,
-                        epp_benchmark: active.epp_benchmark, allow_asymmetric_tp: active.allow_asymmetric_tp, epp_preset: active.epp_preset,
-                        prefix_cache_hit_pct: active.prefix_cache_hit_pct, workload_mode: active.workload_mode
+                        epp_benchmark: active.epp_benchmark, allow_asymmetric_tp: active.allow_asymmetric_tp, epp_preset: active.epp_preset, epp_custom_enabled: active.epp_custom_enabled, epp_default_version: active.epp_default_version,
+                        advanced_vllm_custom_enabled: active.advanced_vllm_custom_enabled, prefix_cache_hit_pct: active.prefix_cache_hit_pct, workload_mode: active.workload_mode
                     };
                     _activeRunCache = { run: active, cfg: fallback };
                     _activeRunCacheTs = Date.now();
