@@ -138,7 +138,7 @@ function updateUIFromConfig() {
     // "also test this architecture", not "only test this one". Auto-migrate any
     // saved legacy Goal to full_coverage so an enabled PD toggle actually shows
     // up in the plan; the skip_* flags already capture the old intent.
-    var legacyGoals = { aggregated_only: 1, pd_only: 1, ep_only: 1, dpep_only: 1 };
+    var legacyGoals = { aggregated_only: 1, pd_only: 1, ep_only: 1, dpep_only: 1, ttft: 1, balanced: 1, throughput: 1 };
     // objective / optimization_goal are aliases that the server prefers over goal.
     // A stale alias (e.g. objective=aggregated_only from a Single Test while
     // goal=full_coverage) makes the plan silently drop PD/EP. Keep them aligned.

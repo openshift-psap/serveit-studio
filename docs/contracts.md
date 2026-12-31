@@ -86,7 +86,7 @@ The workload namespace is inherited from the deployment (`TARGET_NAMESPACE` env,
 | Key | Type | Notes |
 |---|---|---|
 | `mode` | string | **required**: `single_test` (one deployment + one benchmark) or `optimization` (full search: TP calibration → split search → winners) |
-| `objective` | string | optimizer objective for `mode: optimization`. One of `ttft`, `throughput`, `full_coverage` (alias `balanced`), `aggregated_only`, `pd_only`, `ep_only`, `dpep_only`, `long_run`. Defaults to the recipe's `goal` |
+| `objective` | string | optimizer objective for `mode: optimization`. Canonical: `full_coverage`. Legacy aliases `ttft`, `throughput`, `balanced` (all → `full_coverage`), plus `aggregated_only`, `pd_only`, `ep_only`, `dpep_only`, `long_run`. Defaults to the recipe's `goal` |
 | `max_gpus` | int | hard ceiling for this request (1–4096) |
 | `cleanup` | bool | defaults `true`. Tears the deployment down after the run |
 | `dry_run` | bool | defaults `false`. `true` = validate + scan + feasibility report; **nothing is deployed** |

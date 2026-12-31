@@ -99,7 +99,7 @@ def build_optimizer_config(request: RecipeRequest,
     goal = str(goal).strip().lower()
     if request.mode == 'single_test':
         goal = 'single_test'
-    elif goal == 'balanced':
+    elif goal in ('balanced', 'ttft', 'throughput'):
         goal = 'full_coverage'
 
     num_users = _gi(wizard, 'num_users')

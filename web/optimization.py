@@ -796,8 +796,8 @@ def run_optimization_background(data):
                 except (ValueError, TypeError):
                     pass
         optimization_goal = _get("optimization_metric", "full_coverage", ui_key="goal") or "full_coverage"
-        if optimization_goal == "balanced":
-            optimization_goal = "full_coverage"  # legacy rename
+        if optimization_goal in ("balanced", "ttft", "throughput"):
+            optimization_goal = "full_coverage"  # legacy aliases
         stop_mode = _get("stop_mode", "duration")
         # Payloads carry `test_duration` (saved as `duration`). There is no
         # legacy alias — earlier builds that read `max_test_duration` silently
@@ -1264,21 +1264,15 @@ data:
                     ],
                 },
                 "ttft": {
-                    "label": "Response Time Priority (PD vs Aggregated)",
+                    "label": "Full Coverage (legacy: Response Time)",
                     "steps": [
-                        "Steps 2-3: Find optimal prefill/decode TP (exhaustive sweep)",
-                        "Steps 4-5: Mathematical resource sizing",
-                        "Step 7: Test feasible P/D splits near ideal ratio",
-                        "Step 8: Validate best PD vs equivalent Aggregated",
+                        "Legacy alias → Full Coverage (PD vs Aggregated steps)",
                     ],
                 },
                 "throughput": {
-                    "label": "Throughput Priority (EP vs Aggregated)",
+                    "label": "Full Coverage (legacy: Throughput)",
                     "steps": [
-                        "Steps 2-3: Find optimal TP for throughput (exhaustive sweep)",
-                        "Steps 4-5: EP configuration space enumeration",
-                        "Step 7: Test EP configurations at full workload",
-                        "Step 8: Validate best EP vs equivalent Aggregated",
+                        "Legacy alias → Full Coverage (EP vs Aggregated steps)",
                     ],
                 },
                 "full_coverage": {

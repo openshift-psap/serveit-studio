@@ -139,11 +139,12 @@ socket.on('connect', () => {
 });
 
 // Shared test-type labels — single source used by config.js / settings.js / resume.js
+// ttft/throughput/balanced are legacy aliases; all optimization is now Full Coverage.
 var GOAL_NAMES = {
     'full_coverage': 'Full Coverage',
     'balanced': 'Full Coverage',
-    'throughput': 'Throughput',
-    'ttft': 'Response Time',
+    'ttft': 'Full Coverage',
+    'throughput': 'Full Coverage',
     'aggregated_only': 'Aggregated Only',
     'pd_only': 'PD Only',
     'ep_only': 'EP Only',
@@ -152,8 +153,8 @@ var GOAL_NAMES = {
     'long_run': 'Soak Test'
 };
 
-var GOAL_COLORS = { ttft: '#3b82f6', throughput: '#f59e0b', full_coverage: '#10b981', balanced: '#10b981', 'aggregated_only': '#64748b', 'pd_only': '#8b5cf6', 'ep_only': '#0ea5e9', 'config_gen': '#06b6d4', 'single_test': '#64748b', 'long_run': '#92400e' };
-var GOAL_ICONS = { ttft: '&#9201;', throughput: '&#9889;', full_coverage: '&#9878;', balanced: '&#9878;', 'aggregated_only': '&#9634;', 'pd_only': '&#8644;', 'ep_only': '&#9881;', 'config_gen': '&#128221;', 'single_test': '&#9658;', 'long_run': '&#8987;' };
+var GOAL_COLORS = { ttft: '#10b981', throughput: '#10b981', full_coverage: '#10b981', balanced: '#10b981', 'aggregated_only': '#64748b', 'pd_only': '#8b5cf6', 'ep_only': '#0ea5e9', 'config_gen': '#06b6d4', 'single_test': '#64748b', 'long_run': '#92400e' };
+var GOAL_ICONS = { ttft: '&#9878;', throughput: '&#9878;', full_coverage: '&#9878;', balanced: '&#9878;', 'aggregated_only': '&#9634;', 'pd_only': '&#8644;', 'ep_only': '&#9881;', 'config_gen': '&#128221;', 'single_test': '&#9658;', 'long_run': '&#8987;' };
 
 // Legacy (pre-renumber) wizard step map — mirror of LEGACY_STEP_MAP in
 // web/realtime.py; keep both in sync until the 8-step schema is universal.

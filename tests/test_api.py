@@ -183,8 +183,16 @@ def test_goal_renamed_in_status(client):
 
 
 def test_goal_other_values_unchanged(client):
-    """Non-balanced goals should pass through unchanged."""
-    for goal in ['ttft', 'throughput', 'single_test', 'pd_only']:
+    """Non-balanced goals should pass through unchanged (legacy ttft/throughput → full_coverage)."""
+    # Legacy aliases now normalize to full_coverage
+    for goal in ['ttft', 'throughput']:
+        client.post('/api/config',
+            data=json.dumps({'goal': goal}),
+            content_type='application/json')
+        resp = client.get('/api/status')
+        cfg = resp.get_json().get('config', {})
+        assert cfg.get('goal') == 'full_coverage'
+    for goal in ['single_test', 'pd_only']:
         client.post('/api/config',
             data=json.dumps({'goal': goal}),
             content_type='application/json')

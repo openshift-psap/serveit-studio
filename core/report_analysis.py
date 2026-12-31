@@ -617,17 +617,14 @@ class ReportAnalyzer:
 
         goal_info = {
             'ttft': {
-                'name': 'Response Time',
-                'description': ('Minimized time-to-first-token across Aggregated inference and '
-                                'Prefill/Decode (PD) disaggregation — PD separates input '
-                                'processing from text generation so new requests don’t wait '
-                                'behind ongoing generation.'),
+                'name': 'Full Coverage',
+                'description': ('Legacy alias for Full Coverage — previously minimized time-to-first-token; '
+                                'now compared architectures end to end (Aggregated, PD, EP).'),
             },
             'throughput': {
-                'name': 'Throughput',
-                'description': ('Maximized requests per second across Aggregated inference and '
-                                'Expert Parallelism (EP) — EP serves MoE models with independent '
-                                'pods and expert-level prefill load balancing (EPLB).'),
+                'name': 'Full Coverage',
+                'description': ('Legacy alias for Full Coverage — previously maximized throughput; '
+                                'now compared architectures end to end (Aggregated, PD, EP).'),
             },
             'full_coverage': {
                 'name': 'Full Coverage',
