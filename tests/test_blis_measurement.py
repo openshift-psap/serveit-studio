@@ -80,8 +80,11 @@ def test_blis_result_records_simulated_fate_and_window(monkeypatch, tmp_path):
     assert not failed.guidellm_success and failed.request_errored == 1
 
     config.parallel_workloads = None
+    # Single-shape cache-hit is now allowed in BLIS (conservative: no shared
+    # prefix modeled, only sizing is cache-adjusted). Previously this was a
+    # hard failure that killed all 20+ optimization configs.
     result = optimizer._run_blis_test(config)
-    assert 'configured cache-hit percentage' in result.error_message
+    assert 'configured cache-hit percentage' not in (result.error_message or '')
 
     optimizer.config.prefix_cache_hit_pct = 0
     optimizer.config.use_corpus = True

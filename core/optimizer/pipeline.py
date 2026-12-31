@@ -2130,10 +2130,23 @@ class RecipeOptimizer(
                     and getattr(self.config, 'use_corpus', False)
                     and not getattr(test_config, 'parallel_workloads', None)):
                 unsupported.append('corpus workload')
+            # BLIS can simulate cache-hit via workload-spec prefix groups (parallel
+            # shapes) and via EPP prefix_cache scorer; a single-shape
+            # synthetic workload with only a hit percentage has no explicit
+            # prefix length — run it without prefix sharing (conservative)
+            # rather than failing all 20+ optimization configs. The sizing
+            # estimate (Step 4) already cache-adjusts, so the plan is still
+            # valid; only the simulated hit rate is optimistic → warn once.
             if (getattr(self.config, 'dataset_source_mode', '') != 'wekatrace'
                     and getattr(self.config, 'prefix_cache_hit_pct', 0)
                     and not getattr(test_config, 'parallel_workloads', None)):
-                unsupported.append('configured cache-hit percentage')
+                if not getattr(self, '_blis_cache_hit_warned', False):
+                    self.log(
+                        f"BLIS: prefix_cache_hit_pct={self.config.prefix_cache_hit_pct}% "
+                        f"has no explicit prefix_tokens — simulating without "
+                        f"shared prefix (conservative); use parallel workloads "
+                        f"with prefix_tokens for exact cache modeling", "warning")
+                    self._blis_cache_hit_warned = True
         if int(getattr(test_config, 'turns', 1) or 1) > 1:
             unsupported.append('multi-turn workload')
         if any(getattr(test_config, key, None) is not None for key in
