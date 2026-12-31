@@ -191,7 +191,7 @@ function updateTabBar() {
         const el = document.createElement('div');
         el.className = 'report-tab' + (tab.id === activeTabId ? ' active' : '') + (tab.isComparison ? ' compare-tab' : '');
         const shortLabel = tab.isComparison ? 'Compare' : '#' + tab.runId;
-        const _escH = window.escapeHtml || window.ReportHelpers && window.ReportHelpers.escHtml || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');};
+        const _escH = window.escapeHtml || (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');};
         el.innerHTML = '<span class="tab-label" title="' + _escH(tab.label || '') + '">' + _escH(shortLabel) + '</span><span class="tab-close" data-tab-id="' + _escH(tab.id) + '">&times;</span>';
         el.addEventListener('click', (e) => {
             if (!e.target.classList.contains('tab-close')) switchReportTab(tab.id);
@@ -325,7 +325,8 @@ function renderEstimatorResults(results, suffix) {
 
     document.getElementById('est-results' + suffix).innerHTML = t;
 
-    var labels = results.map(function(r) { return r.config_name; });
+    var _escLbl = (window.ReportHelpers && window.ReportHelpers.escHtml) || (window.escapeHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');};
+    var labels = results.map(function(r) { return _escLbl(r.config_name); });
     var barColors = results.map(function(r) {
         var passes = r.ttft_meets !== false && r.itl_meets !== false;
         if (r.total_gpus === bestGpus && passes) return '#059669';

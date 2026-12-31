@@ -1586,13 +1586,13 @@ def _safe_generated_configs_path(run_id, config_name=None):
     base = Path('/mnt/storage/generated-configs').resolve()
     # run_id is int from URL converter — still validate canonicalization
     p = (base / str(int(run_id))).resolve()
-    if not str(p).startswith(str(base)):
+    if not p.is_relative_to(base):
         raise ValueError('invalid run_id path')
     if config_name is not None:
         if not re.fullmatch(r'[a-zA-Z0-9._-]{1,128}', config_name):
             raise ValueError('invalid config_name')
         p = (p / config_name).resolve()
-        if not str(p).startswith(str(base)):
+        if not p.is_relative_to(base):
             raise ValueError('invalid config path traversal')
     return str(p)
 

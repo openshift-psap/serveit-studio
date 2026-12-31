@@ -53,7 +53,7 @@ Benchmark job handoff contracts: [Integration Contracts — Benchmark Job](contr
 8. [Launcher MCP](#launcher-mcp)
 9. [Socket.IO Events](#socketio-events)
 10. [CLI Reference](#cli-reference)
-11. [Complete Examples](#end-to-end-examples)
+11. [Complete Examples](#complete-examples)
 
 ---
 

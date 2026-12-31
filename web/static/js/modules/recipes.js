@@ -2,6 +2,7 @@
 function loadRecipes() {
     const content = document.getElementById('recipes-content');
     content.innerHTML = '<div class="resume-empty">Loading recipes...</div>';
+    const _escR = (typeof escapeHtml === 'function' ? escapeHtml : function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');});
     fetch('/api/recipes')
         .then(r => r.json())
         .then(data => {
@@ -10,7 +11,7 @@ function loadRecipes() {
             filterRecipes();
         })
         .catch(err => {
-            content.innerHTML = `<div class="resume-empty">Failed to load recipes: ${err.message}</div>`;
+            content.innerHTML = `<div class="resume-empty">Failed to load recipes: ${typeof _escR !== 'undefined' ? _escR(err.message) : String(err.message==null?'':err.message).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}</div>`;
         });
 }
 
@@ -36,21 +37,21 @@ function renderRecipes(recipes) {
             ? '<span style="background:#f0fdf4;color:#16a34a;border:1px solid #bbf7d0;border-radius:4px;padding:1px 8px;font-size:0.85em;">✓ Available</span>'
             : '<span style="background:#fef2f2;color:#dc2626;border:1px solid #fecaca;border-radius:4px;padding:1px 8px;font-size:0.85em;">✗ Unavailable</span>';
         const reasons = (r.unavailable_reasons || [])
-            .map(x => `<div style="color:#dc2626;font-size:0.85em;">• ${x}</div>`).join('');
+            .map(x => `<div style="color:#dc2626;font-size:0.85em;">• ${_escR(x)}</div>`).join('');
         const ev = r.evidence || {};
         const evBits = [];
-        if (ev.tested_on) evBits.push(`Tested: ${ev.tested_on}`);
-        if (ev.source) evBits.push(`Source: ${ev.source}`);
-        if (ev.results) evBits.push(`Results: ${JSON.stringify(ev.results)}`);
+        if (ev.tested_on) evBits.push(`Tested: ${_escR(ev.tested_on)}`);
+        if (ev.source) evBits.push(`Source: ${_escR(ev.source)}`);
+        if (ev.results) evBits.push(`Results: ${_escR(JSON.stringify(ev.results))}`);
         html += `
         <div style="border:1px solid #e2e8f0;border-radius:10px;padding:16px 18px;margin-bottom:12px;background:${r.available ? '#ffffff' : '#fafafa'};">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;">
                 <div style="flex:1;">
-                    <div style="font-weight:700;font-size:1.05em;color:#1e293b;">${r.name}</div>
-                    <div style="color:#64748b;font-size:0.88em;margin-top:4px;line-height:1.5;">${r.description || ''}</div>
+                    <div style="font-weight:700;font-size:1.05em;color:#1e293b;">${_escR(r.name)}</div>
+                    <div style="color:#64748b;font-size:0.88em;margin-top:4px;line-height:1.5;">${_escR(r.description || '')}</div>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-                        <span style="background:#eff6ff;color:#1d4ed8;border-radius:4px;padding:1px 8px;font-size:0.82em;">${r.model || '?'}</span>
-                        <span style="background:#f5f3ff;color:#6d28d9;border-radius:4px;padding:1px 8px;font-size:0.82em;">goal: ${r.goal}</span>
+                        <span style="background:#eff6ff;color:#1d4ed8;border-radius:4px;padding:1px 8px;font-size:0.82em;">${_escR(r.model || '?')}</span>
+                        <span style="background:#f5f3ff;color:#6d28d9;border-radius:4px;padding:1px 8px;font-size:0.82em;">goal: ${_escR(r.goal)}</span>
                         ${r.min_gpus ? `<span style="background:#fff7ed;color:#c2410c;border-radius:4px;padding:1px 8px;font-size:0.82em;">≥${r.min_gpus} GPUs</span>` : ''}
                     </div>
                     ${evBits.length ? `<div style="color:#059669;font-size:0.82em;margin-top:6px;">${evBits.join(' · ')}</div>` : ''}

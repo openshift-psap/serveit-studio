@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>Automated LLM inference optimization for Kubernetes</strong><br>
-  Find the optimal vLLM configuration for your hardware, model, and workload — automatically.
+  Find the best-tested vLLM configuration for your hardware, model, and workload — ranked by TTFT, throughput, and GPU cost for this exact cluster.
 </p>
 
 ---

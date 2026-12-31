@@ -903,8 +903,8 @@ function updateAutoEppPreview() {
                     badge = parts[0].trim();
                     body = parts.slice(1).join(':').trim();
                 }
-                var badgeHtml = badge ? '<span style="background:#ede9fe;color:#6d28d9;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #d8b4fe;flex-shrink:0;">' + badge + '</span>' : '';
-                return '<div style="display:flex;gap:8px;align-items:flex-start;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px;">' + badgeHtml + '<span style="color:#475569;font-size:0.92em;line-height:1.4;flex:1;">' + body + '</span></div>';
+                var badgeHtml = badge ? '<span style="background:#ede9fe;color:#6d28d9;font-size:0.80em;font-weight:700;padding:2px 6px;border-radius:999px;border:1px solid #d8b4fe;flex-shrink:0;">' + _escS(badge) + '</span>' : '';
+                return '<div style="display:flex;gap:8px;align-items:flex-start;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px;">' + badgeHtml + '<span style="color:#475569;font-size:0.92em;line-height:1.4;flex:1;">' + _escS(body) + '</span></div>';
             }).join('');
         }
     })

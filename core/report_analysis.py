@@ -122,7 +122,7 @@ def _is_report_arch_skipped(row, run_config):
                     d = json.loads(tc) if isinstance(tc, str) else tc
                     if isinstance(d, dict):
                         for kk in ('tensor_parallelism', 'prefill_tp', 'decode_tp', 'tp', 'pipeline_parallelism'):
-                            if d.get(kk) == 16:
+                            if d.get(kk) in (16, '16'):
                                 return True
                 except Exception:
                     pass
@@ -1970,16 +1970,21 @@ class ReportAnalyzer:
         all_results = self.build_all_results_table(_gated(results))
 
         # Embed generated configs so downloaded (offline) reports render too
+        # Filter by skip_* gates — disabled arch/TP must not surface in offline report
         _generated_configs = []
         if str(_run_goal).lower() == 'config_gen':
             import os as _os
+            import json as _json
             _cg_dir = f'/mnt/storage/generated-configs/{run_id}'
             try:
                 for _nm in sorted(_os.listdir(_cg_dir)):
                     _sp = _os.path.join(_cg_dir, _nm, 'config-summary.json')
                     if _os.path.isfile(_sp):
                         with open(_sp) as _f:
-                            _generated_configs.append(_json.load(_f))
+                            _gen = _json.load(_f)
+                            if _is_report_arch_skipped(_gen, _run_cfg):
+                                continue
+                            _generated_configs.append(_gen)
             except (OSError, ValueError):
                 _generated_configs = []
         recommendation = self.build_recommendation(run_id, results, loader.conn)
