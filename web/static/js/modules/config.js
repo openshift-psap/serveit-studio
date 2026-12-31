@@ -1213,7 +1213,13 @@ function updateGoalSummary(goal) {
     if (!el) return;
     var text;
     if (config && config.use_blis) {
-        text = 'Simulation (BLIS): the full configuration sweep runs without deploying anything — results are simulations.';
+        var BLIS_SUMMARY = {
+            full_coverage: 'Simulation (BLIS): the full configuration sweep is modelled without deploying anything — results are estimates.',
+            single_test: 'Simulation (BLIS): one exact configuration is modelled — no deployment, no GPUs.',
+            long_run: 'Simulation (BLIS): soak test is modelled as N cycles — no deployment, no GPUs.',
+            config_gen: 'Simulation (BLIS): configurations are rendered from the simulated cluster — nothing is deployed.'
+        };
+        text = BLIS_SUMMARY[goal] || ('Simulation (BLIS): ' + (GOAL_SUMMARY[goal] || 'modelled without deploying — results are estimates.'));
     } else {
         text = GOAL_SUMMARY[goal] || '';
     }

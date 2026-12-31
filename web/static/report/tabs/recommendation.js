@@ -140,9 +140,12 @@
         const gColors = window.GOAL_COLORS || { ttft: '#3b82f6', throughput: '#f59e0b', full_coverage: '#10b981', balanced: '#10b981' };
         const gIcons = window.GOAL_ICONS || { ttft: '&#9201;', throughput: '&#9889;', full_coverage: '&#9878;', balanced: '&#9878;' };
         const gc = (gColors && gColors[rec.goal]) || '#10b981';
+        var _rcRec = data.run_config || {};
+        var _isBlisRec = _rcRec.use_blis === 1 || _rcRec.use_blis === true || _rcRec.use_blis === '1' || _rcRec.use_blis === 'true';
+        var _goalLabelRec = _isBlisRec ? ('BLIS \u00b7 ' + (rec.goal_info.name || rec.goal || '')) : (rec.goal_info.name || rec.goal || '');
         s += `<div class="chart-card" style="border: 3px solid ${gc}; border-left: 8px solid ${gc};">`;
         s += `<div class="chart-card-header" style="background: ${gc}; color: white; font-size: 1.3em;">`;
-        s += `Deployment Recommendation <span style="font-size:0.7em;font-weight:400;opacity:0.85;">&mdash; ${_esc(rec.goal_info.name)}</span></div>`;
+        s += `Deployment Recommendation <span style="font-size:0.7em;font-weight:400;opacity:0.85;">&mdash; ${_esc(_goalLabelRec)}</span></div>`;
         s += `<div style="background:${gc}dd; color:white; padding:8px 20px; font-size:0.92em; display:flex; flex-wrap:wrap; gap:6px 20px;">`;
         s += `<span>Model: <strong>${_esc(rec.model)}</strong></span>`;
         var bCpt = rec.workload.chars_per_token || 4.5;

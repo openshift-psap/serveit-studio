@@ -106,12 +106,15 @@ function generateComparison() {
     });
     html += '</tr>';
 
-    // Goal
+    // Goal — mirror Type badge: BLIS · <Goal> when simulated
     html += '<tr><td><strong>Goal</strong></td>';
     runs.forEach(r => {
         const rec = r.data.recommendation || {};
+        const rc = r.data.run_config || {};
         const _goalNamesU = (typeof window !== 'undefined' && window.GOAL_NAMES) || {};
-        html += '<td>' + (_goalNamesU[rec.goal] || rec.goal || '-') + '</td>';
+        var _baseU = _goalNamesU[rec.goal] || rec.goal || '-';
+        var _isBlisU = rc.use_blis === 1 || rc.use_blis === true || rc.use_blis === '1' || rc.use_blis === 'true';
+        html += '<td>' + (_isBlisU ? 'BLIS \u00b7 ' + _baseU : _baseU) + '</td>';
     });
     html += '</tr>';
 
