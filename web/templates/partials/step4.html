@@ -1,18 +1,23 @@
                     <!-- Step 4: Test Plan -->
                     <div class="step-section" id="step4-section">
-                        <div class="step-hero">
-                            <div class="step-kicker"><span class="step-kicker-dot"></span> Step 4 · Test Plan</div>
-                            <h3 class="step-hero-title">Test Plan</h3>
-                            <p class="description step-hero-sub" id="preview-desc-benchmark">
-                                ServeIt will deploy and benchmark every supported architecture — Aggregated, Prefill-Decode Disaggregation, Expert Parallelism and Pipeline Parallelism —
-                                plus Data-Parallel + Expert-Parallel for DeepSeek-class MoE models. This is the full matrix for <strong>this model on this cluster</strong>. Counts marked
-                                <em>(estimate)</em> adapt after TP calibration; the rest are exact.
-                            </p>
-                            <p class="description step-hero-sub" id="preview-desc-blis" style="display:none;">
-                                ServeIt will <strong>simulate</strong> every supported architecture — Aggregated, Prefill-Decode Disaggregation and Expert Parallelism — with BLIS against a cluster model of <strong>this model on this cluster</strong>, plus Data-Parallel + Expert-Parallel for DeepSeek-class MoE models. Pipeline Parallelism cannot be mapped by the simulator and is excluded. Nothing is
-                                deployed; GPU·hours are zero. Unsupported settings are reported and excluded from the plan.
-                                Counts marked <em>(estimate)</em> adapt after TP calibration; the rest are exact.
-                            </p>
+                        <div class="step-hero" style="display:flex;justify-content:space-between;align-items:flex-start;gap:18px;">
+                            <div>
+                                <div class="step-kicker"><span class="step-kicker-dot"></span> Step 4 · Test Plan</div>
+                                <h3 class="step-hero-title">Test Plan</h3>
+                                <p class="description step-hero-sub" id="preview-desc-benchmark">
+                                    ServeIt will deploy and benchmark every supported architecture — Aggregated, Prefill-Decode Disaggregation, Expert Parallelism and Pipeline Parallelism —
+                                    plus Data-Parallel + Expert-Parallel for DeepSeek-class MoE models. This is the full matrix for <strong>this model on this cluster</strong>. Counts marked
+                                    <em>(estimate)</em> adapt after TP calibration; the rest are exact.
+                                </p>
+                                <p class="description step-hero-sub" id="preview-desc-blis" style="display:none;">
+                                    ServeIt will <strong>simulate</strong> every supported architecture — Aggregated, Prefill-Decode Disaggregation and Expert Parallelism — with BLIS against a cluster model of <strong>this model on this cluster</strong>, plus Data-Parallel + Expert-Parallel for DeepSeek-class MoE models. Pipeline Parallelism cannot be mapped by the simulator and is excluded. Nothing is
+                                    deployed; GPU·hours are zero. Unsupported settings are reported and excluded from the plan.
+                                    Counts marked <em>(estimate)</em> adapt after TP calibration; the rest are exact.
+                                </p>
+                            </div>
+                            <button id="rebuild-test-plan-btn" onclick="rebuildTestPlan()" title="Force a fresh test-plan recompute from the current model, cluster and toggles" style="flex-shrink:0;margin-top:6px;padding:9px 18px;background:#8b5cf6;color:white;border:none;border-radius:10px;font-size:15px;font-weight:600;cursor:pointer;transition:background 0.2s;">
+                                🔄 Rebuild Test Plan
+                            </button>
                         </div>
 
                         <div id="preview-plan-banner" style="background:#fff7ed;border:2px solid #f59e0b;border-radius:12px;padding:12px 16px;margin-bottom:16px;font-size:1.02em;color:#92400e;display:none;">

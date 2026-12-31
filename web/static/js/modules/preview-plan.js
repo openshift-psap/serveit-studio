@@ -289,6 +289,18 @@
         return true;
     }
 
+    window.rebuildTestPlan = function () {
+        // Explicit user request — bypass the _lastKey dedupe even if nothing
+        // appears to have changed (e.g. server-side cache stale after a toggle
+        // that the key doesn't cover, or a previous error left the preview blank).
+        var btn = document.getElementById('rebuild-test-plan-btn');
+        if (btn) { btn.disabled = true; btn.style.opacity = '0.6'; btn.textContent = 'Rebuilding…'; setTimeout(function(){ if(btn){btn.disabled=false;btn.style.opacity='1';btn.textContent='🔄 Rebuild Test Plan';}}, 1800); }
+        _lastKey = null;
+        if (_debounce) { clearTimeout(_debounce); _debounce = null; }
+        if (_previewResponseTimer) { clearTimeout(_previewResponseTimer); _previewResponseTimer = null; }
+        document.getElementById('preview-plan-error').style.display = 'none';
+        window.refreshTestPlanPreview();
+    };
     window.refreshTestPlanPreview = function () {
         if (_debounce) clearTimeout(_debounce);
         _debounce = setTimeout(function () {
