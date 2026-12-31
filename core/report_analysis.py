@@ -1106,6 +1106,7 @@ class ReportAnalyzer:
         charts = {}
 
         # --- TP Calibration Chart (Step 2 Decode / Step 3 Prefill) ---
+        def _fmt(v, fmt): return format(v, fmt) if v is not None else 'N/A'
         pareto_data = {'traces': [], 'pareto_table': []}
         if calibration_results:
             role_config = {
@@ -1120,7 +1121,6 @@ class ReportAnalyzer:
                 )
                 if not pts:
                     continue
-                def _fmt(v, fmt): return format(v, fmt) if v is not None else 'N/A'
                 hover = [
                     f"{r.display_label}<br>"
                     f"TP: {r.tensor_parallelism}<br>"

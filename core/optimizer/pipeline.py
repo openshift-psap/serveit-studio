@@ -2417,6 +2417,13 @@ class RecipeOptimizer(
             profile['warnings'] = [w for w in profile.get('warnings', []) if 'network fabric or link speed is unknown' not in (w or '')]
             self.log(f"BLIS: fabric unknown for multi-node simulation — defaulting to {profile['fabric']} (set blis_fabric to override)", 'warning')
         for warning in profile['warnings']:
+            if 'network fabric or link speed is unknown' in (warning or ''):
+                if profile.get('fabric'):
+                    continue
+                # Single-node topology doesn't use inter-node fabric — suppress noise
+                _nodes_for_fabric = _fallback_nodes if '_fallback_nodes' in locals() else (cluster_nodes or 0)
+                if _nodes_for_fabric <= 1:
+                    continue
             self.log(f"BLIS: {warning}", 'warning')
         self.log(f"BLIS cluster: hardware={profile['hardware']} gpus_per_node={profile['gpus_per_node']} "
                  f"host_memory_gib={profile['host_memory_gib']} fabric={profile['fabric']}", 'info')

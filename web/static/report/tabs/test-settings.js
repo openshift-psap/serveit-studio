@@ -46,7 +46,6 @@ try {
 
     });
     if (_blis) {
-        var _esc = function (t) { return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
         var _pre = 'background:#0f172a;color:#e2e8f0;border-radius:6px;padding:12px 14px;' +
                    'font-size:0.78em;line-height:1.5;overflow-x:auto;white-space:pre-wrap;word-break:break-all;margin:8px 0 0;';
         html += '<div class="chart-card" style="border-left:6px solid #0891b2;">' +
