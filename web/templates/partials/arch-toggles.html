@@ -57,25 +57,24 @@
     </div>
     <div class="arch-pick-axis" role="group" aria-label="Data-Parallel + Expert-Parallel (DP+EP) — DeepSeek-class MoE">
         <div class="arch-pick-axis-label">Separate axis — composes with either path</div>
-        <!-- Allow Asymmetric TP — lives in Test Plan so PD split choice is visible alongside DP+EP. Keep the same ids so the existing config/preview JS still toggles. -->
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;background:#fefce8;border:1px solid #fde68a;border-radius:8px;cursor:pointer;margin-bottom:10px;" onclick="var on=!document.getElementById('allow-asymmetric-tp').checked;document.getElementById('allow-asymmetric-tp').checked=on;config.allow_asymmetric_tp=on;var sw=document.getElementById('asymmetric-tp-switch');if(sw)sw.style.background=on?'#d97706':'#ccc';if(sw)sw.querySelector('span').style.transform=on?'translateX(18px)':'translateX(0)';var opt=document.getElementById('asymmetric-tp-options');if(opt)opt.style.display=on?'flex':'none';if(!on){config.asymmetric_allow_decode_gt_prefill=true;config.asymmetric_allow_prefill_gt_decode=true;}saveConfig();if(typeof refreshTestPlanPreview==='function')refreshTestPlanPreview();">
-            <div>
-                <div style="font-weight:600;font-size:0.95em;color:#92400e;">Allow Asymmetric TP</div>
-                <div style="font-size:0.85em;color:#a16207;margin-top:2px;">Prefill and decode may use different TP (e.g., P TP4 / D TP8). Expands PD pairs — some EP combos may still fail on NIXL block mismatch and are skipped.</div>
-            </div>
-            <input type="checkbox" id="allow-asymmetric-tp" style="display:none;">
-            <div id="asymmetric-tp-switch" style="width:40px;height:22px;background:#ccc;border-radius:11px;position:relative;transition:background-color 0.2s;flex-shrink:0;margin-left:16px;">
-                <span style="position:absolute;top:2px;left:2px;width:18px;height:18px;background:white;border-radius:50%;transition:transform 0.2s;box-shadow:0 1px 3px rgba(0,0,0,0.2);display:block;"></span>
-            </div>
-        </div>
-        <div id="asymmetric-tp-options" style="display:none;gap:8px;padding:8px 14px;background:#fffbeb;border:1px solid #fde68a;border-top:none;border-radius:0 0 8px 8px;margin-bottom:10px;">
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;padding:4px 8px;border-radius:6px;font-size:0.90em;color:#92400e;" onclick="event.stopPropagation();">
-                <input type="checkbox" id="asymmetric-decode-gt-prefill" checked onchange="config.asymmetric_allow_decode_gt_prefill=this.checked;saveConfig();" style="width:15px;height:15px;accent-color:#d97706;">
-                <span>Allow Decode TP &gt; Prefill TP <span style="color:#a16207;font-size:0.98em;">(e.g., P TP4 / D TP8)</span></span>
+        <!-- Allow Asymmetric TP — same palette as DP+EP (arch-pick). Keeps hidden compat ids for config.js. -->
+        <button type="button" class="arch-pick" id="asymmetric-tp-card" role="switch" aria-checked="false" onclick="window.toggleAsymmetricTp && window.toggleAsymmetricTp()" title="Allow prefill and decode to use different TP sizes (expands PD pairs)" style="width:100%;margin-bottom:10px;">
+            <span class="arch-pick-body">
+                <span class="arch-pick-name">Allow Asymmetric TP</span>
+                <span class="arch-pick-desc">Prefill and decode may use different TP (e.g., P TP4 / D TP8). Expands PD pairs — some EP combos may still fail on NIXL block mismatch and are skipped.</span>
+            </span>
+            <span class="arch-pick-knob-wrap" aria-hidden="true"><span class="arch-pick-knob"></span></span>
+        </button>
+        <input type="checkbox" id="allow-asymmetric-tp" style="display:none;">
+        <div id="asymmetric-tp-switch" style="display:none;"></div>
+        <div id="asymmetric-tp-options" style="display:none;gap:8px;padding:8px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 10px 10px;margin-bottom:10px;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;padding:4px 8px;border-radius:6px;font-size:0.90em;color:#334155;" onclick="event.stopPropagation();">
+                <input type="checkbox" id="asymmetric-decode-gt-prefill" checked onchange="config.asymmetric_allow_decode_gt_prefill=this.checked;saveConfig();" style="width:15px;height:15px;accent-color:#2A7B88;">
+                <span>Allow Decode TP &gt; Prefill TP <span style="color:#64748b;font-size:0.98em;">(e.g., P TP4 / D TP8)</span></span>
             </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;padding:4px 8px;border-radius:6px;font-size:0.90em;color:#92400e;" onclick="event.stopPropagation();">
-                <input type="checkbox" id="asymmetric-prefill-gt-decode" checked onchange="config.asymmetric_allow_prefill_gt_decode=this.checked;saveConfig();" style="width:15px;height:15px;accent-color:#d97706;">
-                <span>Allow Prefill TP &gt; Decode TP <span style="color:#a16207;font-size:0.98em;">(e.g., P TP8 / D TP4)</span></span>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;padding:4px 8px;border-radius:6px;font-size:0.90em;color:#334155;" onclick="event.stopPropagation();">
+                <input type="checkbox" id="asymmetric-prefill-gt-decode" checked onchange="config.asymmetric_allow_prefill_gt_decode=this.checked;saveConfig();" style="width:15px;height:15px;accent-color:#2A7B88;">
+                <span>Allow Prefill TP &gt; Decode TP <span style="color:#64748b;font-size:0.98em;">(e.g., P TP8 / D TP4)</span></span>
             </label>
         </div>
         <button type="button" class="arch-pick arch-pick-dpep active" data-arch="dpep" role="switch" aria-checked="true"

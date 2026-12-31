@@ -349,17 +349,19 @@ function updateUIFromConfig() {
     if (document.getElementById('allow-asymmetric-tp')) {
         var atpOn = config.allow_asymmetric_tp === true;
         document.getElementById('allow-asymmetric-tp').checked = atpOn;
-        var atpSw = document.getElementById('asymmetric-tp-switch');
-        if (atpSw) {
-            atpSw.style.background = atpOn ? '#d97706' : '#ccc';
-            atpSw.querySelector('span').style.transform = atpOn ? 'translateX(18px)' : 'translateX(0)';
+        // Legacy switch element is now hidden; restore is handled centrally by
+        // syncAsymmetricTpToggle (teal arch-pick palette, same as DP+EP).
+        if (typeof syncAsymmetricTpToggle === 'function') syncAsymmetricTpToggle();
+        else {
+            var atpOpts2 = document.getElementById('asymmetric-tp-options');
+            if (atpOpts2) atpOpts2.style.display = atpOn ? 'flex' : 'none';
+            var dgp2 = document.getElementById('asymmetric-decode-gt-prefill');
+            if (dgp2) dgp2.checked = config.asymmetric_allow_decode_gt_prefill !== false;
+            var pgd2 = document.getElementById('asymmetric-prefill-gt-decode');
+            if (pgd2) pgd2.checked = config.asymmetric_allow_prefill_gt_decode !== false;
+            var atpCard = document.getElementById('asymmetric-tp-card');
+            if (atpCard) { atpCard.classList.toggle('active', atpOn); atpCard.setAttribute('aria-checked', atpOn ? 'true' : 'false'); }
         }
-        var atpOpts = document.getElementById('asymmetric-tp-options');
-        if (atpOpts) atpOpts.style.display = atpOn ? 'flex' : 'none';
-        var dgp = document.getElementById('asymmetric-decode-gt-prefill');
-        if (dgp) dgp.checked = config.asymmetric_allow_decode_gt_prefill !== false;
-        var pgd = document.getElementById('asymmetric-prefill-gt-decode');
-        if (pgd) pgd.checked = config.asymmetric_allow_prefill_gt_decode !== false;
     }
 
     // Restore per-architecture toggles (default: all enabled)

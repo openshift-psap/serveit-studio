@@ -76,6 +76,32 @@
             });
         });
         if (typeof window.syncIntraNodePpToggle === 'function') window.syncIntraNodePpToggle();
+        if (typeof window.syncAsymmetricTpToggle === 'function') window.syncAsymmetricTpToggle();
+    };
+
+    window.toggleAsymmetricTp = function () {
+        config.allow_asymmetric_tp = !config.allow_asymmetric_tp;
+        if (!config.allow_asymmetric_tp) {
+            config.asymmetric_allow_decode_gt_prefill = true;
+            config.asymmetric_allow_prefill_gt_decode = true;
+        }
+        if (typeof saveConfig === 'function') saveConfig();
+        window.syncAsymmetricTpToggle();
+        window.refreshTestPlanPreview();
+    };
+
+    window.syncAsymmetricTpToggle = function () {
+        var card = document.getElementById('asymmetric-tp-card');
+        var cb = document.getElementById('allow-asymmetric-tp');
+        var opts = document.getElementById('asymmetric-tp-options');
+        var dgp = document.getElementById('asymmetric-decode-gt-prefill');
+        var pgd = document.getElementById('asymmetric-prefill-gt-decode');
+        var on = config.allow_asymmetric_tp === true;
+        if (card) { card.classList.toggle('active', on); card.setAttribute('aria-checked', on ? 'true' : 'false'); }
+        if (cb) cb.checked = on;
+        if (opts) opts.style.display = on ? 'flex' : 'none';
+        if (dgp) dgp.checked = config.asymmetric_allow_decode_gt_prefill !== false;
+        if (pgd) pgd.checked = config.asymmetric_allow_prefill_gt_decode !== false;
     };
 
     // Same-node PP opt-in (default off) — visible/enabled only while the PP
