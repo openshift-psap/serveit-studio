@@ -2339,6 +2339,21 @@ class RecipeOptimizer(
             cluster_nodes = resolve_simulation_nodes(
                 resources, selected_nodes,
                 getattr(self.config, 'blis_cluster_nodes', None))
+            # Fallback inference for real clusters where no explicit simulation
+            # node count was given but we have a multi-node GPU inventory
+            # (e.g., Fire Athena 2× H200). This lets the fabric fallback and
+            # override checks work without a manual node count.
+            if not cluster_nodes:
+                try:
+                    _gpu_nodes = getattr(resources, 'gpu_node_count', None)
+                    if _gpu_nodes and _gpu_nodes > 1:
+                        cluster_nodes = _gpu_nodes
+                    elif getattr(resources, 'nodes', None):
+                        _gpus = [n for n in getattr(resources, 'nodes', []) if getattr(n, 'gpus', 0) or getattr(n, 'gpus', None)]
+                        if len(_gpus) > 1:
+                            cluster_nodes = len(_gpus)
+                except Exception:
+                    pass
         except ValueError as exc:
             self.log(f"BLIS: cannot resolve cluster hardware: {exc}", 'error')
             return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
@@ -2347,7 +2362,7 @@ class RecipeOptimizer(
                               deployment_start_time=datetime.datetime.now().isoformat(), error_message=str(exc))
         requested_fabric = getattr(self.config, 'blis_fabric', None)
         if requested_fabric:
-            if cluster_nodes == 1 or cluster_nodes is None:
+            if cluster_nodes == 1:
                 msg = 'BLIS: a fabric override requires an explicit multi-node simulation (nodes must be verified)'
                 return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
                                   deployment_success=False, deployment_ready=False,
@@ -2394,7 +2409,10 @@ class RecipeOptimizer(
         # Fabric fallback: real clusters often report eth0 only (no RDMA visible to
         # the scanner) yet still have an inter-node fabric for BLIS pricing.
         # Without a fallback every multi-node scenario fails as fabric=None.
-        if not profile.get('fabric') and (cluster_nodes or 0) > 1:
+        # Infer multi-node from profile/gpu_node_count when simulation node count
+        # was not explicitly set.
+        _fallback_nodes = cluster_nodes or getattr(resources, 'gpu_node_count', 0) or 0
+        if not profile.get('fabric') and _fallback_nodes > 1:
             profile['fabric'] = 'roce-400g'
             profile['warnings'] = [w for w in profile.get('warnings', []) if 'network fabric or link speed is unknown' not in (w or '')]
             self.log(f"BLIS: fabric unknown for multi-node simulation — defaulting to {profile['fabric']} (set blis_fabric to override)", 'warning')
