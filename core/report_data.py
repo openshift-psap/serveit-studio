@@ -55,40 +55,87 @@ class TestResult:
     quality: str = 'ok'  # 'ok', 'warning', 'discard'
     profiles_blob: Optional[str] = None
 
+    # --- cached JSON dict helpers (avoid re-parsing 400KB blobs thousands of times) ---
+    @property
+    def _metrics_dict(self):
+        if hasattr(self, '_metrics_cache'):
+            return self._metrics_cache  # type: ignore[attr-defined]
+        try:
+            import json as _j
+            if isinstance(self.metrics_json, str):
+                v = _j.loads(self.metrics_json) if self.metrics_json else {}
+            elif isinstance(self.metrics_json, dict):
+                v = self.metrics_json
+            else:
+                v = {}
+        except Exception:
+            v = {}
+        if not isinstance(v, dict):
+            v = {}
+        object.__setattr__(self, '_metrics_cache', v)
+        return v
+
+    @property
+    def _test_config_dict(self):
+        if hasattr(self, '_test_config_cache'):
+            return self._test_config_cache  # type: ignore[attr-defined]
+        try:
+            import json as _j
+            if isinstance(self.test_config_json, str):
+                v = _j.loads(self.test_config_json) if self.test_config_json else {}
+            elif isinstance(self.test_config_json, dict):
+                v = self.test_config_json
+            else:
+                v = {}
+        except Exception:
+            v = {}
+        if not isinstance(v, dict):
+            v = {}
+        object.__setattr__(self, '_test_config_cache', v)
+        return v
+
+    @property
+    def _manifests_dict(self):
+        if hasattr(self, '_manifests_cache'):
+            return self._manifests_cache  # type: ignore[attr-defined]
+        try:
+            import json as _j
+            if isinstance(self.manifests_yaml, str):
+                v = _j.loads(self.manifests_yaml) if self.manifests_yaml else {}
+            elif isinstance(self.manifests_yaml, dict):
+                v = self.manifests_yaml
+            else:
+                v = {}
+        except Exception:
+            v = {}
+        if not isinstance(v, dict):
+            v = {}
+        object.__setattr__(self, '_manifests_cache', v)
+        return v
+
     @property
     def throughput_mean(self) -> Optional[float]:
         """Mean throughput from guidellm's measurement window (req/s)."""
-        if self.metrics_json:
-            try:
-                import json
-                return json.loads(self.metrics_json).get('throughput_mean')
-            except Exception:
-                pass
-        return None
+        try:
+            return self._metrics_dict.get('throughput_mean')
+        except Exception:
+            return None
 
     @property
     def cache_hit_pct(self) -> Optional[float]:
         """Prefix cache hit percentage from Prometheus metrics."""
-        if self.metrics_json:
-            try:
-                import json
-                mj = json.loads(self.metrics_json)
-                pm = mj.get('prometheus_metrics', {})
-                from core.cache_hit_ratio import prom_cache_hit_pct
-                return prom_cache_hit_pct(pm)
-            except Exception:
-                pass
-        return None
+        try:
+            pm = self._metrics_dict.get('prometheus_metrics', {}) or {}
+            from core.cache_hit_ratio import prom_cache_hit_pct
+            return prom_cache_hit_pct(pm)
+        except Exception:
+            return None
 
     def _metrics_val(self, key):
-        if self.metrics_json:
-            try:
-                import json
-                m = json.loads(self.metrics_json) if isinstance(self.metrics_json, str) else self.metrics_json
-                return m.get(key)
-            except Exception:
-                pass
-        return None
+        try:
+            return self._metrics_dict.get(key)
+        except Exception:
+            return None
 
     def _e2e_fallback(self, primary_key: str):
         """Return primary e2e value or the best available fallback.
@@ -109,8 +156,7 @@ class TestResult:
             if v2 is not None:
                 return v2
         try:
-            import json as _j
-            mj = _j.loads(self.metrics_json) if isinstance(self.metrics_json, str) else (self.metrics_json or {})
+            mj = self._metrics_dict
             pm = (mj.get('prometheus_metrics') or {}) if isinstance(mj, dict) else {}
             for pk in ('vllm_e2e_p90', 'vllm_e2e_p95', 'vllm_e2e_p99', 'vllm_e2e_p50'):
                 pv = pm.get(pk)

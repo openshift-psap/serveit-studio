@@ -28,23 +28,33 @@ def _report_row_usable(row):
         return False
     if getattr(row, 'quality', 'ok') == 'discard':
         return False
+    # Use cached dicts when available (ReportDataLoader rows have _test_config_dict)
     try:
-        cfg = json.loads(row.test_config_json) if isinstance(row.test_config_json, str) else row.test_config_json
+        cfg = getattr(row, '_test_config_dict', None)
+        if cfg is None:
+            cfg = json.loads(row.test_config_json) if isinstance(row.test_config_json, str) else row.test_config_json
+            if not isinstance(cfg, dict):
+                cfg = {}
     except (ValueError, TypeError):
         cfg = {}
     if isinstance(cfg, dict) and cfg.get('use_blis'):
         from core.blis import blis_evidence_trusted
-        # BLIS only ranks EP rows with explicit enable_dbo=False; anything else is untrusted.
         arch = (cfg.get('architecture') or '').lower()
         is_ep = arch in ('ep', 'dpep')
         if is_ep and cfg.get('enable_dbo') is not False:
             return False
         if not is_ep and cfg.get('enable_dbo'):
             return False
+        # Pass cached dicts to avoid re-parsing 400KB blobs
+        m = getattr(row, '_metrics_dict', None)
+        c = getattr(row, '_test_config_dict', None)
         return blis_evidence_trusted(
-            row.metrics_json, row.test_config_json)
+            m if m is not None else row.metrics_json,
+            c if c is not None else row.test_config_json)
     try:
-        metrics = json.loads(row.metrics_json) if isinstance(row.metrics_json, str) else row.metrics_json
+        metrics = getattr(row, '_metrics_dict', None)
+        if metrics is None:
+            metrics = json.loads(row.metrics_json) if isinstance(row.metrics_json, str) else row.metrics_json
     except (ValueError, TypeError, AttributeError):
         return False
     if not isinstance(metrics, dict):
@@ -52,10 +62,11 @@ def _report_row_usable(row):
     extra = metrics.get('additional_metrics') or {}
     if not isinstance(extra, dict):
         return False
-    # Mixed BLIS/tracker rows may carry fate without blis=true
     if 'fate' in extra:
         from core.blis import blis_evidence_trusted
-        return blis_evidence_trusted(metrics, row.test_config_json)
+        m = getattr(row, '_metrics_dict', None)
+        c = getattr(row, '_test_config_dict', None)
+        return blis_evidence_trusted(m if m is not None else metrics, c if c is not None else row.test_config_json)
     return True
 
 
@@ -823,19 +834,24 @@ class ReportAnalyzer:
         # --- Best config per percentile per architecture ---
         def _pctl_entry(r, ttft_field, tput_field):
             """Build a percentile entry dict from a result row."""
-            import json as _pj
             concurrency = None
-            if r.test_config_json:
-                try:
+            try:
+                concurrency = getattr(r, '_test_config_dict', {}).get('num_users') if hasattr(r, '_test_config_dict') else None
+                if concurrency is None and r.test_config_json:
+                    import json as _pj
                     concurrency = _pj.loads(r.test_config_json).get('num_users')
-                except Exception:
-                    pass
+            except Exception:
+                pass
             manifest_types = []
-            if r.manifests_yaml:
-                try:
-                    manifest_types = list(_pj.loads(r.manifests_yaml).keys())
-                except Exception:
-                    pass
+            try:
+                md = getattr(r, '_manifests_dict', None)
+                if md is not None:
+                    manifest_types = list(md.keys())
+                elif r.manifests_yaml:
+                    import json as _pj2
+                    manifest_types = list(_pj2.loads(r.manifests_yaml).keys())
+            except Exception:
+                pass
             ptp = r.prefill_tp or r.tensor_parallelism
             dtp = r.decode_tp or r.tensor_parallelism
             itl_field = ttft_field.replace('ttft_', 'itl_')
@@ -1582,28 +1598,32 @@ class ReportAnalyzer:
 
     def _get_concurrency(self, r):
         """Extract concurrency from metrics_json fallback."""
-        if r.metrics_json:
-            try:
+        try:
+            mj = getattr(r, '_metrics_dict', None)
+            if mj is None and r.metrics_json:
                 import json as _jc
                 mj = _jc.loads(r.metrics_json) if isinstance(r.metrics_json, str) else r.metrics_json
+            if isinstance(mj, dict):
                 return int(mj.get('concurrency_mean') or mj.get('concurrency_p50') or 0) or None
-            except Exception:
-                pass
+        except Exception:
+            pass
         return None
 
     def _get_output_tps(self, r):
         """Extract output_tps_mean from result object or metrics_json."""
         if getattr(r, 'output_tps_mean', None):
             return round(r.output_tps_mean, 2)
-        if r.metrics_json:
-            try:
+        try:
+            mj = getattr(r, '_metrics_dict', None)
+            if mj is None and r.metrics_json:
                 import json as _j
                 mj = _j.loads(r.metrics_json) if isinstance(r.metrics_json, str) else r.metrics_json
+            if isinstance(mj, dict):
                 v = mj.get('output_tps_mean')
                 if v:
                     return round(v, 2)
-            except Exception:
-                pass
+        except Exception:
+            pass
         return None
 
     def build_all_results_table(self, results):
@@ -1621,29 +1641,26 @@ class ReportAnalyzer:
         # Preserve test-execution order (DB id order from the loader) —
         # charts and tables should follow the run sequence, not metric rank
         for r in successful:
-            # Parse manifest types available for download
-            manifest_types = []
-            manifests_data = {}
-            if r.manifests_yaml:
+            # Parse manifest types available for download — use cached dicts
+            manifests_data = getattr(r, '_manifests_dict', {}) or {}
+            if not manifests_data and r.manifests_yaml:
                 try:
                     manifests_data = json.loads(r.manifests_yaml)
-                    manifest_types = list(manifests_data.keys())
                 except (json.JSONDecodeError, TypeError):
-                    pass
-
-            test_config = None
-            if r.test_config_json:
+                    manifests_data = {}
+            manifest_types = list(manifests_data.keys()) if isinstance(manifests_data, dict) else []
+            test_config = getattr(r, '_test_config_dict', None)
+            if test_config is None and r.test_config_json:
                 try:
                     test_config = json.loads(r.test_config_json)
                 except (json.JSONDecodeError, TypeError):
-                    pass
+                    test_config = None
 
-            # Parse EPP weights from the archived configmap for display
+            # Parse EPP weights from the archived configmap for display — use cached manifests dict
             epp_deployed = None
             try:
                 import yaml as _yaml3
-                import json as _json3
-                _m = _json3.loads(r.manifests_yaml) if r.manifests_yaml else {}
+                _m = manifests_data if isinstance(manifests_data, dict) else {}
                 _cm = _m.get('epp-configmap', '')
                 if _cm:
                     _doc = _yaml3.safe_load(_cm)
@@ -1655,7 +1672,6 @@ class ReportAnalyzer:
                         for _p in _prof.get('plugins', []):
                             if _p.get('weight') is not None:
                                 _target[_p['pluginRef']] = _p['weight']
-                    # For AG (single "default" profile), decode weights = prefill
                     epp_deployed = {
                         'prefix_cache_weight': _w.get('prefix-cache-scorer'),
                         'kv_cache_weight': _w.get('kv-cache-utilization-scorer'),
@@ -1712,11 +1728,12 @@ class ReportAnalyzer:
                 'usable': _report_ranking_ok(r),
                 'deploy_timing': None,
             })
-            if r.metrics_json:
-                try:
+            try:
+                _mj = getattr(r, '_metrics_dict', None)
+                if _mj is None and r.metrics_json:
                     _mj = json.loads(r.metrics_json) if isinstance(r.metrics_json, str) else r.metrics_json
+                if isinstance(_mj, dict):
                     all_results[-1]['request_total'] = _mj.get('request_total')
-                    # per-workload stats for parallel (mixed-shape) runs
                     if _mj.get('workloads'):
                         all_results[-1]['workloads'] = _mj['workloads']
                     all_results[-1]['request_errored'] = _mj.get('request_errored')
@@ -1724,7 +1741,6 @@ class ReportAnalyzer:
                     all_results[-1]['nixl_degraded'] = _mj.get('nixl_degraded', False)
                     all_results[-1]['nixl_warning'] = _mj.get('nixl_warning', False)
                     all_results[-1]['nixl_error_rate'] = _mj.get('nixl_error_rate', 0)
-                    # Deploy timing
                     _mlt = _mj.get('model_load_time_s')
                     _pt = _mj.get('pod_timings')
                     if _mlt is not None:
@@ -1744,10 +1760,8 @@ class ReportAnalyzer:
                     _hit_pct = prom_cache_hit_pct(_pm)
                     if _hit_pct is not None:
                         all_results[-1]['cache_hit_pct'] = _hit_pct
-                    # Pod pprof profiles (EPP + vLLM CPU summaries)
                     if _mj.get('pprof'):
                         _pp = _mj['pprof']
-                        # Strip blobs — they ride the profiles_blob column
                         _pp_lite = json.loads(json.dumps(_pp))
                         for _entry in ([_pp_lite.get('epp')] if _pp_lite.get('epp') else []) + (_pp_lite.get('vllm') or []):
                             if _entry and 'blob' in _entry:
@@ -1756,8 +1770,8 @@ class ReportAnalyzer:
                             if _fentry and 'blob' in _fentry:
                                 _fentry.pop('blob')
                         all_results[-1]['pprof'] = _pp_lite
-                except Exception:
-                    pass
+            except Exception:
+                pass
             # profiles_blob (raw base64 pprof) is deliberately not copied:
             # no tab renders it and both exporters delete it on read
         return all_results
