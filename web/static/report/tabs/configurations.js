@@ -598,19 +598,17 @@
         ].forEach(function(pctl) {
             var archResults = coreResults.filter(function(r) { return r.architecture === 'PD'; });
             if (!archResults.length) return;
+            // Sort by the chart's own TTFT percentile so the TTFT line is
+            // monotonic (low→high). Throughput is then anti-monotonic, but
+            // both traces are smooth instead of zigzagging on pod-count order.
             var sorted = archResults.slice().sort(function(a, b) {
-                var d = (a.prefill_pods || 0) - (b.prefill_pods || 0);
-                if (d) return d;
-                d = (a.decode_pods || 0) - (b.decode_pods || 0);
-                if (d) return d;
-                var aPTP = a.prefill_tp != null ? a.prefill_tp : (a.tp || 0);
-                var bPTP = b.prefill_tp != null ? b.prefill_tp : (b.tp || 0);
-                d = aPTP - bPTP;
-                if (d) return d;
-                var aDTP = a.decode_tp != null ? a.decode_tp : 0;
-                var bDTP = b.decode_tp != null ? b.decode_tp : 0;
-                d = aDTP - bDTP;
-                if (d) return d;
+                var av = a[pctl.field], bv = b[pctl.field];
+                if (av == null && bv == null) return (a.config_name || '').localeCompare(b.config_name || '');
+                if (av == null) return 1;
+                if (bv == null) return -1;
+                if (av !== bv) return av - bv;
+                var at = a.throughput_mean || a.throughput_p90 || 0, bt = b.throughput_mean || b.throughput_p90 || 0;
+                if (at !== bt) return bt - at; // higher tput first as tie-breaker
                 return (a.config_name || '').localeCompare(b.config_name || '');
             });
             var labels = sorted.map(function(r) { return _tagLabel(r.config_name, r.architecture); });
@@ -672,18 +670,39 @@
         var aggResults = coreResults.filter(function(r) { return r.architecture === 'AGGREGATED' && r.ttft_p90; });
         var aggEl = document.getElementById(ctx.chartId('chart-agg-ttft-all'));
         if (aggResults.length > 1 && aggEl) {
+            // Sort by throughput so the gold line is monotonic; TTFT bars
+            // then decrease smoothly (higher tput → lower TTFT). Duplicate
+            // “2×TP8” labels from EPP variants are deduplicated so the line
+            // does not collapse multiple points onto one x.
             var aggSorted = aggResults.slice().sort(function(a, b) {
-                var d = (a.tp || 1) - (b.tp || 1);
-                if (d) return d;
-                var aRep = a.replicas != null ? a.replicas : Math.floor((a.gpus || 0) / (a.tp || 1));
-                var bRep = b.replicas != null ? b.replicas : Math.floor((b.gpus || 0) / (b.tp || 1));
-                d = aRep - bRep;
-                if (d) return d;
-                d = (a.pp || 1) - (b.pp || 1);
-                if (d) return d;
+                var at = a.throughput_mean || a.throughput_p90, bt = b.throughput_mean || b.throughput_p90;
+                if (at == null && bt == null) return (a.config_name || '').localeCompare(b.config_name || '');
+                if (at == null) return 1;
+                if (bt == null) return -1;
+                if (at !== bt) return at - bt;
+                var ap = a.ttft_p90 || 1e9, bp = b.ttft_p90 || 1e9;
+                if (ap !== bp) return ap - bp;
                 return (a.config_name || '').localeCompare(b.config_name || '');
             });
-            var aggLabels = aggSorted.map(function(r) { return (r.replicas || Math.floor(r.gpus / (r.tp || 1))) + '×TP' + (r.tp || '?') + ((r.pp && r.pp > 1) ? ' PPx' + r.pp : ''); });
+            var _baseAggLabels = aggSorted.map(function(r) { return (r.replicas || Math.floor(r.gpus / (r.tp || 1))) + '×TP' + (r.tp || '?') + ((r.pp && r.pp > 1) ? ' PPx' + r.pp : ''); });
+            var _cnt = {}; _baseAggLabels.forEach(function(l){ _cnt[l] = (_cnt[l]||0)+1; });
+            var _hasDup = Object.keys(_cnt).some(function(k){ return _cnt[k] > 1; });
+            var aggLabels;
+            if (_hasDup) {
+                var _seen = {};
+                aggLabels = aggSorted.map(function(r, i){
+                    var base = (r.replicas || Math.floor(r.gpus / (r.tp || 1))) + '×TP' + (r.tp || '?') + ((r.pp && r.pp > 1) ? ' PPx' + r.pp : '');
+                    if ((_cnt[base]||0) <= 1) return base;
+                    var tid = r.test_id || r.config_name || "";
+                    var suf = tid.split("-").pop() || (i+1);
+                    if (tid.indexOf("epp-") >= 0) { var parts = tid.split("-"); suf = parts.slice(-2).join("-"); }
+                    var cand = base + " · " + suf;
+                    if (_seen[cand] != null) { _seen[cand]++; cand = cand + " (" + _seen[cand] + ")"; } else { _seen[cand]=0; }
+                    return cand;
+                });
+            } else {
+                aggLabels = _baseAggLabels;
+            }
             var aggColors = { p90: '#3b82f6', p95: '#dc2626', p99: '#7c3aed' };
 
             // Soak detection: repeated config labels (one config cycled N times).
