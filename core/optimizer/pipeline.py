@@ -2373,6 +2373,24 @@ class RecipeOptimizer(
                         self.log(f"BLIS debug: fallback inference no nodes attr — resources type {type(resources).__name__}", 'info')
                 except Exception as _e:
                     self.log(f"BLIS debug: fallback inference failed: {_e}", 'warning')
+            # Auto-correct undersized explicit cluster_nodes=1 when the workload needs multi-node
+            # (16 GPUs @ 8/GPU-node needs 2 nodes). Without this every aggregated/PD/EP test
+            # fails as "cannot fit the GPU groups" when the user left the default 1-node
+            # simulation size in the wizard.
+            try:
+                _gpn = int(profile.get('gpus_per_node') or 0)
+                _max_gpus = int(getattr(self.config, 'max_gpus', 0) or getattr(self.config, 'max_gpus_to_use', 0) or 0)
+                if _gpn and _max_gpus and cluster_nodes and cluster_nodes * _gpn < _max_gpus:
+                    _need = (_max_gpus + _gpn - 1) // _gpn
+                    # Also cap by real inventory so we don't invent nodes
+                    _inventory = getattr(resources, 'gpu_node_count', None) or len([n for n in getattr(resources, 'nodes', []) if getattr(n, 'gpus', 0)])
+                    if _inventory and _need > _inventory:
+                        _need = int(_inventory)
+                    if _need != cluster_nodes:
+                        self.log(f"BLIS: cluster_nodes={cluster_nodes} too small for { _max_gpus } GPUs @ {_gpn}/node — bumping to {_need} (max_gpus={_max_gpus}, inventory={_inventory})", 'warning')
+                        cluster_nodes = _need
+            except Exception as _e:
+                self.log(f"BLIS debug: cluster_nodes auto-bump failed: {_e}", 'warning')
         except ValueError as exc:
             self.log(f"BLIS: cannot resolve cluster hardware: {exc}", 'error')
             return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
