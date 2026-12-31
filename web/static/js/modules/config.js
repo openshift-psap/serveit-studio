@@ -367,14 +367,14 @@ function updateUIFromConfig() {
     // Restore per-architecture toggles (default: all enabled)
     if (typeof syncArchToggles === 'function') { syncArchToggles(); }
 
-    // Restore Skip TP16 toggle (default: skip)
+    // Restore Skip TP16 — now an arch-pick card in Test Plan (teal palette).
     if (document.getElementById('skip-tp16')) {
-        var s16On = config.skip_tp16 !== false;
-        document.getElementById('skip-tp16').checked = s16On;
-        var s16Sw = document.getElementById('skip-tp16-switch');
-        if (s16Sw) {
-            s16Sw.style.background = s16On ? '#e11d48' : '#ccc';
-            s16Sw.querySelector('span').style.transform = s16On ? 'translateX(18px)' : 'translateX(0)';
+        if (typeof syncSkipTp16Toggle === 'function') syncSkipTp16Toggle();
+        else {
+            var s16On2 = config.skip_tp16 !== false;
+            document.getElementById('skip-tp16').checked = s16On2;
+            var s16Card = document.getElementById('skip-tp16-card');
+            if (s16Card) { s16Card.classList.toggle('active', s16On2); s16Card.setAttribute('aria-checked', s16On2 ? 'true' : 'false'); }
         }
     }
 

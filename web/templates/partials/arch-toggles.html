@@ -77,6 +77,16 @@
                 <span>Allow Prefill TP &gt; Decode TP <span style="color:#64748b;font-size:0.98em;">(e.g., P TP8 / D TP4)</span></span>
             </label>
         </div>
+        <!-- Skip TP16 — moved from Test Config into Test Plan for parity with Asymmetric TP (same arch-pick palette). -->
+        <button type="button" class="arch-pick active" id="skip-tp16-card" role="switch" aria-checked="true" onclick="window.toggleSkipTp16 && window.toggleSkipTp16()" title="Skip any TP16 configuration during the sweep (TP16 spans two nodes and needs a full-node pod per TP group)" style="width:100%;margin-bottom:10px;">
+            <span class="arch-pick-body">
+                <span class="arch-pick-name">Skip TP16 Configurations</span>
+                <span class="arch-pick-desc">Skip any TP16 configuration including the TP sweep (Steps 2–3) and P/D pair combinations. TP16 spans two nodes per pod group and requires full-node capacity. Explicit Single Tests are not affected.</span>
+            </span>
+            <span class="arch-pick-knob-wrap" aria-hidden="true"><span class="arch-pick-knob"></span></span>
+        </button>
+        <input type="checkbox" id="skip-tp16" checked style="display:none;">
+        <div id="skip-tp16-switch" style="display:none;"></div>
         <button type="button" class="arch-pick arch-pick-dpep active" data-arch="dpep" role="switch" aria-checked="true"
                 onclick="toggleArch('dpep', this.getAttribute('aria-checked')!=='true')"
                 title="Run data-parallel + expert-parallel configurations (DeepSeek-class MoE only)">

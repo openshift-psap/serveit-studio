@@ -77,6 +77,25 @@
         });
         if (typeof window.syncIntraNodePpToggle === 'function') window.syncIntraNodePpToggle();
         if (typeof window.syncAsymmetricTpToggle === 'function') window.syncAsymmetricTpToggle();
+        if (typeof window.syncSkipTp16Toggle === 'function') window.syncSkipTp16Toggle();
+    };
+
+    window.toggleSkipTp16 = function () {
+        config.skip_tp16 = !config.skip_tp16;
+        // Keep the hidden compat checkbox in sync for any legacy code paths.
+        var cb = document.getElementById('skip-tp16');
+        if (cb) cb.checked = !!config.skip_tp16;
+        if (typeof saveConfig === 'function') saveConfig();
+        window.syncSkipTp16Toggle();
+        window.refreshTestPlanPreview();
+    };
+
+    window.syncSkipTp16Toggle = function () {
+        var card = document.getElementById('skip-tp16-card');
+        var cb = document.getElementById('skip-tp16');
+        var on = config.skip_tp16 !== false;  // default true (skip)
+        if (card) { card.classList.toggle('active', on); card.setAttribute('aria-checked', on ? 'true' : 'false'); }
+        if (cb) cb.checked = on;
     };
 
     window.toggleAsymmetricTp = function () {
