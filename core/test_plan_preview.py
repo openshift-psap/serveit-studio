@@ -82,7 +82,7 @@ def _pairs_filter(pairs, *, allow_asymmetric,
                   allow_decode_gt_prefill, allow_prefill_gt_decode):
     out = []
     for p, d in pairs:
-        if p > d and not allow_asymmetric:
+        if p != d and not allow_asymmetric:
             continue
         if p > d and not allow_prefill_gt_decode:
             continue
@@ -121,7 +121,7 @@ def _ep_grid(valid_tp, *, total_gpus, num_experts, allow_asymmetric):
     seen = set()
     for prefill_tp in valid_tp:
         for decode_tp in valid_tp:
-            if prefill_tp > decode_tp and not allow_asymmetric:
+            if prefill_tp != decode_tp and not allow_asymmetric:
                 continue
             max_prefill_pods = total_gpus // prefill_tp if prefill_tp else 0
             for prefill_pods in range(1, max_prefill_pods + 1):
