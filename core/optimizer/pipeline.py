@@ -2360,13 +2360,19 @@ class RecipeOptimizer(
                 try:
                     _gpu_nodes = getattr(resources, 'gpu_node_count', None)
                     if _gpu_nodes and _gpu_nodes > 1:
-                        cluster_nodes = _gpu_nodes
+                        cluster_nodes = int(_gpu_nodes)
+                        self.log(f"BLIS debug: inferred cluster_nodes={cluster_nodes} from gpu_node_count", 'info')
                     elif getattr(resources, 'nodes', None):
                         _gpus = [n for n in getattr(resources, 'nodes', []) if getattr(n, 'gpus', 0) or getattr(n, 'gpus', None)]
                         if len(_gpus) > 1:
                             cluster_nodes = len(_gpus)
-                except Exception:
-                    pass
+                            self.log(f"BLIS debug: inferred cluster_nodes={cluster_nodes} from nodes list ({len(_gpus)} GPU nodes)", 'info')
+                        else:
+                            self.log(f"BLIS debug: fallback inference found {len(_gpus)} GPU nodes — not inferring multi-node", 'info')
+                    else:
+                        self.log(f"BLIS debug: fallback inference no nodes attr — resources type {type(resources).__name__}", 'info')
+                except Exception as _e:
+                    self.log(f"BLIS debug: fallback inference failed: {_e}", 'warning')
         except ValueError as exc:
             self.log(f"BLIS: cannot resolve cluster hardware: {exc}", 'error')
             return TestResult(test_id=test_config.test_id, architecture=test_config.architecture,
@@ -2424,7 +2430,19 @@ class RecipeOptimizer(
         # Without a fallback every multi-node scenario fails as fabric=None.
         # Infer multi-node from profile/gpu_node_count when simulation node count
         # was not explicitly set.
-        _fallback_nodes = cluster_nodes or getattr(resources, 'gpu_node_count', 0) or 0
+        def _count_gpu_nodes(res):
+            try:
+                cnt = getattr(res, 'gpu_node_count', None)
+                if cnt:
+                    return int(cnt)
+                nodes = getattr(res, 'nodes', None) or []
+                return len([n for n in nodes if getattr(n, 'gpus', 0) or getattr(n, 'gpus', None)])
+            except Exception:
+                return 0
+        _fallback_nodes = cluster_nodes or _count_gpu_nodes(resources) or 0
+        # Debug: fabric fallback decision (helps diagnose multi-node fabric=None)
+        if not profile.get('fabric'):
+            self.log(f"BLIS debug: cluster_nodes={cluster_nodes} gpu_node_count={getattr(resources, 'gpu_node_count', None)} counted={_count_gpu_nodes(resources)} fallback_nodes={_fallback_nodes} fabric={profile.get('fabric')}", 'info')
         if not profile.get('fabric') and _fallback_nodes > 1:
             profile['fabric'] = 'roce-400g'
             profile['warnings'] = [w for w in profile.get('warnings', []) if 'network fabric or link speed is unknown' not in (w or '')]
