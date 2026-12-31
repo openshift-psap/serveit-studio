@@ -158,7 +158,7 @@ class TestResult:
                 self.throughput_p90 is not None and
                 self.ttft_p90 > 0 and  # guidellm writes 0 for missing TTFT — never a valid measurement
                 self.throughput_p90 > 0 and
-                self.ttft_p90 < 1000000)  # Filter out penalty values
+                self.ttft_p90 < 10000000)  # Filter out penalty values (10s = 10M ms; WekaTrace on huge models can queue >1M)
 
 
 @dataclass

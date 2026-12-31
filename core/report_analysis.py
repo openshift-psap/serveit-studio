@@ -1052,6 +1052,28 @@ class ReportAnalyzer:
             except (ValueError, TypeError):
                 pass
 
+        # Single-test fallback: the requested config IS the recommendation.
+        # When TTFT filtering or ranking leaves recommendations empty (e.g. huge
+        # WekaTrace queue on DeepSeek), surface the sole completed row instead
+        # of an empty panel.
+        if goal == 'single_test' and not recommendations:
+            _raw_single = [r for r in results if r.status == 'completed' and r.ttft_p90 and r.throughput_p90]
+            if _raw_single:
+                _fallback = min(_raw_single, key=lambda r: r.ttft_p90 or 1e12)
+                _fb_cfg = _config_dict(_fallback)
+                _fb_cfg['replicas'] = getattr(_fallback, 'total_gpus', 0) // max(getattr(_fallback, 'tensor_parallelism', 1), 1) if _fallback.architecture == 'aggregated' else 1
+                _arch = (_fallback.architecture or 'aggregated').upper()
+                recommendations['throughput'] = {
+                    'goal': 'Measured Configuration',
+                    'config': _fb_cfg,
+                    'deploy': f"{_fb_cfg.get('replicas', '?')}×TP{_fb_cfg.get('tp', '?')} ({_arch}) — the requested deployment",
+                    'metric_value': f"{_fb_cfg.get('throughput_mean') or _fb_cfg.get('throughput_p90', '?')} req/s",
+                    'metric_name': 'Throughput Mean',
+                    'architecture': _arch,
+                }
+                if not aggregated_baseline and _fallback.architecture == 'aggregated':
+                    aggregated_baseline = _fb_cfg
+
         return {
             'model': run_meta['model'],
             'workload': {
@@ -2009,6 +2031,16 @@ class ReportAnalyzer:
             if not tc_row:
                 tc_row = loader.conn.execute(
                     "SELECT test_config_json FROM test_configurations WHERE run_id = ? AND config_name LIKE 'step6%' AND status = 'completed' LIMIT 1",
+                    (run_id,)
+                ).fetchone()
+            if not tc_row:
+                tc_row = loader.conn.execute(
+                    "SELECT test_config_json FROM test_configurations WHERE run_id = ? AND (config_name LIKE 'single-%' OR config_name LIKE 'long-%') AND status = 'completed' LIMIT 1",
+                    (run_id,)
+                ).fetchone()
+            if not tc_row:
+                tc_row = loader.conn.execute(
+                    "SELECT test_config_json FROM test_configurations WHERE run_id = ? AND status = 'completed' LIMIT 1",
                     (run_id,)
                 ).fetchone()
             if tc_row and tc_row[0] and run_config:
