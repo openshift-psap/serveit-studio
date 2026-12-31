@@ -616,8 +616,8 @@ class PDSearchMixin:
         elif run_pp:
             # Check if model supports Pipeline Parallelism before testing
             if not self._supports_pp:
-                self.log("⚠️  Skipping PP tests — model does not support Pipeline Parallelism", 'warning')
-                self.log(f"    Use Tensor Parallelism (TP) for {gpu_node_count}-node scaling", 'info')
+                self.log("⚠️  Skipping PP tests — not in PP allowlist (PP is a vLLM SupportsPP option)", 'warning')
+                self.log(f"    Add arch to pp_supported_models.yaml to enable; using TP for {gpu_node_count}-node scaling", 'info')
             else:
                 if allow_intra_node:
                     # Same-node opt-in REPLACES the multi-node tier: the whole

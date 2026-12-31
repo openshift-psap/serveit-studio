@@ -553,9 +553,9 @@ class RecipeOptimizer(
                     self.log("Pipeline Parallelism (PP) — skipped (simulator does not map PP)", 'decision')
                 else:
                     self.log(
-                        f"⚠️  Pipeline Parallelism (PP) NOT supported (architecture: {model_archs[0] if model_archs else 'unknown'})"
+                        f"⚠️  Pipeline Parallelism (PP) not in verified allowlist (architecture: {model_archs[0] if model_archs else 'unknown'})"
                     )
-                    self.log("    PP tests will be skipped. Use Tensor Parallelism (TP) for multi-GPU scaling.")
+                    self.log("    PP is a vLLM option (SupportsPP) — our allowlist is conservative. PP tests skipped; add the arch to pp_supported_models.yaml to enable. Using TP for multi-GPU scaling.")
 
         # Detect when model uses FP8 quantization that requires explicit FP8 KV cache
         # (e.g., DeepSeek V4 Flash with mixed-precision compressed-tensors)

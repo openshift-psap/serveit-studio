@@ -26,6 +26,7 @@ moe_models:
   - DeepseekV4ForCausalLM    # DeepSeek V4 Flash
   - MixtralForCausalLM       # Mixtral (expert parallelism)
   - Qwen3NextForCausalLM     # Qwen3-Next 80B-A3B NVFP4/BF16 hybrid (vLLM: implements SupportsPP)
+  - GptOssForCausalLM        # GPT-OSS 20B/120B (vLLM >=0.30: implements SupportsPP via PR #23680/#23815)
 
 # Models without PP support (even if they might look like they should)
 no_pp_support: []
