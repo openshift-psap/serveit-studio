@@ -27,7 +27,7 @@ def _is_blis_truthy(v):
     if isinstance(v, (int, float)):
         return v == 1
     if isinstance(v, str):
-        return v.strip().lower() in ('1', 'true', 'yes')
+        return v.strip().lower() in ('1', 'true', 'yes', 'blis', 'aisim', 'simulation', 'sim')
     return False
 
 

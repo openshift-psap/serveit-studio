@@ -1,6 +1,6 @@
 // tabs/lora.js — LoRA Serving report tab. One implementation for live + offline.
 (function() {
-    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
+    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');};
 
     function loraAffCells(pd) {
         if (!pd || !(pd.total_adapters > 0)) {

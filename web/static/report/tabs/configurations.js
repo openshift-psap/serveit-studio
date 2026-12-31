@@ -1,7 +1,7 @@
 // tabs/configurations.js — Configurations report tab. One implementation for live + offline.
 (function() {
     var _renders = [];
-    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
+    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');};
     var _escPath = function(v) { return encodeURIComponent(String(v == null ? '' : v)); };
 
     function _tagLabel(name, arch) {
@@ -76,12 +76,14 @@
         var _archDefs = _archDefsAll.filter(function(a){ return !rcGating[a.skipKey]; });
         // TP16 gating: filter coreResults to exclude TP16 rows when skip_tp16 true
         if (rcGating.skip_tp16) {
-            var _origLen = coreResults.length;
             coreResults = coreResults.filter(function(r){
-                var tp = r.tp || r.tensor_parallelism || 0;
-                var ptp = r.prefill_tp || 0, dtp = r.decode_tp || 0;
-                var pp = r.pp || 0;
-                if (tp === 16 || ptp === 16 || dtp === 16 || pp === 16) return false;
+                function _is16(v){ return v == 16 || v === '16'; }
+                if (_is16(r.tp) || _is16(r.tensor_parallelism) || _is16(r.prefill_tp) || _is16(r.decode_tp) || _is16(r.pp) || _is16(r.pipeline_parallelism)) return false;
+                // Embedded test_config_json may carry TP when model field is null
+                var tc = r.test_config_json || r.test_config;
+                if (tc) {
+                    try { var d = typeof tc === 'string' ? JSON.parse(tc) : tc; if (d && (d.tp == 16 || d.tensor_parallelism == 16 || d.prefill_tp == 16 || d.decode_tp == 16 || d.pipeline_parallelism == 16)) return false; } catch(e){}
+                }
                 return true;
             });
         }

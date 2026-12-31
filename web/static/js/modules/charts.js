@@ -35,7 +35,8 @@ function renderCharts(data, runId) {
     var content = document.getElementById('charts-content');
     try { _renderChartsImpl(data, runId, content); } catch(e) {
         console.error('renderCharts error:', e);
-        if (content) content.innerHTML = '<div class="charts-loading" style="color:red;">Chart render error: ' + e.message + '<br><pre style="white-space:pre-wrap;font-size:11px;">' + e.stack + '</pre></div>';
+        var _escC = (typeof escapeHtml === 'function' ? escapeHtml : function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');});
+        if (content) content.innerHTML = '<div class="charts-loading" style="color:red;">Chart render error: ' + _escC(e.message) + '<br><pre style="white-space:pre-wrap;font-size:11px;">' + _escC(e.stack) + '</pre></div>';
     }
 }
 function _renderChartsImpl(data, runId, content) {

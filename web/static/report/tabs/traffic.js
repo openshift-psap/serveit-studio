@@ -1,6 +1,6 @@
 // tabs/traffic.js — Traffic report tab. One implementation for live + offline.
 (function() {
-    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
+    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');};
 
     function coreResults(data) {
         return (data.all_results || []).filter(function(r) {

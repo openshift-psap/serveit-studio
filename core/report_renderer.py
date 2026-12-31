@@ -5,6 +5,7 @@ Generates downloadable report files with Plotly charts (HTML)
 or formatted tables (Markdown).
 """
 
+import html as _html
 import logging
 from pathlib import Path
 from typing import List, Dict, Optional, Any
@@ -229,7 +230,7 @@ class ReportRenderer:
         if 'best_configs' in stats and 'most_efficient' in (stats.get('best_configs') or {}):
             best = stats['best_configs']['most_efficient']
             html_parts.append(f'''
-        <div class="stat-card"><h3>Best Efficiency</h3><div class="stat-value">{best['efficiency']:.3f}</div><div class="stat-label">req/s/GPU</div><div class="stat-label"><code>{best['name']}</code></div></div>
+        <div class="stat-card"><h3>Best Efficiency</h3><div class="stat-value">{best['efficiency']:.3f}</div><div class="stat-label">req/s/GPU</div><div class="stat-label"><code>{_html.escape(best['name'], quote=True)}</code></div></div>
 ''')
 
         html_parts.append('    </div>')
@@ -252,7 +253,7 @@ class ReportRenderer:
         <tr><th>Configuration</th><th>TTFT P90 (ms)</th><th>Throughput P90 (req/s)</th><th>GPUs</th><th>Efficiency (req/s/GPU)</th><th>Architecture</th></tr>
 ''')
             for point in pareto:
-                html_parts.append(f'''        <tr><td><code>{point.config.config_name}</code></td><td>{point.ttft:.2f}</td><td>{point.throughput:.2f}</td><td>{point.cost}</td><td>{point.efficiency:.3f}</td><td>{point.config.architecture.upper()}</td></tr>
+                html_parts.append(f'''        <tr><td><code>{_html.escape(point.config.config_name, quote=True)}</code></td><td>{point.ttft:.2f}</td><td>{point.throughput:.2f}</td><td>{point.cost}</td><td>{point.efficiency:.3f}</td><td>{point.config.architecture.upper()}</td></tr>
 ''')
             html_parts.append('    </table>')
 
@@ -271,7 +272,7 @@ class ReportRenderer:
                 itl99 = f"{result.itl_p99:.2f}" if result.itl_p99 else "N/A"
                 gpu_str = f"{result.gpu_utilization:.1f}" if result.gpu_utilization else "N/A"
                 kv_str = f"{result.kv_cache_usage:.4f}" if result.kv_cache_usage else "N/A"
-                html_parts.append(f'''        <tr><td><code>{result.config_name}</code></td><td>{result.ttft_p90:.2f}</td><td>{itl90}</td><td>{itl95}</td><td>{itl99}</td><td>{result.throughput_p90:.2f}</td><td>{result.total_gpus}</td><td>{gpu_str}</td><td>{kv_str}</td><td>{eff:.3f}</td><td>{result.architecture.upper()}</td></tr>
+                html_parts.append(f'''        <tr><td><code>{_html.escape(result.config_name, quote=True)}</code></td><td>{result.ttft_p90:.2f}</td><td>{itl90}</td><td>{itl95}</td><td>{itl99}</td><td>{result.throughput_p90:.2f}</td><td>{result.total_gpus}</td><td>{gpu_str}</td><td>{kv_str}</td><td>{eff:.3f}</td><td>{result.architecture.upper()}</td></tr>
 ''')
             html_parts.append('    </table>')
 
@@ -291,7 +292,7 @@ class ReportRenderer:
                 color = '#e74c3c' if result.status == 'failed' else '#f39c12'
                 ttft_str = f"{result.ttft_p90:.2f}" if result.ttft_p90 is not None else "N/A"
                 tput_str = f"{result.throughput_p90:.2f}" if result.throughput_p90 is not None else "N/A"
-                html_parts.append(f'''        <tr><td><code>{result.config_name}</code></td><td style="color: {color}">{reason}</td><td>{ttft_str}</td><td>{tput_str}</td><td>{result.prefill_pods}</td><td>{result.decode_pods}</td><td>{result.tensor_parallelism}</td><td>{result.architecture.upper()}</td></tr>
+                html_parts.append(f'''        <tr><td><code>{_html.escape(result.config_name, quote=True)}</code></td><td style="color: {color}">{reason}</td><td>{ttft_str}</td><td>{tput_str}</td><td>{result.prefill_pods}</td><td>{result.decode_pods}</td><td>{result.tensor_parallelism}</td><td>{result.architecture.upper()}</td></tr>
 ''')
             html_parts.append('    </table>')
 

@@ -32,6 +32,12 @@ OPTIMIZATION_OUTPUT_DIR = os.environ.get('OPTIMIZATION_OUTPUT_DIR', '/mnt/storag
 if not os.environ.get('HF_HOME'):
     os.environ['HF_HOME'] = os.path.join(os.path.dirname(DB_PATH), '.cache', 'huggingface')
 TARGET_NAMESPACE = os.environ.get('TARGET_NAMESPACE', 'serveit')
+# Validate at import — fail-fast on reserved/invalid namespace
+try:
+    from core.k8s_utils import require_k8s_name as _require_ns
+    _require_ns(TARGET_NAMESPACE, kind='namespace')
+except Exception as _e:
+    import logging as _lg; _lg.getLogger(__name__).warning('Invalid TARGET_NAMESPACE %r: %s', TARGET_NAMESPACE, _e)
 
 
 def workload_namespace(requested=None):
@@ -68,9 +74,13 @@ def _get_secret_key():
         return open(key_file).read().strip()
     key = os.urandom(32).hex()
     os.makedirs(os.path.dirname(key_file), exist_ok=True)
-    with open(key_file, 'w') as f:
-        f.write(key)
-    os.chmod(key_file, 0o600)
+    try:
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            f.write(key)
+    except FileExistsError:
+        # Race: another process created it first — read existing
+        return open(key_file).read().strip()
     return key
 
 
@@ -226,7 +236,7 @@ _socket_origins = os.environ.get('CORS_ALLOWED_ORIGINS', '').strip()
 socketio = SocketIO(app,
                     async_mode='gevent',
                     cors_allowed_origins=[origin.strip() for origin in _socket_origins.split(',') if origin.strip()]
-                    if _socket_origins else None,
+                    if _socket_origins else [],
                     logger=False,
                     engineio_logger=False,
                     ping_timeout=60,

@@ -2,7 +2,7 @@
 // mixed-shape runs). One implementation for live + offline reports.
 (function() {
     var H = window.ReportHelpers;
-    var _esc = (H && H.escHtml) || function(v) { return String(v == null ? '' : v); };
+    var _esc = (H && H.escHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');};
 
     function entries(data) {
         return (data.all_results || []).filter(function(r) {

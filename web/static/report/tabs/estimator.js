@@ -155,6 +155,7 @@
         var bestGpus = results[0].total_gpus;
         var sep = 'border-left:3px solid #e2e8f0;';
         var fmtMs = function(v) { return v != null ? Math.round(v).toLocaleString() : '-'; };
+        var _esc = (typeof ReportHelpers !== 'undefined' && ReportHelpers.escHtml) ? ReportHelpers.escHtml : function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');};
         var t = '<table class="estimator-table" style="margin-top:16px;"><thead>';
         t += '<tr><th>Configuration</th><th>Arch</th><th>GPUs/replica</th><th>Measured req/s</th>';
         t += '<th style="' + sep + '">Replicas</th><th><strong>Total GPUs</strong></th>';
@@ -169,7 +170,7 @@
             else if (r.itl_meets === false) slaStatus = '<span style="color:#ef4444;font-weight:700;">ITL FAIL</span>';
             else slaStatus = '<span style="color:#059669;font-weight:700;">PASS</span>';
             t += '<tr class="' + (isBest ? 'estimator-best' : '') + '" style="' + (r.ttft_meets === false || r.itl_meets === false ? 'opacity:0.6;' : '') + '">';
-            t += '<td>' + r.config_name + '</td><td>' + r.architecture + '</td><td>' + r.gpus_per_replica + '</td><td>' + r.measured_tput.toFixed(2) + '</td>';
+            t += '<td>' + _esc(r.config_name) + '</td><td>' + _esc(r.architecture) + '</td><td>' + r.gpus_per_replica + '</td><td>' + r.measured_tput.toFixed(2) + '</td>';
             t += '<td>' + r.replicas + '</td><td><strong>' + r.total_gpus.toLocaleString() + '</strong></td>';
             t += '<td style="color:' + ttftColor + ';font-weight:600;">' + fmtMs(r.ttft_val) + ' ms</td>';
             t += '<td style="color:' + itlColor + ';font-weight:600;">' + (r.itl_val != null ? r.itl_val.toFixed(2) : '-') + ' ms</td>';
@@ -178,7 +179,7 @@
         t += '</tbody></table>';
         box.innerHTML = t;
 
-        var labels = results.map(function(r) { return r.config_name; });
+        var labels = results.map(function(r) { return _esc(r.config_name); });
         var barColors = results.map(function(r) {
             var passes = r.ttft_meets !== false && r.itl_meets !== false;
             if (r.total_gpus === bestGpus && passes) return '#059669';
@@ -226,7 +227,7 @@
                 var cls = (r.total_gpus === bestGpus && r.ttft_meets !== false && r.itl_meets !== false) ? ' class="best"' : (r.ttft_meets === false || r.itl_meets === false ? ' class="fail"' : '');
                 var sla = r.ttft_meets === false ? 'TTFT FAIL' : (r.itl_meets === false ? 'ITL FAIL' : 'PASS');
                 var slaCls = sla === 'PASS' ? 'pass' : 'ttft-fail';
-                html += '<tr' + cls + '><td>' + r.config_name + '</td><td>' + r.architecture + '</td><td>' + r.gpus_per_replica + '</td><td>' + r.measured_tput.toFixed(2) + '</td><td>' + r.replicas + '</td><td><strong>' + r.total_gpus.toLocaleString() + '</strong></td>';
+                html += '<tr' + cls + '><td>' + _esc(r.config_name) + '</td><td>' + _esc(r.architecture) + '</td><td>' + r.gpus_per_replica + '</td><td>' + r.measured_tput.toFixed(2) + '</td><td>' + r.replicas + '</td><td><strong>' + r.total_gpus.toLocaleString() + '</strong></td>';
                 html += '<td>' + (r.ttft_val != null ? Math.round(r.ttft_val) + ' ms' : '-') + '</td>';
                 html += '<td>' + (r.itl_val != null ? r.itl_val.toFixed(2) + ' ms' : '-') + '</td>';
                 html += '<td class="' + slaCls + '">' + sla + '</td></tr>';

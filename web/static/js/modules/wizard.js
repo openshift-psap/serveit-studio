@@ -8,9 +8,10 @@ function renderModels(models) {
         card.className = 'model-card';
         card.dataset.model = model.id;
         card.dataset.category = model.category;
+        var _escW = (typeof escapeHtml === 'function' ? escapeHtml : function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');});
         card.innerHTML = `
-            <div class="model-name">${model.name}</div>
-            <div class="model-desc">${model.description}</div>
+            <div class="model-name">${_escW(model.name)}</div>
+            <div class="model-desc">${_escW(model.description)}</div>
         `;
         if (config.model === model.id) {
             card.classList.add('selected');

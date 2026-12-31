@@ -196,9 +196,10 @@
     function buildGroup(ctx, base, rows) {
         var id = ctx.chartId('lr-' + base.replace(/[^a-z0-9]/gi, ''));
         var s = '';
+        var _escLR = (typeof H !== 'undefined' && H.escHtml) ? H.escHtml : (window.ReportHelpers && window.ReportHelpers.escHtml) ? window.ReportHelpers.escHtml : function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');};
         s += '<div class="chart-card" style="margin-top:16px; border-left:6px solid #8b5cf6;">' +
             '<div class="chart-card-header" style="background:linear-gradient(135deg,#7c3aed,#8b5cf6);">' +
-            base + ' — ' + rows.length + ' cycles</div>';
+            _escLR(base) + ' — ' + rows.length + ' cycles</div>';
 
         // Leak flag: monotonic RSS growth across >=4 cycles
         // Leak signal: ANONYMOUS memory (proc smaps) is the real one — total
@@ -397,7 +398,7 @@
             var rss = rssTotal(r), cpu = cpuTotal(r);
             var ok = r.status === 'completed' || m.success;
             s += '<tr>' +
-                '<td style="font-weight:600;" data-val="' + r._cycle + '">' + (r.config_name || ('#' + r._cycle)) + '</td>' +
+                '<td style="font-weight:600;" data-val="' + r._cycle + '">' + _escLR(r.config_name || ('#' + r._cycle)) + '</td>' +
                 '<td data-val="' + (c.isl || 0) + '">' + (c.isl != null ? c.isl : '—') + '</td>' +
                 '<td data-val="' + (c.osl || 0) + '">' + (c.osl != null ? c.osl : '—') + '</td>' +
                 '<td data-val="' + (c.num_users || 0) + '">' + (c.num_users != null ? c.num_users : '—') + '</td>' +

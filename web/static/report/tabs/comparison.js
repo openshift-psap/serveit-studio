@@ -1,6 +1,6 @@
 // tabs/comparison.js — Architecture Comparison report tab. One implementation for live + offline.
 (function() {
-    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
+    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');};
 
     function chartCard(title, desc, id) {
         return '<div class="chart-card"><div class="chart-card-header">' + title + '</div>' +
@@ -33,9 +33,10 @@
             if (a === 'dpep' && rc.skip_dpep) return false;
             if (a === 'pp' && rc.skip_pp) return false;
             if (rc.skip_tp16) {
-                var tp = r.tp || r.tensor_parallelism || 0;
-                var ptp = r.prefill_tp || 0, dtp = r.decode_tp || 0;
-                if (tp === 16 || ptp === 16 || dtp === 16) return false;
+                function _is16c(v){ return v == 16 || v === '16'; }
+                if (_is16c(r.tp) || _is16c(r.tensor_parallelism) || _is16c(r.prefill_tp) || _is16c(r.decode_tp) || _is16c(r.pp) || _is16c(r.pipeline_parallelism)) return false;
+                var tc2 = r.test_config_json || r.test_config;
+                if (tc2) { try { var d2 = typeof tc2 === 'string' ? JSON.parse(tc2) : tc2; if (d2 && (d2.tp == 16 || d2.tensor_parallelism == 16 || d2.prefill_tp == 16 || d2.decode_tp == 16 || d2.pipeline_parallelism == 16)) return false; } catch(e){} }
             }
             return true;
         });

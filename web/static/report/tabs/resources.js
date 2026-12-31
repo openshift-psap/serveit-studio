@@ -4,7 +4,7 @@
 // with 8 similar pods were unreadable.
 (function() {
     var H = window.ReportHelpers;
-    var _esc = (H && H.escHtml) || function(v) { return String(v == null ? '' : v); };
+    var _esc = (H && H.escHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');};
 
     function mj(r) {
         if (r._mj2 === undefined) {

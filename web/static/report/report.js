@@ -116,7 +116,7 @@ function addReportTab(runId) {
         })
         .then(data => {
             if (data.error) {
-                panel.innerHTML = '<div class="charts-loading">' + ((window.escapeHtml || function(v){return String(v==null?'':v);})(data.error)) + '</div>';
+                panel.innerHTML = '<div class="charts-loading">' + ((window.escapeHtml || (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');})(data.error)) + '</div>';
                 return;
             }
             tabDataCache[tabId] = data;
@@ -124,7 +124,7 @@ function addReportTab(runId) {
                 renderChartsInPanel(data, runId, tabId);
             } catch (renderErr) {
                 console.error('Chart render error:', renderErr);
-                panel.innerHTML = '<div class="charts-loading">Render error: ' + ((window.escapeHtml || function(v){return String(v==null?'':v);})(renderErr.message)) + '</div>';
+                panel.innerHTML = '<div class="charts-loading">Render error: ' + ((window.escapeHtml || (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');})(renderErr.message)) + '</div>';
                 return;
             }
             // Update download link if this is still the active tab
@@ -143,7 +143,7 @@ function addReportTab(runId) {
             }
         })
         .catch(err => {
-            panel.innerHTML = '<div class="charts-loading">' + ((window.escapeHtml || function(v){return String(v==null?'':v);})(err.message)) + '</div>';
+            panel.innerHTML = '<div class="charts-loading">' + ((window.escapeHtml || (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');})(err.message)) + '</div>';
         });
 }
 
@@ -191,7 +191,7 @@ function updateTabBar() {
         const el = document.createElement('div');
         el.className = 'report-tab' + (tab.id === activeTabId ? ' active' : '') + (tab.isComparison ? ' compare-tab' : '');
         const shortLabel = tab.isComparison ? 'Compare' : '#' + tab.runId;
-        const _escH = window.escapeHtml || function(v) { return String(v == null ? '' : v); };
+        const _escH = window.escapeHtml || window.ReportHelpers && window.ReportHelpers.escHtml || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');};
         el.innerHTML = '<span class="tab-label" title="' + _escH(tab.label || '') + '">' + _escH(shortLabel) + '</span><span class="tab-close" data-tab-id="' + _escH(tab.id) + '">&times;</span>';
         el.addEventListener('click', (e) => {
             if (!e.target.classList.contains('tab-close')) switchReportTab(tab.id);
@@ -308,9 +308,10 @@ function renderEstimatorResults(results, suffix) {
         else if (r.itl_meets === false) slaStatus = '<span style="color:#ef4444;font-weight:700;">ITL FAIL</span>';
         else slaStatus = '<span style="color:#059669;font-weight:700;">PASS</span>';
 
+        var _escL = (typeof ReportHelpers !== 'undefined' && ReportHelpers.escHtml) ? ReportHelpers.escHtml : function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');};
         t += '<tr class="' + (isBest ? 'estimator-best' : '') + '" style="' + (r.ttft_meets === false || r.itl_meets === false ? 'opacity:0.6;' : '') + '">';
-        t += '<td>' + r.config_name + '</td>';
-        t += '<td><span class="arch-badge arch-' + r.architecture.toLowerCase() + '">' + r.architecture + '</span></td>';
+        t += '<td>' + _escL(r.config_name) + '</td>';
+        t += '<td><span class="arch-badge arch-' + _escL(r.architecture).toLowerCase() + '">' + _escL(r.architecture) + '</span></td>';
         t += '<td>' + r.gpus_per_replica + '</td>';
         t += '<td>' + r.measured_tput.toFixed(2) + '</td>';
         t += '<td style="' + sep + '">' + r.replicas + '</td>';
@@ -372,7 +373,7 @@ function downloadEstimatorReport(suffix) {
             var cls = (r.total_gpus === bestGpus && r.ttft_meets !== false && r.itl_meets !== false) ? ' class="best"' : (r.ttft_meets === false || r.itl_meets === false ? ' class="fail"' : '');
             var sla = r.ttft_meets === false ? 'TTFT FAIL' : (r.itl_meets === false ? 'ITL FAIL' : 'PASS');
             var slaCls = sla === 'PASS' ? 'pass' : 'ttft-fail';
-            html += '<tr' + cls + '><td>' + r.config_name + '</td><td>' + r.architecture + '</td><td>' + r.gpus_per_replica + '</td><td>' + r.measured_tput.toFixed(2) + '</td><td>' + r.replicas + '</td><td><strong>' + r.total_gpus.toLocaleString() + '</strong></td>';
+            html += '<tr' + cls + '><td>' + _escL(r.config_name) + '</td><td>' + _escL(r.architecture) + '</td><td>' + r.gpus_per_replica + '</td><td>' + r.measured_tput.toFixed(2) + '</td><td>' + r.replicas + '</td><td><strong>' + r.total_gpus.toLocaleString() + '</strong></td>';
             html += '<td>' + (r.ttft_val != null ? Math.round(r.ttft_val) + ' ms' : '-') + '</td>';
             html += '<td>' + (r.itl_val != null ? r.itl_val.toFixed(2) + ' ms' : '-') + '</td>';
             html += '<td class="' + slaCls + '">' + sla + '</td></tr>';

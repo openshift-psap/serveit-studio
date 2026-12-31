@@ -1,7 +1,7 @@
 // tabs/epp-tuning.js — EPP Tuning report tab. One implementation for live + offline.
 (function() {
     var _renders = [];
-    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
+    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');};
     var _escPath = function(v) { return encodeURIComponent(String(v == null ? '' : v)); };
     // Human-readable EPP labels — mirrors core/optimizer/epp_search.py::epp_friendly_info
     var _EPP_FRIENDLY = {
@@ -277,7 +277,7 @@
                         const blTtft = baseline[`ttft_${pctl.key}`];
                         const blTput = (baseline.structure && baseline.structure.tokens_per_second) || baseline.throughput_mean || baseline.throughput_p90;
                         if (blTtft != null) {
-                            traces.push({x: xLabels, y: xLabels.map(() => blTtft), name: `Baseline TTFT (${baseline.config_name})`, type: 'scatter', mode: 'lines',
+                            traces.push({x: xLabels, y: xLabels.map(() => blTtft), name: `Baseline TTFT (${_esc(baseline.config_name)})`, type: 'scatter', mode: 'lines',
                                 line: {color: '#1e40af', width: 2, dash: 'dot'},
                                 showlegend: true, hovertemplate: `Baseline: ${blTtft.toFixed(0)}ms<extra></extra>`});
                         }

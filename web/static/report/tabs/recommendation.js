@@ -1,6 +1,6 @@
 // tabs/recommendation.js — Recommendation report tab. One implementation for live + offline.
 (function() {
-    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v) { return String(v == null ? '' : v); };
+    var _esc = (window.ReportHelpers && window.ReportHelpers.escHtml) || function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');};
     var _escJs = (window.ReportHelpers && window.ReportHelpers.escJsString) || _esc;
     var _escPath = function(v) { return encodeURIComponent(String(v == null ? '' : v)); };
 

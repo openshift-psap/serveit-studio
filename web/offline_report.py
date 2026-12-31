@@ -20,15 +20,16 @@ def _read(path):
 
 
 def _safe_src(src):
-    # Embedded raw in <script>...</script>, the first </script> (from a
-    # template literal or string in the module) would close the tag early.
-    return src.replace("</script>", "<\\/script>")
+    # Embedded raw in <script>...</script>, case-insensitive close must be escaped
+    return re.compile(r'</script>', re.I).sub('<\\/script>', src)
 
 
 def _safe_json(obj):
-    return (json.dumps(obj)
+    return (json.dumps(obj, ensure_ascii=False)
             .replace("</", "<\\/")
-            .replace("<!--", "<\\!--"))
+            .replace("<!--", "<\\!--")
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029"))
 
 
 def _modules_from_js(js_src):
