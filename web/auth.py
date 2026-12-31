@@ -196,7 +196,8 @@ def register_auth_routes():
         if not payload:
             audit('instance.handoff', outcome='denied')
             return redirect(url_for('login'))
-        # Find the first user and log them in
+        # Single-tenant instance: launcher handoff logs in the local admin user (first/only user).
+        # payload['user_id'] is the launcher-side user for session validation, stored as launcher_user_id.
         conn = sqlite3.connect(DB_PATH)
         row = conn.execute('SELECT username FROM users ORDER BY id LIMIT 1').fetchone()
         conn.close()
@@ -244,6 +245,7 @@ def register_auth_routes():
                 # configured static key; launcher-managed instances fail closed.
                 if (os.environ.get('SERVEIT_ALLOW_LEGACY_MCP_TOKEN', '').lower() == 'true'
                         and hmac.compare_digest(auth.token.encode(), expected.encode())):
+                    import logging as _lg; _lg.getLogger(__name__).warning('SERVEIT_ALLOW_LEGACY_MCP_TOKEN enabled — legacy static token grants operate scope without TTL; prefer scoped MCP credentials')
                     return
                 return jsonify({'error': 'invalid_or_insufficient_credential'}), 403
         if request.environ.get('serveit.proxy_identity'):
@@ -262,6 +264,18 @@ def register_auth_routes():
             return redirect(url_for('setup'))
         if 'user' not in session:
             return redirect(url_for('login'))
+        # Enforce handoff session expiry if present
+        exp = session.get('_serveit_expires_at')
+        if exp is not None:
+            import time as _time
+            try:
+                if _time.time() > float(exp):
+                    session.clear()
+                    if request.path.startswith('/api/'):
+                        return jsonify({'error': 'session_expired'}), 401
+                    return redirect(url_for('login'))
+            except (TypeError, ValueError):
+                pass
         if not instance_session_valid():
             session.clear()
             if request.path.startswith('/api/'):
