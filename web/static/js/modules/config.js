@@ -133,7 +133,9 @@ function updateUIFromConfig() {
     // saved legacy Goal to full_coverage so an enabled PD toggle actually shows
     // up in the plan; the skip_* flags already capture the old intent.
     var legacyGoals = { aggregated_only: 1, pd_only: 1, ep_only: 1, dpep_only: 1 };
-    // objective / optimization_goal are aliases that the server prefers over goal
+    // objective / optimization_goal are aliases that the server prefers over goal.
+    // A stale alias (e.g. objective=aggregated_only from a Single Test while
+    // goal=full_coverage) makes the plan silently drop PD/EP. Keep them aligned.
     var _legacyGoal = (config.objective && legacyGoals[config.objective]) ? config.objective : (config.goal && legacyGoals[config.goal] ? config.goal : null);
     if (_legacyGoal) {
         console.log('Migrating legacy goal/objective ' + _legacyGoal + ' → full_coverage (toggles now control architectures)');
@@ -142,6 +144,17 @@ function updateUIFromConfig() {
         else if (_legacyGoal === 'ep_only') { if (config.skip_aggregated == null) config.skip_aggregated = true; if (config.skip_pd == null) config.skip_pd = true; }
         else if (_legacyGoal === 'dpep_only') { if (config.skip_aggregated == null) config.skip_aggregated = true; if (config.skip_pd == null) config.skip_pd = true; if (config.skip_ep == null) config.skip_ep = true; }
         config.goal = 'full_coverage';
+        config.objective = 'full_coverage';
+        config.optimization_goal = 'full_coverage';
+        config.optimization_metric = 'full_coverage';
+        saveConfig();
+    }
+    // Single Test / Soak / Generate Configs are jobs, not sweep Goals. If the
+    // wizard is back on Full Coverage but the alias still says single_test (left
+    // behind after running a job), the server's `objective || goal` preference
+    // makes the plan collapse to one stage. Heal that here too.
+    if (config.goal === 'full_coverage' && config.objective && {single_test:1, long_run:1, config_gen:1}[config.objective]) {
+        console.log('Healing stale objective ' + config.objective + ' → full_coverage (goal is Full Coverage)');
         config.objective = 'full_coverage';
         config.optimization_goal = 'full_coverage';
         config.optimization_metric = 'full_coverage';
@@ -1390,6 +1403,9 @@ window.updateBlisBlockVisibility = updateBlisBlockVisibility;
         blisCard.addEventListener('click', function() {
             config.use_blis = true;
             config.goal = 'full_coverage';
+            config.objective = 'full_coverage';
+            config.optimization_goal = 'full_coverage';
+            config.optimization_metric = 'full_coverage';
             syncBlisCards();
             document.querySelectorAll('[data-goal]').forEach(function(c) { c.classList.remove('selected'); });
             updateGoalSummary(config.goal);
@@ -1405,6 +1421,9 @@ window.updateBlisBlockVisibility = updateBlisBlockVisibility;
             config.use_blis = false;
             config.blis_manual = false;
             config.goal = 'full_coverage';
+            config.objective = 'full_coverage';
+            config.optimization_goal = 'full_coverage';
+            config.optimization_metric = 'full_coverage';
             syncBlisCards();
             document.querySelectorAll('[data-goal]').forEach(function(c) { c.classList.remove('selected'); });
             fullCard.classList.add('selected');
