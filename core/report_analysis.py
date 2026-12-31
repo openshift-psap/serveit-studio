@@ -105,8 +105,8 @@ def _is_report_arch_skipped(row, run_config):
         if run_config.get('skip_dpep') and _row_is_dpep(row):
             return True
         if run_config.get('skip_tp16'):
-            # Direct model fields (TestResult / dict)
-            for k in ('tensor_parallelism', 'prefill_tp', 'decode_tp', 'tp', 'pipeline_parallelism'):
+            # Direct model fields (TestResult / dict) — include PP aliases for completeness
+            for k in ('tensor_parallelism', 'prefill_tp', 'decode_tp', 'tp', 'pipeline_parallelism', 'pipeline_parallel', 'pipeline_parallel_size'):
                 try:
                     v = getattr(row, k, None) if hasattr(row, k) else (row.get(k) if isinstance(row, dict) else None)
                     if v == 16 or v == '16':
@@ -121,7 +121,7 @@ def _is_report_arch_skipped(row, run_config):
                 try:
                     d = json.loads(tc) if isinstance(tc, str) else tc
                     if isinstance(d, dict):
-                        for kk in ('tensor_parallelism', 'prefill_tp', 'decode_tp', 'tp', 'pipeline_parallelism'):
+                        for kk in ('tensor_parallelism', 'prefill_tp', 'decode_tp', 'tp', 'pipeline_parallelism', 'pipeline_parallel', 'pipeline_parallel_size'):
                             if d.get(kk) in (16, '16'):
                                 return True
                 except Exception:
@@ -209,6 +209,9 @@ def _validated_epp_winner(entry, manifest, current, percentile='p90'):
 
 class ReportAnalyzer:
     """Analyze optimization test results."""
+
+    def __init__(self):
+        self._sweep_config_keys: list = []
 
     def calculate_pareto_frontier(self,
                                   results: List[TestResult],
@@ -303,8 +306,8 @@ class ReportAnalyzer:
                                      max(1, sum(1 for r in arch_results if r.ttft_p90 and r.ttft_p90 > 0))),
                     'avg_throughput_p90': (sum(r.throughput_p90 for r in arch_results if r.throughput_p90 is not None) /
                                            max(1, sum(1 for r in arch_results if r.throughput_p90 is not None))),
-                    'avg_throughput_mean': (sum((r.throughput_mean or r.throughput_p90 or 0) for r in arch_results) /
-                                            max(1, len(arch_results))),
+                    'avg_throughput_mean': (sum((r.throughput_mean or r.throughput_p90 or 0) for r in arch_results if (r.throughput_mean is not None or r.throughput_p90 is not None)) /
+                                            max(1, sum(1 for r in arch_results if (r.throughput_mean is not None or r.throughput_p90 is not None)))),
                     'avg_gpus': sum(r.total_gpus for r in arch_results) / len(arch_results),
                     'best_ttft': (min(r.ttft_p90 for r in arch_results if r.ttft_p90 and r.ttft_p90 > 0)
                                   if any(r.ttft_p90 and r.ttft_p90 > 0 for r in arch_results) else None),
@@ -610,7 +613,7 @@ class ReportAnalyzer:
             if has_step7:
                 goal = 'ttft'
             else:
-                goal = 'ttft'
+                goal = 'throughput'
 
         goal_info = {
             'ttft': {
@@ -2407,7 +2410,7 @@ class ReportAnalyzer:
                 entry['validated'] = False
                 if getattr(r, 'quality', 'ok') == 'discard':
                     entry['validated'] = False
-                elif phase == 'final' and (_run_cfg.get('use_blis') or
+                elif phase == 'final' and (_is_blis_truthy(_run_cfg.get('use_blis')) or
                                          (r.metrics_json and 'blis_simulation' in str(r.metrics_json))):
                     from core.blis import blis_evidence_trusted
                     entry['validated'] = blis_evidence_trusted(r.metrics_json, r.test_config_json)

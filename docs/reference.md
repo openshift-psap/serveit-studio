@@ -1749,7 +1749,7 @@ python3 -m cli.inftune run \
 | **Hardware** | | |
 | `--gpus` | 16 | Total GPUs |
 | `--tp-options` | 1,2,4,8 | TP values to explore |
-| `--image` | ghcr.io/llm-d/llm-d-cuda:v0.6.0 | vLLM image |
+| `--image` | ghcr.io/llm-d/llm-d-cuda:v0.10.0 | vLLM image |
 | `--namespace` | from cluster | K8s namespace |
 | `--pvc` | serveit-cache | PVC name |
 | `--nccl-ib-hca` | mlx | NCCL IB HCA prefix |

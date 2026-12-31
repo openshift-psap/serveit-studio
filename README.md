@@ -9,7 +9,7 @@
 
 ---
 
-ServeIt Studio deploys real vLLM instances on your cluster, sweeps configurations across aggregated, prefill/decode disaggregated (PD), expert parallel (EP) and DPEP architectures, tunes engine parameters from first principles, and returns the optimal setup — ranked by TTFT, throughput, or both. When GPUs are not available, the **BLIS simulator** runs the same search fully offline, producing deployment-ready manifests and charts.
+ServeIt Studio deploys real vLLM instances on your cluster, sweeps configurations across aggregated, prefill/decode disaggregated (PD), expert parallel (EP) and DPEP architectures, tunes engine parameters from first principles, and returns the best-fit setup — ranked by TTFT, throughput, or both. When GPUs are not available, the **BLIS simulator** runs the same search fully offline, producing deployment-ready manifests and charts.
 
 ### Table of Contents
 
@@ -353,7 +353,7 @@ All operations use the REST API — no Socket.IO dependency for the AI-driven fl
 
 Canonical docs (consolidated from 8 prior files):
 
-- **[Reference — Instance & Launcher REST, MCP, engine options, CLI](docs/reference.md)** (2023 lines) — two surfaces, auth & scopes, live discovery, 67 engine options, Socket.IO events, CLI, end-to-end examples
+- **[Reference — Instance & Launcher REST, MCP, engine options, CLI](docs/reference.md)** (2023 lines) — two surfaces, auth & scopes, live discovery, 67 engine options, Socket.IO events, CLI, complete examples
 - **[Integration Contracts](docs/contracts.md)** — `serveit.recipe-request` v1, `serveit.cluster-scan` v1, `serveit.benchmark-job` draft v1, `serving-measurement` v1; `schemas/serving-measurement-v1.schema.json`
 - **[Cluster Setup — public deployment security & scoped RBAC](docs/cluster-setup/README.md)** — ingress hardening, RBAC/SCC examples (`serveit-scoped-rbac-example.yaml`), rotating kubeconfig tokens
 

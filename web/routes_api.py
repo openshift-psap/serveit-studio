@@ -46,10 +46,10 @@ def _is_allowed_kubeconfig_path(path: str) -> bool:
         if not prefix:
             continue
         pref_n = os.path.normpath(prefix)
-        # Directory prefix (ends with /) or exact file
-        if normalized == pref_n or normalized.startswith(pref_n.rstrip('/') + '/') or normalized.startswith(prefix):
+        # Directory prefix (ends with /) or exact file — directory-boundary enforced
+        if normalized == pref_n or normalized.startswith(pref_n.rstrip('/') + '/'):
             return True
-    logger.warning("kubeconfig path not allowlisted: %s (allowed prefixes: %s)", path, allowed_prefixes)
+    logger.warning("kubeconfig path not allowlisted: %s (allowed prefix count: %d)", path, len(allowed_prefixes))
     return False
 
 
@@ -530,13 +530,6 @@ def api_stop_optimization():
             subprocess.run(
                 ['kubectl', 'exec', wl_pod, '-n', ns, '--', 'pkill', '-9', '-f', 'guidellm'],
                 capture_output=True, timeout=10, check=False)
-    except Exception:
-        pass
-
-    # Kill local kubectl subprocesses (except port-forward)
-    try:
-        subprocess.run(['bash', '-c', "ps aux | grep kubectl | grep -v port-forward | grep -v grep | awk '{print $2}' | xargs -r kill -9"],
-                       capture_output=True, timeout=5, check=False)
     except Exception:
         pass
 
