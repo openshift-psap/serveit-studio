@@ -133,17 +133,18 @@ function updateUIFromConfig() {
     // saved legacy Goal to full_coverage so an enabled PD toggle actually shows
     // up in the plan; the skip_* flags already capture the old intent.
     var legacyGoals = { aggregated_only: 1, pd_only: 1, ep_only: 1, dpep_only: 1 };
-    if (config.goal && legacyGoals[config.goal]) {
-        console.log('Migrating legacy goal ' + config.goal + ' → full_coverage (toggles now control architectures)');
-        // Preserve the old filtering by tightening the toggles that the legacy
-        // Goal implied, but only where the user has not already set an explicit
-        // toggle (avoid overwriting a deliberate enable).
-        if (config.goal === 'aggregated_only') { if (config.skip_pd == null) config.skip_pd = true; if (config.skip_ep == null) config.skip_ep = true; if (config.skip_dpep == null) config.skip_dpep = true; }
-        else if (config.goal === 'pd_only') { if (config.skip_aggregated == null) config.skip_aggregated = true; if (config.skip_ep == null) config.skip_ep = true; if (config.skip_dpep == null) config.skip_dpep = true; }
-        else if (config.goal === 'ep_only') { if (config.skip_aggregated == null) config.skip_aggregated = true; if (config.skip_pd == null) config.skip_pd = true; }
-        else if (config.goal === 'dpep_only') { if (config.skip_aggregated == null) config.skip_aggregated = true; if (config.skip_pd == null) config.skip_pd = true; if (config.skip_ep == null) config.skip_ep = true; }
-        // throughput/ttft/balanced were strategy pickers — keep toggles as-is
+    // objective / optimization_goal are aliases that the server prefers over goal
+    var _legacyGoal = (config.objective && legacyGoals[config.objective]) ? config.objective : (config.goal && legacyGoals[config.goal] ? config.goal : null);
+    if (_legacyGoal) {
+        console.log('Migrating legacy goal/objective ' + _legacyGoal + ' → full_coverage (toggles now control architectures)');
+        if (_legacyGoal === 'aggregated_only') { if (config.skip_pd == null) config.skip_pd = true; if (config.skip_ep == null) config.skip_ep = true; if (config.skip_dpep == null) config.skip_dpep = true; }
+        else if (_legacyGoal === 'pd_only') { if (config.skip_aggregated == null) config.skip_aggregated = true; if (config.skip_ep == null) config.skip_ep = true; if (config.skip_dpep == null) config.skip_dpep = true; }
+        else if (_legacyGoal === 'ep_only') { if (config.skip_aggregated == null) config.skip_aggregated = true; if (config.skip_pd == null) config.skip_pd = true; }
+        else if (_legacyGoal === 'dpep_only') { if (config.skip_aggregated == null) config.skip_aggregated = true; if (config.skip_pd == null) config.skip_pd = true; if (config.skip_ep == null) config.skip_ep = true; }
         config.goal = 'full_coverage';
+        config.objective = 'full_coverage';
+        config.optimization_goal = 'full_coverage';
+        config.optimization_metric = 'full_coverage';
         saveConfig();
     }
     // Restore UI selections
