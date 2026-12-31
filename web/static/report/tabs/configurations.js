@@ -561,9 +561,17 @@
                     }
                     gpuTput.push(Math.round(promptTps * (1 - hitRate)) + Math.round(genTps));
                     serverTput.push(Math.round(promptTps + genTps));
-                    var tput = r.throughput_mean || m.throughput_mean || 0;
-                    var pMean = r._prompt_tokens_mean != null ? r._prompt_tokens_mean : (m.prompt_tokens_mean || 0);
-                    var oMean = r._output_tokens_mean != null ? r._output_tokens_mean : (m.output_tokens_mean || 0);
+                    var tput = r.throughput_mean || m.throughput_mean || r.throughput_p90 || m.throughput_p90 || 0;
+                    var _tc = r.test_config || {};
+                    var pMean = r._prompt_tokens_mean != null ? r._prompt_tokens_mean : (m.prompt_tokens_mean != null ? m.prompt_tokens_mean : (_tc.isl != null ? _tc.isl : (_tc.input_sequence_length != null ? _tc.input_sequence_length : 0)));
+                    var oMean = r._output_tokens_mean != null ? r._output_tokens_mean : (m.output_tokens_mean != null ? m.output_tokens_mean : (_tc.osl != null ? _tc.osl : (_tc.output_sequence_length != null ? _tc.output_sequence_length : 0)));
+                    // Workload-average fallback for mixed-shape / historical BLIS rows where metrics_json lacks token means
+                    if ((!pMean || !oMean) && m.workloads && m.workloads.length) {
+                        var _wIsl = 0, _wOsl = 0, _wCnt = 0;
+                        m.workloads.forEach(function(w) { if (w.isl != null && w.osl != null) { _wIsl += w.isl; _wOsl += w.osl; _wCnt++; } });
+                        if (_wCnt && !pMean) pMean = Math.round(_wIsl / _wCnt);
+                        if (_wCnt && !oMean) oMean = Math.round(_wOsl / _wCnt);
+                    }
                     clientTput.push(Math.round((pMean + oMean) * tput));
                 });
                 Plotly.newPlot(ttEl, [
