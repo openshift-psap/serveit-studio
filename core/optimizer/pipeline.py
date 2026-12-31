@@ -2379,7 +2379,7 @@ class RecipeOptimizer(
             # simulation size in the wizard.
             try:
                 _gpn = int(profile.get('gpus_per_node') or 0)
-                _max_gpus = int(getattr(self.config, 'max_gpus', 0) or getattr(self.config, 'max_gpus_to_use', 0) or 0)
+                _max_gpus = int(getattr(self.config, 'max_gpus', 0) or getattr(self.config, 'max_gpus_to_use', 0) or getattr(self.config, 'total_gpus', 0) or 0)
                 if _gpn and _max_gpus and cluster_nodes and cluster_nodes * _gpn < _max_gpus:
                     _need = (_max_gpus + _gpn - 1) // _gpn
                     # Also cap by real inventory so we don't invent nodes
