@@ -95,7 +95,8 @@ function _renderChartsImpl(data, runId, content) {
         const _rcBanner = data.run_config || {};
         const _bannerBlis = _rcBanner.use_blis === 1 || _rcBanner.use_blis === true || _rcBanner.use_blis === '1' || _rcBanner.use_blis === 'true';
         const _gNames = window.GOAL_NAMES || {};
-        const _typeLabel = _bannerBlis ? 'BLIS Simulation' : (_gNames[rec.goal] || String(rec.goal || 'Run').replace(/[^a-zA-Z0-9 _-]/g, ''));
+        const _baseBannerGoal = _gNames[rec.goal] || String(rec.goal || 'Run').replace(/[^a-zA-Z0-9 _-]/g, '');
+        const _typeLabel = _bannerBlis ? 'BLIS \u00b7 ' + _baseBannerGoal : _baseBannerGoal;
         html += `<div class="chart-card" style="border: 3px solid ${gc}; border-left: 8px solid ${gc};">`;
         html += `<div class="chart-card-header" style="background: ${gc}; color: white; font-size: 1.3em;">`;
         html += `Full Data Report <span style="font-size:0.7em;font-weight:400;opacity:0.85;">&mdash; ${_typeLabel}</span></div>`;

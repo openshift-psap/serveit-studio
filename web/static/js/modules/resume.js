@@ -39,7 +39,8 @@ function loadResumeRuns() {
                 const _goalNorm = (run.goal || '').toLowerCase();
                 const _isBlis = run.use_blis === 1 || run.use_blis === true || run.use_blis === '1' || run.use_blis === 'true';
                 const _isAsym = run.asym_tp === 1 || run.asym_tp === true || run.asym_tp === '1' || run.asym_tp === 'true';
-                const typeLabel = _isBlis ? 'BLIS Simulation' : (_typeNames[_goalNorm] || (run.goal ? String(run.goal).replace(/_/g, ' ') : 'Unknown'));
+                const _baseType = _typeNames[_goalNorm] || (run.goal ? String(run.goal).replace(/_/g, ' ') : 'Unknown');
+                const typeLabel = _isBlis ? 'BLIS \u00b7 ' + _baseType : _baseType;
                 let goalClass = (_goalNorm === 'ttft' || _goalNorm === 'pd_only') ? 'ttft' : 'throughput';
 
                 const statusClass = escapeHtml(run.status || 'running');

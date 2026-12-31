@@ -41,7 +41,8 @@ function loadRunList() {
                 const _goalNorm = (run.goal || '').toLowerCase();
                 const _isBlis = run.use_blis === 1 || run.use_blis === true || run.use_blis === '1' || run.use_blis === 'true';
                 const _isAsym = run.asym_tp === 1 || run.asym_tp === true || run.asym_tp === '1' || run.asym_tp === 'true';
-                const goal = (_isBlis ? 'BLIS Simulation' : (_goalNames[_goalNorm] || (run.goal ? String(run.goal).replace(/_/g, ' ') : '?'))) + (_isAsym ? ' + asym TP' : '');
+                const _baseGoal = _goalNames[_goalNorm] || (run.goal ? String(run.goal).replace(/_/g, ' ') : '?');
+                const goal = (_isBlis ? 'BLIS \u00b7 ' + _baseGoal : _baseGoal) + (_isAsym ? ' + asym TP' : '');
                 let workload = '';
                 if (run.isl && run.osl) {
                     // /api/runs returns these pre-extracted; no 6KB blob needed
