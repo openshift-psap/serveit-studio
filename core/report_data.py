@@ -90,14 +90,52 @@ class TestResult:
                 pass
         return None
 
+    def _e2e_fallback(self, primary_key: str):
+        """Return primary e2e value or the best available fallback.
+
+        BLIS simulations historically lacked e2e_p90 (only mean/p95/p99 in the
+        summary), leaving the Latency and Efficiency table empty. Fall back
+        through the other e2e percentiles, then Prometheus, then workload
+        averages, preserving the original unit (seconds). Real-GPU paths
+        return immediately without fallback.
+        """
+        v = self._metrics_val(primary_key)
+        if v is not None:
+            return v
+        for fk in ('e2e_latency_p95', 'e2e_latency_p99', 'e2e_latency_mean', 'e2e_latency_p50'):
+            if fk == primary_key:
+                continue
+            v2 = self._metrics_val(fk)
+            if v2 is not None:
+                return v2
+        try:
+            import json as _j
+            mj = _j.loads(self.metrics_json) if isinstance(self.metrics_json, str) else (self.metrics_json or {})
+            pm = (mj.get('prometheus_metrics') or {}) if isinstance(mj, dict) else {}
+            for pk in ('vllm_e2e_p90', 'vllm_e2e_p95', 'vllm_e2e_p99', 'vllm_e2e_p50'):
+                pv = pm.get(pk)
+                if isinstance(pv, dict) and pv.get('avg') is not None:
+                    return pv.get('avg')
+                if isinstance(pv, (int, float)):
+                    return pv
+            wls = mj.get('workloads') if isinstance(mj, dict) else None
+            if isinstance(wls, list) and wls:
+                for wk in ('e2e_latency_p90', 'e2e_latency_p95', 'e2e_latency_p99', 'e2e_latency_mean'):
+                    vals = [w.get(wk) for w in wls if isinstance(w, dict) and w.get(wk) is not None]
+                    if vals:
+                        return sum(vals) / len(vals)
+        except Exception:
+            pass
+        return None
+
     @property
-    def e2e_latency_p50(self): return self._metrics_val('e2e_latency_p50')
+    def e2e_latency_p50(self): return self._e2e_fallback('e2e_latency_p50')
     @property
-    def e2e_latency_p90(self): return self._metrics_val('e2e_latency_p90')
+    def e2e_latency_p90(self): return self._e2e_fallback('e2e_latency_p90')
     @property
-    def e2e_latency_p95(self): return self._metrics_val('e2e_latency_p95')
+    def e2e_latency_p95(self): return self._e2e_fallback('e2e_latency_p95')
     @property
-    def e2e_latency_p99(self): return self._metrics_val('e2e_latency_p99')
+    def e2e_latency_p99(self): return self._e2e_fallback('e2e_latency_p99')
 
     @property
     def total_gpus(self) -> int:

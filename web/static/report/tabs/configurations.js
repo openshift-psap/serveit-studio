@@ -567,9 +567,9 @@
                     clientTput.push(Math.round((pMean + oMean) * tput));
                 });
                 Plotly.newPlot(ttEl, [
-                    { x: labels, y: gpuTput, name: 'GPU Computed', type: 'bar', marker: { color: '#3b82f6' }, text: gpuTput.map(function(v) { return v.toLocaleString(); }), textposition: 'outside', textfont: { size: 13, color: '#1e293b' } },
-                    { x: labels, y: serverTput, name: 'Server Total', type: 'bar', marker: { color: '#93c5fd' }, text: serverTput.map(function(v) { return v.toLocaleString(); }), textposition: 'outside', textfont: { size: 13, color: '#1e293b' } },
-                    { x: labels, y: clientTput, name: 'Client', type: 'bar', marker: { color: '#f59e0b' }, text: clientTput.map(function(v) { return v.toLocaleString(); }), textposition: 'outside', textfont: { size: 13, color: '#1e293b' } }
+                    { x: labels, y: gpuTput, name: 'GPU Computed', type: 'bar', marker: { color: '#3b82f6' }, text: gpuTput.map(function(v) { return v ? v.toLocaleString() : ''; }), textposition: 'outside', textfont: { size: 13, color: '#1e293b' } },
+                    { x: labels, y: serverTput, name: 'Server Total', type: 'bar', marker: { color: '#93c5fd' }, text: serverTput.map(function(v) { return v ? v.toLocaleString() : ''; }), textposition: 'outside', textfont: { size: 13, color: '#1e293b' } },
+                    { x: labels, y: clientTput, name: 'Client', type: 'bar', marker: { color: '#f59e0b' }, text: clientTput.map(function(v) { return v ? v.toLocaleString() : ''; }), textposition: 'outside', textfont: { size: 13, color: '#1e293b' } }
                 ], Object.assign({}, LAYOUT, {
                     barmode: 'group', xaxis: { tickangle: -35 }, yaxis: { title: 'Total Tokens/s (Prompt + Generation)' },
                     margin: { t: 60, b: 140, l: 60, r: 20 }, height: 850,
@@ -590,7 +590,21 @@
         ].forEach(function(pctl) {
             var archResults = coreResults.filter(function(r) { return r.architecture === 'PD'; });
             if (!archResults.length) return;
-            var sorted = archResults.slice().sort(function(a, b) { return a.prefill_pods - b.prefill_pods; });
+            var sorted = archResults.slice().sort(function(a, b) {
+                var d = (a.prefill_pods || 0) - (b.prefill_pods || 0);
+                if (d) return d;
+                d = (a.decode_pods || 0) - (b.decode_pods || 0);
+                if (d) return d;
+                var aPTP = a.prefill_tp != null ? a.prefill_tp : (a.tp || 0);
+                var bPTP = b.prefill_tp != null ? b.prefill_tp : (b.tp || 0);
+                d = aPTP - bPTP;
+                if (d) return d;
+                var aDTP = a.decode_tp != null ? a.decode_tp : 0;
+                var bDTP = b.decode_tp != null ? b.decode_tp : 0;
+                d = aDTP - bDTP;
+                if (d) return d;
+                return (a.config_name || '').localeCompare(b.config_name || '');
+            });
             var labels = sorted.map(function(r) { return _tagLabel(r.config_name, r.architecture); });
             var ttftVals = sorted.map(function(r) { return r[pctl.field]; });
             var tputVals = sorted.map(function(r) { return r.throughput_mean || r.throughput_p90; });
@@ -650,7 +664,17 @@
         var aggResults = coreResults.filter(function(r) { return r.architecture === 'AGGREGATED' && r.ttft_p90; });
         var aggEl = document.getElementById(ctx.chartId('chart-agg-ttft-all'));
         if (aggResults.length > 1 && aggEl) {
-            var aggSorted = aggResults.slice().sort(function(a, b) { return (a.tp || 1) - (b.tp || 1); });
+            var aggSorted = aggResults.slice().sort(function(a, b) {
+                var d = (a.tp || 1) - (b.tp || 1);
+                if (d) return d;
+                var aRep = a.replicas != null ? a.replicas : Math.floor((a.gpus || 0) / (a.tp || 1));
+                var bRep = b.replicas != null ? b.replicas : Math.floor((b.gpus || 0) / (b.tp || 1));
+                d = aRep - bRep;
+                if (d) return d;
+                d = (a.pp || 1) - (b.pp || 1);
+                if (d) return d;
+                return (a.config_name || '').localeCompare(b.config_name || '');
+            });
             var aggLabels = aggSorted.map(function(r) { return (r.replicas || Math.floor(r.gpus / (r.tp || 1))) + '×TP' + (r.tp || '?') + ((r.pp && r.pp > 1) ? ' PPx' + r.pp : ''); });
             var aggColors = { p90: '#3b82f6', p95: '#dc2626', p99: '#7c3aed' };
 

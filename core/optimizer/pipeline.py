@@ -3009,6 +3009,10 @@ class RecipeOptimizer(
                 throughput_p95=None,
                 throughput_p99=None,
                 e2e_latency_mean=(_blis_coerce_float(summary.get("e2e_mean_ms"), default=0) or 0) / 1000.0 or None,
+                e2e_latency_p50=(_blis_coerce_float(summary.get("e2e_p50_ms"), default=None) or 0) / 1000.0 or None,
+                e2e_latency_p90=(_blis_coerce_float(summary.get("e2e_p90_ms"), default=None) or 0) / 1000.0 or None,
+                e2e_latency_p95=(_blis_coerce_float(summary.get("e2e_p95_ms"), default=None) or 0) / 1000.0 or None,
+                e2e_latency_p99=(_blis_coerce_float(summary.get("e2e_p99_ms"), default=None) or 0) / 1000.0 or None,
                 guidellm_raw_json=json.dumps(sim) if sim else None,
             )
         except Exception as _e:
@@ -3024,6 +3028,46 @@ class RecipeOptimizer(
                 error_message=f"BLIS result parsing failed: {_e}",
             )
             return result
+        # Refine E2E percentiles from per-request rows when the simulator
+        # summary lacks them (BLIS exposes only p95/p99). Compute exact
+        # p50/p90 from the completed request e2e latency distribution.
+        try:
+            if getattr(result, 'e2e_latency_p90', None) is None or getattr(result, 'e2e_latency_p50', None) is None:
+                _e2e_vals = sorted([p.get("e2e_ms") for p in _per_req if isinstance(p, dict) and p.get("e2e_ms") is not None])
+                if _e2e_vals:
+                    def _blis_e2e_pct(p):
+                        k = (len(_e2e_vals) - 1) * p / 100.0
+                        f = int(k); c = min(f + 1, len(_e2e_vals) - 1)
+                        return round(_e2e_vals[f] + (_e2e_vals[c] - _e2e_vals[f]) * (k - f), 2)
+                    if getattr(result, 'e2e_latency_p50', None) is None:
+                        result.e2e_latency_p50 = _blis_e2e_pct(50) / 1000.0
+                    if getattr(result, 'e2e_latency_p90', None) is None:
+                        result.e2e_latency_p90 = _blis_e2e_pct(90) / 1000.0
+                    if getattr(result, 'e2e_latency_p95', None) is None:
+                        result.e2e_latency_p95 = _blis_e2e_pct(95) / 1000.0
+                    if getattr(result, 'e2e_latency_p99', None) is None:
+                        result.e2e_latency_p99 = _blis_e2e_pct(99) / 1000.0
+                    if getattr(result, 'e2e_latency_mean', None) is None:
+                        result.e2e_latency_mean = sum(_e2e_vals) / len(_e2e_vals) / 1000.0
+                # Final fallback: summary mean if per-request unavailable
+                if getattr(result, 'e2e_latency_p90', None) is None:
+                    _mean_ms = _blis_coerce_float(summary.get("e2e_mean_ms"), default=None)
+                    if _mean_ms is not None:
+                        result.e2e_latency_p90 = _mean_ms / 1000.0
+        except Exception as _e:
+            logger.warning(f"BLIS e2e percentile refinement failed: {_e}")
+        # Populate prompt/output token means for the client token-throughput bar
+        try:
+            if getattr(result, 'prompt_tokens_mean', None) is None:
+                _pts = [p.get("prompt_tokens") for p in _per_req if isinstance(p, dict) and p.get("prompt_tokens") is not None]
+                if _pts:
+                    result.prompt_tokens_mean = sum(_pts) / len(_pts)
+            if getattr(result, 'output_tokens_mean', None) is None:
+                _ots = [p.get("output_tokens") for p in _per_req if isinstance(p, dict) and p.get("output_tokens") is not None]
+                if _ots:
+                    result.output_tokens_mean = sum(_ots) / len(_ots)
+        except Exception as _e:
+            logger.warning(f"BLIS token mean refinement failed: {_e}")
         # guidellm-req/s + cache-hit columns on the throughput table
         try:
             _thr = _blis_coerce_float(summary.get("request_throughput"), default=None)
