@@ -147,6 +147,9 @@ spec:
               - -c
             args:
               - |-
+                # Use PVC-backed tmp (node /tmp is ephemeral and causes DiskPressure)
+                mkdir -p /model-cache/tmp && chmod 777 /model-cache/tmp 2>/dev/null || true
+                export TMPDIR=/model-cache/tmp TEMP=/model-cache/tmp TMP=/model-cache/tmp
                 # Clear /dev/shm on start to prevent running out of space when crashes occur
                 find /dev/shm -type f -delete
 
@@ -502,6 +505,10 @@ spec:
                 value: /usr/lib64
               - name: VLLM_LOGGING_LEVEL
                 value: "{{ 'DEBUG' if vllm_debug_logs else 'ERROR' }}"
+              - name: TMPDIR
+                value: /model-cache/tmp
+              - name: TEMP
+                value: /model-cache/tmp
               - name: CUDA_CACHE_PATH
                 value: /var/cache/vllm/cuda
               - name: CCACHE_DIR
@@ -719,6 +726,8 @@ spec:
               - -c
             args:
               - |-
+                mkdir -p /model-cache/tmp && chmod 777 /model-cache/tmp 2>/dev/null || true
+                export TMPDIR=/model-cache/tmp TEMP=/model-cache/tmp TMP=/model-cache/tmp
                 find /dev/shm -type f -delete
 
                 if [ -d /var/run/nvidia-container-devices ]; then

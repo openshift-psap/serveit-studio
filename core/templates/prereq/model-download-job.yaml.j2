@@ -80,6 +80,12 @@ spec:
               echo "Cache Directory: /model-cache"
               echo "========================================="
 
+              # Use PVC-backed tmp to avoid node DiskPressure (host /tmp is ephemeral).
+              mkdir -p /model-cache/tmp && chmod 777 /model-cache/tmp 2>/dev/null || true
+              export TMPDIR=/model-cache/tmp
+              export TEMP=/model-cache/tmp
+              export TMP=/model-cache/tmp
+
               # Install huggingface_hub only when missing — the repo-built workload
               # image ships it; a needless index round-trip can fail on locked-down
               # clusters and kill an otherwise-good download with set -e.
@@ -389,6 +395,12 @@ spec:
                   name: llm-d-hf-token
                   key: HF_TOKEN
                   optional: true
+            - name: TMPDIR
+              value: /model-cache/tmp
+            - name: TEMP
+              value: /model-cache/tmp
+            - name: TMP
+              value: /model-cache/tmp
             - name: HF_HUB_OFFLINE
               value: "0"
             - name: HF_HUB_CACHE

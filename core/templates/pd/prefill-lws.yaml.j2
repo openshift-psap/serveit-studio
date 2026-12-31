@@ -165,6 +165,8 @@ spec:
               - -c
             args:
               - |
+                mkdir -p /model-cache/tmp && chmod 777 /model-cache/tmp 2>/dev/null || true
+                export TMPDIR=/model-cache/tmp TEMP=/model-cache/tmp TMP=/model-cache/tmp
                 # Clear stale /dev/shm from previous container crashes (OffloadingConnector leaves large files)
                 rm -f /dev/shm/vllm* /dev/shm/psm_* /dev/shm/cuda* 2>/dev/null || true
                 ulimit -l unlimited || true
