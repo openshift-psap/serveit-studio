@@ -1038,8 +1038,9 @@ function restoreConfigSummary() {
 
     const storageClassSelect = document.getElementById('storage-class-select');
 
-    // Update configuration summary spans
-    document.getElementById('config-summary-goal').textContent = goalNames[config.goal] || config.goal;
+    // Update configuration summary spans — mirror the Type badge: BLIS · <Goal>
+    var _baseGoal = goalNames[config.goal] || config.goal || '?';
+    document.getElementById('config-summary-goal').textContent = config.use_blis ? 'BLIS \u00b7 ' + _baseGoal : _baseGoal;
 
     // Goal-aware "What Happens When You Click Start": single_test and
     // long_run don't run the sweep pipeline — hide the 12 sweep step
@@ -1143,8 +1144,9 @@ function restoreConfigSummary() {
         csEl.textContent = csParts.length ? csParts.join(' + ') + ' (' + (config.cache_sweep_mode || 'identical') + ')' : 'Disabled';
     }
 
-    // Update recipe section spans
-    document.getElementById('recipe-objective').textContent = goalNames[config.goal] || config.goal;
+    // Update recipe section spans — same BLIS · Goal as the summary above
+    var _baseRecipeGoal = goalNames[config.goal] || config.goal || '?';
+    document.getElementById('recipe-objective').textContent = config.use_blis ? 'BLIS \u00b7 ' + _baseRecipeGoal : _baseRecipeGoal;
     document.getElementById('recipe-isl').textContent = config.isl;
     document.getElementById('recipe-isl-stdev').textContent = config.isl_stdev ? ` (σ=${config.isl_stdev})` : '';
     document.getElementById('recipe-osl').textContent = config.osl;

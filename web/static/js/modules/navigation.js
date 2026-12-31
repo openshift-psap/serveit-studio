@@ -179,10 +179,18 @@ function goToStep(step, skipSave) {
         }
     }
 
-    // Update breadcrumb
+    // Update breadcrumb — on Step 8 surface the BLIS qualifier so the top
+    // bar mirrors the Type badge (BLIS · Single Test vs just Review & Run)
     const stepTitles = {1:'Goal', 2:'Infrastructure & Deployment', 3:'Model', 4:'Test Plan', 5:'Workload', 6:'Test Config', 7:'EPP & Advanced vLLM', 8:'Review & Run'};
     const bc = document.getElementById('breadcrumb-title');
-    if (bc) bc.textContent = `Step ${step}: ${stepTitles[step] || ''}`;
+    if (bc) {
+        var _bcGoal = (window.GOAL_NAMES || {})[config.goal] || config.goal || '';
+        var _bcBlis = config.use_blis ? 'BLIS \u00b7 ' + _bcGoal : '';
+        // Only annotate Step 8 — other steps already have their own context;
+        // suffix keeps the base "Step 8: Review & Run" for layout stability.
+        if (step === 8 && _bcBlis) bc.textContent = `Step 8: Review & Run \u2014 ${_bcBlis}`;
+        else bc.textContent = `Step ${step}: ${stepTitles[step] || ''}`;
+    }
 
     // Close sidebar on mobile after navigation
     const sidebar = document.getElementById('sidebar');
@@ -190,9 +198,10 @@ function goToStep(step, skipSave) {
     if (sidebar) sidebar.classList.remove('open');
     if (backdrop) backdrop.classList.remove('active');
 
-    // Update sublabels
+    // Update sublabels — prefix BLIS when active so the sidebar matches Type
     if (config.goal) {
-        document.getElementById('step1-value').textContent = config.goal.toUpperCase();
+        var _sbGoal = (window.GOAL_NAMES || {})[config.goal] || config.goal;
+        document.getElementById('step1-value').textContent = config.use_blis ? ('BLIS \u00b7 ' + _sbGoal).toUpperCase() : config.goal.toUpperCase();
     }
     if (config.cluster_resources && config.cluster_resources.total_gpus) {
         document.getElementById('step2-value').textContent = `${config.cluster_resources.total_gpus} GPUs`;
