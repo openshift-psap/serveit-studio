@@ -303,8 +303,8 @@ class TestConfig:
     prefill_expert_parallel: Optional[bool] = None
     decode_expert_parallel: Optional[bool] = None
     # Upstream-default era for the EPP ConfigMap ('3.5'/'3.6' pin it;
-    # legacy 'auto' treated as '3.5').
-    epp_default_version: str = "3.5"
+    # legacy 'auto' treated as '3.6').
+    epp_default_version: str = "3.6"
 
 
 @dataclass

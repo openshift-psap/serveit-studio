@@ -586,7 +586,7 @@ def stream_job_logs(job_name: str, namespace: str, hf_token: str = None, auto_st
                     "cache_sweep_all_configs": saved_config.get("cache_sweep_all_configs", False),
                     "run_description": saved_config.get("run_description", ""),
                     "advanced_vllm_custom_enabled": saved_config.get("advanced_vllm_custom_enabled", True),
-                    "epp_custom_enabled": saved_config.get("epp_custom_enabled", True),
+                    "epp_custom_enabled": saved_config.get("epp_custom_enabled", False),
                     "epp_preset": saved_config.get("epp_preset", "balanced"),
                     "epp_benchmark": saved_config.get("epp_benchmark", False),
                     "epp_max_evals": saved_config.get("epp_max_evals", 12),
@@ -981,7 +981,7 @@ def run_optimization_background(data):
         cache_sweep_all_configs = _get("cache_sweep_all_configs", False)
         run_description = _get("run_description", "")
         advanced_vllm_custom_enabled = _get("advanced_vllm_custom_enabled", True)
-        epp_custom_enabled = _get("epp_custom_enabled", True)
+        epp_custom_enabled = _get("epp_custom_enabled", False)
         epp_preset = _get("epp_preset", "balanced")
         epp_benchmark = _get("epp_benchmark", False)
         epp_max_evals = int(_get("epp_max_evals", 12) or 12)
@@ -1414,7 +1414,7 @@ data:
                 advanced_vllm_custom_enabled=advanced_vllm_custom_enabled,
                 epp_custom_enabled=epp_custom_enabled,
                 epp_preset=epp_preset,
-                epp_default_version=_get("epp_default_version", "3.5") or "3.5",
+                epp_default_version=_get("epp_default_version", "3.6") or "3.6",
                 epp_benchmark=epp_benchmark,
                 epp_calibrate_affinity=bool(_get("epp_calibrate_affinity", True)),
                 dataset_source_mode=_get("dataset_source_mode", "synthetic") or "synthetic",

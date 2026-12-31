@@ -1113,7 +1113,7 @@ def handle_resume_optimization(data):
         saved_advanced_vllm = None
         saved_pd_search_mode = 'smart'
         saved_advanced_vllm_custom_enabled = True
-        saved_epp_custom_enabled = True
+        saved_epp_custom_enabled = False
         saved_epp_preset = 'balanced'
         saved_epp_benchmark = False
         saved_epp_calibrate = False
@@ -1130,7 +1130,7 @@ def handle_resume_optimization(data):
                 saved_advanced_vllm = saved_cfg.get('advanced_vllm')
                 saved_pd_search_mode = saved_cfg.get('pd_search_mode', 'smart')
                 saved_advanced_vllm_custom_enabled = saved_cfg.get('advanced_vllm_custom_enabled', True)
-                saved_epp_custom_enabled = saved_cfg.get('epp_custom_enabled', True)
+                saved_epp_custom_enabled = saved_cfg.get('epp_custom_enabled', False)
                 saved_epp_preset = saved_cfg.get('epp_preset', 'balanced')
                 saved_epp_benchmark = saved_cfg.get('epp_benchmark', False)
                 saved_epp_calibrate = saved_cfg.get('epp_calibrate_affinity', True)
@@ -3920,7 +3920,7 @@ def _launch_optimization_from_config(data, saved, model, hf_token):
         'pd_search_mode': data.get('pd_search_mode', 'smart'),
         'run_description': data.get('run_description', ''),
         'advanced_vllm_custom_enabled': data.get('advanced_vllm_custom_enabled', True),
-        'epp_custom_enabled': data.get('epp_custom_enabled', True),
+        'epp_custom_enabled': data.get('epp_custom_enabled', False),
         'epp_preset': data.get('epp_preset', 'balanced'),
         'epp_benchmark': data.get('epp_benchmark', False),
         'epp_max_evals': max(1, int(data.get('epp_max_evals', 12) or 12)),

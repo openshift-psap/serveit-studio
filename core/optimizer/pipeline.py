@@ -3388,7 +3388,7 @@ class RecipeOptimizer(
             return {"preset": "custom", "raw_yaml": user_epp_raw}
         _user_epp_cfg = self.config.epp_config or {}
         _explore_cfg = float(_user_epp_cfg.get("explorationProbability") or 0)
-        if not getattr(self.config, "epp_custom_enabled", True):
+        if not getattr(self.config, "epp_custom_enabled", False):
             # The wizard's default 3.6 preset still honours an explicit
             # explorationProbability: it is the only channel through which
             # the simulator/router receives alpha.

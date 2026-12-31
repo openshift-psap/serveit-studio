@@ -41,7 +41,7 @@ class OptimizationStrategy(ABC):
 
     def _run_epp_tuning_if_enabled(self):
         """Step 9: EPP Tuning — runs before Step 10 so latency search uses optimal EPP weights."""
-        if not getattr(self.opt.config, 'use_blis', False) and not getattr(self.opt.config, 'epp_custom_enabled', True):
+        if not getattr(self.opt.config, 'use_blis', False) and not getattr(self.opt.config, 'epp_custom_enabled', False):
             return
         if self.opt.config.epp_benchmark and not self.opt._should_stop():
             self.opt._benchmark_epp_strategies()
