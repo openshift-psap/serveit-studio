@@ -126,6 +126,26 @@ function restoreModelSelection() {
 
 // Update UI from current config state
 function updateUIFromConfig() {
+    // Legacy Goals (aggregated_only / pd_only / ep_only etc.) were a pre-toggle
+    // concept where the Goal itself filtered architectures. The toggles in
+    // Test Plan ("What gets tested") are now the source of truth — a knob means
+    // "also test this architecture", not "only test this one". Auto-migrate any
+    // saved legacy Goal to full_coverage so an enabled PD toggle actually shows
+    // up in the plan; the skip_* flags already capture the old intent.
+    var legacyGoals = { aggregated_only: 1, pd_only: 1, ep_only: 1, dpep_only: 1 };
+    if (config.goal && legacyGoals[config.goal]) {
+        console.log('Migrating legacy goal ' + config.goal + ' → full_coverage (toggles now control architectures)');
+        // Preserve the old filtering by tightening the toggles that the legacy
+        // Goal implied, but only where the user has not already set an explicit
+        // toggle (avoid overwriting a deliberate enable).
+        if (config.goal === 'aggregated_only') { if (config.skip_pd == null) config.skip_pd = true; if (config.skip_ep == null) config.skip_ep = true; if (config.skip_dpep == null) config.skip_dpep = true; }
+        else if (config.goal === 'pd_only') { if (config.skip_aggregated == null) config.skip_aggregated = true; if (config.skip_ep == null) config.skip_ep = true; if (config.skip_dpep == null) config.skip_dpep = true; }
+        else if (config.goal === 'ep_only') { if (config.skip_aggregated == null) config.skip_aggregated = true; if (config.skip_pd == null) config.skip_pd = true; }
+        else if (config.goal === 'dpep_only') { if (config.skip_aggregated == null) config.skip_aggregated = true; if (config.skip_pd == null) config.skip_pd = true; if (config.skip_ep == null) config.skip_ep = true; }
+        // throughput/ttft/balanced were strategy pickers — keep toggles as-is
+        config.goal = 'full_coverage';
+        saveConfig();
+    }
     // Restore UI selections
     if (config.goal) {
         document.querySelectorAll('[data-goal]').forEach(card => {

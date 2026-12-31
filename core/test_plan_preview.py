@@ -533,21 +533,30 @@ def build_preview(*, cfg, resources, model_config: Optional[dict],
                            'detail': (f'{len(items)} levels × ~2 candidate configurations (simulated)' if use_blis
                                       else f'{len(items)} levels × ~2 candidate configurations × {test_duration}s')})
 
-    # Explain why an enabled architecture is missing from the plan (common confusion: toggle says PD enabled but Goal/RDMA hides it)
+    # Explain why an enabled toggle is missing from the plan. The toggles in
+    # "What gets tested" mean "also test this architecture" — they are not
+    # "only test this one". A legacy Goal like 'aggregated_only' overrides them.
     omitted = []
     pd_allowed_objectives = ('full_coverage', 'balanced', 'ttft', 'pd_only')
     ep_allowed_objectives = ('full_coverage', 'balanced', 'throughput', 'ep_only', 'dpep_only')
+    legacy_goal_hint = "Your saved Goal is '%s' — this old mode overrides the toggles. Click Full configuration sweep (Step 1) to let the 'What gets tested' toggles control the plan."
     if not bool(getattr(cfg, 'skip_pd', False)) and objective not in pd_allowed_objectives:
-        omitted.append(f"PD search hidden by Goal '{objective}' — use Full configuration sweep / Balanced / TTFT to include PD")
+        if objective in ('aggregated_only', 'ep_only', 'dpep_only'):
+            omitted.append(legacy_goal_hint % objective + " (PD needs Full configuration sweep / Balanced / TTFT)")
+        else:
+            omitted.append(f"PD search hidden by Goal '{objective}' — use Full configuration sweep / Balanced / TTFT to include PD")
     elif not bool(getattr(cfg, 'skip_pd', False)) and not has_rdma:
         omitted.append("PD search hidden — cluster has no RDMA (needs RoCE or InfiniBand). Set BLIS fabric to RoCE/IB or use an RDMA-equipped cluster")
     if is_moe and not bool(getattr(cfg, 'skip_ep', False)) and objective not in ep_allowed_objectives:
-        omitted.append(f"EP search hidden by Goal '{objective}' — use Full configuration sweep / Balanced / Throughput to include EP")
+        if objective in ('aggregated_only', 'pd_only'):
+            omitted.append(legacy_goal_hint % objective + " (EP needs Full configuration sweep / Balanced / Throughput)")
+        else:
+            omitted.append(f"EP search hidden by Goal '{objective}' — use Full configuration sweep / Balanced / Throughput to include EP")
     elif is_moe and not bool(getattr(cfg, 'skip_ep', False)) and not has_rdma:
         omitted.append("EP search hidden — cluster has no RDMA")
-    # D-EP is a separate axis — only for DeepSeek-class MoE; explain when the model qualifies but is hidden by skip or Goal
+    # D-EP is a separate axis — only for DeepSeek-class MoE; explain when hidden by toggle
     if deepep_ok and bool(getattr(cfg, 'skip_dpep', False)):
-        omitted.append("D-EP search hidden — Data-Parallel+Expert-Parallel was unticked in 'What gets tested'")
+        omitted.append("D-EP search hidden — Data-Parallel+Expert-Parallel was unticked in 'What gets tested' (it means 'also test DP+EP', not 'only DP+EP')")
     if use_blis and not bool(getattr(cfg, 'skip_pp', False)):
         omitted.append("Pipeline Parallelism excluded in BLIS simulation (not simulatable) — shown as 'Not simulatable in BLIS'")
 
