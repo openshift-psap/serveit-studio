@@ -18,6 +18,12 @@
     function build(data, ctx) {
         var rec = data.recommendation;
         if (!rec) return '';
+        var rc = data.run_config || {};
+        // If both PD and Aggregated are skipped, TP calibration has no context — hide tab
+        // TP16 calibration rows are filtered by run_config.skip_tp16 when present
+        if (rc.skip_tp16 && rec.decode_tp_all) {
+            rec = Object.assign({}, rec, { decode_tp_all: rec.decode_tp_all.filter(function(d){ return d.tp !== 16; }), prefill_tp_all: (rec.prefill_tp_all||[]).filter(function(d){ return d.tp !== 16; }) });
+        }
         var hasDecodeTP = rec.decode_tp_all && rec.decode_tp_all.length;
         var hasPrefillTP = rec.prefill_tp_all && rec.prefill_tp_all.length;
         if (!hasDecodeTP && !hasPrefillTP) return '';

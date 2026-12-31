@@ -209,16 +209,24 @@
         ];
         const archColors = { pd: '#2563eb', aggregated: '#059669', ep: '#7c3aed' };
 
-        // Find global best per category across all architectures
+        // Arch/TP gating: respect the run's skip_* selections — never recommend a disabled arch or TP16 when skipped
+        var _rcGating = data.run_config || {};
+        var _archBlocked = { aggregated: !!_rcGating.skip_aggregated, pd: !!_rcGating.skip_pd, ep: !!_rcGating.skip_ep, dpep: !!_rcGating.skip_dpep, pp: !!_rcGating.skip_pp };
+        var _tp16Blocked = _rcGating.skip_tp16 === true || _rcGating.skip_tp16 === 1 || _rcGating.skip_tp16 === '1';
+        function _cfgIsTp16Blocked(c) { if (!_tp16Blocked || !c) return false; return c.tp === 16 || c.prefill_tp === 16 || c.decode_tp === 16 || c.tp16 === true; }
+        // Find global best per category across allowed architectures
         const globalBest = {};
         selTypes.forEach(sel => {
             let best = null, bestArch = null;
             ['pd', 'aggregated', 'ep'].forEach(archKey => {
+                if (_archBlocked[archKey]) return;
+
                 const p90Data = (bp.p90 || {})[archKey];
                 if (!p90Data) return;
                 const isNew = p90Data.balanced || p90Data.lowest_ttft || p90Data.highest_tput;
                 const cfg = isNew ? p90Data[sel.key] : (sel.key === 'balanced' ? p90Data : null);
                 if (!cfg) return;
+                if (_cfgIsTp16Blocked(cfg)) return;
                 const ttft = cfg.ttft_p90 || cfg.ttft || 1e9;
                 const tput = cfg.throughput_mean || cfg.throughput || cfg.throughput_p90 || 0;
                 const gpus = cfg.gpus || cfg.total_gpus || 1;

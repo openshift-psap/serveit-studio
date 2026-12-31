@@ -1052,38 +1052,79 @@ function validateNodeSelection() {
 // Show only the "What happens when you click Start" cards whose feature is
 // actually enabled for this run. Sweep-only cards stay gated by the goal check
 // below; these conditions layer the per-feature gates on top of it.
-function updateStartStepVisibility() {
+function updateStartStepVisibility(cfgOverride) {
+    var c = cfgOverride || config;
     var gate = function (cls, on) {
         document.querySelectorAll('.' + cls).forEach(function (el) { el.style.display = on ? '' : 'none'; });
     };
-    gate('step0-card', !config.use_blis);                    // nothing is deployed in BLIS mode
-    gate('cond-step9', !!config.epp_benchmark);              // EPP tuning only runs when enabled
-    gate('cond-step10', !!config.latency_constraint_enabled); // latency-bounded throughput search
-    gate('cond-step11', !!(config.calibrated_load_enabled || config.inferencex_sweep_enabled));
-    gate('cond-step12', !!config.supports_mtp);              // model must support MTP
-    gate('cond-step13', !!config.cache_sweep_enabled);       // cache-hit sweep
-    gate('cond-agg', config.skip_aggregated !== true);       // per-architecture opt-out
-    gate('cond-pd', config.skip_pd !== true);                // per-architecture opt-out
-    gate('cond-pd-agg', config.skip_pd !== true && config.skip_aggregated !== true); // PD-vs-AGG needs both
+    gate('step0-card', !c.use_blis);                    // nothing is deployed in BLIS mode
+    gate('cond-step9', !!c.epp_benchmark);              // EPP tuning only runs when enabled
+    gate('cond-step10', !!c.latency_constraint_enabled); // latency-bounded throughput search
+    gate('cond-step11', !!(c.calibrated_load_enabled || c.inferencex_sweep_enabled));
+    gate('cond-step12', !!c.supports_mtp);              // model must support MTP
+    gate('cond-step13', !!c.cache_sweep_enabled);       // cache-hit sweep
+    gate('cond-agg', c.skip_aggregated !== true);       // per-architecture opt-out
+    gate('cond-pd', c.skip_pd !== true);                // per-architecture opt-out
+    gate('cond-ep', c.skip_ep !== true);                // EP opt-out (future step cards)
+    gate('cond-dpep', c.skip_dpep !== true);
+    gate('cond-pp', c.skip_pp !== true);
+    gate('cond-pd-agg', c.skip_pd !== true && c.skip_aggregated !== true); // PD-vs-AGG needs both
 }
 window.updateStartStepVisibility = updateStartStepVisibility;
 
 // Restore Configuration Summary in Review & Run (step 8)
-function restoreConfigSummary() {
+// If an optimization is running, prefer the active recipe run's config
+// (direct API recipe starts bypass wizard draft storage, so ui_session_state is stale)
+var _activeRunCache = null;
+var _activeRunCacheTs = 0;
+function _isActiveBadgeVisible() {
+    var b = document.getElementById('config-summary-active-badge');
+    return b && b.style.display !== 'none';
+}
+function _showActiveBadge(runInfo, cfg) {
+    var b = document.getElementById('config-summary-active-badge');
+    if (!b) return;
+    var mdl = (cfg && cfg.model) || (runInfo && runInfo.model) || '?';
+    var id = runInfo && runInfo.id ? ' #' + runInfo.id : '';
+    var goalLbl = (cfg && cfg.goal) || (runInfo && runInfo.goal) || '';
+    var isl = (cfg && cfg.isl) || (runInfo && runInfo.isl) || '?';
+    var osl = (cfg && cfg.osl) || (runInfo && runInfo.osl) || '?';
+    var users = (cfg && (cfg.users || cfg.num_users)) || (runInfo && (runInfo.num_users || runInfo.users)) || '?';
+    var extra = [];
+    if (cfg) {
+        if (cfg.skip_aggregated) extra.push('skip Agg');
+        if (cfg.skip_pd) extra.push('skip PD');
+        if (cfg.skip_ep) extra.push('skip EP');
+        if (cfg.skip_dpep) extra.push('skip D-EP');
+        if (cfg.skip_pp) extra.push('skip PP');
+        if (cfg.skip_tp16) extra.push('skip TP16');
+        if (cfg.epp_benchmark) extra.push('EPP tuning');
+        if (cfg.allow_asymmetric_tp) extra.push('asym TP');
+    }
+    var extraStr = extra.length ? ' · ' + extra.join(', ') : '';
+    b.innerHTML = '<span style="font-weight:700;">Recipe request' + id + '</span> — showing the active run\u2019s configuration (wizard draft is stale). <span style="color:#92400e;">' + (typeof escapeHtml==='function'?escapeHtml(mdl):mdl) + ' · ' + (typeof escapeHtml==='function'?escapeHtml(String(goalLbl)):String(goalLbl)) + ' · ISL ' + isl + ' OSL ' + osl + ' c=' + users + extraStr + '</span>';
+    b.style.display = '';
+}
+function _hideActiveBadge() {
+    var b = document.getElementById('config-summary-active-badge');
+    if (b) b.style.display = 'none';
+}
+function _applyConfigSummaryFields(cfg) {
+    var isActive = cfg && cfg._isActiveRun === true;
     const goalNames = window.GOAL_NAMES || {};
 
     const storageClassSelect = document.getElementById('storage-class-select');
 
     // Update configuration summary spans — mirror the Type badge: BLIS · <Goal>
-    var _baseGoal = goalNames[config.goal] || config.goal || '?';
-    document.getElementById('config-summary-goal').textContent = config.use_blis ? 'BLIS \u00b7 ' + _baseGoal : _baseGoal;
+    var _baseGoal = goalNames[cfg.goal] || cfg.goal || '?';
+    document.getElementById('config-summary-goal').textContent = cfg.use_blis ? 'BLIS \u00b7 ' + _baseGoal : _baseGoal;
 
     // Goal-aware "What Happens When You Click Start": single_test and
     // long_run don't run the sweep pipeline — hide the 12 sweep step
     // cards and show the goal-specific flow card instead.
-    const isSingle = config.goal === 'single_test';
-    const isLongRun = config.goal === 'long_run';
-    const isCfgGen = config.goal === 'config_gen';
+    const isSingle = cfg.goal === 'single_test';
+    const isLongRun = cfg.goal === 'long_run';
+    const isCfgGen = cfg.goal === 'config_gen';
     document.querySelectorAll('.step-card.sweep-only').forEach(el => {
         el.style.display = (isSingle || isLongRun || isCfgGen) ? 'none' : '';
     });
@@ -1099,26 +1140,26 @@ function restoreConfigSummary() {
     if (isSingle) {
         const shape = document.getElementById('st-single-shape');
         if (shape) {
-            const arch = config.single_test_architecture || 'aggregated';
-            const tp = config.single_test_tp || 1;
-            const reps = (config.single_test_replicas || 1);
+            const arch = cfg.single_test_architecture || 'aggregated';
+            const tp = cfg.single_test_tp || 1;
+            const reps = (cfg.single_test_replicas || 1);
             shape.textContent = `${arch} · TP${tp} × ${reps}`;
         }
     }
     if (isLongRun) {
         const cyc = document.getElementById('st-long-cycles');
-        if (cyc) cyc.textContent = config.long_run_cycles || 10;
+        if (cyc) cyc.textContent = cfg.long_run_cycles || 10;
     }
-    updateStartStepVisibility();
-    document.getElementById('config-summary-model').textContent = config.model;
-    document.getElementById('config-summary-isl').textContent = config.isl;
-    document.getElementById('config-summary-osl').textContent = config.osl;
+    updateStartStepVisibility(cfg);
+    document.getElementById('config-summary-model').textContent = cfg.model;
+    document.getElementById('config-summary-isl').textContent = cfg.isl;
+    document.getElementById('config-summary-osl').textContent = cfg.osl;
     // Parallel workload shapes: the ISL/OSL above are workload 1's shape —
     // surface how many shapes run simultaneously so the summary isn't
     // mistaken for the whole workload.
     var wlShapes = document.getElementById('config-summary-wl-shapes');
     var wlSingle = document.getElementById('config-summary-wl-single');
-    var nShapes = (config.parallel_workloads || []).length;
+    var nShapes = (cfg.parallel_workloads || []).length;
     if (wlShapes) {
         if (nShapes > 1) {
             wlShapes.textContent = nShapes + ' parallel workload shapes';
@@ -1129,72 +1170,72 @@ function restoreConfigSummary() {
             if (wlSingle) wlSingle.style.display = 'inline';
         }
     }
-    document.getElementById('config-summary-users').textContent = config.users;
-    document.getElementById('config-summary-duration').textContent = config.stop_mode === 'max_requests' ? `${config.max_requests} requests` : `${config.duration}s duration`;
-    document.getElementById('config-summary-qps-mode').textContent = config.use_achievable_qps ? 'Sustainable Concurrency (auto-scaled)' : 'User-defined Concurrent Users';
-    document.getElementById('config-summary-gpus').textContent = config.max_gpus || config.cluster_resources?.total_gpus || 'Not set';
-    document.getElementById('config-summary-achievable-qps').textContent = config.use_achievable_qps ? 'Enabled' : 'Disabled';
-    document.getElementById('config-summary-pvc').textContent = config.existing_pvc_name || 'Auto-generated';
-    document.getElementById('config-summary-namespace').textContent = config.namespace || 'Not set';
+    document.getElementById('config-summary-users').textContent = cfg.users;
+    document.getElementById('config-summary-duration').textContent = cfg.stop_mode === 'max_requests' ? `${cfg.max_requests} requests` : `${cfg.duration}s duration`;
+    document.getElementById('config-summary-qps-mode').textContent = cfg.use_achievable_qps ? 'Sustainable Concurrency (auto-scaled)' : 'User-defined Concurrent Users';
+    document.getElementById('config-summary-gpus').textContent = cfg.max_gpus || (cfg.cluster_resources && cfg.cluster_resources.total_gpus) || (config.cluster_resources && config.cluster_resources.total_gpus) || 'Not set';
+    document.getElementById('config-summary-achievable-qps').textContent = cfg.use_achievable_qps ? 'Enabled' : 'Disabled';
+    document.getElementById('config-summary-pvc').textContent = cfg.existing_pvc_name || 'Auto-generated';
+    document.getElementById('config-summary-namespace').textContent = cfg.namespace || 'Not set';
     const lcEl = document.getElementById('config-summary-latency-constraint');
     if (lcEl) {
-        lcEl.textContent = config.latency_constraint_enabled
-            ? `${config.latency_constraint_ms}ms @ ${config.latency_constraint_percentile.toUpperCase()}`
+        lcEl.textContent = cfg.latency_constraint_enabled
+            ? `${cfg.latency_constraint_ms}ms @ ${cfg.latency_constraint_percentile.toUpperCase()}`
             : 'Disabled';
     }
     const imgEl = document.getElementById('config-summary-image');
-    if (imgEl) imgEl.textContent = config.image || document.getElementById('image-repo-input')?.value || '-';
+    if (imgEl) imgEl.textContent = cfg.image || document.getElementById('image-repo-input')?.value || '-';
     const schImgEl = document.getElementById('config-summary-scheduler-image');
-    if (schImgEl) schImgEl.textContent = config.scheduler_image || document.getElementById('scheduler-image-input')?.value || '-';
+    if (schImgEl) schImgEl.textContent = cfg.scheduler_image || document.getElementById('scheduler-image-input')?.value || '-';
     const atEl = document.getElementById('config-summary-autotune');
-    if (atEl) atEl.textContent = config.advanced_vllm_custom_enabled ? 'Enabled' : 'Upstream Default';
+    if (atEl) atEl.textContent = cfg.advanced_vllm_custom_enabled ? 'Enabled' : 'Upstream Default';
     const eppEl = document.getElementById('config-summary-epp');
     if (eppEl) {
         const presetNames = { auto: 'Auto (Workload-Aware)', balanced: 'Balanced (3:2:2)', cache_optimized: 'Cache Optimized (5:1:2)', queue_balanced: 'Queue Balanced (2:2:3)', custom: 'Custom' };
-        var _ev = config.epp_default_version;
+        var _ev = cfg.epp_default_version;
         if (!_ev || _ev === 'auto') _ev = '3.6';
-        eppEl.textContent = config.epp_custom_enabled ? (presetNames[config.epp_preset] || config.epp_preset) : ('Upstream Default (RHAIIS ' + _ev + ')');
+        eppEl.textContent = cfg.epp_custom_enabled ? (presetNames[cfg.epp_preset] || cfg.epp_preset) : ('Upstream Default (RHAIIS ' + _ev + ')');
     }
     const eppSmartEl = document.getElementById('config-summary-epp-smart');
-    if (eppSmartEl) eppSmartEl.textContent = config.epp_benchmark ? 'Enabled' : 'Upstream Default';
+    if (eppSmartEl) eppSmartEl.textContent = cfg.epp_benchmark ? 'Enabled' : 'Upstream Default';
     const tdEl = document.getElementById('config-summary-tp-depth');
     if (tdEl) {
         const labels = {1: '1 (Fast)', 2: '2 (Default)', 3: '3 (Deep)', 4: '4 (Full)'};
-        tdEl.textContent = labels[config.tp_pair_top_n] || config.tp_pair_top_n;
+        tdEl.textContent = labels[cfg.tp_pair_top_n] || cfg.tp_pair_top_n;
     }
     const atpEl = document.getElementById('config-summary-asymmetric-tp');
-    if (atpEl) atpEl.textContent = config.allow_asymmetric_tp ? 'Enabled' : 'Disabled';
+    if (atpEl) atpEl.textContent = cfg.allow_asymmetric_tp ? 'Enabled' : 'Disabled';
     const s16El = document.getElementById('config-summary-skip-tp16');
-    if (s16El) s16El.textContent = config.skip_tp16 !== false ? 'Yes (skip multi-node TP16)' : 'No (include TP16)';
+    if (s16El) s16El.textContent = cfg.skip_tp16 !== false ? 'Yes (skip multi-node TP16)' : 'No (include TP16)';
     const loraEl = document.getElementById('config-summary-lora');
-    if (loraEl) loraEl.textContent = config.lora_enabled ? (config.lora_num_adapters || 20) + ' adapters (agent-01…agent-' + String(config.lora_num_adapters || 20).padStart(2, '0') + ')' : 'Disabled';
+    if (loraEl) loraEl.textContent = cfg.lora_enabled ? (cfg.lora_num_adapters || 20) + ' adapters (agent-01…agent-' + String(cfg.lora_num_adapters || 20).padStart(2, '0') + ')' : 'Disabled';
     const clEl = document.getElementById('config-summary-calibrated-load');
-    if (clEl) clEl.textContent = config.calibrated_load_enabled ? (config.inferencex_sweep_enabled ? 'Enabled + Concurrency Sweep' : 'Enabled') : 'Disabled';
+    if (clEl) clEl.textContent = cfg.calibrated_load_enabled ? (cfg.inferencex_sweep_enabled ? 'Enabled + Concurrency Sweep' : 'Enabled') : 'Disabled';
     const ixEl = document.getElementById('config-summary-inferencex-sweep');
-    if (ixEl) ixEl.textContent = config.inferencex_sweep_enabled ? 'Enabled' : 'Disabled';
+    if (ixEl) ixEl.textContent = cfg.inferencex_sweep_enabled ? 'Enabled' : 'Disabled';
     const csEl = document.getElementById('config-summary-cache-sweep');
     if (csEl) {
         var csParts = [];
-        if (config.cache_sweep_enabled) csParts.push('User Concurrency');
-        if (config.cache_sweep_use_calibrated) csParts.push('Calibrated');
-        csEl.textContent = csParts.length ? csParts.join(' + ') + ' (' + (config.cache_sweep_mode || 'identical') + ')' : 'Disabled';
+        if (cfg.cache_sweep_enabled) csParts.push('User Concurrency');
+        if (cfg.cache_sweep_use_calibrated) csParts.push('Calibrated');
+        csEl.textContent = csParts.length ? csParts.join(' + ') + ' (' + (cfg.cache_sweep_mode || 'identical') + ')' : 'Disabled';
     }
 
     // Update recipe section spans — same BLIS · Goal as the summary above
-    var _baseRecipeGoal = goalNames[config.goal] || config.goal || '?';
-    document.getElementById('recipe-objective').textContent = config.use_blis ? 'BLIS \u00b7 ' + _baseRecipeGoal : _baseRecipeGoal;
-    document.getElementById('recipe-isl').textContent = config.isl;
-    document.getElementById('recipe-isl-stdev').textContent = config.isl_stdev ? ` (σ=${config.isl_stdev})` : '';
-    document.getElementById('recipe-osl').textContent = config.osl;
-    document.getElementById('recipe-osl-stdev').textContent = config.osl_stdev ? ` (σ=${config.osl_stdev})` : '';
+    var _baseRecipeGoal = goalNames[cfg.goal] || cfg.goal || '?';
+    document.getElementById('recipe-objective').textContent = cfg.use_blis ? 'BLIS \u00b7 ' + _baseRecipeGoal : _baseRecipeGoal;
+    document.getElementById('recipe-isl').textContent = cfg.isl;
+    document.getElementById('recipe-isl-stdev').textContent = cfg.isl_stdev ? ` (σ=${cfg.isl_stdev})` : '';
+    document.getElementById('recipe-osl').textContent = cfg.osl;
+    document.getElementById('recipe-osl-stdev').textContent = cfg.osl_stdev ? ` (σ=${cfg.osl_stdev})` : '';
     const turnsEl = document.getElementById('recipe-turns');
-    if (turnsEl) turnsEl.textContent = config.turns > 1 ? ` × ${config.turns} turns` : '';
+    if (turnsEl) turnsEl.textContent = cfg.turns > 1 ? ` × ${cfg.turns} turns` : '';
     // Users: with parallel workload shapes, the wizard's users field holds
     // workload 1's concurrency — show the total across shapes instead.
-    var _wlList = config.parallel_workloads || [];
+    var _wlList = cfg.parallel_workloads || [];
     var _totalUsers = _wlList.length > 1
         ? _wlList.reduce(function(a, w) { return a + (w.concurrency || 0); }, 0)
-        : config.users;
+        : cfg.users;
     document.getElementById('recipe-users').textContent = _totalUsers;
     // Parallel workload shapes: list every shape that will run
     // simultaneously — the global ISL/OSL line only shows workload 1.
@@ -1212,9 +1253,83 @@ function restoreConfigSummary() {
     } else if (wlDetail) {
         wlDetail.style.display = 'none';
     }
-    document.getElementById('recipe-duration').textContent = config.stop_mode === 'max_requests' ? `${config.max_requests} requests` : `${config.duration}s duration`;
-    document.getElementById('recipe-gpus').textContent = config.max_gpus || config.cluster_resources?.total_gpus || 'Not set';
-    document.getElementById('recipe-model').textContent = config.model;
+    document.getElementById('recipe-duration').textContent = cfg.stop_mode === 'max_requests' ? `${cfg.max_requests} requests` : `${cfg.duration}s duration`;
+    document.getElementById('recipe-gpus').textContent = cfg.max_gpus || (cfg.cluster_resources && cfg.cluster_resources.total_gpus) || (config.cluster_resources && config.cluster_resources.total_gpus) || 'Not set';
+    document.getElementById('recipe-model').textContent = cfg.model;
+}
+
+
+function restoreConfigSummary() {
+    // If an optimization is running and we haven't just fetched, try active run
+    var _now = Date.now();
+    var _useCache = _activeRunCache && (_now - _activeRunCacheTs < 5000);
+    var _isRunning = false;
+    try { _isRunning = typeof isOptimizationRunning === 'function' && isOptimizationRunning(); } catch(e) {}
+    if (_isRunning) {
+        if (_useCache && _activeRunCache.cfg) {
+            _applyConfigSummaryFields(_activeRunCache.cfg);
+            _showActiveBadge(_activeRunCache.run, _activeRunCache.cfg);
+            return;
+        }
+        // Fetch active run — prefer /api/runs then /api/runs/<id>/config for full UI config
+        fetch('/api/runs').then(function(r){ return r.ok ? r.json() : []; }).then(function(runs){
+            var active = null;
+            if (Array.isArray(runs)) {
+                for (var i=0;i<runs.length;i++) { if (runs[i].status === 'running') { active = runs[i]; break; } }
+            }
+            if (!active || !active.id) {
+                _hideActiveBadge();
+                _applyConfigSummaryFields(config);
+                return;
+            }
+            fetch('/api/runs/' + active.id + '/config').then(function(rr){ return rr.ok ? rr.json() : null; }).then(function(cfg){
+                if (cfg && cfg.model) {
+                    cfg._isActiveRun = true;
+                    // Map API config keys to wizard config keys expected by summary
+                    if (cfg.model && !cfg.model.includes('/') && active.model) cfg.model = active.model;
+                    if (active.goal && !cfg.goal) cfg.goal = active.goal;
+                    if (active.isl && !cfg.isl) cfg.isl = active.isl;
+                    if (active.osl && !cfg.osl) cfg.osl = active.osl;
+                    if (active.num_users && !cfg.users) cfg.users = active.num_users;
+                    if (active.max_gpus && !cfg.max_gpus) cfg.max_gpus = active.max_gpus;
+                    if (active.test_duration && !cfg.duration) cfg.duration = active.test_duration;
+                    if (active.turns && !cfg.turns) cfg.turns = active.turns;
+                    _activeRunCache = { run: active, cfg: cfg };
+                    _activeRunCacheTs = Date.now();
+                    _applyConfigSummaryFields(cfg);
+                    _showActiveBadge(active, cfg);
+                } else {
+                    // Fallback to /api/runs row fields
+                    var fallback = {
+                        _isActiveRun: true,
+                        model: active.model, goal: active.goal, isl: active.isl, osl: active.osl,
+                        users: active.num_users, max_gpus: active.max_gpus, duration: active.test_duration,
+                        turns: active.turns, isl_stdev: active.isl_stdev, osl_stdev: active.osl_stdev,
+                        use_blis: active.use_blis, skip_aggregated: active.skip_aggregated, skip_pd: active.skip_pd,
+                        skip_ep: active.skip_ep, skip_dpep: active.skip_dpep, skip_pp: active.skip_pp, skip_tp16: active.skip_tp16,
+                        epp_benchmark: active.epp_benchmark, allow_asymmetric_tp: active.allow_asymmetric_tp, epp_preset: active.epp_preset,
+                        prefix_cache_hit_pct: active.prefix_cache_hit_pct, workload_mode: active.workload_mode
+                    };
+                    _activeRunCache = { run: active, cfg: fallback };
+                    _activeRunCacheTs = Date.now();
+                    _applyConfigSummaryFields(fallback);
+                    _showActiveBadge(active, fallback);
+                }
+            }).catch(function(){
+                _hideActiveBadge();
+                _applyConfigSummaryFields(config);
+            });
+        }).catch(function(){
+            _hideActiveBadge();
+            _applyConfigSummaryFields(config);
+        });
+        // Render wizard draft immediately while fetch is in flight to avoid blank flash,
+        // the fetch will re-render with active data when it arrives.
+        _applyConfigSummaryFields(config);
+        return;
+    }
+    _hideActiveBadge();
+    _applyConfigSummaryFields(config);
 }
 
 // Restore Test Plan UI

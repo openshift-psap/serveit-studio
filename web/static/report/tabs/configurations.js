@@ -65,11 +65,26 @@
         var _tdBase = 'padding:7px 10px;border:1px solid #e2e8f0;text-align:center;';
         var _tdLeft = 'padding:7px 10px;border:1px solid #e2e8f0;text-align:center;';
 
-        var _archDefs = [
-            { key: 'pd',          label: 'PD',          color: '#0ea5e9', bg: '#f0f9ff' },
-            { key: 'ep',          label: 'EP',          color: '#10b981', bg: '#f0fdf4' },
-            { key: 'aggregated',  label: 'Aggregated',  color: '#6366f1', bg: '#eef2ff' }
+        var rcGating = data.run_config || {};
+        var _archDefsAll = [
+            { key: 'pd',          label: 'PD',          color: '#0ea5e9', bg: '#f0f9ff', skipKey: 'skip_pd' },
+            { key: 'ep',          label: 'EP',          color: '#10b981', bg: '#f0fdf4', skipKey: 'skip_ep' },
+            { key: 'aggregated',  label: 'Aggregated',  color: '#6366f1', bg: '#eef2ff', skipKey: 'skip_aggregated' },
+            { key: 'dpep',        label: 'D-EP',        color: '#8b5cf6', bg: '#f5f3ff', skipKey: 'skip_dpep' },
+            { key: 'pp',          label: 'PP',          color: '#f59e0b', bg: '#fff7ed', skipKey: 'skip_pp' }
         ];
+        var _archDefs = _archDefsAll.filter(function(a){ return !rcGating[a.skipKey]; });
+        // TP16 gating: filter coreResults to exclude TP16 rows when skip_tp16 true
+        if (rcGating.skip_tp16) {
+            var _origLen = coreResults.length;
+            coreResults = coreResults.filter(function(r){
+                var tp = r.tp || r.tensor_parallelism || 0;
+                var ptp = r.prefill_tp || 0, dtp = r.decode_tp || 0;
+                var pp = r.pp || 0;
+                if (tp === 16 || ptp === 16 || dtp === 16 || pp === 16) return false;
+                return true;
+            });
+        }
         var _catDefs = [
             { key: 'balanced',       label: 'Best balanced'   },
             { key: 'lowest_ttft',    label: 'Best TTFT'       },
@@ -192,8 +207,8 @@
     }
 
 
-    // --- PD configurations TTFT + Throughput charts (one per percentile) ---
-    if (coreResults.filter(r => r.architecture === 'PD').length) {
+    // --- PD configurations TTFT + Throughput charts (one per percentile) --- (gated on skip_pd)
+    if (!rcGating.skip_pd && coreResults.filter(r => r.architecture === 'PD').length) {
         s += chartCardLocal(
             'PD Configurations — TTFT & Throughput (P90)',
             '<strong style="color:#3b82f6">TTFT</strong> (left axis, lower is better) and <strong style="color:#f59e0b">Throughput</strong> (right axis, higher is better) at P90.',
@@ -211,9 +226,9 @@
         );
     }
 
-    // --- Aggregated configurations chart (all percentiles in one chart) ---
+    // --- Aggregated configurations chart (all percentiles in one chart) --- (gated on skip_aggregated)
     var aggForCard = coreResults.filter(r => r.architecture === 'AGGREGATED');
-    if (aggForCard.length > 1) {
+    if (!rcGating.skip_aggregated && aggForCard.length > 1) {
         // Soak runs repeat one config every cycle — grouped bars would pile
         // every cycle onto the same x label. Detect and describe the trend
         // (line) mode; the render side switches chart type on the same check.
@@ -596,6 +611,8 @@
          {key:'p95',field:'ttft_p95',itlField:'itl_p95',color:'#dc2626',chartId:'chart-pd-ttft-p95'},
          {key:'p99',field:'ttft_p99',itlField:'itl_p99',color:'#7c3aed',chartId:'chart-pd-ttft-p99'}
         ].forEach(function(pctl) {
+            var rcG = (data && data.run_config) || {};
+            if (rcG.skip_pd) return;
             var archResults = coreResults.filter(function(r) { return r.architecture === 'PD'; });
             if (!archResults.length) return;
             // Sort by the chart's own TTFT percentile so the TTFT line is

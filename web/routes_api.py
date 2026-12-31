@@ -620,6 +620,20 @@ def get_runs():
                 d['image'] = c.get('image')
                 d['use_blis'] = c.get('use_blis')
                 d['asym_tp'] = c.get('allow_asymmetric_tp')
+                # Arch/TP gating flags — needed for Review & Run to reflect the
+                # active recipe when the wizard draft is stale (direct API starts
+                # bypass ui_session_state)
+                d['skip_aggregated'] = c.get('skip_aggregated')
+                d['skip_pd'] = c.get('skip_pd')
+                d['skip_ep'] = c.get('skip_ep')
+                d['skip_dpep'] = c.get('skip_dpep')
+                d['skip_pp'] = c.get('skip_pp')
+                d['skip_tp16'] = c.get('skip_tp16')
+                d['epp_benchmark'] = c.get('epp_benchmark')
+                d['allow_asymmetric_tp'] = c.get('allow_asymmetric_tp')
+                d['epp_preset'] = c.get('epp_preset')
+                d['isl_stdev'] = c.get('isl_stdev')
+                d['osl_stdev'] = c.get('osl_stdev')
                 out.append(d)
             return jsonify(out)
     except Exception as e:

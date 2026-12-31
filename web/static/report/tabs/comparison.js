@@ -19,13 +19,35 @@
     function build(data, ctx) {
         var rec = data.recommendation;
         if (!rec) return '';
-        var cr = coreResults(data);
+        var rc = data.run_config || {};
+        // Respect skip_* gating — a disabled arch should never produce a comparison card,
+        // even if stale rows from an older run exist in all_results.
+        if (rc.skip_aggregated && rc.skip_pd && rc.skip_ep && rc.skip_dpep && rc.skip_pp) return '';
+        // Filter core results by skip flags for display decisions
+        var crAll = coreResults(data);
+        var cr = crAll.filter(function(r){
+            var a = (r.architecture || '').toLowerCase();
+            if (a === 'aggregated' && rc.skip_aggregated) return false;
+            if (a === 'pd' && rc.skip_pd) return false;
+            if (a === 'ep' && rc.skip_ep) return false;
+            if (a === 'dpep' && rc.skip_dpep) return false;
+            if (a === 'pp' && rc.skip_pp) return false;
+            if (rc.skip_tp16) {
+                var tp = r.tp || r.tensor_parallelism || 0;
+                var ptp = r.prefill_tp || 0, dtp = r.decode_tp || 0;
+                if (tp === 16 || ptp === 16 || dtp === 16) return false;
+            }
+            return true;
+        });
         // The comparison needs disaggregated results to compare against
         // the aggregated baseline — single-architecture runs (aggregated
         // soaks, BLIS simulations) have nothing side-by-side to show
         var hasDisagg = cr.some(function(r) { return r.architecture === 'PD' || r.architecture === 'EP'; });
         var hasAgg = cr.some(function(r) { return r.architecture === 'AGGREGATED'; });
         if (!hasDisagg || !hasAgg) return '';
+        // Gate PD vs Agg / EP vs Agg tables on skip flags + backend pd_vs_agg existence
+        if (rc.skip_pd && rec.pd_vs_agg) rec = Object.assign({}, rec, { pd_vs_agg: null });
+        if (rc.skip_ep && rec.ep_vs_agg) rec = Object.assign({}, rec, { ep_vs_agg: null });
         var s = '';
 
         s += '<div class="chart-card" style="border-left:6px solid #0284c7;">' +

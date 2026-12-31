@@ -20,6 +20,54 @@ def _report_ranking_ok(row):
     return _report_row_usable(row)
 
 
+def _is_report_arch_skipped(row, run_config):
+    """True when this row's architecture or TP was disabled for the run."""
+    if not run_config:
+        return False
+    try:
+        arch = ''
+        if hasattr(row, 'architecture'):
+            arch = (getattr(row, 'architecture', '') or '')
+        elif isinstance(row, dict):
+            arch = row.get('architecture', '') or row.get('arch', '')
+        arch = str(arch).lower()
+        if arch == 'aggregated' and run_config.get('skip_aggregated'):
+            return True
+        if arch == 'pd' and run_config.get('skip_pd'):
+            return True
+        if arch == 'ep' and run_config.get('skip_ep'):
+            return True
+        if arch == 'dpep' and run_config.get('skip_dpep'):
+            return True
+        if arch == 'pp' and run_config.get('skip_pp'):
+            return True
+        if run_config.get('skip_tp16'):
+            # Direct model fields (TestResult / dict)
+            for k in ('tensor_parallelism', 'prefill_tp', 'decode_tp', 'tp', 'pipeline_parallelism'):
+                try:
+                    v = getattr(row, k, None) if hasattr(row, k) else (row.get(k) if isinstance(row, dict) else None)
+                    if v == 16 or v == '16':
+                        return True
+                except Exception:
+                    pass
+            # Embedded test_config_json may carry TP even when model field is null
+            tc = getattr(row, 'test_config_json', None)
+            if tc is None and isinstance(row, dict):
+                tc = row.get('test_config_json')
+            if tc:
+                try:
+                    d = json.loads(tc) if isinstance(tc, str) else tc
+                    if isinstance(d, dict):
+                        for kk in ('tensor_parallelism', 'prefill_tp', 'decode_tp', 'tp', 'pipeline_parallelism'):
+                            if d.get(kk) == 16:
+                                return True
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return False
+
+
 def _report_row_usable(row):
     """Exclude BLIS results that lack zero-failure/horizon evidence from rankings."""
     if not row.is_successful:
@@ -487,6 +535,12 @@ class ReportAnalyzer:
         except Exception:
             pass
 
+        # Respect per-architecture/TP opt-outs — never recommend or
+        # surface a disabled architecture or TP16 configuration.
+        _gated_in = results
+        if run_config and any(run_config.get(k) for k in ('skip_aggregated', 'skip_pd', 'skip_ep', 'skip_dpep', 'skip_pp', 'skip_tp16')):
+            _gated_in = [r for r in results if not _is_report_arch_skipped(r, run_config)]
+            results = _gated_in
 
         goal = run_meta.get('goal') or run_meta.get('optimization_goal')
         if not goal:
@@ -1797,33 +1851,8 @@ class ReportAnalyzer:
         if not results:
             return None
 
-        # Step 2/3 are TP calibration trials, not real workload tests.
-        # Step 10 re-tests best config at calibrated QPS — shown separately.
-        # Exclude both from main charts/tables/pareto.
-        test_results = [
-            r for r in results
-            if not r.config_name.startswith(('step2', 'step3', 'step9', 'step10'))
-        ]
-
-        # Step 2/3 calibration results for the TP sweep Pareto chart
-        calibration_results = [
-            r for r in results
-            if r.config_name.startswith(('step2', 'step3')) and _report_ranking_ok(r)
-        ]
-
-        # Step 10 calibrated QPS results + Step 11 EPP results (separate section)
-        step10_results = [
-            r for r in results
-            if (r.config_name.startswith('step9-') or r.config_name.startswith('step10') or r.config_name.startswith('step11-epp-'))
-            and _report_ranking_ok(r)
-        ]
-
-        pareto = self.calculate_pareto_frontier(test_results)
-        stats = self.get_summary_statistics(test_results)
-        stats['discarded_tests'] = stats.get('discarded_tests', 0) + getattr(self, '_skipped_tests', 0)
-        charts = self.build_chart_data(
-            test_results, pareto, stats, calibration_results
-        )
+        # Fetch run config early so skip_* gating can filter every
+        # downstream view consistently (charts, Pareto, tables, sweeps).
         import json as _json
         _run_row = loader.conn.execute(
             'SELECT goal, config_json FROM optimization_runs WHERE id = ?', (run_id,)
@@ -1839,6 +1868,40 @@ class ReportAnalyzer:
         # One resolved goal drives both the config_gen gating and the
         # emitted run_config.goal (they previously diverged)
         _run_goal = _report_goal or _run_goal
+
+        def _gated(results_list):
+            """Filter rows whose arch/TP was disabled for this run."""
+            if not _run_cfg or not any(_run_cfg.get(k) for k in ('skip_aggregated', 'skip_pd', 'skip_ep', 'skip_dpep', 'skip_pp', 'skip_tp16')):
+                return results_list
+            return [r for r in results_list if not _is_report_arch_skipped(r, _run_cfg)]
+
+        # Step 2/3 are TP calibration trials, not real workload tests.
+        # Step 10 re-tests best config at calibrated QPS — shown separately.
+        # Exclude both from main charts/tables/pareto.
+        test_results = _gated([
+            r for r in results
+            if not r.config_name.startswith(('step2', 'step3', 'step9', 'step10'))
+        ])
+
+        # Step 2/3 calibration results for the TP sweep Pareto chart
+        calibration_results = _gated([
+            r for r in results
+            if r.config_name.startswith(('step2', 'step3')) and _report_ranking_ok(r)
+        ])
+
+        # Step 10 calibrated QPS results + Step 11 EPP results (separate section)
+        step10_results = _gated([
+            r for r in results
+            if (r.config_name.startswith('step9-') or r.config_name.startswith('step10') or r.config_name.startswith('step11-epp-'))
+            and _report_ranking_ok(r)
+        ])
+
+        pareto = self.calculate_pareto_frontier(test_results)
+        stats = self.get_summary_statistics(test_results)
+        stats['discarded_tests'] = stats.get('discarded_tests', 0) + getattr(self, '_skipped_tests', 0)
+        charts = self.build_chart_data(
+            test_results, pareto, stats, calibration_results
+        )
         # config_gen rows carry no metrics — they are shown by the
         # Generated Configs tab from the embedded index, not as a results
         # table (rows would render with every metric null)
@@ -2087,6 +2150,9 @@ class ReportAnalyzer:
         _winner_percentile = objective_percentile(_run_cfg)
         has_post_step9 = any(r.config_name.startswith(('step10', 'step11', 'step12', 'step13')) for r in results)
         epp_results = [r for r in results if r.config_name.startswith('step11-epp-') and _report_ranking_ok(r)]
+        # Respect skip_* gating for EPP variants (e.g. skip_pd must hide PD EPP rows)
+        if _run_cfg and any(_run_cfg.get(k) for k in ('skip_aggregated', 'skip_pd', 'skip_ep', 'skip_dpep', 'skip_pp', 'skip_tp16')):
+            epp_results = [r for r in epp_results if not _is_report_arch_skipped(r, _run_cfg)]
         def _prom_tokens_per_second(prom_dict):
             pt = prom_dict.get('vllm_prompt_tokens_rate')
             gn = prom_dict.get('vllm_generation_tokens_rate')
