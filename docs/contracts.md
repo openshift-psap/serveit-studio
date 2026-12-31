@@ -27,7 +27,7 @@ All recipe and scan operations are available on four surfaces. Pick the one that
 | Instance REST | `POST /api/recipe/apply` | in-pod / user-password callers |
 | Instance MCP | `apply_recipe(recipe, dry_run=false)` | in-pod MCP clients |
 
-Launcher-registered clusters are resolved from the launcher registry — the caller never handles cluster credentials. The **launcher** path is the recommended one; the instance path executes only on the instance's own cluster. For direct instance access use the launcher's default instance key (`jobs` scope) — `read` and `benchmark` do not permit `POST /api/recipe/apply`, and `operate` is broader than needed. For instance self-execution, omit both `cluster` and `kubeconfig` (namespace only) and the instance runs on its own cluster with its in-cluster credentials.
+Launcher-registered clusters are resolved from the launcher registry — the caller never handles cluster credentials. The **launcher** path is the recommended one; the instance path executes only on the instance's own cluster. For direct instance access use the launcher's default instance key (`jobs` scope) — `read` and `benchmark` do not permit `POST /api/recipe/apply`, and `operate` is broader than needed. For instance self-execution, omit `target` entirely or set only `cluster`/`kubeconfig`; the workload namespace is always inherited from the deployment (`TARGET_NAMESPACE` env, set by `deployment/deploy.py --pod <pod>`).
 
 For recipe requests, the **Cluster Scan** capability is available as a standalone read-only operation — see [Cluster Scan](#cluster-scan-serveitcluster-scan-v1).
 
@@ -51,7 +51,7 @@ For the scan-only capability (cluster inventory as YAML, no deployment), see [Cl
 contract: serveit.recipe-request
 version: 1
 request_id: my-request-001
-target: {cluster: my-registered-cluster, namespace: serveit-recipe}
+target: {cluster: my-registered-cluster}
 run: {mode: single_test, max_gpus: 8, cleanup: true, dry_run: false}
 requires: {min_gpus: 8, network: [rdma]}
 recipe: {model: zai-org/GLM-5.3, goal: single_test, ...}
@@ -78,7 +78,8 @@ Unknown keys, oversized documents (> 512 KB over the wire, > 20 000 values, nest
 | `cluster` | int or string | launcher cluster id or name (launcher path only). At most one of `cluster`/`kubeconfig` |
 | `kubeconfig` | string | **path** to a kubeconfig file readable by the caller, or `SERVEIT_TARGET_KUBECONFIG`. Inline kubeconfig *content* is rejected |
 | *(neither)* | — | local/self cluster with default (in-cluster) auth — instance route |
-| `namespace` | string | DNS-label, ≤ 63 chars. Reserved namespaces (`default`, `kube-system`, `openshift-*`, `monitoring`, …) are rejected. Defaults to `serveit` |
+
+The workload namespace is inherited from the deployment (`TARGET_NAMESPACE` env, set by `deployment/deploy.py --pod <pod>`); `target.namespace` is no longer part of the contract. The instance always executes in its own namespace.
 
 #### `run`
 
@@ -245,7 +246,7 @@ Example — 32-GPU simulated run without a live cluster:
 contract: serveit.recipe-request
 version: 1
 request_id: blis-manual-001
-target: {namespace: serveit}   # namespace still required; cluster/kubeconfig ignored for manual
+# target omitted — self-execution with synthetic hardware (no live scan)
 run: {mode: optimization, max_gpus: 32, dry_run: true}
 recipe:
   simulator: blis
@@ -347,7 +348,7 @@ Use this when you want ServeIt's cluster understanding (GPU/TP feasibility, RDMA
 contract: serveit.cluster-scan
 version: 1
 scanned_at: 2026-12-22T10:15:30+00:00
-target: {cluster: my-registered-cluster, namespace: serveit}
+target: {cluster: my-registered-cluster}
 provider: {cloud: example-cloud, cpu_model: AMD EPYC, host_model: Example HGX}
 totals:
   total_gpus: 16

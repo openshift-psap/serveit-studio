@@ -63,10 +63,14 @@ def build_cluster_scan_document(
     envelope = envelope or {}
     env_summary = envelope.get('summary') or {}
     target = dict(target or {})
+    # namespace is inherited from deployment (TARGET_NAMESPACE); keep compat
+    # with old callers that still pass target.namespace, but default to env.
+    import os as _os
+    _default_ns = _os.environ.get('TARGET_NAMESPACE') or 'serveit'
     if namespace and 'namespace' not in target:
         target['namespace'] = namespace
     target.setdefault('cluster', 'unknown')
-    target.setdefault('namespace', 'serveit')
+    target.setdefault('namespace', _default_ns)
 
     doc: Dict[str, Any] = {
         'contract': SCAN_CONTRACT,
@@ -112,7 +116,7 @@ def build_cluster_scan_document(
         },
         'storage_classes': _plain(resources.storage_classes),
         'pvcs': _plain(getattr(resources, 'persistent_volume_claims', None)
-                       or {'namespace': namespace or target.get('namespace') or 'default',
+                       or {'namespace': namespace or target.get('namespace') or _default_ns,
                            'total': 0,
                            'by_phase': {}, 'by_storage_class': {},
                            'total_capacity_gib': 0, 'items': []}),

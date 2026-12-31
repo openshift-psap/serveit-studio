@@ -6,7 +6,6 @@ request_id: example-dpep-optimization
 
 target:
   cluster: my-registered-cluster
-  namespace: serveit-recipe
 
 run:
   mode: optimization

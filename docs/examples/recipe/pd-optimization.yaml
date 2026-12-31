@@ -8,7 +8,6 @@ request_id: example-pd-optimization
 
 target:
   cluster: my-registered-cluster
-  namespace: serveit-recipe
 
 run:
   mode: optimization

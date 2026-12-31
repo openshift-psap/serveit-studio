@@ -86,8 +86,7 @@ Save this as `recipe.yaml`:
 contract: serveit.recipe-request
 version: 1
 request_id: example-smoke-001
-target:
-  namespace: serveit-recipe            # dedicated workload namespace
+# target omitted — self-execution (in-cluster auth, namespace from deployment)
 run:
   mode: single_test                   # or: optimization (full search)
   objective: ttft

@@ -14,7 +14,7 @@ def _doc(**overrides):
         'contract': CONTRACT,
         'version': VERSION,
         'request_id': 'req-abc123',
-        'target': {'cluster': 12, 'namespace': 'serveit'},
+        'target': {'cluster': 12},
         'run': {'mode': 'single_test', 'objective': 'ttft', 'max_gpus': 8,
                 'cleanup': True, 'dry_run': True},
         'requires': {'min_gpus': 8, 'gpu_memory_gb': 40, 'network': ['rdma']},
@@ -44,7 +44,8 @@ class _Res:
         self.__dict__.update(kw)
 
 
-def test_valid_document_parses():
+def test_valid_document_parses(monkeypatch):
+    monkeypatch.setenv('TARGET_NAMESPACE', 'serveit')
     req = parse_request(_doc())
     assert req.mode == 'single_test'
     assert req.namespace == 'serveit'
@@ -77,18 +78,17 @@ def test_unknown_top_level_key_rejected():
 
 def test_target_at_most_one_binding():
     # neither binding = local/self cluster with default auth — allowed
-    req = parse_request(_doc(target={'namespace': 'serveit'}))
+    req = parse_request(_doc(target={}))
     assert req.target.get('cluster') is None and req.target.get('kubeconfig') is None
     # both bindings = ambiguous — refused
     with pytest.raises(RequestError):
-        parse_request(_doc(target={'cluster': 12, 'kubeconfig': '/tmp/kc',
-                                   'namespace': 'serveit'}))
+        parse_request(_doc(target={'cluster': 12, 'kubeconfig': '/tmp/kc'}))
 
 
 def test_inline_kubeconfig_rejected_everywhere():
     inline = 'apiVersion: v1\nclusters:\n- cluster: {}\n'
     with pytest.raises(RequestError) as exc:
-        parse_request(_doc(target={'kubeconfig': inline, 'namespace': 'serveit'}))
+        parse_request(_doc(target={'kubeconfig': inline}))
     assert exc.value.code == 'credential_in_request'
     with pytest.raises(RequestError) as exc:
         parse_request(_doc(recipe={'model': 'm/m', 'client-key-data': 'c2VjcmV0'}))
@@ -104,6 +104,9 @@ def test_kubeconfig_path_accepted():
 
 
 def test_reserved_namespaces_rejected():
+    # target.namespace is deprecated — still validated when supplied as a
+    # backwards-compat pin, then ignored (warns + strips). Reserved names are
+    # rejected even in compat mode.
     for ns in ('default', 'kube-system', 'openshift-config', 'monitoring'):
         with pytest.raises(RequestError) as exc:
             parse_request(_doc(target={'cluster': 1, 'namespace': ns}))
@@ -112,9 +115,18 @@ def test_reserved_namespaces_rejected():
     assert not reserved_namespace('serveit-work')
 
 
-def test_namespace_defaults_to_serveit():
+def test_namespace_defaults_to_serveit(monkeypatch):
+    monkeypatch.setenv('TARGET_NAMESPACE', 'serveit')
     req = parse_request(_doc(target={'cluster': 1}))
     assert req.namespace == 'serveit'
+
+def test_deprecated_namespace_warns_and_is_ignored():
+    import os
+    os.environ['TARGET_NAMESPACE'] = 'serveit'
+    req = parse_request(_doc(target={'cluster': 1, 'namespace': 'old-ns'}))
+    assert req.namespace == 'serveit'
+    assert any('deprecated' in w for w in req.warnings)
+    assert 'namespace' not in req.target
 
 
 def test_requires_validation():

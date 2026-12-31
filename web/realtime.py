@@ -343,9 +343,14 @@ def handle_save_config(data):
     """
     try:
         config = dict(data.get('config', {}))
-        from web.app_context import workload_namespace
         if 'namespace' in config:
-            config['namespace'] = workload_namespace(config['namespace'])
+            from web.app_context import workload_namespace
+            try:
+                workload_namespace(config['namespace'])
+            except ValueError as e:
+                emit('error', {'message': str(e)})
+                return
+            config.pop('namespace', None)
         config['wizard_step_schema'] = WIZARD_SCHEMA
         current_step = data.get('current_step', 0)
 
@@ -519,8 +524,7 @@ def _kill_existing_run():
     try:
         from core.deployment_manager import DeploymentManager
         from web.app_context import TARGET_NAMESPACE as _NS
-        # Use namespace from state if present, fallback to TARGET_NAMESPACE
-        ns = (state.get('current_config') or {}).get('namespace') or _NS
+        ns = _NS
         DeploymentManager(namespace=ns).cleanup_all_serveit_workloads(
             log_callback=lambda msg: emit('console_log', {'type': 'info', 'message': msg}) if 'emit' in globals() else None)
     except Exception:
@@ -875,13 +879,14 @@ def handle_start_optimization(data):
     # The wizard spelling wins when both aliases are present: run-setting
     # snapshots may contain a stale num_users alongside an edited users value.
     data = dict(data or {})
-    from web.app_context import workload_namespace
-    try:
-        if 'namespace' in data:
-            data['namespace'] = workload_namespace(data['namespace'])
-    except ValueError as e:
-        emit('error', {'message': str(e)})
-        return
+    if 'namespace' in data:
+        from web.app_context import workload_namespace
+        try:
+            workload_namespace(data['namespace'])
+        except ValueError as e:
+            emit('error', {'message': str(e)})
+            return
+        data.pop('namespace', None)
     if 'users' in data:
         data['num_users'] = data['users']
 
@@ -1236,11 +1241,7 @@ def handle_stop_optimization():
         save_state()
 
     # 2. Kill remote guidellm (stop the benchmark; keep test pods running)
-    from web.app_context import workload_namespace
-    try:
-        ns = workload_namespace(state.get('current_config', {}).get('namespace'))
-    except ValueError:
-        ns = TARGET_NAMESPACE
+    ns = TARGET_NAMESPACE
     try:
         r = subprocess.run(
             ['kubectl', 'get', 'pod', '-l', 'app=serveit-workload', '-n', ns,

@@ -7,6 +7,10 @@ kubeconfig *path*), selects the run mode, and carries the recipe payload —
 the same wizard-config shape the in-product flow consumes (see
 ``recipes/*.yaml``).
 
+The workload namespace is **inherited from the deployment** (``TARGET_NAMESPACE``
+env, set by ``deployment/deploy.py --pod <pod>``). Recipes no longer carry
+``target.namespace`` — the instance always executes in its own namespace.
+
 This module is pure: parsing, validation and the feasibility gate do no I/O
 by default (``scan_target`` is the one entry point that touches a cluster).
 Inline kubeconfig content is rejected outright — credentials come from the
@@ -29,7 +33,7 @@ CONTRACT = 'serveit.recipe-request'
 VERSION = 1
 
 TOP_KEYS = {'contract', 'version', 'request_id', 'target', 'run', 'requires', 'recipe'}
-TARGET_KEYS = {'cluster', 'kubeconfig', 'namespace'}
+TARGET_KEYS = {'cluster', 'kubeconfig'}
 RUN_KEYS = {'mode', 'objective', 'max_gpus', 'cleanup', 'dry_run', 'max_duration'}
 REQUIRES_KEYS = {'min_gpus', 'gpu_memory_gb', 'gpu_model', 'network'}
 SENSITIVE_KEYS = {'password', 'token', 'api_key', 'apikey', 'secret', 'authorization',
@@ -89,7 +93,11 @@ class RecipeRequest:
 
     @property
     def namespace(self) -> str:
-        return self.target.get('namespace') or 'serveit'
+        # Workload namespace is inherited from the deployment (TARGET_NAMESPACE
+        # env, set by deployment/deploy.py --pod <pod>). Recipes must not pin
+        # target.namespace — the instance always executes in its own namespace.
+        import os as _os
+        return _os.environ.get('TARGET_NAMESPACE') or 'serveit'
 
     @property
     def dry_run(self) -> bool:
@@ -187,7 +195,26 @@ def _looks_inline_config(text: str) -> bool:
 
 
 def _validate_target(target):
+    if target is None:
+        return {}
     target = _mapping(target, 'target')
+    # target.namespace was removed — workload namespace is inherited from
+    # deployment (TARGET_NAMESPACE env). Warn and ignore for one release to
+    # avoid breaking already-shared YAMLs, then reject as unknown_key.
+    if 'namespace' in target:
+        _ns = target.get('namespace')
+        try:
+            _validate_namespace(_ns)
+        except RequestError:
+            raise
+        logger.warning(
+            "target.namespace is deprecated and ignored — workload namespace is inherited from deployment "
+            "(TARGET_NAMESPACE=%r); remove target.namespace from the document",
+            __import__('os').environ.get('TARGET_NAMESPACE', 'serveit'))
+        _dep_ns = _ns
+        target = {k: v for k, v in target.items() if k != 'namespace'}
+    else:
+        _dep_ns = None
     _unknown(target, TARGET_KEYS, 'target')
     cluster = target.get('cluster')
     kubeconfig = target.get('kubeconfig')
@@ -221,10 +248,9 @@ def _validate_target(target):
             raise RequestError('target.kubeconfig is not a valid path',
                                code='invalid_target')
     # both absent: local/self cluster with default (in-cluster) auth
-
-    namespace = _validate_namespace(target.get('namespace'))
     out = dict(target)
-    out['namespace'] = namespace
+    if _dep_ns is not None:
+        out['_deprecated_namespace'] = _dep_ns
     return out
 
 
@@ -378,6 +404,12 @@ def parse_request(raw: Any) -> RecipeRequest:
     requires = _validate_requires(doc.get('requires'))
     wizard = _validate_recipe(doc.get('recipe'))
     warnings = wizard.pop('_warnings', [])
+    # Surface deprecated target.namespace as a warning when present in raw
+    _dep = target.pop('_deprecated_namespace', None)
+    if _dep is not None:
+        warnings.append(
+            f"target.namespace { _dep!r} is deprecated and ignored — workload namespace is inherited from deployment "
+            f"(TARGET_NAMESPACE={__import__('os').environ.get('TARGET_NAMESPACE', 'serveit')!r}); remove target.namespace from the document")
 
     return RecipeRequest(request_id=request_id, target=target, run=run,
                          requires=requires, wizard=wizard, raw=dict(doc),
@@ -476,8 +508,7 @@ def check_feasibility(request: RecipeRequest, resources) -> List[Blocker]:
     if max_gpus is not None:
         try:
             from core.deployment_manager import get_live_gpu_budget
-            # Use target's namespace/kubeconfig if present; fall back to default
-            ns = request.target.get('namespace') or request.namespace or 'serveit'
+            ns = request.namespace
             kc = request.target.get('kubeconfig')
             # Try to get live budget via KubectlRunner (may fail gracefully to None)
             from core.k8s_utils import KubectlRunner
@@ -543,9 +574,14 @@ def scan_target(target: Dict[str, Any], namespace: Optional[str] = None,
     target is a launcher-registered cluster whose credentials live in a
     Secret (the caller resolves and passes the temp path).
 
+    Namespace is inherited from deployment (TARGET_NAMESPACE env) — the
+    ``namespace`` arg overrides only for explicit callers; the recipe
+    document no longer carries target.namespace.
+
     Returns (ClusterResources, None) or (None, error_string).
     """
-    namespace = namespace or target.get('namespace') or 'serveit'
+    import os as _os
+    namespace = namespace or _os.environ.get('TARGET_NAMESPACE') or 'serveit'
     kubeconfig = kubeconfig or target.get('kubeconfig')
     try:
         from core.system_scanner import SystemScanner

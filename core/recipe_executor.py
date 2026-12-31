@@ -327,7 +327,8 @@ def _attach_gpu_occupancy(resources, target, kubeconfig=None):
     try:
         from core.k8s_utils import KubectlRunner
         from core.cluster_scan_service import count_gpus_in_use
-        ns = target.get('namespace') or 'default'
+        import os as _os
+        ns = _os.environ.get('TARGET_NAMESPACE') or target.get('namespace') or 'default'
         kc = KubectlRunner(kubeconfig=kubeconfig or target.get('kubeconfig'), namespace=ns)
         used = count_gpus_in_use(kc)
         if used is not None:

@@ -38,7 +38,7 @@ def _doc(mode='single_test', **run_extra):
     run.update(run_extra)
     return {
         'contract': 'serveit.recipe-request', 'version': 1, 'request_id': 'req-test-1',
-        'target': {'cluster': 12, 'namespace': 'serveit'},
+        'target': {'cluster': 12},
         'run': run,
         'recipe': {'model': 'zai-org/GLM-5.3', 'goal': 'pd_only', 'isl': 4096, 'osl': 512,
                    'num_users': 32, 'single_test_architecture': 'pd',
@@ -47,7 +47,8 @@ def _doc(mode='single_test', **run_extra):
     }
 
 
-def test_build_optimizer_config_single_test():
+def test_build_optimizer_config_single_test(monkeypatch):
+    monkeypatch.setenv('TARGET_NAMESPACE', 'serveit')
     req = load_request(_doc())
     cfg = executor.build_optimizer_config(req, tp_options=[1, 2, 4, 8])
     assert cfg.objective == 'single_test'

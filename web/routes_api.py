@@ -372,12 +372,16 @@ def api_start_optimization():
         if state.get('optimization_running'):
             return jsonify({'success': False, 'message': 'Optimization already running'}), 409
     data = request.get_json() or {}
-    from web.app_context import workload_namespace
-    try:
-        if 'namespace' in data:
-            data['namespace'] = workload_namespace(data['namespace'])
-    except ValueError as e:
-        return jsonify({'success': False, 'error': str(e)}), 400
+    # namespace is inherited from deployment (TARGET_NAMESPACE). Validate via
+    # workload_namespace so pre-provisioned instances still reject a foreign
+    # pin, then drop the key so a stale wizard save cannot wedge the run.
+    if 'namespace' in data:
+        from web.app_context import workload_namespace
+        try:
+            workload_namespace(data['namespace'])
+        except ValueError as e:
+            return jsonify({'success': False, 'error': str(e)}), 400
+        data.pop('namespace', None)
     from gevent import spawn as gspawn
     from web.realtime import handle_start_optimization
     gspawn(handle_start_optimization, data)
@@ -466,12 +470,13 @@ def handle_config():
 
     if request.method == 'POST':
         data = request.json or {}
-        from web.app_context import workload_namespace
-        try:
-            if 'namespace' in data:
-                data['namespace'] = workload_namespace(data['namespace'])
-        except ValueError as e:
-            return jsonify({'success': False, 'error': str(e)}), 400
+        if 'namespace' in data:
+            from web.app_context import workload_namespace
+            try:
+                workload_namespace(data['namespace'])
+            except ValueError as e:
+                return jsonify({'success': False, 'error': str(e)}), 400
+            data.pop('namespace', None)
         with state_lock:
             if state['current_config']:
                 state['current_config'].update(data)
@@ -1485,8 +1490,8 @@ def update_deployment_template():
     """Update deployment template."""
     try:
         data = request.json
-        from web.app_context import workload_namespace
-        namespace = workload_namespace(data.get('namespace'))
+        # namespace is inherited from deployment (TARGET_NAMESPACE)
+        from web.app_context import TARGET_NAMESPACE as namespace
 
         # Save updated template (will deactivate old and create new)
         template_id = save_deployment_template(

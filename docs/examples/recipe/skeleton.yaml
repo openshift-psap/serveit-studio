@@ -7,10 +7,10 @@ request_id: my-request-001                 # unique, [A-Za-z0-9._-], <= 128 char
 target:
   cluster: my-registered-cluster           # launcher cluster id or name
   # kubeconfig: /path/to/kubeconfig        # alternative binding (path, not content)
-  namespace: serveit-recipe                # dedicated namespace
-  # For manual BLIS simulation (no live cluster needed), replace the above with:
-  # target: {namespace: serveit-recipe}
-  # and describe the simulated hardware in recipe.blis_* below.
+  # Omit target entirely for self-execution on the instance's own cluster
+  # (in-cluster auth, namespace inherited from deployment TARGET_NAMESPACE).
+  # For manual BLIS simulation (no live cluster needed), omit target and
+  # describe the simulated hardware in recipe.blis_* below.
 
 run:
   mode: single_test                        # single_test | optimization (required)

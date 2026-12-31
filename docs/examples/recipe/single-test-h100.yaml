@@ -9,7 +9,6 @@ target:
   cluster: my-registered-cluster
   # Or a kubeconfig file path readable by the caller:
   # kubeconfig: /path/to/target-cluster.kubeconfig
-  namespace: serveit-recipe           # dedicated workload namespace; required for PD/EP
 
 run:
   mode: single_test                  # exactly one deployment + one benchmark
