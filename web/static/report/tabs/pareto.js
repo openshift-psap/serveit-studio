@@ -104,7 +104,23 @@
         return 100;
     }
 
-    function paretoFrontier(points) {
+    // Two Pareto helpers — direction matters:
+    //  • max×max (interactivity): both axes higher is better → frontier is the
+    //    rightmost non-dominated set (sort x descending, keep rising y).
+    //  • min×max (TTFT/ITL): x lower is better, y higher is better → leftmost
+    //    frontier (sort x ascending, keep rising y).
+    function paretoFrontierMaxMax(points) {
+        if (!points.length) return [];
+        var sorted = points.slice().sort(function(a, b) { return b.x - a.x; });
+        var frontier = [];
+        var maxY = -Infinity;
+        for (var i = 0; i < sorted.length; i++) {
+            if (sorted[i].y > maxY) { frontier.push(sorted[i]); maxY = sorted[i].y; }
+        }
+        frontier.sort(function(a, b) { return a.x - b.x; });
+        return frontier;
+    }
+    function paretoFrontierMinMax(points) {
         if (!points.length) return [];
         var sorted = points.slice().sort(function(a, b) { return a.x - b.x; });
         var frontier = [];
@@ -114,6 +130,8 @@
         }
         return frontier;
     }
+    // Back-compat alias — TTFT/ITL call site used generic name
+    var paretoFrontier = paretoFrontierMinMax;
 
     function archLabel(r) {
         var a = (r.architecture || '').toUpperCase();
@@ -161,8 +179,8 @@
         if (interPoints.length > 1) {
             var interAgg = interPoints.filter(function(p) { return p.arch === 'AGGREGATED'; });
             var interDis = interPoints.filter(function(p) { return p.arch === 'PD' || p.arch === 'EP'; });
-            var interAggF = paretoFrontier(interAgg);
-            var interDisF = paretoFrontier(interDis);
+            var interAggF = paretoFrontierMaxMax(interAgg);
+            var interDisF = paretoFrontierMaxMax(interDis);
 
             var traces = [];
             if (interAgg.length) traces.push({
@@ -226,8 +244,8 @@
         if (ttftPoints.length > 1) {
             var ttftAgg = ttftPoints.filter(function(p){ return p.arch === 'AGGREGATED'; });
             var ttftDis = ttftPoints.filter(function(p){ return p.arch === 'PD' || p.arch === 'EP'; });
-            var ttftAggF = paretoFrontier(ttftAgg);
-            var ttftDisF = paretoFrontier(ttftDis);
+            var ttftAggF = paretoFrontierMinMax(ttftAgg);
+            var ttftDisF = paretoFrontierMinMax(ttftDis);
 
             // Use 98th percentile for axis cap to keep outliers from squashing the frontier — but never cut the frontier itself
             var allX = ttftPoints.map(function(p){return p.x;}).sort(function(a,b){return a-b;});
@@ -268,8 +286,8 @@
         if (itlPoints.length > 1) {
             var itlAgg = itlPoints.filter(function(p){return p.arch==='AGGREGATED';});
             var itlDis = itlPoints.filter(function(p){return p.arch==='PD'||p.arch==='EP';});
-            var itlAggF = paretoFrontier(itlAgg);
-            var itlDisF = paretoFrontier(itlDis);
+            var itlAggF = paretoFrontierMinMax(itlAgg);
+            var itlDisF = paretoFrontierMinMax(itlDis);
 
             var iTraces = [];
             if (itlAgg.length) iTraces.push({ x: itlAgg.map(function(p){return p.x;}), y: itlAgg.map(function(p){return p.y;}), text: itlAgg.map(function(p){return pointHover(p.raw,'ITL P90',p.x,p.y,p.conc);}), name:'Aggregated', mode:'markers', marker:{color:'#fca5a5', size:9, opacity:0.7, line:{color:'white',width:1}}, hovertemplate:'<b>%{text}</b><extra></extra>' });
