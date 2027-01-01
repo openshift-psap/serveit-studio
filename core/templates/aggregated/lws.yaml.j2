@@ -260,9 +260,9 @@ spec:
                     if [ -z "$_picked" ]; then
                       echo "--- Ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present (multi-node 8x replicas on 2x8 GPUs or DRA bypass) — falling back to flock"
                       _claim_gpu() {
-                        _gi=$1; _mk="/dev/shm/.gpu${_gi}.ok.$"
+                        _gi=$1; _lkf="/dev/shm/.gpu${_gi}.lock"; _mk="/dev/shm/.gpu${_gi}.ok.$$"
                         rm -f "$_mk"
-                        ( exec 9<"/dev/nvidia$_gi" || exit 1
+                        ( exec 9>"$_lkf" || exit 1
                           flock -n 9 || exit 1
                           _f=$(nvidia-smi -i "$_gi" --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null | tr -d ' ')
                           [ -n "$_f" ] && [ "$_f" -ge "$_min_free" ] || exit 1
@@ -295,6 +295,10 @@ spec:
                       fi
                     else
                       echo "--- Ordinal pin: $(hostname) ordinal $_ord -> GPU(s) $_picked"
+                      for _gi in $(echo "$_picked" | tr ',' ' '); do
+                        _lkf="/dev/shm/.gpu${_gi}.lock"
+                        ( exec 9>"$_lkf" && flock -n 9 && while :; do sleep 60; done ) &
+                      done
                     fi
                   fi
                   if [ -z "$_picked" ]; then
@@ -868,9 +872,9 @@ spec:
                     if [ -z "$_picked" ]; then
                       echo "--- Ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present (multi-node 8x replicas on 2x8 GPUs or DRA bypass) — falling back to flock"
                       _claim_gpu() {
-                        _gi=$1; _mk="/dev/shm/.gpu${_gi}.ok.$"
+                        _gi=$1; _lkf="/dev/shm/.gpu${_gi}.lock"; _mk="/dev/shm/.gpu${_gi}.ok.$$"
                         rm -f "$_mk"
-                        ( exec 9<"/dev/nvidia$_gi" || exit 1
+                        ( exec 9>"$_lkf" || exit 1
                           flock -n 9 || exit 1
                           _f=$(nvidia-smi -i "$_gi" --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null | tr -d ' ')
                           [ -n "$_f" ] && [ "$_f" -ge "$_min_free" ] || exit 1
@@ -903,6 +907,10 @@ spec:
                       fi
                     else
                       echo "--- Ordinal pin: $(hostname) ordinal $_ord -> GPU(s) $_picked"
+                      for _gi in $(echo "$_picked" | tr ',' ' '); do
+                        _lkf="/dev/shm/.gpu${_gi}.lock"
+                        ( exec 9>"$_lkf" && flock -n 9 && while :; do sleep 60; done ) &
+                      done
                     fi
                   fi
                   if [ -z "$_picked" ]; then
