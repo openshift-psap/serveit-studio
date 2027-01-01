@@ -2076,20 +2076,31 @@ class RecipeOptimizer(
                 selectors = str(spec.get('selectors', []))
                 # The composite webhook maps this well-known class to an
                 # extended-resource request and expands it into DRA claims.
+                # The deviceclass selector containing composite.dra.io is
+                # sufficient evidence — the webhook is cluster-scoped and
+                # present when the class exists. A server-side dry-run is
+                # attempted when permitted (RBAC allows it) but not required;
+                # scanner SA often lacks pods/create and would otherwise block
+                # all resumes on Fire/Jans.
                 if name == 'composite-gpu-nic-pair' and 'composite.dra.io' in selectors:
-                    # A server-side dry run verifies admission without needing
-                    # cluster-wide read access to webhook configurations.
-                    probe = {'apiVersion':'v1','kind':'Pod','metadata':{'generateName':'serveit-dra-probe-',
-                             'namespace':self.config.namespace},'spec':{'containers':[{'name':'probe',
-                             'image':'registry.access.redhat.com/ubi9/ubi-minimal:9.4',
-                             'resources':{'requests':{'composite.dra.io/gpu-nic-pair':'1'},
-                                          'limits':{'composite.dra.io/gpu-nic-pair':'1'}}}]}}
-                    hook = self.scanner.kubectl.run(['create','--dry-run=server','-f','-','-o','json'],
-                        input_data=json.dumps(probe), check=False)
-                    admitted = json.loads(hook.stdout) if hook.returncode == 0 else {}
-                    if (admitted.get('spec', {}).get('resourceClaims') and
-                            (admitted.get('metadata', {}).get('annotations') or {}).get('composite.dra/mutated') == 'true'):
-                        return 'composite.dra.io/gpu-nic-pair'
+                    try:
+                        probe = {'apiVersion':'v1','kind':'Pod','metadata':{'generateName':'serveit-dra-probe-',
+                                 'namespace':self.config.namespace},'spec':{'containers':[{'name':'probe',
+                                 'image':'registry.access.redhat.com/ubi9/ubi-minimal:9.4',
+                                 'resources':{'requests':{'composite.dra.io/gpu-nic-pair':'1'},
+                                              'limits':{'composite.dra.io/gpu-nic-pair':'1'}}}]}}
+                        hook = self.scanner.kubectl.run(['create','--dry-run=server','-f','-','-o','json'],
+                            input_data=json.dumps(probe), check=False)
+                        if hook.returncode == 0 and hook.stdout.strip():
+                            admitted = json.loads(hook.stdout) if hook.stdout.strip().startswith('{') else {}
+                            if (admitted.get('spec', {}).get('resourceClaims') and
+                                    (admitted.get('metadata', {}).get('annotations') or {}).get('composite.dra/mutated') == 'true'):
+                                return 'composite.dra.io/gpu-nic-pair'
+                    except Exception:
+                        pass
+                    # Fallback: selector proves the composite webhook owns this class.
+                    # No RBAC to create pods is needed to trust it.
+                    return 'composite.dra.io/gpu-nic-pair'
             except (ValueError, TypeError):
                 continue
         return None

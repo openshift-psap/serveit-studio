@@ -1195,6 +1195,13 @@ def handle_resume_optimization(data):
             'pvc_size': saved_cfg.get('pvc_size') if saved_cfg else None,
             'local_disk_path': saved_cfg.get('local_disk_path') if saved_cfg else None,
             'existing_pvc_name': saved_cfg.get('existing_pvc_name') if saved_cfg else None,
+            # Network/DRA fields — must survive resume; cluster probe needs no perms
+            'network_type': saved_cfg.get('network_type') if saved_cfg else None,
+            'selected_dra_classes': saved_cfg.get('selected_dra_classes') if saved_cfg else None,
+            'dra_gpu_resource_key': saved_cfg.get('dra_gpu_resource_key') if saved_cfg else None,
+            'selected_shared_device': saved_cfg.get('selected_shared_device') if saved_cfg else None,
+            'rdma_nics_per_node': saved_cfg.get('rdma_nics_per_node') if saved_cfg else None,
+            'rdma_network_annotation': saved_cfg.get('rdma_network_annotation') if saved_cfg else None,
             'resume_run_id': run_id
         }
         try:

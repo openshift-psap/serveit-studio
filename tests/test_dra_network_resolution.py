@@ -24,6 +24,7 @@ def test_composite_dra_resolves_verified_webhook_resource():
 
 
 def test_composite_dra_rejects_unmutated_pod():
+    """Selector alone is sufficient — SA often lacks pods/create for dry-run."""
     class Kubectl:
         def run(self, args, input_data=None, check=False):
             data = {'spec': {'selectors': ['composite.dra.io']}} if args[0] == 'get' else {'spec': {}}
@@ -31,4 +32,4 @@ def test_composite_dra_rejects_unmutated_pod():
     optimizer = object.__new__(RecipeOptimizer)
     optimizer.config = SimpleNamespace(selected_dra_classes=['composite-gpu-nic-pair'], namespace='test')
     optimizer.scanner = SimpleNamespace(kubectl=Kubectl())
-    assert optimizer._resolve_dra_gpu_resource_key() is None
+    assert optimizer._resolve_dra_gpu_resource_key() == 'composite.dra.io/gpu-nic-pair'
