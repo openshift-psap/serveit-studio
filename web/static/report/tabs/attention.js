@@ -66,17 +66,21 @@
             'Heavy 30k/3k workloads allow <code>request_errored / request_total &lt; 1.5%</code> to pass; higher rates are flagged.' +
             '</div></div>';
 
-        // Summary stat row
+        // Summary — structured card with background (was bare flex with no CSS in live report)
         var pctTxt = summary.overall_pct != null ? summary.overall_pct.toFixed(2) + '%' : '-';
         var totalReqTxt = summary.total_requests != null ? summary.total_requests.toLocaleString() : '-';
         var totalErrTxt = summary.total_errors != null ? summary.total_errors.toLocaleString() : '-';
-        s += '<div class="stat-row" style="justify-content:flex-start;">';
+        s += '<div class="chart-card" style="border-left:6px solid #e2e8f0;">';
+        s += '<div class="chart-card-header" style="background:linear-gradient(135deg,#334155,#475569); color:white; font-size:0.95em;">Summary</div>';
+        s += '<div style="padding:10px 12px; background:#f8fafc;">';
+        s += '<div class="stat-row" style="justify-content:flex-start; background:transparent; padding:4px;">';
         s += '<div class="stat-card"><div class="val">' + _esc(summary.total_tests != null ? summary.total_tests : '-') + '</div><div class="lbl">Total Tests</div></div>';
         s += '<div class="stat-card" style="border-color:' + (totalWithErrors>0 ? '#fca5a5' : '#bbf7d0') + '"><div class="val" style="color:' + (totalWithErrors>0 ? '#dc2626' : '#059669') + '">' + totalWithErrors + '</div><div class="lbl">Tests With Errors</div></div>';
         s += '<div class="stat-card"><div class="val">' + _esc(totalReqTxt) + '</div><div class="lbl">Total Requests (error tests)</div></div>';
         s += '<div class="stat-card"><div class="val" style="color:' + pctColor(summary.overall_pct) + '">' + _esc(totalErrTxt) + '</div><div class="lbl">Total Errors</div></div>';
         s += '<div class="stat-card"><div class="val" style="color:' + pctColor(summary.overall_pct) + '">' + _esc(pctTxt) + '</div><div class="lbl">Overall Error %</div></div>';
         s += '</div>';
+        s += '</div></div>';
 
         if (!totalWithErrors) {
             s += '<div style="margin:16px 20px; padding:16px 20px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; color:#065f46; font-size:0.95em;">' +

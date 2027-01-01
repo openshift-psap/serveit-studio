@@ -1150,6 +1150,11 @@
             font-family: monospace;
         }
 
+        .stat-card { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 130px; padding: 14px 18px; background: white; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08); border: 1px solid #e2e8f0; text-align: center; margin: 4px; }
+        .stat-card .val { font-size: 1.35em; font-weight: 800; color: #1e293b; }
+        .stat-card .lbl { font-size: 0.72em; font-weight: 600; color: #64748b; margin-top: 4px; text-transform: uppercase; letter-spacing: .03em; }
+        .stat-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 12px; }
+
         .chart-card {
             background: white;
             border-radius: 10px;
