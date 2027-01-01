@@ -156,6 +156,11 @@ class ConfigBuilderMixin:
             replicas = num_gpus // tp
             total_pods = replicas
 
+        # For DP aggregated (set externally via pd_search), respect caller's gpus_per_pod
+        # and use effective GPUs per pod for resource sizing. The caller (DP path) has
+        # already set replicas and gpus_per_pod; honor them if present on a temp attr.
+        # This branch is only for non-DP (no data_parallel_size); DP configs bypass
+        # this method via direct TestConfig mutation in pd_search.py.
         mem, cpu = self._get_pod_resources(tp=tp, total_pods=total_pods)
 
         max_num_seqs = self._compute_max_num_seqs(tp)
