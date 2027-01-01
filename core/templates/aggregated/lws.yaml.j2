@@ -258,10 +258,44 @@ spec:
                       _k=$((_k+1))
                     done
                     if [ -z "$_picked" ]; then
-                      echo "--- FATAL: ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present on node"
-                      exit 1
+                      echo "--- Ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present (multi-node 8x replicas on 2x8 GPUs or DRA bypass) — falling back to flock"
+                      _claim_gpu() {
+                        _gi=$1; _mk="/dev/shm/.gpu${_gi}.ok.$"
+                        rm -f "$_mk"
+                        ( exec 9<"/dev/nvidia$_gi" || exit 1
+                          flock -n 9 || exit 1
+                          _f=$(nvidia-smi -i "$_gi" --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null | tr -d ' ')
+                          [ -n "$_f" ] && [ "$_f" -ge "$_min_free" ] || exit 1
+                          : > "$_mk"
+                          while :; do sleep 60; done ) &
+                        _lk=$!; _w=0
+                        while [ "$_w" -lt 30 ]; do
+                          [ -f "$_mk" ] && return 0
+                          kill -0 "$_lk" 2>/dev/null || return 1
+                          sleep 0.5; _w=$((_w+1))
+                        done
+                        kill "$_lk" 2>/dev/null
+                        return 1
+                      }
+                      _need=$_tp_size
+                      _picked=""
+                      for _d in /dev/nvidia[0-9]*; do
+                        [ -e "$_d" ] || continue
+                        _gi=${_d#/dev/nvidia}
+                        [ "$_need" -eq 0 ] && break
+                        if _claim_gpu "$_gi"; then
+                          _picked="${_picked:+$_picked,}$_gi"
+                          _need=$((_need-1))
+                          echo "--- Claimed GPU $_gi (flock-fallback from ordinal miss)"
+                        fi
+                      done
+                      if [ -z "$_picked" ] || [ "$_need" -ne 0 ]; then
+                        echo "--- FATAL: ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present and flock failed"
+                        exit 1
+                      fi
+                    else
+                      echo "--- Ordinal pin: $(hostname) ordinal $_ord -> GPU(s) $_picked"
                     fi
-                    echo "--- Ordinal pin: $(hostname) ordinal $_ord -> GPU(s) $_picked"
                   fi
                   if [ -z "$_picked" ]; then
                     echo "--- FATAL: no GPU visible to this container"; exit 1
@@ -832,10 +866,44 @@ spec:
                       _k=$((_k+1))
                     done
                     if [ -z "$_picked" ]; then
-                      echo "--- FATAL: ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present on node"
-                      exit 1
+                      echo "--- Ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present (multi-node 8x replicas on 2x8 GPUs or DRA bypass) — falling back to flock"
+                      _claim_gpu() {
+                        _gi=$1; _mk="/dev/shm/.gpu${_gi}.ok.$"
+                        rm -f "$_mk"
+                        ( exec 9<"/dev/nvidia$_gi" || exit 1
+                          flock -n 9 || exit 1
+                          _f=$(nvidia-smi -i "$_gi" --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null | tr -d ' ')
+                          [ -n "$_f" ] && [ "$_f" -ge "$_min_free" ] || exit 1
+                          : > "$_mk"
+                          while :; do sleep 60; done ) &
+                        _lk=$!; _w=0
+                        while [ "$_w" -lt 30 ]; do
+                          [ -f "$_mk" ] && return 0
+                          kill -0 "$_lk" 2>/dev/null || return 1
+                          sleep 0.5; _w=$((_w+1))
+                        done
+                        kill "$_lk" 2>/dev/null
+                        return 1
+                      }
+                      _need=$_tp_size
+                      _picked=""
+                      for _d in /dev/nvidia[0-9]*; do
+                        [ -e "$_d" ] || continue
+                        _gi=${_d#/dev/nvidia}
+                        [ "$_need" -eq 0 ] && break
+                        if _claim_gpu "$_gi"; then
+                          _picked="${_picked:+$_picked,}$_gi"
+                          _need=$((_need-1))
+                          echo "--- Claimed GPU $_gi (flock-fallback from ordinal miss)"
+                        fi
+                      done
+                      if [ -z "$_picked" ] || [ "$_need" -ne 0 ]; then
+                        echo "--- FATAL: ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present and flock failed"
+                        exit 1
+                      fi
+                    else
+                      echo "--- Ordinal pin: $(hostname) ordinal $_ord -> GPU(s) $_picked"
                     fi
-                    echo "--- Ordinal pin: $(hostname) ordinal $_ord -> GPU(s) $_picked"
                   fi
                   if [ -z "$_picked" ]; then
                     echo "--- FATAL: no GPU visible to this container"; exit 1
