@@ -180,6 +180,44 @@ def _report_row_usable(row):
     return True
 
 
+def _attention_category(config_name: str) -> str:
+    """Human category for the Attention tab grouping."""
+    if not config_name:
+        return 'Other'
+    cn = str(config_name)
+    if cn.startswith('step2-') or cn.startswith('step3-'):
+        return 'TP Sweep'
+    if cn.startswith('step6-'):
+        return 'Architecture Sweep – Aggregated'
+    if cn.startswith('step7-ep-'):
+        return 'Architecture Sweep – EP'
+    if cn.startswith('step7-dpep-'):
+        return 'Architecture Sweep – DPEP'
+    if cn.startswith('step7-'):
+        return 'Architecture Sweep – PD'
+    if cn.startswith('step8'):
+        return 'Architecture Sweep – Aggregated (alt)'
+    if cn.startswith('step9-') or cn.startswith('step10'):
+        return 'Calibrated Load'
+    if cn.startswith('step11-epp-'):
+        return 'EPP Tuning'
+    if cn.startswith('step11-sweep-'):
+        return 'Concurrency Sweep'
+    if cn.startswith('step12-'):
+        return 'Speculative Decoding'
+    if cn.startswith('step13-'):
+        return 'Cache Sweep'
+    if cn.startswith('step14-'):
+        return 'LoRA Sweep'
+    if cn.startswith('single-'):
+        return 'Single Test'
+    if cn.startswith('long-'):
+        return 'Long Run'
+    if cn.startswith('step11-'):
+        return 'Concurrency Sweep'
+    return 'Other'
+
+
 def _validated_epp_winner(entry, manifest, current, percentile='p90'):
     """Only full-duration final evaluations may expose a deployable router."""
     if percentile == 'throughput':
@@ -1892,6 +1930,161 @@ class ReportAnalyzer:
             # no tab renders it and both exporters delete it on read
         return all_results
 
+    def _attention_duration_s(self, r) -> int | None:
+        """Total duration for the Attention table (seconds)."""
+        try:
+            mj = getattr(r, '_metrics_dict', None)
+            if mj is None and getattr(r, 'metrics_json', None):
+                import json as _j
+                mj = _j.loads(r.metrics_json) if isinstance(r.metrics_json, str) else r.metrics_json
+            if isinstance(mj, dict):
+                for k in ('configured_duration_s', 'benchmark_duration_s'):
+                    v = mj.get(k)
+                    if v is not None:
+                        try:
+                            return int(round(float(v)))
+                        except Exception:
+                            pass
+            tc = getattr(r, '_test_config_dict', None)
+            if tc is None and getattr(r, 'test_config_json', None):
+                import json as _j2
+                tc = _j2.loads(r.test_config_json) if isinstance(r.test_config_json, str) else r.test_config_json
+            if isinstance(tc, dict):
+                v = tc.get('test_duration') or tc.get('duration')
+                if v is not None:
+                    try:
+                        return int(v)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        return None
+
+    def build_attention_data(self, results):
+        """Build the Attention (error-rate) table grouped by category.
+
+        Covers ALL tests in the run (not just the pre-test), returns only
+        those with request_errored > 0. Groups by _attention_category so
+        TP sweep / Architecture / EPP tuning / cache sweep appear as
+        separate sections in the report tab.
+        """
+        import json as _json
+        grouped: dict[str, list[dict]] = {}
+        order_seen: list[str] = []
+        total_requests = 0
+        total_errors = 0
+        error_tests = 0
+        total_tests = len(results) if results else 0
+
+        for r in (results or []):
+            # Parse error counts from metrics_json (works for completed + failed)
+            mj = getattr(r, '_metrics_dict', None)
+            if mj is None:
+                try:
+                    mj = _json.loads(r.metrics_json) if isinstance(r.metrics_json, str) and r.metrics_json else {}
+                except Exception:
+                    mj = {}
+            if not isinstance(mj, dict):
+                mj = {}
+            req_total = mj.get('request_total')
+            req_err = mj.get('request_errored')
+            # Also fall back to direct fields if present (DB-joined future)
+            if req_total is None:
+                req_total = getattr(r, 'request_total', None)
+            if req_err is None:
+                req_err = getattr(r, 'request_errored', None)
+            try:
+                req_total_i = int(req_total) if req_total is not None else None
+            except Exception:
+                req_total_i = None
+            try:
+                req_err_i = int(req_err) if req_err is not None else 0
+            except Exception:
+                req_err_i = 0
+            if not req_err_i or req_err_i <= 0:
+                continue
+            # Percentage
+            pct = round(req_err_i / req_total_i * 100, 2) if req_total_i and req_total_i > 0 else None
+
+            cat = _attention_category(getattr(r, 'config_name', '') or '')
+            if cat not in grouped:
+                grouped[cat] = []
+                order_seen.append(cat)
+
+            # Config detail string (matches display_label logic)
+            try:
+                arch = (getattr(r, 'architecture', '') or 'unknown').upper()
+            except Exception:
+                arch = 'UNKNOWN'
+            try:
+                label = getattr(r, 'display_label', None) or getattr(r, 'config_name', '')
+            except Exception:
+                label = getattr(r, 'config_name', '') or ''
+            dur = self._attention_duration_s(r)
+            grouped[cat].append({
+                'test_id': getattr(r, 'config_name', '') or '',
+                'display_label': label,
+                'architecture': arch,
+                'category': cat,
+                'gpus': getattr(r, 'total_gpus', None),
+                'tp': getattr(r, 'tensor_parallelism', None),
+                'prefill_pods': getattr(r, 'prefill_pods', None),
+                'decode_pods': getattr(r, 'decode_pods', None),
+                'prefill_tp': getattr(r, 'prefill_tp', None),
+                'decode_tp': getattr(r, 'decode_tp', None),
+                'duration_s': dur,
+                'request_total': req_total_i,
+                'request_errored': req_err_i,
+                'error_pct': pct,
+                'status': getattr(r, 'status', '') or '',
+                'quality': getattr(r, 'quality', 'ok') or 'ok',
+            })
+            error_tests += 1
+            if req_total_i:
+                total_requests += req_total_i
+            total_errors += req_err_i
+
+        # Stable display order: use the pipeline's logical order, not
+        # insertion order, so every report looks the same.
+        preferred = [
+            'TP Sweep',
+            'Architecture Sweep – Aggregated',
+            'Architecture Sweep – PD',
+            'Architecture Sweep – EP',
+            'Architecture Sweep – DPEP',
+            'Architecture Sweep – Aggregated (alt)',
+            'Calibrated Load',
+            'EPP Tuning',
+            'Concurrency Sweep',
+            'Speculative Decoding',
+            'Cache Sweep',
+            'LoRA Sweep',
+            'Single Test',
+            'Long Run',
+            'Other',
+        ]
+        groups = []
+        # First emit preferred order for any present category
+        for cat in preferred:
+            if cat in grouped:
+                groups.append({'category': cat, 'entries': grouped[cat]})
+        # Then any unexpected categories in original order
+        for cat in order_seen:
+            if cat not in preferred:
+                groups.append({'category': cat, 'entries': grouped[cat]})
+
+        overall_pct = round(total_errors / total_requests * 100, 2) if total_requests > 0 else None
+        return {
+            'groups': groups,
+            'summary': {
+                'total_tests': total_tests,
+                'error_tests': error_tests,
+                'total_requests': total_requests,
+                'total_errors': total_errors,
+                'overall_pct': overall_pct,
+            },
+        }
+
     def build_full_report_data(self, run_id, loader):
         """
         Build all data needed for the /api/runs/<id>/charts endpoint.
@@ -2725,6 +2918,13 @@ class ReportAnalyzer:
                     'target_percentile': None,
                 }
 
+        # Attention (error-rate) tab: every test with request_errored > 0, grouped
+        attention_data = None
+        try:
+            attention_data = self.build_attention_data(_gated(results))
+        except Exception:
+            attention_data = {'groups': [], 'summary': {'total_tests': len(results) if results else 0, 'error_tests': 0, 'total_requests': 0, 'total_errors': 0, 'overall_pct': None}}
+
         return {
             'charts': charts,
             'summary': stats,
@@ -2741,6 +2941,7 @@ class ReportAnalyzer:
             'concurrency_sweep': concurrency_sweep,
             'cache_sweep': cache_sweep,
             'lora_sweep': lora_sweep,
+            'attention': attention_data,
         }
 
     def _build_lora_sweep_from_results(self, results):

@@ -16,6 +16,7 @@ async function downloadHTMLReport(runId, data) {
         '/static/report/core/helpers.js',
         '/static/report/core/context.js',
         '/static/report/tabs/recommendation.js',
+        '/static/report/tabs/attention.js',
         '/static/report/tabs/configurations.js',
         '/static/report/tabs/tp-calibration.js',
         '/static/report/tabs/comparison.js',
