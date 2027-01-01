@@ -1253,8 +1253,12 @@ class SystemScanner:
         total_gpu_memory_gb = total_gpu_memory_mb // 1024
         gpu_memory_per_gpu_mb = total_gpu_memory_mb // total_gpus if total_gpus > 0 else 0
 
-        total_cpu_cores = sum(node.cpu_cores for node in nodes)
-        total_memory_gb = sum(node.memory_gb for node in nodes)
+        # Schedulable totals: only GPU nodes can run ServeIt workloads (masters are
+        # tainted, small workers have no GPUs). Using the full cluster total
+        # overestimates per-pod CPU/memory and causes FailedScheduling (Janus
+        # 352 vs 319 CPU, 3668 vs 3524 GiB). Scope to gpu_nodes.
+        total_cpu_cores = sum(node.cpu_cores for node in gpu_nodes)
+        total_memory_gb = sum(node.memory_gb for node in gpu_nodes)
 
         rdma_capable_nodes = sum(1 for node in nodes if node.has_rdma)
         has_rdma = rdma_capable_nodes > 0

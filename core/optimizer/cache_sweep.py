@@ -11,6 +11,10 @@ class CacheSweepMixin:
         if getattr(self.config, 'use_blis', False):
             self.log('  🔄 BLIS: cache sweep skipped; EPP preset unchanged', 'info')
             return
+        # Quiesce after Stop: do not touch EPP at all
+        if getattr(self, '_should_stop', lambda: False)():
+            self.log('ℹ️  Stop requested — skipping EPP restore (cluster unchanged)', 'info')
+            return
         try:
             from core import PrereqManager
             prereq = PrereqManager(
@@ -20,18 +24,26 @@ class CacheSweepMixin:
             tuned = getattr(self, '_tuned_epp_by_arch', {})
             user_preset = (self.config.epp_config or {}).get('preset', 'balanced')
             for arch in ('aggregated', 'pd', 'ep'):
+                if getattr(self, '_should_stop', lambda: False)():
+                    self.log('ℹ️  Stop requested — skipping remaining EPP restores', 'info')
+                    break
                 arch_config = tuned.get(arch) or {
                     **dict(self.config.epp_config or {}),
                     'preset': user_preset,
                 }
                 ok = prereq.update_epp_config(
                     arch, arch_config,
-                    log_callback=lambda msg: self.log(msg, 'info')
+                    log_callback=lambda msg: self.log(msg, 'info'),
+                    stop_check=getattr(self, '_should_stop', None),
                 )
                 if not ok:
                     self.log(f"  ⚠️  Failed to restore EPP for {arch} — cluster may still have sweep router", 'warning')
-            self.log("  🔄 Restored tuned EPP profile (or user preset) for aggregated/pd/ep", 'info')
+            if not getattr(self, '_should_stop', lambda: False)():
+                self.log("  🔄 Restored tuned EPP profile (or user preset) for aggregated/pd/ep", 'info')
         except Exception as e:
+            if getattr(self, '_should_stop', lambda: False)():
+                self.log('ℹ️  Stop requested — ignoring EPP restore error', 'info')
+                return
             self.log(f"  ⚠️  Failed to restore EPP preset: {e}", 'warning')
 
     def _get_cache_sweep_levels(self) -> List[int]:
@@ -196,6 +208,9 @@ class CacheSweepMixin:
             self._skipped_tests += len(levels_to_run)
             return results
         epp = self._build_epp_config(arch) or (self.config.epp_config or {})
+        if getattr(self, '_should_stop', lambda: False)():
+            self.log('ℹ️  Stop requested — skipping cache sweep EPP apply', 'info')
+            return results
         from core import PrereqManager
         try:
             prereq = PrereqManager(
@@ -204,7 +219,8 @@ class CacheSweepMixin:
             )
             applied = prereq.update_epp_config(
                 arch, epp,
-                log_callback=lambda msg: self.log(msg, 'info')
+                log_callback=lambda msg: self.log(msg, 'info'),
+                stop_check=getattr(self, '_should_stop', None),
             )
         except Exception as e:
             self.log(f'  ⚠️  Cache sweep skipped: EPP apply raised: {e}', 'warning')

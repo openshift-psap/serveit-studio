@@ -1232,13 +1232,19 @@ def handle_stop_optimization():
         socketio.emit('status_update', {'running': True, 'message': 'Benchmark handoff stopping'})
         return
 
-    # 1. Set stop flag and update DB (quick, release lock fast)
+    # 1. Set stop flag and update DB (quick, release lock fast) — idempotent
     with state_lock:
+        already_stopped = bool(state.get('_stop_requested')) and not state.get('optimization_running')
+        if already_stopped and not state.get('_optimization_greenlet'):
+            return
+        # If Stop already requested but greenlet still alive, don't re-emit banner
+        was_already_requested = bool(state.get('_stop_requested'))
         state['_stop_requested'] = True
         state['optimization_running'] = False
         state['config_locked'] = False
         greenlet = state.get('_optimization_greenlet')
         save_state()
+        _suppress_banner = was_already_requested
 
     # 2. Kill remote guidellm (stop the benchmark; keep test pods running)
     ns = TARGET_NAMESPACE
@@ -1330,7 +1336,9 @@ def handle_stop_optimization():
 
 
     socketio.emit('status_update', {'running': False, 'message': 'Optimization stopped'})
-    socketio.emit('console_log', {'type': 'warning', 'message': '🛑 Optimization stopped by user'})
+    # Single banner: suppress duplicate if this Stop was already handled (e.g. REST + socket double-tap)
+    if not locals().get('_suppress_banner'):
+        socketio.emit('console_log', {'type': 'warning', 'message': '🛑 Optimization stopped by user'})
     socketio.emit('console_log', {'type': 'info',
                                   'message': 'ℹ️  Test pods left running — Resume will reuse them if serving'})
 

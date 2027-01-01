@@ -846,12 +846,11 @@ class RecipeOptimizer(
         return pp_supported_architectures()
 
     def _should_stop(self) -> bool:
-        """Check if optimization should stop."""
+        """Check if optimization should stop — silent, UI emits the single banner."""
         if self.stopped:
             return True
         if self.stop_check and self.stop_check():
             self.stopped = True
-            self.log("🛑 Optimization stopped by user", "warning")
             return True
         return False
 
@@ -4274,10 +4273,11 @@ spec:
                 try:
                     strategy.execute()
                 finally:
-                    try:
-                        self._restore_user_epp_preset()
-                    except Exception:
-                        pass
+                    if not self._should_stop():
+                        try:
+                            self._restore_user_epp_preset()
+                        except Exception:
+                            pass
                 return self._build_results()
 
             # Steps 2-3: Combined TP sweep (decode + prefill, single deploy per TP).
@@ -4306,10 +4306,11 @@ spec:
             try:
                 strategy.execute()
             finally:
-                try:
-                    self._restore_user_epp_preset()
-                except Exception:
-                    pass
+                if not self._should_stop():
+                    try:
+                        self._restore_user_epp_preset()
+                    except Exception:
+                        pass
 
             # Return results
             return self._build_results()

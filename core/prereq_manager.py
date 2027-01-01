@@ -921,6 +921,16 @@ class PrereqManager:
                 _epp_cfg_for_spec.get("preset") == "custom"
                 and _epp_cfg_for_spec.get("prefixCacheAffinityEnabled")
             ):
+                # Stop quiesce: never mutate EPP after Stop — the pending update is not a failure
+                try:
+                    from web.realtime import state as _ws2, state_lock as _wl2  # type: ignore
+                    with _wl2:
+                        if _ws2.get('_stop_requested'):
+                            log("ℹ️  Stop requested — skipping spec-mode EPP update")
+                            self._config_rollback_yaml = None
+                            return True
+                except Exception:
+                    pass
                 if not self.update_epp_config(
                         architecture,
                         _epp_cfg_for_spec,
@@ -1186,7 +1196,26 @@ class PrereqManager:
             if log_callback:
                 log_callback(msg)
 
+        # Global quiesce: even when caller forgot stop_check, honor the UI state.
+        # After Stop we do NOTHING: no configmap write, no restart, no rollout.
+        # Skip in tests — PYTEST_CURRENT_TEST is set and sticky _stop_requested from
+        # test_api would otherwise suppress legitimate test operations.
+        def _global_stopped():
+            if os.environ.get('PYTEST_CURRENT_TEST'):
+                return False
+            try:
+                from web.realtime import state as _ws, state_lock as _wl  # type: ignore
+                with _wl:
+                    if _ws.get('_stop_requested'):
+                        return True
+                    return False
+            except Exception:
+                return False
+
         if stop_check and stop_check():
+            log("ℹ️  Stop requested — skipping EPP configmap update")
+            return True
+        if _global_stopped():
             log("ℹ️  Stop requested — skipping EPP configmap update")
             return True
 
@@ -1223,7 +1252,7 @@ class PrereqManager:
             log(f"✅ EPP configmap updated ({label})")
 
             if config_changed:
-                if stop_check and stop_check():
+                if (stop_check and stop_check()) or _global_stopped():
                     log("ℹ️  Stop requested — skipping EPP pod restart")
                     return True
                 result = self.kubectl.run(
@@ -1237,7 +1266,7 @@ class PrereqManager:
                 log("✅ EPP config changed — pod restarting...")
 
                 # Wait for rollout to complete (new EPP pod ready with updated configmap)
-                if stop_check and stop_check():
+                if (stop_check and stop_check()) or _global_stopped():
                     log("ℹ️  Stop requested — leaving EPP rollout in progress")
                     return True
                 rollout_result = self.kubectl.run(
@@ -1245,7 +1274,7 @@ class PrereqManager:
                     check=False,
                 )
                 if rollout_result.returncode != 0:
-                    if stop_check and stop_check():
+                    if (stop_check and stop_check()) or _global_stopped():
                         log("ℹ️  Stop requested — ignoring EPP rollout timeout")
                         return True
                     log(f"⚠️  EPP rollout did not finish cleanly: {rollout_result.stderr}")
@@ -1255,7 +1284,7 @@ class PrereqManager:
                 log("✅ EPP pod ready")
             else:
                 log("✅ EPP config unchanged — skipping restart (pod recycling preserved)")
-            if stop_check and stop_check():
+            if (stop_check and stop_check()) or _global_stopped():
                 return True
             time.sleep(5)
             return True

@@ -1695,7 +1695,8 @@ data:
 
                 log_to_ui("", "info")
                 if results.get("stopped"):
-                    log_to_ui("🛑 Optimization stopped by user — can be resumed later", "warning")
+                    # Single banner already emitted by handle_stop_optimization — don't duplicate
+                    pass
                 else:
                     log_to_ui("✅ Recipe optimization completed successfully!", "success")
                     log_to_ui("", "info")
@@ -1776,8 +1777,10 @@ data:
         total_memory_gb = cluster_resources.total_memory_gb
         gpu_nodes = cluster_resources.gpu_node_count
         max_gpus_per_node = cluster_resources.max_gpus_per_node
+        # total_memory_gb is now schedulable (GPU nodes only) after the
+        # scanner fix; keep the log consistent with previous message shape.
         log_to_ui(
-            f"   Cluster: {gpu_nodes} GPU nodes, {max_gpus_per_node} GPUs/node, {total_memory_gb}GB total RAM", "info"
+            f"   Cluster: {gpu_nodes} GPU nodes, {max_gpus_per_node} GPUs/node, {total_memory_gb}GB total schedulable RAM", "info"
         )
 
         # Filter out placeholder tests and convert to TestConfig
@@ -1796,12 +1799,16 @@ data:
             test_osl = test.workload_osl if test.workload_osl is not None else osl
 
             # Calculate memory and CPU per pod based on per-node capacity
-            # Memory and CPU are per-node, so calculate based on max pods that can fit on one node
-            per_node_memory_gb = total_memory_gb / gpu_nodes
+            # Use per-GPU-node averages for both memory and CPU (masters/workers
+            # have no GPUs and must not inflate the per-pod share).
+            gpu_nodes_list = [n for n in cluster_resources.nodes if n.gpus > 0]
+            if gpu_nodes_list:
+                per_node_memory_gb = sum(n.memory_gb for n in gpu_nodes_list) / len(gpu_nodes_list)
+            else:
+                per_node_memory_gb = total_memory_gb / max(gpu_nodes, 1) if gpu_nodes else 512
             per_node_usable_memory_gb = per_node_memory_gb * 0.8  # 80% usable
 
             # Get CPU info from GPU nodes only (filter nodes with GPUs)
-            gpu_nodes_list = [n for n in cluster_resources.nodes if n.gpus > 0]
             if gpu_nodes_list:
                 # Use average CPU cores from GPU nodes
                 avg_cpu_per_gpu_node = sum(n.cpu_cores for n in gpu_nodes_list) / len(gpu_nodes_list)
@@ -1887,11 +1894,9 @@ data:
         from core import CleanupManager
 
         for idx, test_config in enumerate(test_configs, 1):
-            # Check if optimization was stopped
+            # Check if optimization was stopped — single banner already emitted by stop handler
             with state_lock:
                 if not state["optimization_running"]:
-                    log_to_ui("", "info")
-                    log_to_ui("🛑 Optimization stopped by user - cancelling remaining tests", "warning")
                     break
 
             log_to_ui("", "info")

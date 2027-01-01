@@ -517,6 +517,9 @@ def api_stop_optimization():
         return jsonify({'success': True, 'message': 'Benchmark handoff stop requested; poll job status'})
 
     with state_lock:
+        if state.get('_stop_requested') and not state.get('optimization_running'):
+            return jsonify({'success': True, 'message': 'Optimization already stopped'})
+        _was_already = bool(state.get('_stop_requested'))
         state['_stop_requested'] = True
         state['optimization_running'] = False
         state['config_locked'] = False
@@ -586,7 +589,8 @@ def api_stop_optimization():
         pass
 
     socketio.emit('status_update', {'running': False, 'message': 'Optimization stopped'})
-    socketio.emit('console_log', {'type': 'warning', 'message': '🛑 Optimization stopped by user'})
+    if not _was_already:
+        socketio.emit('console_log', {'type': 'warning', 'message': '🛑 Optimization stopped by user'})
 
     return jsonify({'success': True, 'message': 'Optimization stopped'})
 

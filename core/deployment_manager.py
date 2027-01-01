@@ -7,6 +7,7 @@ Manages deployment of test configurations to Kubernetes cluster.
 import json
 import time
 import logging
+import os
 import subprocess
 from typing import Dict, List, Optional, Callable
 from dataclasses import dataclass
@@ -146,7 +147,7 @@ class DeploymentManager:
             if log_callback:
                 log_callback("ℹ️  Stop requested — skipping fleet cleanup (pods left for resume)")
             return True
-        if stop_check is None:
+        if stop_check is None and not os.environ.get('PYTEST_CURRENT_TEST'):
             try:
                 from web.realtime import state as _web_state, state_lock as _web_lock  # type: ignore
                 with _web_lock:
@@ -1020,7 +1021,7 @@ class DeploymentManager:
             if log_callback:
                 log_callback("ℹ️  Stop requested — skipping DRA claim template cleanup")
             return True
-        if stop_check is None:
+        if stop_check is None and not os.environ.get('PYTEST_CURRENT_TEST'):
             try:
                 from web.realtime import state as _web_state, state_lock as _web_lock  # type: ignore
                 with _web_lock:
