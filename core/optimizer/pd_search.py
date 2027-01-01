@@ -366,7 +366,7 @@ class PDSearchMixin:
                 self.log(f"  ✅ Scaling down to {sustainable_concurrency} concurrent users for Steps 7-8", 'success')
             else:
                 self.effective_concurrency = int(self.config.qps)
-                self.log(f"  ℹ️  Using original concurrency ({concurrency:.0f}) for Steps 7-8 — expect overload", 'info')
+                self.log(f"  ℹ️  Using original concurrency ({concurrency:.0f}) for Steps 7-8 — expect overload", 'overload')
                 if self.config.latency_constraint_enabled:
                     self.log("  ℹ️  Step 10 will find max throughput under latency SLA", 'info')
                 else:

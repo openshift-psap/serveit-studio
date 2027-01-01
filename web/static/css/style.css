@@ -3152,6 +3152,7 @@
 .console-line.success{ color:#86efac !important; font-weight:600 !important; }
 .console-line.error{ background:#450a0a !important; color:#fecaca !important; border-left:3px solid #ef4444 !important; padding:8px 12px !important; border-radius:6px !important; margin:6px 0 !important; }
 .console-line.warning{ background:#451a03 !important; color:#fde68a !important; border-left:3px solid #f59e0b !important; padding:6px 12px !important; border-radius:6px !important; }
+.console-line.overload{ background:#fef3c7 !important; color:#92400e !important; border-left:3px solid #f59e0b !important; padding:6px 12px !important; border-radius:6px !important; margin:6px 0 !important; font-weight:600 !important; }
 .console-line.decision{ color:#7dd3fc !important; font-weight:600 !important; }
 
 /* ── Step cards (Review & Run), preview stats, estimator, report tabs ── */

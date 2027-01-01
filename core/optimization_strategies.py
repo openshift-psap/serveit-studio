@@ -343,7 +343,7 @@ class ThroughputStrategy(OptimizationStrategy):
                     self.opt.log(f"  ✅ Scaling down to {sustainable_concurrency} concurrent users for benchmarks", 'success')
                 else:
                     self.opt.effective_concurrency = concurrency
-                    self.opt.log(f"  ℹ️  Using original concurrency ({concurrency}) — expect overload", 'info')
+                    self.opt.log(f"  ℹ️  Using original concurrency ({concurrency}) — expect overload", 'overload')
             else:
                 self.opt.effective_concurrency = concurrency
                 self.opt.log(f"  ✅ Cluster can handle the load ({concurrency} users, assumed capacity: {sustainable_concurrency} users — estimated)", 'success')
