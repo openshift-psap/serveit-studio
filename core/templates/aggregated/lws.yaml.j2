@@ -73,7 +73,9 @@ spec:
               claimName: {{ pvc_name }}
 {% endif %}
           - name: jit-cache
-            emptyDir: {}
+            hostPath:
+              path: /var/tmp/vllm-jit-cache
+              type: DirectoryOrCreate
 {% if lora_enabled %}
 {% if lora_adapters_use_pvc and not per_node_storage %}
           - name: lora-adapters
@@ -265,7 +267,7 @@ spec:
                     if [ -z "$_picked" ]; then
                       echo "--- Ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present (multi-node 8x replicas on 2x8 GPUs or DRA bypass) — falling back to flock"
                       _claim_gpu() {
-                        _gi=$1; _lkf="/host-gpu-locks/gpu${_gi}.lock"; _mk="/host-gpu-locks/gpu${_gi}.ok.$$"
+                        _gi=$1; _lkf="/host-gpu-locks/gpu${_gi}.lock"; _mk="/host-gpu-locks/gpu${_gi}.ok.$$$$"
                         rm -f "$_mk"
                         ( exec 9>"$_lkf" || exit 1
                           flock -n 9 || exit 1
@@ -323,7 +325,7 @@ spec:
                   # kill -0 heuristic treated a flock process stalled in
                   # open() as "acquired" and stacked engines on one GPU.)
                   _claim_gpu() {
-                    _gi=$1; _lkf="/host-gpu-locks/gpu${_gi}.lock"; _mk="/host-gpu-locks/gpu${_gi}.ok.$$"
+                    _gi=$1; _lkf="/host-gpu-locks/gpu${_gi}.lock"; _mk="/host-gpu-locks/gpu${_gi}.ok.$$$$"
                     rm -f "$_mk"
                     ( exec 9>"$_lkf" || exit 1
                       flock -n 9 || exit 1
@@ -697,7 +699,9 @@ spec:
               claimName: {{ pvc_name }}
 {% endif %}
           - name: jit-cache
-            emptyDir: {}
+            hostPath:
+              path: /var/tmp/vllm-jit-cache
+              type: DirectoryOrCreate
 {% if lora_enabled %}
 {% if lora_adapters_use_pvc and not per_node_storage %}
           - name: lora-adapters
@@ -884,7 +888,7 @@ spec:
                     if [ -z "$_picked" ]; then
                       echo "--- Ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present (multi-node 8x replicas on 2x8 GPUs or DRA bypass) — falling back to flock"
                       _claim_gpu() {
-                        _gi=$1; _lkf="/host-gpu-locks/gpu${_gi}.lock"; _mk="/host-gpu-locks/gpu${_gi}.ok.$$"
+                        _gi=$1; _lkf="/host-gpu-locks/gpu${_gi}.lock"; _mk="/host-gpu-locks/gpu${_gi}.ok.$$$$"
                         rm -f "$_mk"
                         ( exec 9>"$_lkf" || exit 1
                           flock -n 9 || exit 1
@@ -942,7 +946,7 @@ spec:
                   # kill -0 heuristic treated a flock process stalled in
                   # open() as "acquired" and stacked engines on one GPU.)
                   _claim_gpu() {
-                    _gi=$1; _lkf="/host-gpu-locks/gpu${_gi}.lock"; _mk="/host-gpu-locks/gpu${_gi}.ok.$$"
+                    _gi=$1; _lkf="/host-gpu-locks/gpu${_gi}.lock"; _mk="/host-gpu-locks/gpu${_gi}.ok.$$$$"
                     rm -f "$_mk"
                     ( exec 9>"$_lkf" || exit 1
                       flock -n 9 || exit 1

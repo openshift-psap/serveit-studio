@@ -319,7 +319,7 @@ spec:
                       fi
                       if [ $((_gpu_wait % 60)) -eq 0 ]; then
                         for _hp in $(_own_gpu_pids | sort -u); do
-                          if [ -n "$_hp" ] && [ "$_hp" != "$$" ] && kill -0 "$_hp" 2>/dev/null; then
+                          if [ -n "$_hp" ] && [ "$_hp" != "$$$$" ] && kill -0 "$_hp" 2>/dev/null; then
                             kill -9 "$_hp" 2>/dev/null && echo "--- Killed leftover GPU holder pid $_hp ---"
                           fi
                         done
