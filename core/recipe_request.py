@@ -276,7 +276,7 @@ def _validate_run(run):
         if isinstance(max_duration, bool) or not isinstance(max_duration, int) or max_duration < 1:
             raise RequestError('run.max_duration must be a positive integer (seconds)',
                                code='invalid_max_duration')
-    cleanup = run.get('cleanup', True)
+    cleanup = run.get('cleanup', False)
     dry_run = run.get('dry_run', False)
     if not isinstance(cleanup, bool) or not isinstance(dry_run, bool):
         raise RequestError('run.cleanup and run.dry_run must be booleans',
