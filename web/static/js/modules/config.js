@@ -1083,38 +1083,9 @@ window.updateStartStepVisibility = updateStartStepVisibility;
 // (direct API recipe starts bypass wizard draft storage, so ui_session_state is stale)
 var _activeRunCache = null;
 var _activeRunCacheTs = 0;
-function _isActiveBadgeVisible() {
-    var b = document.getElementById('config-summary-active-badge');
-    return b && b.style.display !== 'none';
-}
-function _showActiveBadge(runInfo, cfg) {
-    var b = document.getElementById('config-summary-active-badge');
-    if (!b) return;
-    var mdl = (cfg && cfg.model) || (runInfo && runInfo.model) || '?';
-    var id = runInfo && runInfo.id ? ' #' + runInfo.id : '';
-    var goalLbl = (cfg && cfg.goal) || (runInfo && runInfo.goal) || '';
-    var isl = (cfg && cfg.isl) || (runInfo && runInfo.isl) || '?';
-    var osl = (cfg && cfg.osl) || (runInfo && runInfo.osl) || '?';
-    var users = (cfg && (cfg.users || cfg.num_users)) || (runInfo && (runInfo.num_users || runInfo.users)) || '?';
-    var extra = [];
-    if (cfg) {
-        if (cfg.skip_aggregated) extra.push('skip Agg');
-        if (cfg.skip_pd) extra.push('skip PD');
-        if (cfg.skip_ep) extra.push('skip EP');
-        if (cfg.skip_dpep) extra.push('skip D-EP');
-        if (cfg.skip_pp) extra.push('skip PP');
-        if (cfg.skip_tp16) extra.push('skip TP16');
-        if (cfg.epp_benchmark) extra.push('EPP tuning');
-        if (cfg.allow_asymmetric_tp) extra.push('asym TP');
-    }
-    var extraStr = extra.length ? ' · ' + extra.join(', ') : '';
-    b.innerHTML = '<span style="font-weight:700;">Recipe request' + id + '</span> — showing the active run\u2019s configuration (wizard draft is stale). <span style="color:#92400e;">' + (typeof escapeHtml==='function'?escapeHtml(mdl):mdl) + ' · ' + (typeof escapeHtml==='function'?escapeHtml(String(goalLbl)):String(goalLbl)) + ' · ISL ' + isl + ' OSL ' + osl + ' c=' + users + extraStr + '</span>';
-    b.style.display = '';
-}
-function _hideActiveBadge() {
-    var b = document.getElementById('config-summary-active-badge');
-    if (b) b.style.display = 'none';
-}
+function _isActiveBadgeVisible() { return false; }
+function _showActiveBadge(runInfo, cfg) { /* removed: banner was noisy — active config still shown silently */ }
+function _hideActiveBadge() { /* no-op, badge removed */ }
 function _applyConfigSummaryFields(cfg) {
     var isActive = cfg && cfg._isActiveRun === true;
     const goalNames = window.GOAL_NAMES || {};
