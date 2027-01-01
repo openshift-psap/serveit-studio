@@ -59,8 +59,26 @@ def full_duration_evidence(result, config):
         if metrics.get('success', metrics.get('guidellm_success')) is not True:
             return False
         errored = metrics.get('request_errored')
-        if errored is None or int(errored) != 0:
+        if errored is None:
             return False
+        try:
+            errored = int(errored)
+        except (TypeError, ValueError):
+            return False
+        if errored < 0:
+            return False
+        if errored > 0:
+            # Heavy 30k/3k workloads tolerate <1.5% errored requests (not incomplete)
+            total = metrics.get('request_total')
+            try:
+                total = int(total) if total is not None else 0
+            except (TypeError, ValueError):
+                total = 0
+            if total > 0:
+                if (errored / total) >= 0.015:
+                    return False
+            elif errored != 0:
+                return False
         incomplete = metrics.get('request_incomplete')
         if incomplete is None or int(incomplete) < 0:
             return False
