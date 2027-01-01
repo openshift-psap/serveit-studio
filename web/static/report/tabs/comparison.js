@@ -193,7 +193,7 @@
         id: 'comparison',
         label: 'Comparison',
         icon: '&#8596;',
-        position: 'after:configurations',
+        position: 'after:tp-calibration',
         build: build,
         render: render
     });

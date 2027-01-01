@@ -201,7 +201,22 @@ ${scripts}
             if (pos === 'first') at = 0;
             else if (pos === 'end') at = -1;
             else if (pos.indexOf('before:') === 0) { at = subtabDefs.findIndex(function(d) { return d.id === pos.slice(7); }); if (at < 0) canPlace = false; }
-            else if (pos.indexOf('after:') === 0) { at = subtabDefs.findIndex(function(d) { return d.id === pos.slice(6); }); if (at < 0) canPlace = false; else at++; }
+            else if (pos.indexOf('after:') === 0) {
+                at = subtabDefs.findIndex(function(d) { return d.id === pos.slice(6); });
+                if (at < 0 && pos === 'after:tp-calibration') {
+                    at = subtabDefs.findIndex(function(d) { return d.id === 'configurations'; });
+                    if (at < 0) canPlace = false; else { at++; canPlace = true; }
+                } else if (at < 0 && pos === 'after:comparison') {
+                    at = subtabDefs.findIndex(function(d) { return d.id === 'tp-calibration'; });
+                    if (at < 0) at = subtabDefs.findIndex(function(d) { return d.id === 'configurations'; });
+                    if (at < 0) canPlace = false; else { at++; canPlace = true; }
+                } else if (at < 0 && pos === 'after:long-run') {
+                    at = subtabDefs.findIndex(function(d) { return d.id === 'comparison'; });
+                    if (at < 0) at = subtabDefs.findIndex(function(d) { return d.id === 'tp-calibration'; });
+                    if (at < 0) at = subtabDefs.findIndex(function(d) { return d.id === 'configurations'; });
+                    if (at < 0) canPlace = false; else { at++; canPlace = true; }
+                } else if (at < 0) canPlace = false; else at++;
+            }
             if (canPlace) { if (at >= 0) subtabDefs.splice(at, 0, item.def); else subtabDefs.push(item.def); _progress = true; } else _next.push(item);
         });
         _remaining = _next;

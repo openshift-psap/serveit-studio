@@ -872,7 +872,7 @@
         id: 'long-run',
         label: 'Long Run',
         icon: '&#128260;',
-        position: 'after:configurations',
+        position: 'after:comparison',
         build: build,
         render: render
     });
