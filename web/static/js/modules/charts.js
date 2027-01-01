@@ -182,20 +182,46 @@ function _renderChartsImpl(data, runId, content) {
             // goals, but here we also DROP non-relevant tabs entirely)
             var _goal = ((data.run_config || {}).goal || '').toLowerCase();
             var _cfgGenTabs = _goal === 'config_gen';
+            var _pendingTabs = [];
             ReportTabs.all().forEach(function(tab) {
                 if (_cfgGenTabs && !['test-settings', 'generated-configs'].includes(tab.id)) return;
                 const tabHtml = ReportTabs.buildTab(tab, data, _liveCtx, chartQueue);
                 if (!tabHtml) return;
-                const def = { id: tab.id, label: tab.label, icon: tab.icon };
-                const pos = tab.position || 'end';
-                let at = -1;
-                if (pos === 'first') at = 0;
-                else if (pos === 'end') at = -1;
-                else if (pos.indexOf('before:') === 0) at = subtabDefs.findIndex(d => d.id === pos.slice(7));
-                else if (pos.indexOf('after:') === 0) { at = subtabDefs.findIndex(d => d.id === pos.slice(6)); if (at >= 0) at++; }
-                if (at >= 0) subtabDefs.splice(at, 0, def); else subtabDefs.push(def);
                 sectionMap[tab.id] = tabHtml;
+                _pendingTabs.push({ def: { id: tab.id, label: tab.label, icon: tab.icon }, pos: tab.position || 'end' });
             });
+            // Robust ordering: supports 'first', 'before:X', 'after:X', 'end' regardless of registration order.
+            // Retry pending tabs whose target not yet placed.
+            var _remaining = _pendingTabs.slice();
+            var _progress = true;
+            var _guard = 20;
+            while (_remaining.length && _guard-- > 0 && _progress) {
+                _progress = false;
+                var _next = [];
+                _remaining.forEach(function(item) {
+                    var pos = item.pos;
+                    var at = -1;
+                    var canPlace = true;
+                    if (pos === 'first') at = 0;
+                    else if (pos === 'end') at = -1;
+                    else if (pos.indexOf('before:') === 0) {
+                        at = subtabDefs.findIndex(function(d) { return d.id === pos.slice(7); });
+                        if (at < 0) canPlace = false;
+                    } else if (pos.indexOf('after:') === 0) {
+                        at = subtabDefs.findIndex(function(d) { return d.id === pos.slice(6); });
+                        if (at < 0) canPlace = false; else at++;
+                    }
+                    if (canPlace) {
+                        if (at >= 0) subtabDefs.splice(at, 0, item.def); else subtabDefs.push(item.def);
+                        _progress = true;
+                    } else {
+                        _next.push(item);
+                    }
+                });
+                _remaining = _next;
+            }
+            // Any still-pending (unknown target) -> append in original order
+            _remaining.forEach(function(item) { subtabDefs.push(item.def); });
         }
     }
 

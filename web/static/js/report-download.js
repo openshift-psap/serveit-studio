@@ -16,7 +16,6 @@ async function downloadHTMLReport(runId, data) {
         '/static/report/core/helpers.js',
         '/static/report/core/context.js',
         '/static/report/tabs/recommendation.js',
-        '/static/report/tabs/attention.js',
         '/static/report/tabs/configurations.js',
         '/static/report/tabs/tp-calibration.js',
         '/static/report/tabs/comparison.js',
@@ -37,6 +36,7 @@ async function downloadHTMLReport(runId, data) {
         '/static/report/tabs/inference-profiles.js',
         '/static/report/tabs/long-run.js',
         '/static/report/tabs/resources.js',
+        '/static/report/tabs/attention.js',
     ];
     const moduleSources = {};
     await Promise.all(MODULES.map(async (f) => {
@@ -181,24 +181,32 @@ ${scripts}
     var sectionMap = {};
     var _goal = ((data.run_config || {}).goal || '').toLowerCase();
     var _cfgGenTabs = _goal === 'config_gen';
+    var _pendingTabs = [];
     ReportTabs.all().forEach(function(tab) {
         if (_cfgGenTabs && !['test-settings', 'generated-configs'].includes(tab.id)) return;
         try {
             var tabHtml = ReportTabs.buildTab(tab, data, ctx, []);
             if (!tabHtml) return;
-            var def = { id: tab.id, label: tab.label, icon: tab.icon };
-            var pos = tab.position || 'end';
-            var at = -1;
+            sectionMap[tab.id] = tabHtml;
+            _pendingTabs.push({ def: { id: tab.id, label: tab.label, icon: tab.icon }, pos: tab.position || 'end' });
+        } catch (e) { console.warn('offline tab build failed: ' + tab.id, e); }
+    });
+    var _remaining = _pendingTabs.slice();
+    var _progress = true; var _guard = 20;
+    while (_remaining.length && _guard-- > 0 && _progress) {
+        _progress = false;
+        var _next = [];
+        _remaining.forEach(function(item) {
+            var pos = item.pos; var at = -1; var canPlace = true;
             if (pos === 'first') at = 0;
             else if (pos === 'end') at = -1;
-            else if (pos.indexOf('before:') === 0) at = subtabDefs.findIndex(function(d) { return d.id === pos.slice(7); });
-            else if (pos.indexOf('after:') === 0) { at = subtabDefs.findIndex(function(d) { return d.id === pos.slice(6); }); if (at >= 0) at++; }
-            if (at >= 0) subtabDefs.splice(at, 0, def); else subtabDefs.push(def);
-            sectionMap[tab.id] = tabHtml;
-        } catch (e) {
-            console.warn('offline tab build failed: ' + tab.id, e);
-        }
-    });
+            else if (pos.indexOf('before:') === 0) { at = subtabDefs.findIndex(function(d) { return d.id === pos.slice(7); }); if (at < 0) canPlace = false; }
+            else if (pos.indexOf('after:') === 0) { at = subtabDefs.findIndex(function(d) { return d.id === pos.slice(6); }); if (at < 0) canPlace = false; else at++; }
+            if (canPlace) { if (at >= 0) subtabDefs.splice(at, 0, item.def); else subtabDefs.push(item.def); _progress = true; } else _next.push(item);
+        });
+        _remaining = _next;
+    }
+    _remaining.forEach(function(item) { subtabDefs.push(item.def); });
 
     if (!subtabDefs.length) {
         content.innerHTML = '<div class="charts-loading">No report tabs registered.</div>';
