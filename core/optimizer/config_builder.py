@@ -1391,14 +1391,18 @@ class ConfigBuilderMixin:
         reasons = []
         hidden = (self._model_config or {}).get("hidden_size") if getattr(self, "_model_config", None) else None
         if hidden and hidden not in self._DEEPEP_HIDDEN_SIZES:
+            # vLLM pads hidden to next compiled size (e.g. 2880→3072, 192 waste, 6.6%)
+            # — still functional, just warn. Falling back to allgather breaks
+            # microbatching in vLLM 0.31 (allgather+microbatch is hard-asserted).
+            next_sz = next((s for s in self._DEEPEP_HIDDEN_SIZES if s >= hidden), None)
             reasons.append(
-                f"hidden {hidden} not natively compiled for deepep (pads to next of {self._DEEPEP_HIDDEN_SIZES})"
+                f"hidden {hidden} not natively compiled for deepep (pads to {next_sz}, +{next_sz - hidden if next_sz else '?'} overhead)"
             )
         if getattr(self, "_use_deep_gemm", None) is False:
-            reasons.append("deep_gemm disabled (compressed-tensors per-channel FP8) — no FP8 fast path")
+            reasons.append("deep_gemm disabled (compressed-tensors per-channel FP8) — FP8 fast path unavailable, deepep still usable")
         if reasons:
-            self.log("   EP a2a: allgather_reducescatter — deepep unusable: " + "; ".join(reasons), "warning")
-            return None
+            self.log("   EP a2a: deepep_high_throughput (with padding/compat note: " + "; ".join(reasons) + ")", "warning")
+            return "deepep_high_throughput"
 
         return "deepep_high_throughput"
 
