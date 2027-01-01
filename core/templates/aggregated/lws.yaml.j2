@@ -232,6 +232,13 @@ spec:
                     while [ "$_w" -lt 180 ]; do
                       _fr=$(_gpu_free_min "$1")
                       [ -n "$_fr" ] && [ "$_fr" -ge "$_min_free" ] && return 0
+                      if [ $((_w % 60)) -eq 0 ] && [ "$_w" -ne 0 ]; then
+                        for _hp in $(_gpu_pids "$1" | sort -u); do
+                          if [ -n "$_hp" ] && [ "$_hp" != "$$$$" ] && kill -0 "$_hp" 2>/dev/null; then
+                            kill -9 "$_hp" 2>/dev/null && echo "--- Killed leftover GPU holder pid $_hp (drain $1) ---"
+                          fi
+                        done
+                      fi
                       echo "--- Waiting for GPU(s) $1 to drain (${_fr:-?} MiB free, need $_min_free, ${_w}s) ---"
                       sleep 5
                       _w=$((_w+5))
@@ -853,6 +860,13 @@ spec:
                     while [ "$_w" -lt 180 ]; do
                       _fr=$(_gpu_free_min "$1")
                       [ -n "$_fr" ] && [ "$_fr" -ge "$_min_free" ] && return 0
+                      if [ $((_w % 60)) -eq 0 ] && [ "$_w" -ne 0 ]; then
+                        for _hp in $(_gpu_pids "$1" | sort -u); do
+                          if [ -n "$_hp" ] && [ "$_hp" != "$$$$" ] && kill -0 "$_hp" 2>/dev/null; then
+                            kill -9 "$_hp" 2>/dev/null && echo "--- Killed leftover GPU holder pid $_hp (drain $1) ---"
+                          fi
+                        done
+                      fi
                       echo "--- Waiting for GPU(s) $1 to drain (${_fr:-?} MiB free, need $_min_free, ${_w}s) ---"
                       sleep 5
                       _w=$((_w+5))
