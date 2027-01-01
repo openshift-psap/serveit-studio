@@ -332,12 +332,12 @@ class ThroughputStrategy(OptimizationStrategy):
 
             self.opt.log("Step 5: Sustainable Throughput & EP Configurations", 'info')
             self.opt.log(f"  Available: {total_gpus} GPUs", 'info')
-            self.opt.log(f"  Sustainable: {sustainable_concurrency} users ({sustainable_qps:.2f} req/s)", 'info')
+            self.opt.log(f"  Assumed sustainable capacity: {sustainable_concurrency} users ({sustainable_qps:.2f} req/s) — estimated", 'info')
 
             if concurrency > sustainable_concurrency:
                 self.opt.sustainable_throughput_rps = sustainable_qps
                 self.opt.achievable_concurrency = sustainable_concurrency
-                self.opt.log(f"  ⚠️  Load exceeds capacity ({concurrency} > {sustainable_concurrency} users)", 'warning')
+                self.opt.log(f"  ⚠️  Requested load exceeds assumed capacity ({concurrency} > {sustainable_concurrency} users, estimated)", 'warning')
                 if self.opt.config.use_achievable_qps:
                     self.opt.effective_concurrency = sustainable_concurrency
                     self.opt.log(f"  ✅ Scaling down to {sustainable_concurrency} concurrent users for benchmarks", 'success')
@@ -346,7 +346,7 @@ class ThroughputStrategy(OptimizationStrategy):
                     self.opt.log(f"  ℹ️  Using original concurrency ({concurrency}) — expect overload", 'info')
             else:
                 self.opt.effective_concurrency = concurrency
-                self.opt.log(f"  ✅ Cluster can handle the load ({concurrency} users, capacity: {sustainable_concurrency} users)", 'success')
+                self.opt.log(f"  ✅ Cluster can handle the load ({concurrency} users, assumed capacity: {sustainable_concurrency} users — estimated)", 'success')
         self.opt.log("", 'info')
 
         self.opt.log("EP Configurations (PD split):", 'info')

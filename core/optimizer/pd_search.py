@@ -359,8 +359,8 @@ class PDSearchMixin:
             self.sustainable_throughput_rps = sustainable_qps
             self.achievable_concurrency = sustainable_concurrency
             self.log(f"  Requested concurrency: {concurrency:.0f} users", 'info')
-            self.log(f"  Sustainable: {sustainable_concurrency} users ({sustainable_qps:.2f} req/s)", 'info')
-            self.log(f"  ⚠️  Load exceeds capacity ({concurrency:.0f} > {sustainable_concurrency} users)", 'warning')
+            self.log(f"  Assumed sustainable capacity: {sustainable_concurrency} users ({sustainable_qps:.2f} req/s) — estimated from TPSG model", 'info')
+            self.log(f"  ⚠️  Requested load exceeds assumed capacity ({concurrency:.0f} > {sustainable_concurrency} users, estimated)", 'warning')
             if self.config.use_achievable_qps:
                 self.effective_concurrency = sustainable_concurrency
                 self.log(f"  ✅ Scaling down to {sustainable_concurrency} concurrent users for Steps 7-8", 'success')
@@ -373,7 +373,7 @@ class PDSearchMixin:
                     self.log(f"  ℹ️  Step 11 will re-test at sustainable load ({sustainable_concurrency} users)", 'info')
         else:
             self.effective_concurrency = int(self.config.qps)
-            self.log(f"  ✅ Cluster can handle the load ({concurrency:.0f} users, capacity: {sustainable_concurrency} users)", 'success')
+            self.log(f"  ✅ Cluster can handle the load ({concurrency:.0f} users, assumed capacity: {sustainable_concurrency} users — estimated)", 'success')
 
         self.log("", 'info')
 
