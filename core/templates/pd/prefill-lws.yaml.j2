@@ -386,8 +386,8 @@ spec:
                   --data-parallel-size-local ${DP_SIZE_LOCAL} \
                   --data-parallel-address {% if per_node_storage %}prefill-tp{{ prefill_tp }}-0.prefill-tp{{ prefill_tp }}.{{ namespace }}{% else %}{{ test_id }}-prefill-0.{{ test_id }}-prefill.{{ namespace }}{% endif %} \
                   --data-parallel-rpc-port 29500 \
-                  --data-parallel-multi-port-external-lb \
-                  --data-parallel-supervisor-port=8208 \
+{% if (data_parallel_size_local | default(data_parallelism) | int) >= 2 %}                  --data-parallel-multi-port-external-lb \
+{% endif %}                  --data-parallel-supervisor-port=8208 \
                   --data-parallel-start-rank $(( $(hostname | sed 's/.*-//') * DP_SIZE_LOCAL )) \
 {% endif %}{% if pipeline_parallel_size %}                  --pipeline-parallel-size {{ pipeline_parallel_size }} \
 {% endif %}{% if prefill_context_parallel_size and prefill_context_parallel_size > 1 %}                  --prefill-context-parallel-size {{ prefill_context_parallel_size }} \
