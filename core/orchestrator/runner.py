@@ -1501,10 +1501,16 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                     timeout=5, verify=getattr(self.metrics_collector, 'verify', True))
                 pf_needs_reconnect = probe.status_code != 200
                 if pf_needs_reconnect:
-                    logger.warning("Prometheus port-forward probe returned %s — reconnecting", probe.status_code)
+                    msg = f"Prometheus port-forward probe returned {probe.status_code} — reconnecting"
+                    logger.warning(msg)
+                    if log_callback:
+                        log_callback(f"⚠️  Metrics: {msg} (Thanos/DCGM queries will fail until reconnected)")
             except Exception as e:
                 pf_needs_reconnect = True
-                logger.warning("Prometheus port-forward probe failed (%s) — reconnecting", e)
+                msg = f"Prometheus port-forward probe failed ({e}) — reconnecting"
+                logger.warning(msg)
+                if log_callback:
+                    log_callback(f"⚠️  Metrics: {msg}")
         else:
             pf_needs_reconnect = True
         if pf_needs_reconnect:
@@ -1517,6 +1523,8 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             self._pf_process = None
         if not self._pf_process:
             logger.warning("Establishing Prometheus port-forward...")
+            if log_callback:
+                log_callback("🔄 Metrics: (re-)establishing Prometheus/Thanos connection for DCGM/vLLM...")
             kubeconfig_path = os.environ.get("KUBECONFIG")
             new_url = self._start_prometheus_port_forward(kubeconfig_path)
             if new_url:
@@ -1525,8 +1533,13 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                 if token:
                     self.metrics_collector.session.headers["Authorization"] = f"Bearer {token}"
                 logger.info(f"Prometheus connected at {new_url}")
+                if log_callback:
+                    log_callback(f"✅ Metrics: Prometheus reconnected at {new_url}")
             else:
-                logger.warning("Prometheus port-forward could not be established — metrics will be empty")
+                msg = "Prometheus port-forward could not be established — metrics will be empty"
+                logger.warning(msg)
+                if log_callback:
+                    log_callback(f"⚠️  Metrics: {msg} — DCGM + vLLM tabs will be empty. Check RBAC in openshift-monitoring (services get/list + pods/portforward create) or set thanos_url/THANOS_URL.")
 
     def _collect_metrics(
         self, config: TestConfig, start_time: str, end_time: str, log_callback: Optional[Callable[[str], None]] = None
@@ -1545,7 +1558,12 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         """
         if not self.metrics_collector:
             if log_callback:
-                log_callback("⚠️ Metrics collector not configured, skipping...")
+                log_callback(
+                    "⚠️  Metrics collector not configured — DCGM + Thanos/Prometheus disabled. "
+                    "No vLLM Metrics / DCGM GPU data will be collected (RBAC missing in openshift-monitoring "
+                    "or no thanos_url). Fix: apply deployment/scoped-rbac.py manifest for this namespace "
+                    "(grants services get/list + pods/portforward in openshift-monitoring) or set thanos_url/THANOS_URL."
+                )
             return None
 
         try:
@@ -1586,23 +1604,55 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             if log_callback:
                 log_callback(f"✅ Metrics saved to {output_file}")
 
-            # Check if any vLLM metrics were actually collected
+            # Surface empty-result warnings: vLLM, DCGM, and overall Thanos failure.
+            # check dict covers the file's "metrics" map (all PromQL queries → results)
             try:
                 import json as _mj
 
                 with open(output_file) as _mf:
                     saved = _mj.load(_mf)
-                # Metrics can be at top level or under 'metrics' key
-                check = saved.get("metrics", saved)
+                check = saved.get("metrics", saved) if isinstance(saved, dict) else {}
                 if isinstance(check, dict):
-                    vllm_vals = [k for k in check if "vllm" in k.lower() and check[k]]
-                else:
-                    vllm_vals = []
-                if not vllm_vals:
-                    if log_callback:
-                        log_callback(
-                            "⚠️  Prometheus returned no vLLM metrics for this test (pods may have terminated before scrape)"
-                        )
+                    def _has_data_for(pred):
+                        for k, v in check.items():
+                            if not pred(k):
+                                continue
+                            if isinstance(v, dict):
+                                res = (v.get("data") or {}).get("result")
+                                if res:
+                                    return True
+                            elif v:
+                                return True
+                        return False
+
+                    has_vllm = _has_data_for(lambda k: "vllm" in k.lower())
+                    has_dcgm = _has_data_for(lambda k: "DCGM" in k)
+                    has_any = any(
+                        isinstance(v, dict) and ((v.get("data") or {}).get("result")) or (v and not isinstance(v, dict))
+                        for v in check.values()
+                    ) if check else False
+
+                    if not has_vllm:
+                        if log_callback:
+                            log_callback(
+                                "⚠️  Prometheus returned no vLLM metrics for this test — "
+                                "vLLM Metrics tab will be empty (pods may have terminated before scrape, "
+                                "or Thanos/DCGM access failed; check openshift-monitoring RBAC)"
+                            )
+                    if not has_dcgm:
+                        if log_callback:
+                            log_callback(
+                                "⚠️  DCGM metrics collection failed — no GPU metrics returned for this test. "
+                                "DCGM tab will be empty. Check: dcgm-exporter running, thanos-querier reachable, "
+                                "and workload SA has services get/list + pods/portforward in openshift-monitoring."
+                            )
+                    if not has_any:
+                        if log_callback:
+                            log_callback(
+                                "⚠️  Thanos/Prometheus returned no metrics at all for this test — "
+                                "all prometheus panels will be empty. Most likely RBAC (missing Role in "
+                                "openshift-monitoring) or thanos-querier port-forward failure."
+                            )
             except Exception:
                 pass
 
@@ -1612,7 +1662,7 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             error_msg = f"Failed to collect metrics: {e}"
             logger.error(error_msg)
             if log_callback:
-                log_callback(f"❌ {error_msg}")
+                log_callback(f"❌ Metrics collection failed: {e} — DCGM + vLLM + Thanos tabs will be empty for this test. Check thanos-querier connectivity and openshift-monitoring RBAC.")
             return None
 
     def _archive_test_artifacts(self, config: TestConfig, result, log_callback: Optional[Callable[[str], None]] = None):
