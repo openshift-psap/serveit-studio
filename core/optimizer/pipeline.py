@@ -2089,6 +2089,24 @@ class RecipeOptimizer(
                 m = re.search(r'device\.driver\s*==\s*"([^"]+)"', selectors)
                 if m and 'composite.dra' in m.group(1):
                     driver = m.group(1)
+                    # Verify driver actually publishes slices; if DeviceClass is stale
+                    # (e.g. composite.dra.io vs composite.dra.example.io on Fire),
+                    # prefer the live ResourceSlice driver.
+                    try:
+                        rs = self.scanner.kubectl.run(
+                            ['get', 'resourceslices', '-o', 'jsonpath={.items[*].spec.driver}'],
+                            check=False,
+                        )
+                        live_drivers = set(rs.stdout.split()) if rs.returncode == 0 else set()
+                        # If DeviceClass driver has no live slices but another composite driver does,
+                        # use the live one (cluster-agnostic fallback).
+                        if driver not in live_drivers:
+                            for ld in live_drivers:
+                                if 'composite.dra' in ld:
+                                    driver = ld
+                                    break
+                    except Exception:
+                        pass
                     probe_key = f"{driver}/gpu-nic-pair"
                     try:
                         probe = {'apiVersion':'v1','kind':'Pod','metadata':{'generateName':'serveit-dra-probe-',
