@@ -3706,6 +3706,28 @@ class RecipeOptimizer(
             shm_gb = max(2, 4 * tp)
         return cpu_offload, weight_offload, host_ipc, shm_gb
 
+    def _get_true_gpu_pool(self) -> int:
+        """Query ResourceSlices for true DRA pool size (Fire 7/8 degraded)."""
+        try:
+            import subprocess, json, os
+            # Use kubectl via subprocess if available (in-pod)
+            out = subprocess.check_output(["kubectl", "get", "resourceslices", "-o", "json"], timeout=5, text=True)
+            data = json.loads(out)
+            # Count composite devices per node
+            from collections import Counter
+            cnt = Counter()
+            for rs in data.get("items", []):
+                if "composite" in rs.get("spec", {}).get("pool", {}).get("name", ""):
+                    node = rs["spec"]["nodeName"]
+                    cnt[node] += len(rs["spec"].get("devices", []))
+            if cnt:
+                total = sum(cnt.values())
+                # Fallback to node allocatable if DRA not found
+                return total
+        except Exception:
+            pass
+        return 0
+
     def _get_pod_resources(self, tp: int, total_pods: int) -> tuple:
         """
         Calculate memory and CPU per pod for a specific deployment.
