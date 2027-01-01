@@ -136,6 +136,12 @@ Login attempts are counted atomically in SQLite by a keyed hash of client and ac
 
 ---
 
+### GPU + RDMA NIC pairing (DRA)
+
+ServeIt runs P/D and EP exclusively over **DRA with PCIe affinity** (`composite.dra.io/gpu-nic-pair`). The Composite DRA driver pairs each GPU with its closest RDMA NIC via `pcieRoot` and publishes `8` composite devices per H200 node. The pod discovery script `discover_ib_hca.sh` selects verbs devices (`mlx5_*` vs `ibp*`), sets `NCCL_IB_HCA`, `UCX_NET_DEVICES`, `NCCL_SOCKET_IFNAME`, and fails closed if RDMA is unavailable. See the dedicated guide:
+
+- [GPU + RDMA NIC Pairing with PCIe Affinity (DRA) — Composite-driver-only](gpu-rdma-pairing.md)
+
 ### Example manifests
 
 - [RBAC — scoped user + inventory](serveit-scoped-rbac-example.yaml) — authoritative output of `deployment/scoped-rbac.py --user alice --namespace serveit-alice` (static snapshot, regression-tested).
