@@ -50,6 +50,10 @@ spec:
             emptyDir:
               medium: Memory
               sizeLimit: {{ shm_size_gb }}Gi
+          - name: gpu-locks
+            hostPath:
+              path: /var/tmp/serveit-gpu-locks
+              type: DirectoryOrCreate
 {% if local_disk_path %}
           - name: hf-cache
             hostPath:
@@ -152,6 +156,7 @@ spec:
                 export TMPDIR=/model-cache/tmp TEMP=/model-cache/tmp TMP=/model-cache/tmp
                 # Clear /dev/shm on start to prevent running out of space when crashes occur
                 find /dev/shm -type f -delete
+                mkdir -p /host-gpu-locks
 
                 # Pin to allocated GPUs (privileged pods see all host GPUs)
                 if [ -d /var/run/nvidia-container-devices ]; then
@@ -260,7 +265,7 @@ spec:
                     if [ -z "$_picked" ]; then
                       echo "--- Ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present (multi-node 8x replicas on 2x8 GPUs or DRA bypass) — falling back to flock"
                       _claim_gpu() {
-                        _gi=$1; _lkf="/dev/shm/.gpu${_gi}.lock"; _mk="/dev/shm/.gpu${_gi}.ok.$$"
+                        _gi=$1; _lkf="/host-gpu-locks/gpu${_gi}.lock"; _mk="/host-gpu-locks/gpu${_gi}.ok.$$"
                         rm -f "$_mk"
                         ( exec 9>"$_lkf" || exit 1
                           flock -n 9 || exit 1
@@ -296,7 +301,7 @@ spec:
                     else
                       echo "--- Ordinal pin: $(hostname) ordinal $_ord -> GPU(s) $_picked"
                       for _gi in $(echo "$_picked" | tr ',' ' '); do
-                        _lkf="/dev/shm/.gpu${_gi}.lock"
+                        _lkf="/host-gpu-locks/gpu${_gi}.lock"
                         ( exec 9>"$_lkf" && flock -n 9 && while :; do sleep 60; done ) &
                       done
                     fi
@@ -318,9 +323,9 @@ spec:
                   # kill -0 heuristic treated a flock process stalled in
                   # open() as "acquired" and stacked engines on one GPU.)
                   _claim_gpu() {
-                    _gi=$1; _mk="/dev/shm/.gpu${_gi}.ok.$"
+                    _gi=$1; _lkf="/host-gpu-locks/gpu${_gi}.lock"; _mk="/host-gpu-locks/gpu${_gi}.ok.$$"
                     rm -f "$_mk"
-                    ( exec 9<"/dev/nvidia$_gi" || exit 1
+                    ( exec 9>"$_lkf" || exit 1
                       flock -n 9 || exit 1
                       _f=$(nvidia-smi -i "$_gi" --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null | tr -d ' ')
                       [ -n "$_f" ] && [ "$_f" -ge "$_min_free" ] || exit 1
@@ -609,6 +614,8 @@ spec:
             volumeMounts:
               - name: dshm
                 mountPath: /dev/shm
+              - name: gpu-locks
+                mountPath: /host-gpu-locks
               - name: hf-cache
                 mountPath: /model-cache
               - name: jit-cache
@@ -667,6 +674,10 @@ spec:
             emptyDir:
               medium: Memory
               sizeLimit: {{ shm_size_gb }}Gi
+          - name: gpu-locks
+            hostPath:
+              path: /var/tmp/serveit-gpu-locks
+              type: DirectoryOrCreate
 {% if local_disk_path %}
           - name: hf-cache
             hostPath:
@@ -767,6 +778,7 @@ spec:
                 mkdir -p /model-cache/tmp && chmod 777 /model-cache/tmp 2>/dev/null || true
                 export TMPDIR=/model-cache/tmp TEMP=/model-cache/tmp TMP=/model-cache/tmp
                 find /dev/shm -type f -delete
+                mkdir -p /host-gpu-locks
 
                 if [ -d /var/run/nvidia-container-devices ]; then
                   GPU_INDICES=""
@@ -872,7 +884,7 @@ spec:
                     if [ -z "$_picked" ]; then
                       echo "--- Ordinal GPU(s) $_base..$((_base + _tp_size - 1)) not present (multi-node 8x replicas on 2x8 GPUs or DRA bypass) — falling back to flock"
                       _claim_gpu() {
-                        _gi=$1; _lkf="/dev/shm/.gpu${_gi}.lock"; _mk="/dev/shm/.gpu${_gi}.ok.$$"
+                        _gi=$1; _lkf="/host-gpu-locks/gpu${_gi}.lock"; _mk="/host-gpu-locks/gpu${_gi}.ok.$$"
                         rm -f "$_mk"
                         ( exec 9>"$_lkf" || exit 1
                           flock -n 9 || exit 1
@@ -908,7 +920,7 @@ spec:
                     else
                       echo "--- Ordinal pin: $(hostname) ordinal $_ord -> GPU(s) $_picked"
                       for _gi in $(echo "$_picked" | tr ',' ' '); do
-                        _lkf="/dev/shm/.gpu${_gi}.lock"
+                        _lkf="/host-gpu-locks/gpu${_gi}.lock"
                         ( exec 9>"$_lkf" && flock -n 9 && while :; do sleep 60; done ) &
                       done
                     fi
@@ -930,9 +942,9 @@ spec:
                   # kill -0 heuristic treated a flock process stalled in
                   # open() as "acquired" and stacked engines on one GPU.)
                   _claim_gpu() {
-                    _gi=$1; _mk="/dev/shm/.gpu${_gi}.ok.$"
+                    _gi=$1; _lkf="/host-gpu-locks/gpu${_gi}.lock"; _mk="/host-gpu-locks/gpu${_gi}.ok.$$"
                     rm -f "$_mk"
-                    ( exec 9<"/dev/nvidia$_gi" || exit 1
+                    ( exec 9>"$_lkf" || exit 1
                       flock -n 9 || exit 1
                       _f=$(nvidia-smi -i "$_gi" --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null | tr -d ' ')
                       [ -n "$_f" ] && [ "$_f" -ge "$_min_free" ] || exit 1
@@ -1191,6 +1203,8 @@ spec:
             volumeMounts:
               - name: dshm
                 mountPath: /dev/shm
+              - name: gpu-locks
+                mountPath: /host-gpu-locks
               - name: hf-cache
                 mountPath: /model-cache
               - name: jit-cache
