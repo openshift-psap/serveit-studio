@@ -1493,6 +1493,9 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         """
         if not self.metrics_collector:
             return
+        # BLIS/simulator has no Prom/DCGM port-forward — never warn here.
+        if getattr(self, "simulation", False):
+            return
         pf_needs_reconnect = False
         if self._pf_process and self._pf_process.poll() is None:
             try:
@@ -1557,6 +1560,9 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
             Path to metrics file or None if failed
         """
         if not self.metrics_collector:
+            # Simulator (BLIS) has no Prometheus/DCGM — don't warn; it's expected.
+            if getattr(config, "use_blis", False) or getattr(self, "simulation", False):
+                return None
             if log_callback:
                 log_callback(
                     "⚠️  Metrics collector not configured — DCGM + Thanos/Prometheus disabled. "
@@ -1605,7 +1611,9 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
                 log_callback(f"✅ Metrics saved to {output_file}")
 
             # Surface empty-result warnings: vLLM, DCGM, and overall Thanos failure.
-            # check dict covers the file's "metrics" map (all PromQL queries → results)
+            # Skip entirely for BLIS/simulator — they have no Prom/DCGM by design.
+            if getattr(config, "use_blis", False) or getattr(self, "simulation", False):
+                return str(output_file)
             try:
                 import json as _mj
 
@@ -1661,6 +1669,9 @@ class TestOrchestrator(ParserMixin, GuidellmMixin):
         except Exception as e:
             error_msg = f"Failed to collect metrics: {e}"
             logger.error(error_msg)
+            # BLIS/simulation: expected to have no Prom/DCGM, don't console-warn.
+            if getattr(config, "use_blis", False) or getattr(self, "simulation", False):
+                return None
             if log_callback:
                 log_callback(f"❌ Metrics collection failed: {e} — DCGM + vLLM + Thanos tabs will be empty for this test. Check thanos-querier connectivity and openshift-monitoring RBAC.")
             return None
