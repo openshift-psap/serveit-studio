@@ -726,7 +726,16 @@ class PDSearchMixin:
                     # (e.g. tp=2/dp=8/dp_local=4 demanded 64 GPUs on a
                     # 16-GPU cluster and the run wedged on capacity).
                     test_config.replicas = max(1, -(-dp_size // dp_local))
+                    test_config.gpus_per_pod = dp_local * tp
                     test_config.enable_expert_parallel = True
+                    # Recompute pod resources for the true per-pod GPU count
+                    # (original was sized for tp GPUs, not dp_local*tp)
+                    eff_tp = test_config.gpus_per_pod
+                    mem2, cpu2 = self._get_pod_resources(tp=eff_tp, total_pods=test_config.replicas)
+                    test_config.memory_request = mem2
+                    test_config.memory_limit = mem2
+                    test_config.cpu_request = cpu2
+                    test_config.cpu_limit = cpu2
 
                     result = self._execute_test(
                         test_config, cleanup=True,
