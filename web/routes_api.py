@@ -545,19 +545,33 @@ def api_stop_optimization():
     with state_lock:
         state['_optimization_greenlet'] = None
 
-    # Fleet leak fix: delete ALL ServeIt workloads by label (not just current step)
-    # Uses label-based cleanup so stop does not leave previous steps running.
+    # Respect run.cleanup (default false): only delete fleet on stop when requested.
+    _should_cleanup = False
     try:
-        from core.deployment_manager import DeploymentManager
-        DeploymentManager(namespace=ns).cleanup_all_serveit_workloads(
-            log_callback=lambda msg: socketio.emit('console_log', {'type': 'info', 'message': msg}) if 'socketio' in globals() else None)
+        import json as _jc
+        with get_db() as _c:
+            _r = _c.execute("SELECT config_json FROM optimization_runs WHERE status='running' ORDER BY id DESC LIMIT 1").fetchone()
+            if _r and _r[0]:
+                _cfg = _jc.loads(_r[0]) if isinstance(_r[0], str) else _r[0]
+                _should_cleanup = bool(_cfg.get('cleanup', False))
     except Exception:
-        # Fallback: direct kubectl label deletes if manager unavailable
+        pass
+    if _should_cleanup:
         try:
-            subprocess.run(['kubectl', 'delete', 'leaderworkerset', '-l', 'app=serveit-workload', '-n', ns, '--ignore-not-found=true'],
-                           capture_output=True, timeout=15, check=False)
-            subprocess.run(['kubectl', 'delete', 'service', '-l', 'app=serveit-workload', '-n', ns, '--ignore-not-found=true'],
-                           capture_output=True, timeout=15, check=False)
+            from core.deployment_manager import DeploymentManager
+            DeploymentManager(namespace=ns).cleanup_all_serveit_workloads(
+                log_callback=lambda msg: socketio.emit('console_log', {'type': 'info', 'message': msg}) if 'socketio' in globals() else None)
+        except Exception:
+            try:
+                subprocess.run(['kubectl', 'delete', 'leaderworkerset', '-l', 'app=serveit-workload', '-n', ns, '--ignore-not-found=true'],
+                               capture_output=True, timeout=15, check=False)
+                subprocess.run(['kubectl', 'delete', 'service', '-l', 'app=serveit-workload', '-n', ns, '--ignore-not-found=true'],
+                               capture_output=True, timeout=15, check=False)
+            except Exception:
+                pass
+    else:
+        try:
+            socketio.emit('console_log', {'type': 'info', 'message': 'ℹ️  Stop: run.cleanup=false — fleet left running (resume/debug); set run.cleanup=true to delete on stop'})
         except Exception:
             pass
 

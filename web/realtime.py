@@ -1254,20 +1254,37 @@ def handle_stop_optimization():
                 capture_output=True, timeout=10, check=False)
     except Exception:
         pass
-    # Fleet leak fix: on explicit user Stop (via Socket.IO), delete ALL ServeIt workloads
-    # by label so previous steps do not remain running. This is distinct from _kill_existing_run
-    # which is used for preemption; the user's explicit stop should leave no fleet running.
+    # Respect run.cleanup (default false): only delete fleet on stop when the
+    # running run requested cleanup. Otherwise leave pods for resume/debug.
+    _should_cleanup = False
     try:
-        from core.deployment_manager import DeploymentManager
-        DeploymentManager(namespace=ns).cleanup_all_serveit_workloads(
-            log_callback=lambda msg: emit('console_log', {'type': 'info', 'message': msg}) if 'emit' in globals() else log_to_ui(msg, 'info'))
-    except Exception as _e:
-        # Fallback direct kubectl label cleanup
+        import json as _jc
+        with get_db() as _c:
+            _r = _c.execute("SELECT config_json FROM optimization_runs WHERE status='running' ORDER BY id DESC LIMIT 1").fetchone()
+            if _r and _r[0]:
+                _cfg = _jc.loads(_r[0]) if isinstance(_r[0], str) else _r[0]
+                _should_cleanup = bool(_cfg.get('cleanup', False))
+    except Exception:
+        pass
+    if _should_cleanup:
         try:
-            subprocess.run(['kubectl', 'delete', 'leaderworkerset', '-l', 'app=serveit-workload', '-n', ns, '--ignore-not-found=true'],
-                           capture_output=True, timeout=15, check=False)
+            from core.deployment_manager import DeploymentManager
+            DeploymentManager(namespace=ns).cleanup_all_serveit_workloads(
+                log_callback=lambda msg: emit('console_log', {'type': 'info', 'message': msg}) if 'emit' in globals() else log_to_ui(msg, 'info'))
+        except Exception as _e:
+            try:
+                subprocess.run(['kubectl', 'delete', 'leaderworkerset', '-l', 'app=serveit-workload', '-n', ns, '--ignore-not-found=true'],
+                               capture_output=True, timeout=15, check=False)
+            except Exception:
+                pass
+    else:
+        try:
+            emit('console_log', {'type': 'info', 'message': 'ℹ️  Stop: run.cleanup=false — fleet left running (resume/debug); set run.cleanup=true to delete on stop'})
         except Exception:
-            pass
+            try:
+                log_to_ui('ℹ️  Stop: run.cleanup=false — fleet left running', 'info')
+            except Exception:
+                pass
     # Previous comment about leaving pods running is now superseded by fleet cleanup above.
     # 3. Kill local kubectl subprocesses (except port-forward)
     def _kill_kubectl():

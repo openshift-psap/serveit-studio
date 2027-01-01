@@ -743,7 +743,10 @@ class PDSearchMixin:
                     self.aggregated_search_results.append((tp, 1, result))
 
         if not self.aggregated_search_results:
-            self.log("❌ No aggregated test results!", 'error')
+            if self._should_stop():
+                self.log("🛑 Optimization stopped — aggregated search interrupted (no successful aggregated configs yet)", 'warning')
+            else:
+                self.log("❌ No aggregated test results!", 'error')
             return
 
         # Select best based on optimization objective

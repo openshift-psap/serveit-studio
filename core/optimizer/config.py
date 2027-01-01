@@ -298,6 +298,11 @@ class RecipeOptimizerConfig:
     # 1-5min settle pause between cycles. For leak/degradation detection.
     long_run_cycles: int = 10
 
+    # Cleanup: whether to delete ServeIt workloads when the run stops/finishes.
+    # Default False — pods left for investigation/resume; explicit cleanup=true
+    # deletes fleets on stop.
+    cleanup: bool = False
+
     def to_dict(self) -> dict:
         """Serialize config to dict for DB persistence (excludes secrets)."""
         from dataclasses import fields as dc_fields
