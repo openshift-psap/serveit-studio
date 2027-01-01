@@ -211,7 +211,7 @@ spec:
                 # concurrent starts, stable across RecreateGroupOnPodRestart.
                 # Wait for GPU memory to drain; never kill another workload.
                 # Never run unpinned: fail loudly instead.
-                _tp_size={{ gpus_per_pod | default(tensor_parallelism) | default(1) }}
+                _tp_size={{ gpus_per_pod | default(tensor_parallelism, true) | default(1, true) }}
                 _nnodes={{ lws_size | default(1) }}
                 if command -v nvidia-smi >/dev/null 2>&1 && [ -z "${CUDA_VISIBLE_DEVICES:-}" ]; then
                   _tot=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | sort -n | head -1 | tr -d ' ')
@@ -832,7 +832,7 @@ spec:
                 # concurrent starts, stable across RecreateGroupOnPodRestart.
                 # Wait for GPU memory to drain; never kill another workload.
                 # Never run unpinned: fail loudly instead.
-                _tp_size={{ gpus_per_pod | default(tensor_parallelism) | default(1) }}
+                _tp_size={{ gpus_per_pod | default(tensor_parallelism, true) | default(1, true) }}
                 _nnodes={{ lws_size | default(1) }}
                 if command -v nvidia-smi >/dev/null 2>&1 && [ -z "${CUDA_VISIBLE_DEVICES:-}" ]; then
                   _tot=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | sort -n | head -1 | tr -d ' ')

@@ -450,6 +450,8 @@ class TemplateManager:
         vars_dict['prefill_gpu_count'] = prefill_gpus_override or vars_dict['prefill_tp']
         vars_dict['decode_gpu_count'] = decode_gpus_override or vars_dict['decode_tp']
         vars_dict['gpu_count'] = gpus_override or config.tensor_parallelism
+        # Expose per-pod GPU count for LWS flock logic (DP case needs dp_local*tp)
+        vars_dict['gpus_per_pod'] = gpus_override or config.tensor_parallelism
 
         # CPU limit defaults to request
         vars_dict['cpu_limit'] = config.cpu_limit or config.cpu_request
