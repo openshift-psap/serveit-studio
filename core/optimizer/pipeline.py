@@ -336,6 +336,20 @@ class RecipeOptimizer(
                     raise ValueError("DRA networking selected but no GPU/NIC resource key could be verified")
                 self.log(f"DRA GPU/NIC resource key: {self.config.dra_gpu_resource_key}")
 
+        # Auto-select serving PVC when wizard left the default (Fire vs Janus).
+        # Janus: serveit-cache RWX; Fire: model-cache-66lrw 1Ti RWX + serveit-cache 4Ti RWO.
+        # Only correct the default — explicit wizard pvc_name is respected.
+        try:
+            if self.config.pvc_name == "serveit-cache" and not getattr(
+                self.config, "per_node_storage", False
+            ):
+                _best = self._auto_select_pvc_name()
+                if _best and _best != self.config.pvc_name:
+                    self.log(f"Auto-selected serving PVC: {self.config.pvc_name} -> {_best} (largest Bound RWX)")
+                    self.config.pvc_name = _best
+        except Exception:
+            pass
+
         # Memory and CPU per pod are calculated dynamically per deployment
         # based on actual TP and total_pods (see _get_pod_resources).
         # Users can still override via config.memory_per_pod / cpu_per_pod.
@@ -1445,9 +1459,10 @@ class RecipeOptimizer(
                     if backfilled:
                         self.log(f"   📁 Backfilled artifacts for {backfilled} tests", "info")
 
-                    # Infer total_gpus from completed step6 test names
-                    # All step6 tests use the same GPU count; take the max to be safe.
-                    # e.g. "step6-agg-tp2-16r" → tp=2, replicas=16 → total_gpus=32
+                    # Infer total_gpus from completed step6/step7 test names (resume guard).
+                    # Stale config.total_gpus (e.g. 8 when only 1 node Ready at creation)
+                    # produced 1P+1D instead of 2P+2D. All step6 tests use same GPU count;
+                    # step7 names encode P/D counts: step7-2p2d-ptp4-dtp4 → 2*4+2*4=16.
                     import re as _re
 
                     max_inferred = 0
@@ -1455,6 +1470,11 @@ class RecipeOptimizer(
                         m = _re.match(r"step6-agg-tp(\d+)-(\d+)r", name)
                         if m:
                             max_inferred = max(max_inferred, int(m.group(1)) * int(m.group(2)))
+                            continue
+                        m2 = _re.match(r"step7-(\d+)p(\d+)d-ptp(\d+)-dtp(\d+)", name)
+                        if m2:
+                            p, d, ptp, dtp = map(int, m2.groups())
+                            max_inferred = max(max_inferred, p * ptp + d * dtp)
                     if max_inferred > 0 and max_inferred != self.config.total_gpus:
                         self.log(
                             f"   ⚠️  Config total_gpus={self.config.total_gpus} "
@@ -1896,8 +1916,13 @@ class RecipeOptimizer(
             return "nad"
 
         # Check for DRA: either gpu-nic-pair in allocatable or dranet device class
+        # Supports both legacy dra.llm-d.io and composite.dra.io via the
+        # composite-dra-driver (helm ttl.sh/...:b1665f1-amd64). Any
+        # allocatable key containing 'gpu-nic-pair' counts as DRA, and any
+        # DeviceClass whose name contains both 'gpu' and 'nic' (e.g.
+        # composite-gpu-nic-pair) is treated as DRA alongside dranet/gpu.nvidia.com.
         try:
-            # Method 1: gpu-nic-pair resource in allocatable
+            # Method 1: gpu-nic-pair resource in allocatable (dra.llm-d.io or composite.dra.io)
             r = self.scanner.kubectl.run(
                 ["get", "nodes", "-l", "nvidia.com/gpu.present=true", "-o", "jsonpath={.items[0].status.allocatable}"],
                 check=False,
@@ -1906,21 +1931,26 @@ class RecipeOptimizer(
                 import json as _j
 
                 alloc = _j.loads(r.stdout)
-                if "dra.llm-d.io/gpu-nic-pair" in alloc:
-                    self.log("Network: DRA gpu-nic-pair detected in allocatable")
+                if any("gpu-nic-pair" in k for k in alloc):
+                    dra_keys = [k for k in alloc if "gpu-nic-pair" in k]
+                    self.log(f"Network: DRA gpu-nic-pair detected in allocatable ({', '.join(dra_keys)})")
                     return "dra"
 
-            # Method 2: dranet or gpu.nvidia.com device classes exist
+            # Method 2: DeviceClass probe — composite-gpu-nic-pair, dranet, gpu.nvidia.com
             r = self.scanner.kubectl.run(
                 ["get", "deviceclass", "-o", "jsonpath={.items[*].metadata.name}"], check=False
             )
             if r.returncode == 0 and r.stdout.strip():
                 classes = r.stdout.strip().split()
-                has_dranet = any("dranet" in c for c in classes)
-                has_gpu_dra = any("gpu.nvidia.com" in c for c in classes)
-                if has_dranet or has_gpu_dra:
+                has_dra = any(
+                    "dranet" in c
+                    or "gpu.nvidia.com" in c
+                    or ("gpu" in c.lower() and "nic" in c.lower())
+                    for c in classes
+                )
+                if has_dra:
                     self.log(
-                        f"Network: DRA detected (device classes: {', '.join(c for c in classes if 'dranet' in c or 'gpu' in c)})"
+                        f"Network: DRA detected (device classes: {', '.join(c for c in classes if 'dranet' in c or 'gpu.nvidia.com' in c or ('gpu' in c.lower() and 'nic' in c.lower()))})"
                     )
                     return "dra"
         except Exception:
@@ -2063,6 +2093,34 @@ class RecipeOptimizer(
             except (ValueError, TypeError):
                 continue
         return None
+
+    def _auto_select_pvc_name(self) -> Optional[str]:
+        """Pick the largest Bound RWX PVC in the scanned namespace.
+
+        Fire has ``model-cache-66lrw 1Ti RWX`` + ``serveit-cache 4Ti RWO``;
+        the model lives only on the RWX cache. Janus has ``serveit-cache``
+        + ``model-cache-*`` all RWX. When the wizard leaves the default
+        ``serveit-cache`` we choose the largest Bound RWX PVC that can
+        actually serve the model, falling back to the configured name.
+        Collected via ``SystemScanner.scan_pvcs`` (``ClusterResources
+        .persistent_volume_claims``).
+        """
+        cr = getattr(self, "cluster_resources", None)
+        pvc_summary = getattr(cr, "persistent_volume_claims", None) if cr else None
+        items = (pvc_summary.get("items") if isinstance(pvc_summary, dict) else None) or []
+        candidates = []
+        for it in items:
+            if it.get("phase") != "Bound":
+                continue
+            modes = it.get("access_modes") or []
+            if not any("ReadWriteMany" in m or "RWX" in m for m in modes):
+                continue
+            candidates.append(it)
+        if not candidates:
+            return None
+        # Largest capacity, break ties by name for determinism
+        best = max(candidates, key=lambda i: (i.get("capacity_gib", 0), i.get("name", "")))
+        return best.get("name")
 
     def _detect_rdma_device_resources(self) -> List[str]:
         if not self.cluster_resources:
