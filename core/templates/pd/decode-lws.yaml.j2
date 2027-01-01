@@ -476,7 +476,7 @@ spec:
                     fieldPath: status.podIP
               - name: VLLM_METRICS_PORT
                 value: "8200"
-{% if selected_dra_classes %}
+{% if network_type == 'dra' %}
               - name: RDMA_NETWORK_MODE
                 value: "dra-net"
 {% endif %}
