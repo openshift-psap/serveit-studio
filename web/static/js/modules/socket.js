@@ -96,13 +96,24 @@ function checkApiControlStatus() {
         .then(r => r.json())
         .then(d => {
             var indicator = document.getElementById('rest-control-indicator');
-            if (d.config_locked) {
-                indicator.style.display = '';
+            if (d.config_locked) indicator.style.display = '';
+            else indicator.style.display = 'none';
+            // Keep start/stop buttons in sync with the server's canonical flag.
+            // Previously only the running=true path updated the UI, so a server
+            // restart that marks the run as interrupted left Stop visible until
+            // the next socket event (which may be missed on reconnect).
+            var startBtn = document.getElementById('start-optimization');
+            var stopBtn = document.getElementById('stop-optimization');
+            if (d.running) {
+                window._optimizationRunning = true;
+                if (startBtn) startBtn.style.display = 'none';
+                if (stopBtn) stopBtn.style.display = 'block';
+                if (typeof updateRunningState === 'function') updateRunningState(true);
             } else {
-                indicator.style.display = 'none';
-            }
-            if (d.running && typeof updateRunningState === 'function') {
-                updateRunningState(true);
+                window._optimizationRunning = false;
+                if (startBtn) startBtn.style.display = 'block';
+                if (stopBtn) stopBtn.style.display = 'none';
+                if (typeof updateRunningState === 'function') updateRunningState(false);
             }
         })
         .catch(() => {});

@@ -189,7 +189,7 @@ def _run_greenlet_alive():
                 'SELECT status FROM optimization_runs ORDER BY id DESC LIMIT 1'
             ).fetchone()
             window_minutes = 10 if (run_row and run_row['status'] == 'running') else 2
-            if run_row and run_row['status'] == 'completed':
+            if run_row and run_row['status'] in ('completed', 'interrupted', 'failed'):
                 return False
             # Only run-phase logs prove a run is alive — staging/download
             # streaming tags every line with job_name.
