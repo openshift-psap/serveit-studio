@@ -2082,24 +2082,34 @@ class RecipeOptimizer(
                 # attempted when permitted (RBAC allows it) but not required;
                 # scanner SA often lacks pods/create and would otherwise block
                 # all resumes on Fire/Jans.
-                if name == 'composite-gpu-nic-pair' and 'composite.dra.io' in selectors:
+                # Cluster-agnostic: extract driver name from DeviceClass CEL selector
+                # e.g. device.driver == "composite.dra.io" or "composite.dra.example.io"
+                # Supports both Fire (example.io) and upstream (io) without code change.
+                import re
+                m = re.search(r'device\.driver\s*==\s*"([^"]+)"', selectors)
+                if m and 'composite.dra' in m.group(1):
+                    driver = m.group(1)
+                    probe_key = f"{driver}/gpu-nic-pair"
                     try:
                         probe = {'apiVersion':'v1','kind':'Pod','metadata':{'generateName':'serveit-dra-probe-',
                                  'namespace':self.config.namespace},'spec':{'containers':[{'name':'probe',
                                  'image':'registry.access.redhat.com/ubi9/ubi-minimal:9.4',
-                                 'resources':{'requests':{'composite.dra.io/gpu-nic-pair':'1'},
-                                              'limits':{'composite.dra.io/gpu-nic-pair':'1'}}}]}}
+                                 'resources':{'requests':{probe_key:'1'},
+                                              'limits':{probe_key:'1'}}}]}}
                         hook = self.scanner.kubectl.run(['create','--dry-run=server','-f','-','-o','json'],
                             input_data=json.dumps(probe), check=False)
                         if hook.returncode == 0 and hook.stdout.strip():
                             admitted = json.loads(hook.stdout) if hook.stdout.strip().startswith('{') else {}
                             if (admitted.get('spec', {}).get('resourceClaims') and
                                     (admitted.get('metadata', {}).get('annotations') or {}).get('composite.dra/mutated') == 'true'):
-                                return 'composite.dra.io/gpu-nic-pair'
+                                return probe_key
                     except Exception:
                         pass
                     # Fallback: selector proves the composite webhook owns this class.
                     # No RBAC to create pods is needed to trust it.
+                    return probe_key
+                # Backward compat: legacy selector without driver field but known class name
+                if name == 'composite-gpu-nic-pair' and 'composite.dra' in selectors:
                     return 'composite.dra.io/gpu-nic-pair'
             except (ValueError, TypeError):
                 continue

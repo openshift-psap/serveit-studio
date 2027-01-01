@@ -9,7 +9,7 @@ metadata:
     architecture: ep
 data:
 {% if exact_router_json is defined %}
-  {{ config_file | default('ep-config.yaml') }}: {{ exact_router_json | tojson }}
+  {{ config_file | default('ep-config.yaml') }}: {{ exact_router_json }}
 {% else %}
   {{ config_file | default('ep-config.yaml') }}: |
     apiVersion: llm-d.ai/v1alpha1
