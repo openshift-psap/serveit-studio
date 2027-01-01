@@ -386,7 +386,7 @@ spec:
                   --data-parallel-size-local ${DP_SIZE_LOCAL} \
                   --data-parallel-multi-port-external-lb \
                   --data-parallel-supervisor-port=8208 \
-                  --data-parallel-start-rank $(( ${LWS_WORKER_INDEX:-0} * DP_SIZE_LOCAL )) \
+                  --data-parallel-start-rank $(( $(hostname | sed 's/.*-//') * DP_SIZE_LOCAL )) \
 {% endif %}{% if pipeline_parallel_size %}                  --pipeline-parallel-size {{ pipeline_parallel_size }} \
 {% endif %}{% if prefill_context_parallel_size and prefill_context_parallel_size > 1 %}                  --prefill-context-parallel-size {{ prefill_context_parallel_size }} \
 {% endif %}{% if decode_context_parallel_size and decode_context_parallel_size > 1 %}                  --decode-context-parallel-size {{ decode_context_parallel_size }} \
