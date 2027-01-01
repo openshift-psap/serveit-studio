@@ -189,7 +189,9 @@ function _renderChartsImpl(data, runId, content) {
                 const def = { id: tab.id, label: tab.label, icon: tab.icon };
                 const pos = tab.position || 'end';
                 let at = -1;
-                if (pos.indexOf('before:') === 0) at = subtabDefs.findIndex(d => d.id === pos.slice(7));
+                if (pos === 'first') at = 0;
+                else if (pos === 'end') at = -1;
+                else if (pos.indexOf('before:') === 0) at = subtabDefs.findIndex(d => d.id === pos.slice(7));
                 else if (pos.indexOf('after:') === 0) { at = subtabDefs.findIndex(d => d.id === pos.slice(6)); if (at >= 0) at++; }
                 if (at >= 0) subtabDefs.splice(at, 0, def); else subtabDefs.push(def);
                 sectionMap[tab.id] = tabHtml;

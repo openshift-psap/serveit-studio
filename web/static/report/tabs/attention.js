@@ -186,7 +186,7 @@
 
     ReportTabs.register({
         id: 'attention', label: 'Attention', icon: '&#9888;',
-        position: 'before:configurations',
+        position: 'end',
         build: build
     });
 })();
