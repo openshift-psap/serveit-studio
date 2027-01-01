@@ -191,11 +191,19 @@ class TestResult:
             decode_gpus = self.decode_pods * (self.decode_tp or self.tensor_parallelism)
             return prefill_gpus + decode_gpus
         else:  # aggregated
-            total_pods = self.prefill_pods + self.decode_pods
+            tc = self._test_config_dict or {}
+            lws_size = tc.get('lws_size')
             pp = self.pipeline_parallelism
-            if pp and pp > 1:
-                total_pods *= pp
-            return total_pods * self.tensor_parallelism
+            if not lws_size and pp and pp > 1:
+                lws_size = pp
+            lws_size = lws_size or 1
+            gpp = tc.get('gpus_per_pod')
+            if gpp is None:
+                gpp = self.tensor_parallelism
+            replicas = self.prefill_pods + self.decode_pods
+            if replicas == 0:
+                replicas = 1
+            return replicas * lws_size * gpp
 
     @property
     def display_label(self) -> str:
@@ -217,11 +225,17 @@ class TestResult:
             return f"{prefix}{self.prefill_pods}P×TP{ptp} + {self.decode_pods}D×TP{dtp} ({tag}){suffix}"
         else:
             total_pods = self.prefill_pods + self.decode_pods
+            if total_pods == 0:
+                total_pods = 1
             pp = self.pipeline_parallelism
+            dp = self.data_parallelism
+            dp_str = f"×DP{dp}" if dp and dp > 1 else ""
             if pp and pp > 1:
                 total_pods *= pp
-                return f"{prefix}{total_pods}×TP{self.tensor_parallelism} (AG PPx{pp}){suffix}"
-            return f"{prefix}{total_pods}×TP{self.tensor_parallelism} (AG){suffix}"
+                base = f"{total_pods}×TP{self.tensor_parallelism}{dp_str}"
+                return f"{prefix}{base} (AG PPx{pp}){suffix}"
+            base = f"{total_pods}×TP{self.tensor_parallelism}{dp_str}"
+            return f"{prefix}{base} (AG){suffix}"
 
     @property
     def pipeline_parallelism(self) -> Optional[int]:
@@ -231,6 +245,42 @@ class TestResult:
         try:
             import json
             return json.loads(self.test_config_json).get('pipeline_parallel_size')
+        except Exception:
+            return None
+
+    @property
+    def data_parallelism(self) -> Optional[int]:
+        """Data parallelism world size for aggregated DP variants."""
+        if self.architecture != 'aggregated' or not self.test_config_json:
+            return None
+        try:
+            import json
+            v = json.loads(self.test_config_json).get('data_parallel_size')
+            return int(v) if v is not None else None
+        except Exception:
+            return None
+
+    @property
+    def gpus_per_pod(self) -> Optional[int]:
+        """Effective GPUs per pod (handles DP/multi-node where != tensor_parallelism)."""
+        if not self.test_config_json:
+            return None
+        try:
+            import json
+            v = json.loads(self.test_config_json).get('gpus_per_pod')
+            return int(v) if v is not None else None
+        except Exception:
+            return None
+
+    @property
+    def lws_group_size(self) -> Optional[int]:
+        """LWS leaderWorkerTemplate.size (multi-node TP or PP)."""
+        if not self.test_config_json:
+            return None
+        try:
+            import json
+            v = json.loads(self.test_config_json).get('lws_size')
+            return int(v) if v is not None else None
         except Exception:
             return None
 
