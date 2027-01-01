@@ -384,6 +384,8 @@ spec:
                   --master-addr ${LWS_LEADER_ADDRESS} \
 {% endif %}{% if data_parallelism > 1 %}                  --data-parallel-size ${DP_SIZE} \
                   --data-parallel-size-local ${DP_SIZE_LOCAL} \
+                  --data-parallel-address {% if per_node_storage %}prefill-tp{{ prefill_tp }}-0.prefill-tp{{ prefill_tp }}.{{ namespace }}{% else %}{{ test_id }}-prefill-0.{{ test_id }}-prefill.{{ namespace }}{% endif %} \
+                  --data-parallel-rpc-port 29500 \
                   --data-parallel-multi-port-external-lb \
                   --data-parallel-supervisor-port=8208 \
                   --data-parallel-start-rank $(( $(hostname | sed 's/.*-//') * DP_SIZE_LOCAL )) \
