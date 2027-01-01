@@ -747,7 +747,8 @@ class EPPTuningMixin:
             self.log('BLIS: EPP variants cannot preserve max-request stopping during screening', 'warning')
             return None
         success = simulated or prereq_mgr.update_epp_config(
-            architecture=arch, epp_config=epp_cfg, log_callback=lambda msg: self.log(msg, "info")
+            architecture=arch, epp_config=epp_cfg, log_callback=lambda msg: self.log(msg, "info"),
+            stop_check=getattr(self, '_should_stop', None) or getattr(self.orchestrator, '_should_stop', None)
         )
         if not success:
             self.log(f"  ❌ Failed to update EPP config for {spec.name}", "error")
@@ -1930,7 +1931,8 @@ class EPPTuningMixin:
                     kubectl_runner=self.orchestrator.deployment_manager.kubectl,
                     scheduler_image=getattr(self.config, "scheduler_image", None),
                 )
-                apply_ok = mgr.update_epp_config(arch, epp_config, log_callback=self.log)
+                apply_ok = mgr.update_epp_config(arch, epp_config, log_callback=self.log,
+                    stop_check=getattr(self, '_should_stop', None) or getattr(self.orchestrator, '_should_stop', None))
                 if apply_ok:
                     self._persist_tuned_epp(arch, epp_config)
                     self.log(

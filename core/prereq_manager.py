@@ -1169,13 +1169,14 @@ class PrereqManager:
             "use_prefix_based_decider": epp.get("usePrefixBasedDecider", True),
         }
 
-    def update_epp_config(self, architecture: str, epp_config: dict, log_callback=None) -> bool:
+    def update_epp_config(self, architecture: str, epp_config: dict, log_callback=None, stop_check=None) -> bool:
         """Update EPP configmap and restart the EPP pod to apply changes.
 
         Args:
             architecture: 'aggregated', 'pd', or 'ep'
             epp_config: EPP config dict with preset, plugins, weights
             log_callback: Optional callback for logging
+            stop_check: Optional callable returning True if user stopped — abort without touching EPP.
 
         Returns:
             True if update succeeded
@@ -1184,6 +1185,10 @@ class PrereqManager:
         def log(msg):
             if log_callback:
                 log_callback(msg)
+
+        if stop_check and stop_check():
+            log("ℹ️  Stop requested — skipping EPP configmap update")
+            return True
 
         arch_config = {
             "aggregated": {"gaie_name": "gaie-aggregated-epp", "config_file": "aggregated-config.yaml"},
@@ -1218,6 +1223,9 @@ class PrereqManager:
             log(f"✅ EPP configmap updated ({label})")
 
             if config_changed:
+                if stop_check and stop_check():
+                    log("ℹ️  Stop requested — skipping EPP pod restart")
+                    return True
                 result = self.kubectl.run(
                     ["rollout", "restart", f"deployment/{config['gaie_name']}", "-n", self.namespace], check=False
                 )
@@ -1229,11 +1237,17 @@ class PrereqManager:
                 log("✅ EPP config changed — pod restarting...")
 
                 # Wait for rollout to complete (new EPP pod ready with updated configmap)
+                if stop_check and stop_check():
+                    log("ℹ️  Stop requested — leaving EPP rollout in progress")
+                    return True
                 rollout_result = self.kubectl.run(
                     ["rollout", "status", f"deployment/{config['gaie_name']}", "-n", self.namespace, "--timeout=300s"],
                     check=False,
                 )
                 if rollout_result.returncode != 0:
+                    if stop_check and stop_check():
+                        log("ℹ️  Stop requested — ignoring EPP rollout timeout")
+                        return True
                     log(f"⚠️  EPP rollout did not finish cleanly: {rollout_result.stderr}")
                     if previous_yaml:
                         self._revert_epp_configmap(config["gaie_name"], previous_yaml, log_callback)
@@ -1241,6 +1255,8 @@ class PrereqManager:
                 log("✅ EPP pod ready")
             else:
                 log("✅ EPP config unchanged — skipping restart (pod recycling preserved)")
+            if stop_check and stop_check():
+                return True
             time.sleep(5)
             return True
         except Exception as e:

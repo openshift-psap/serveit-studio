@@ -136,12 +136,26 @@ class DeploymentManager:
             if log_callback:
                 log_callback(f"⚠️  Rollback error for {test_id}: {e}")
 
-    def cleanup_all_serveit_workloads(self, log_callback: Optional[Callable[[str], None]] = None) -> bool:
+    def cleanup_all_serveit_workloads(self, log_callback: Optional[Callable[[str], None]] = None, stop_check: Optional[Callable[[], bool]] = None) -> bool:
         """Delete ALL serveit workloads in the namespace (stop-path fleet leak fix).
 
         Deletes LWS/deployments/services labeled with app=serveit-workload or test-id
         or llm-d.ai/test-id, not just current step. Used by _kill_existing_run and stop handlers.
         """
+        if stop_check and stop_check():
+            if log_callback:
+                log_callback("ℹ️  Stop requested — skipping fleet cleanup (pods left for resume)")
+            return True
+        if stop_check is None:
+            try:
+                from web.realtime import state as _web_state, state_lock as _web_lock  # type: ignore
+                with _web_lock:
+                    if _web_state.get('_stop_requested'):
+                        if log_callback:
+                            log_callback("ℹ️  Stop requested — skipping fleet cleanup (pods left for resume)")
+                        return True
+            except Exception:
+                pass
         if log_callback:
             log_callback("🧹 Cleaning up ALL ServeIt workloads in namespace...")
         ok = True
@@ -979,6 +993,7 @@ class DeploymentManager:
         self,
         name_prefix: Optional[str] = None,
         log_callback: Optional[Callable[[str], None]] = None,
+        stop_check: Optional[Callable[[], bool]] = None,
     ) -> bool:
         """
         Delete per-pod ResourceClaimTemplates minted by the composite DRA webhook.
@@ -1000,6 +1015,21 @@ class DeploymentManager:
         Returns:
             True if the webhook templates are gone.
         """
+        # Also check global stop flag from web layer if no explicit stop_check passed
+        if stop_check and stop_check():
+            if log_callback:
+                log_callback("ℹ️  Stop requested — skipping DRA claim template cleanup")
+            return True
+        if stop_check is None:
+            try:
+                from web.realtime import state as _web_state, state_lock as _web_lock  # type: ignore
+                with _web_lock:
+                    if _web_state.get('_stop_requested'):
+                        if log_callback:
+                            log_callback("ℹ️  Stop requested — skipping DRA claim template cleanup")
+                        return True
+            except Exception:
+                pass
         try:
             result = self.kubectl.run(
                 ['get', 'resourceclaimtemplate', '-n', self.namespace, '-o', 'json'],
