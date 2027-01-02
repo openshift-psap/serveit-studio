@@ -479,46 +479,76 @@ class RecipeOptimizer(
         self._dbo_threshold = 32
         self._supports_mtp = False
         if self._model_config:
+            # MoE — via core/vllm_capabilities.py (model_type keywords + num_experts).
+            # Captures DeepSeek/GPT-OSS/Mixtral/Qwen3-MoE etc even when HF config
+            # uses different key names.
+            try:
+                from core.vllm_capabilities import is_moe as _cap_is_moe
+
+                _cap_moe = _cap_is_moe(self._model_config)
+            except Exception:
+                _cap_moe = False
             num_experts = (
                 self._model_config.get("num_local_experts")
                 or self._model_config.get("n_routed_experts")
                 or self._model_config.get("num_experts")
                 or 0
             )
-            if num_experts > 1:
+            if num_experts > 1 or _cap_moe:
                 self._is_moe = True
-                self._num_experts = num_experts
-                self._dbo_threshold = self._compute_dbo_threshold(num_experts)
-                self.log(f"MoE model detected ({num_experts} experts) — expert parallel will be enabled")
-                self.log(f"  DBO token threshold: {self._dbo_threshold} (based on {num_experts} experts)")
-            mtp_layers = self._model_config.get("num_nextn_predict_layers") or self._model_config.get(
-                "mtp_num_hidden_layers"
-            )
-            if mtp_layers:
-                self._supports_mtp = True
-                self.log(f"MTP support detected ({mtp_layers} prediction layers)")
-            else:
-                mtp_archs = [
-                    "Glm4ForCausalLM",
-                    "DeepseekV3ForCausalLM",
-                    "Qwen3ForCausalLM",
-                    "Qwen3NextForCausalLM",
-                    "Qwen3_5ForConditionalGeneration",
-                    "Qwen3_5ForCausalLM",
-                ]
-                model_archs = self._model_config.get("architectures") or []
-                if any(a in mtp_archs for a in model_archs):
-                    self._supports_mtp = True
-                    self.log(f"MTP support detected (architecture: {model_archs[0]})")
+                self._num_experts = int(num_experts) if int(num_experts or 0) > 1 else 0
+                # Fallback: if capability says MoE but count missing, keep threshold default
+                if self._num_experts:
+                    self._dbo_threshold = self._compute_dbo_threshold(self._num_experts)
+                    self.log(f"MoE model detected ({self._num_experts} experts) — expert parallel will be enabled")
+                    self.log(f"  DBO token threshold: {self._dbo_threshold} (based on {self._num_experts} experts)")
+                else:
+                    self.log("MoE model detected (capability matrix) — expert parallel will be enabled")
+            # MTP (Multi-Token Prediction) — via core/vllm_capabilities.py matrix
+            # (vLLM MTPModelTypes + num_nextn_predict_layers). No hard-coded arch list.
+            try:
+                from core.vllm_capabilities import supports_mtp as _cap_supports_mtp
 
-        # Detect hybrid attention (mixed attention types across layers)
+                mtp_layers = self._model_config.get("num_nextn_predict_layers") or self._model_config.get("mtp_num_hidden_layers")
+                # Prefer capability matrix (checks model_type: deepseek_mtp, mimo_mtp etc + layers)
+                if _cap_supports_mtp(self._model_config):
+                    reason = f"{mtp_layers} prediction layers" if mtp_layers else f"model_type={self._model_config.get('model_type')} (vLLM {__import__('core.vllm_capabilities', fromlist=['VLLM_VERSION']).VLLM_VERSION})"
+                    self._supports_mtp = True
+                    self.log(f"MTP support detected ({reason})")
+                elif mtp_layers:
+                    # Fallback: explicit HF hint even if not in matrix (new model)
+                    self._supports_mtp = True
+                    self.log(f"MTP support detected ({mtp_layers} prediction layers)")
+            except Exception:
+                mtp_layers = self._model_config.get("num_nextn_predict_layers") or self._model_config.get("mtp_num_hidden_layers")
+                if mtp_layers:
+                    self._supports_mtp = True
+                    self.log(f"MTP support detected ({mtp_layers} prediction layers)")
+                else:
+                    mtp_archs = [
+                        "Glm4ForCausalLM",
+                        "DeepseekV3ForCausalLM",
+                        "Qwen3ForCausalLM",
+                        "Qwen3NextForCausalLM",
+                        "Qwen3_5ForConditionalGeneration",
+                        "Qwen3_5ForCausalLM",
+                    ]
+                    model_archs = self._model_config.get("architectures") or []
+                    if any(a in mtp_archs for a in model_archs):
+                        self._supports_mtp = True
+                        self.log(f"MTP support detected (architecture: {model_archs[0]})")
+
+        # Detect hybrid / MLA attention — via core/vllm_capabilities.py
+        # (kv_lora_rank for MLA, attention_chunk_size + IsHybrid archs for hybrid).
         self._has_hybrid_attention = False
         if self._model_config:
-            # MLA detection (kv_lora_rank > 0, e.g. DeepSeek/GLM-DSA models):
-            # latent KV is replicated across TP ranks, which makes
-            # heterogeneous P/D TP pairs impossible (NIXL handshake asserts
-            # equal engine-level KV sizes — see pd_search._select_tp_pairs).
-            self._is_mla_model = bool(self._model_config.get("kv_lora_rank"))
+            try:
+                from core.vllm_capabilities import has_hybrid_attention as _cap_hybrid
+                from core.vllm_capabilities import is_mla as _cap_mla
+            except Exception:
+                _cap_hybrid = lambda _c: (_c.get("attention_chunk_size") is not None)
+                _cap_mla = lambda _c: bool(_c.get("kv_lora_rank"))
+            self._is_mla_model = bool(_cap_mla(self._model_config))
             if self._is_mla_model:
                 self.log(
                     f"MLA attention detected (kv_lora_rank="
@@ -527,49 +557,44 @@ class RecipeOptimizer(
                     f"(quay.io/bbenshab/vllm:llm-d-cuda-asym-mla); control via "
                     f"Advanced Settings → skip-asymmetric-mla-tp"
                 )
-            has_chunk = self._model_config.get("attention_chunk_size") is not None
-            hybrid_archs = [
-                "Qwen3NextForCausalLM",
-                "Llama4ForConditionalGeneration",
-                "Qwen3_5ForCausalLM",
-                "Qwen3_5ForConditionalGeneration",
-                "Bamba2ForCausalLM",
-            ]
-            model_archs = self._model_config.get("architectures", [])
-            has_hybrid_arch = any(a in hybrid_archs for a in model_archs)
-            if has_chunk or has_hybrid_arch:
+            if _cap_hybrid(self._model_config):
                 self._has_hybrid_attention = True
                 reason = []
-                if has_chunk:
+                if self._model_config.get("attention_chunk_size") is not None:
                     reason.append(f"attention_chunk_size={self._model_config['attention_chunk_size']}")
-                if has_hybrid_arch:
-                    reason.append(f"architecture={model_archs[0]}")
+                archs = self._model_config.get("architectures", [])
+                if archs:
+                    reason.append(f"architecture={archs[0]}")
                 self.log(f"  Hybrid attention detected ({', '.join(reason)})")
                 self.log("    PD disaggregation requires NixlConnector with HMA support (vLLM >= v0.19)")
 
-        # Detect Pipeline Parallelism (PP) support from model architecture
+        # Detect Pipeline Parallelism (PP) — via core/vllm_capabilities.py
+        # (SupportsPP protocol) + conservative yaml allowlist fallback.
         self._supports_pp = False
         if self._model_config:
             model_archs = self._model_config.get("architectures", [])
-            pp_supported_archs = self._load_pp_supported_architectures()
+            try:
+                from core.vllm_capabilities import supports_pp as _cap_supports_pp
 
-            if any(a in pp_supported_archs for a in model_archs):
+                _cap_pp = _cap_supports_pp(self._model_config)
+            except Exception:
+                _cap_pp = False
+            pp_supported_archs = self._load_pp_supported_architectures()
+            yaml_pp = any(a in pp_supported_archs for a in model_archs)
+
+            if _cap_pp or yaml_pp:
                 self._supports_pp = True
-                # During BLIS simulation PP is never mapped — the simulator
-                # already emits "BLIS: Pipeline Parallelism is not mapped" in
-                # the PP phase; don't also warn about architecture support.
                 if not getattr(self.config, 'use_blis', False):
-                    self.log(f"Pipeline Parallelism (PP) supported (architecture: {model_archs[0]})")
+                    src = "capability matrix" if _cap_pp else "allowlist"
+                    self.log(f"Pipeline Parallelism (PP) supported (architecture: {model_archs[0] if model_archs else 'unknown'} via {src})")
             else:
-                # Same parity: mute the architecture warning when the run is a
-                # BLIS simulation (PP is unmapped for every arch there).
                 if getattr(self.config, 'use_blis', False):
                     self.log("Pipeline Parallelism (PP) — skipped (simulator does not map PP)", 'decision')
                 else:
                     self.log(
                         f"⚠️  Pipeline Parallelism (PP) not in verified allowlist (architecture: {model_archs[0] if model_archs else 'unknown'})"
                     )
-                    self.log("    PP is a vLLM option (SupportsPP) — our allowlist is conservative. PP tests skipped; add the arch to pp_supported_models.yaml to enable. Using TP for multi-GPU scaling.")
+                    self.log("    PP is a vLLM option (SupportsPP) — our allowlist is conservative. PP tests skipped; add the arch to pp_supported_models.yaml or update core/vllm_capabilities.py to enable. Using TP for multi-GPU scaling.")
 
         # Detect when model uses FP8 quantization that requires explicit FP8 KV cache
         # (e.g., DeepSeek V4 Flash with mixed-precision compressed-tensors)

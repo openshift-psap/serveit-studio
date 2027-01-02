@@ -1033,22 +1033,35 @@ class ConfigBuilderMixin:
             cfg.enable_expert_parallel = True
             self.log("   ⚠️  EPLB enabled without expert parallel — forcing enable_expert_parallel=True", "warning")
 
-        # EPLB unsupported for GptOss + MXFP4 (GptOssMxfp4MoEMethod) — vLLM 0.31 raises
-        # NotImplementedError: EPLB is not supported GptOssMxfp4MoEMethod.
-        # Gate on model_type + quant_method so other MoE+mxfp4 (e.g. DeepSeek) keep EPLB.
+        # EPLB capability check via core/vllm_capabilities.py (vLLM v0.31.0 matrix).
+        # Covers GptOssMxfp4MoEMethod (False) vs Mxfp4MoEMethod (True), conditional
+        # NVFP4/WNA16 backends, Quark/compressed-tensors etc — no per-model hard-code.
         if getattr(cfg, 'enable_eplb', False):
-            mcfg = getattr(self, '_model_config', {}) or {}
-            qcfg = mcfg.get("quantization_config", {}) or {}
-            qm = (qcfg.get("quant_method", "") or "").lower()
-            model_type = (mcfg.get("model_type", "") or "").lower()
-            is_gptoss_mxfp4 = ("gpt_oss" in model_type or "gptoss" in model_type) and ("mxfp4" in qm or "nvfp4" in qm)
-            # fallback via dtype if config lacks quant_method but dtype resolved as fp4
-            if not is_gptoss_mxfp4 and getattr(self, '_model_dtype', '') == "fp4":
-                # only treat as gptoss-mxfp4 if model is gpt_oss family
-                is_gptoss_mxfp4 = "gpt_oss" in model_type or "gptoss" in model_type or "gpt-oss" in (getattr(cfg, 'model_id', '') or '').lower()
-            if is_gptoss_mxfp4:
-                cfg.enable_eplb = False
-                self.log("   ⚠️  EPLB disabled for GptOss+MXFP4 (unsupported) — dropping --enable-eplb", "warning")
+            try:
+                from core.vllm_capabilities import supports_eplb as _supports_eplb
+
+                if not _supports_eplb(
+                    getattr(self, '_model_config', {}) or {},
+                    quant_method=(getattr(self, '_model_config', {}) or {}).get("quantization_config", {}).get("quant_method"),
+                    dtype=getattr(self, '_model_dtype', None),
+                    model_id=getattr(cfg, 'model_id', None) or getattr(cfg, 'model_name', None),
+                ):
+                    cfg.enable_eplb = False
+                    _qm_raw = (getattr(self, '_model_config', {}) or {}).get("quantization_config", {}) or {}
+                    qm_dbg = _qm_raw.get("quant_method", "") or getattr(self, '_model_dtype', "")
+                    self.log(f"   ⚠️  EPLB not supported for this model+quant ({qm_dbg}) — dropping --enable-eplb (vLLM {__import__('core.vllm_capabilities', fromlist=['VLLM_VERSION']).VLLM_VERSION})", "warning")
+            except Exception:
+                # Fallback to previous hard-coded gpt_oss guard if capability module missing
+                mcfg = getattr(self, '_model_config', {}) or {}
+                qcfg = mcfg.get("quantization_config", {}) or {}
+                qm = (qcfg.get("quant_method", "") or "").lower()
+                model_type = (mcfg.get("model_type", "") or "").lower()
+                is_gptoss_mxfp4 = ("gpt_oss" in model_type or "gptoss" in model_type) and ("mxfp4" in qm or "nvfp4" in qm)
+                if not is_gptoss_mxfp4 and getattr(self, '_model_dtype', '') == "fp4":
+                    is_gptoss_mxfp4 = "gpt_oss" in model_type or "gptoss" in model_type or "gpt-oss" in (getattr(cfg, 'model_id', '') or '').lower()
+                if is_gptoss_mxfp4:
+                    cfg.enable_eplb = False
+                    self.log("   ⚠️  EPLB disabled for GptOss+MXFP4 (unsupported) — dropping --enable-eplb", "warning")
 
         # EP requires TP > 1 and a MoE model (for aggregated configs only).
         # For PD configs, the template_manager handles per-role EP filtering

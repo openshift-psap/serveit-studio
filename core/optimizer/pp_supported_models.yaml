@@ -1,6 +1,11 @@
 # Pipeline Parallelism (PP) Support Matrix
 # List of model architectures that support vLLM Pipeline Parallelism
 # Update this file when testing new models instead of modifying pipeline.py
+# Primary source of truth is now core/vllm_capabilities.py (vLLM v0.31.0
+# SupportsPP protocol — PP_SUPPORTED_ARCHS). This YAML is the conservative
+# allowlist overlay; pipeline.py ORs it with the capability matrix so either
+# source can enable PP. Regenerate both via:
+#   python3 core/tools/generate_vllm_capabilities.py --vllm-ref v0.31.0
 
 # Dense transformer models (general PP support)
 dense_models:
