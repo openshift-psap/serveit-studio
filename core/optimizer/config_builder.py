@@ -879,26 +879,28 @@ class ConfigBuilderMixin:
                 for pair in FEATURE_INCOMPATIBILITIES:
                     if pair.issubset(enabled_features):
                         note = FEATURE_INCOMPAT_NOTES.get(pair, f"{' + '.join(sorted(pair))} incompatible")
-                        # Drop the more optional feature: prefer to keep core model capability
                         if 'speculative_decoding' in pair:
                             self.log(f"   ⚠️  Feature incompatibility {sorted(pair)}: {note} — dropping speculative for this run", "warning")
                             for kk in ('speculative_method', 'speculative_model', 'num_speculative_tokens', 'prefill_speculative_num_tokens', 'speculative_extra_config'):
                                 adv.pop(kk, None)
+                            enabled_features.discard('speculative_decoding')
                         elif 'chunked_prefill' in pair and 'encoder_decoder' in pair:
                             self.log(f"   ⚠️  Feature incompatibility {sorted(pair)}: {note} — disabling chunked prefill for encoder-decoder", "warning")
                             adv.pop('enable_chunked_prefill', None)
                             cfg.enable_chunked_prefill = False
+                            enabled_features.discard('chunked_prefill')
                         elif 'multi_step' in pair:
                             self.log(f"   ⚠️  Feature incompatibility {sorted(pair)}: {note} — dropping multi-step", "warning")
                             adv.pop('num_scheduler_steps', None)
+                            enabled_features.discard('multi_step')
                         else:
                             self.log(f"   ⚠️  Feature incompatibility {sorted(pair)}: {note}", "warning")
-                            # Generic: drop the second feature alphabetically to unblock
                             drop = sorted(pair)[1]
                             adv.pop(drop, None)
-                        break
-            except Exception:
-                pass
+                            enabled_features.discard(drop)
+            except Exception as e:
+                import logging as _logmod
+                _logmod.getLogger(__name__).warning('feature incompatibility check failed: %s', e)
         except Exception as e:
             self.log(f"   capability gating skipped ({e})", "info")
 

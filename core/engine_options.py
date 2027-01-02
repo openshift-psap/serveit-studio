@@ -19,6 +19,10 @@ API/MCP. The executor applies it by the same `advanced_vllm` path the UI uses.
 
 from __future__ import annotations
 
+import logging as _logging
+
+logger = _logging.getLogger(__name__)
+
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 import json
@@ -439,8 +443,8 @@ def _check_capability(capability: Optional[str], model_config: Optional[dict], m
             return result  # already (bool, reason|None)
         ok, reason = result
         return (True, None) if ok else (False, reason)
-    except Exception:
-        # Never block on capability check failure
+    except Exception as e:
+        logger.debug('capability check %r failed: %s — allowing (fail-open)', capability, e)
         return True, None
 
 

@@ -145,7 +145,7 @@ Scopes are cumulative: `read` ⊂ `benchmark` ⊂ `jobs` ⊂ `operate`. `operate
 
 These endpoints are always up to date and should be preferred over hard-coded docs for automation:
 
-- **`GET /api/engine-options`** — machine-readable manifest of every `engine:` option accepted in a recipe request (categories, kinds, types, defaults, MoE gating). Generated from `core/engine_options.py` — the same registry the validator and the MCP `list_engine_options` tool use, so it cannot drift. Schema `serveit.engine-options v1`. Exposed as MCP tool `list_engine_options` as well.
+- **`GET /api/engine-options[?model=<hf_id>]`** — machine-readable manifest of every `engine:` option accepted in a recipe request (categories, kinds, types, defaults, per-model availability). Generated from `core/engine_options.py` wire to `core/vllm_capabilities.py` — same registry the validator/MCP use, cannot drift. Schema `serveit.engine-options v2` (v2 added `availability{available,reason}` + `capabilities{}` per model). `GET|POST /api/capabilities` exposes the same matrix. Exposed as MCP tool `list_engine_options` as well.
 
   ```bash
   curl -s https://<instance-route>/api/engine-options -H "Authorization: Bearer $KEY" | jq '.count, .options[0]'
@@ -184,7 +184,7 @@ These endpoints are always up to date and should be preferred over hard-coded do
 >
 > **Normalization:** hyphenated spellings are accepted and normalized (e.g. `max-model-len` == `max_model_len`). The API and MCP manifest always return `snake_case` keys.
 >
-> **Live endpoint:** `GET /api/engine-options` and MCP `list_engine_options` expose the same data machine-readably (schema `serveit.engine-options v1`).
+> **Live endpoint:** `GET /api/engine-options[?model=]` and `GET|POST /api/capabilities` and MCP `list_engine_options` expose the same data machine-readably (schema `serveit.engine-options v2` — v2 adds per-model `availability` + `capabilities`).
 
 ### Attention Config
 
@@ -393,7 +393,7 @@ curl -s https://<instance-route>/api/pvcs -H "Authorization: Bearer $KEY" | jq '
 
 #### `GET /api/engine-options`
 
-Machine-readable manifest of all 67 `engine:` options. Scope: `read`. See [Engine Options](#engine-options) and [Live Discovery](#live-discovery). Schema `serveit.engine-options v1`. Generated from `core/engine_options.py`.
+Machine-readable manifest of all 67 `engine:` options. Scope: `read`. See [Engine Options](#engine-options) and [Live Discovery](#live-discovery). Schema `serveit.engine-options v2` (v2 adds per-model `availability` + `capabilities` via `core/vllm_capabilities.py` v0.31.0; `?model=` enriches manifest). Generated from `core/engine_options.py`.
 
 ```bash
 curl -s https://<instance-route>/api/engine-options -H "Authorization: Bearer $KEY" | jq '.count'

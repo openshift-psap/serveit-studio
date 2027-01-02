@@ -171,15 +171,24 @@ def api_engine_options():
     from core.engine_options import manifest
     model = (request.args.get('model') or '').strip()
     if model:
+        if not _validate_hf_model_id(model):
+            return jsonify({'error': 'invalid model id'}), 400
+        # Capabilities cache — avoid thundering herd on repeated wizard steps
+        hf_token = request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN') or _get_hf_token_fallback()
+        cache_key = _model_info_key(model, hf_token)
+        cached = _capabilities_cache.get(f"eo:{cache_key}")
+        if cached is not None:
+            return jsonify(cached)
         # Attempt to load model config for per-model availability — same token
         # fallback as /api/model-info. On failure, return generic manifest with
         # a hint instead of 500; the UI can still render without gating.
         try:
-            hf_token = request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN') or _get_hf_token_fallback()
             cfg = _load_model_config_with_fallback(model, hf_token)
-            return jsonify(manifest(model_config=cfg, model_id=model))
+            result = manifest(model_config=cfg, model_id=model)
+            _capabilities_cache.put(f"eo:{cache_key}", result)
+            return jsonify(result)
         except Exception as e:
-            logger.info('engine-options for %s: model load failed (%s) — returning generic manifest', model, e)
+            logger.info('engine-options for %s: model load failed (%s) — returning generic manifest', _safe_model_for_log(model), e)
             base = manifest()
             base['model'] = model
             base['model_known'] = False
@@ -202,8 +211,13 @@ def api_capabilities():
     model_config = data.get('model_config')
     model_id = model or (model_config or {}).get('_model_id') or None
 
-    # Direct model_config payload (e.g. from already-fetched /api/model-info)
+    # Direct model_config payload (e.g. from already-fetched /api/model-info) — no HF fetch
     if isinstance(model_config, dict) and model_config:
+        # Basic shape check — must look like HF config (architectures or model_type)
+        if not any(k in model_config for k in ('architectures', 'model_type', 'num_hidden_layers', 'hidden_size')):
+            return jsonify({'success': False, 'error': 'model_config missing required keys (architectures/model_type)'}), 400
+        if len(str(model_config)) > 200_000:  # guard huge payloads
+            return jsonify({'success': False, 'error': 'model_config too large'}), 400
         try:
             from core.engine_options import options_availability
             from core.vllm_capabilities import capability_summary
@@ -211,21 +225,28 @@ def api_capabilities():
             caps = capability_summary(model_config, model_id=model_id)
             return jsonify({'success': True, 'model': model_id, 'known': True, 'capabilities': caps, 'availability': avail})
         except Exception as e:
+            logger.warning('capabilities model_config passthrough failed: %s', e)
             return jsonify({'success': False, 'error': str(e)}), 500
 
-    if not model or len(model) > 512:
-        return jsonify({'success': False, 'error': 'model is required (HF repo id or model_config)'}), 400
+    if not model or not _validate_hf_model_id(model):
+        return jsonify({'success': False, 'error': 'model is required (valid HF repo id)'}), 400
 
     hf_token = data.get('hf_token') or request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN') or _get_hf_token_fallback()
+    cache_key = _model_info_key(model, hf_token)
+    cached = _capabilities_cache.get(f"cap:{cache_key}")
+    if cached is not None:
+        return jsonify(cached)
     try:
         cfg = _load_model_config_with_fallback(model, hf_token)
         from core.engine_options import options_availability
         from core.vllm_capabilities import capability_summary
         avail = options_availability(cfg, model_id=model)
         caps = capability_summary(cfg, model_id=model)
-        return jsonify({'success': True, 'model': model, 'known': True, 'capabilities': caps, 'availability': avail, 'model_config': cfg})
+        result = {'success': True, 'model': model, 'known': True, 'capabilities': caps, 'availability': avail, 'model_config': cfg}
+        _capabilities_cache.put(f"cap:{cache_key}", result)
+        return jsonify(result)
     except Exception as e:
-        logger.info('capabilities for %s failed: %s', model, e)
+        logger.info('capabilities for %s failed: %s', _safe_model_for_log(model), e)
         return jsonify({'success': False, 'model': model, 'known': False, 'reason': type(e).__name__, 'reason_class': _classify_model_info_error(e)}), 200
 
 
@@ -1332,11 +1353,28 @@ def get_run_report(run_id):
 
 
 # Cache for /api/model-info — bounded, TTL'd, token-fingerprinted.
+import re as _re
+
+_HF_MODEL_ID_RE = _re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-/]*$")
+
+
+def _validate_hf_model_id(model: str) -> bool:
+    """Allow only HF-like repo ids (org/name) — reject SSRF/log-injection payloads."""
+    if not model or len(model) > 512 or "\n" in model or "\r" in model:
+        return False
+    return bool(_HF_MODEL_ID_RE.match(model))
+
+
+def _safe_model_for_log(model: str) -> str:
+    """Sanitize model id for logging — strip newlines, truncate."""
+    return (model or "").replace("\n", " ").replace("\r", " ")[:80]
+
 # Only successes are cached: failures stay retryable (a transient HF hiccup
 # must not wedge the wizard).
 from core.lru_ttl_cache import TtlCache, token_fingerprint
 
 _model_info_cache = TtlCache(128, 300)
+_capabilities_cache = TtlCache(128, 300)  # model#token_fp → {capabilities, availability, model_config}
 
 def _model_info_key(model, token):
     return f"{model}#{token_fingerprint(token)}"
@@ -1396,16 +1434,28 @@ def _get_hf_token_fallback():
     return None
 
 
+_AUTH_ERROR_NAMES = frozenset({
+    'GatedRepoError', 'RepositoryNotFoundError', 'AccessDeniedError',
+    'AuthorizationError', 'HfHubHTTPError', 'HTTPError',
+})
+
+
 def _load_model_config_with_fallback(model: str, token: str | None):
-    """Load HF model config with cluster fallback token on auth failure."""
+    """Load HF model config with cluster fallback token on auth-gated failures only."""
     from core.model_config import load_model_config
 
     try:
         return load_model_config(model, token=token)
     except Exception as e:
+        # Only retry fallback for auth/permission errors — not transient/timeout
+        if type(e).__name__ not in _AUTH_ERROR_NAMES:
+            # Re-raise unless the HTTP payload looks like 401/403 (huggingface_hub wraps as HfHubHTTPError)
+            msg = str(e).lower()
+            if '401' not in msg and '403' not in msg and 'unauthorized' not in msg and 'forbidden' not in msg:
+                raise
         fallback = _get_hf_token_fallback()
         if fallback and fallback != token:
-            logger.info('model config for %s: retrying with cluster fallback token after %s', model, type(e).__name__)
+            logger.info('model config for %s: retrying with cluster fallback token after %s', _safe_model_for_log(model), type(e).__name__)
             return load_model_config(model, token=fallback)
         raise
 

@@ -12,6 +12,7 @@ This document consolidates the public integration contracts for ServeIt Studio. 
 | `serveit.cluster-scan` | **v1** | Read-only inventory (YAML document) | Inspect a target cluster's GPUs, TP feasibility, RDMA/fabric, storage, and infra versions without deploying anything |
 | `serveit.benchmark-job` | **draft v1** | Exact validation — single measured benchmark with preserved engine provenance | Hand off a fully-specified benchmark (digest-pinned images, router config, role values with `evaluated`/`requested`/`backend-default`/`not-modeled` sources) for durable execution |
 | `serving-measurement` | **v1** | Bundle download — `GET /api/runs/<id>/measurements` | Export measurements for a completed run (measured + optional simulated rows) |
+| `serveit.engine-options` | **v2** | Engine option manifest — `GET /api/engine-options[?model=]` | Discover all `engine:` keys with per-model availability + capability snapshot (MoE/EPLB/MTP/PP/MLA etc) |
 
 Schema for the measurement bundle: `schemas/serving-measurement-v1.schema.json`.
 
@@ -730,7 +731,7 @@ serveit apply docs/examples/recipe/single-test-h100.yaml --output results.json
 ## References
 
 - **Engine options (complete list):** [`reference.md#get-engine-options`](reference.md#get-engine-options) — authoritative list of every `recipe.engine:` key accepted by `serveit.recipe-request` v1
-- **Live endpoint:** `GET /api/engine-options` — same registry as the doc, returned as JSON
+- **Live endpoint:** `GET /api/engine-options[?model=<hf_id>]` — same registry as the doc, returned as JSON; `?model=` enriches with per-model `availability` + `capabilities` from `core/vllm_capabilities.py` (v1→v2 added these fields). `GET|POST /api/capabilities` is the same matrix with optional `model_config` passthrough.
 - **MCP tool:** `list_engine_options` — same registry, callable from Launcher MCP and Instance MCP
 - **Schemas:** `schemas/serving-measurement-v1.schema.json` (measurement bundle)
 - **Related:** [`reference.md`](reference.md) — API, MCP, and engine-options reference; [`cluster-setup/README.md`](cluster-setup/README.md) — cluster RBAC and deployment prerequisites

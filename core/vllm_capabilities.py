@@ -26,11 +26,17 @@ Sources (all at v0.31.0):
   feature compat:  docs/features/README.md  Feature×Feature / Feature×Hardware
   platforms:       vllm/platforms/__init__.py  supports_eplb per HW
 
+Scope note: this matrix covers model-arch-gated features (EPLB, MTP/spec,
+PP, LoRA, multimodal, MLA/hybrid, DBO/EP, Feature×Feature incompatibilities).
+Scheduler-level engine options (chunked_prefill, prefix_caching, pooling, etc)
+are scheduler features, not arch-gated — they are governed by Feature×Feature
+incompatibilities above and by engine_options requires_capability where applicable.
+
 Regeneration:
   python3 core/tools/generate_vllm_capabilities.py --vllm-ref v0.31.0
-  (clones vllm-project/vllm at tag, re-parses the files above, and rewrites
-  this file + core/optimizer/pp_supported_models.yaml). Keep VLLM_VERSION in
-  sync with deployment/vllm image tag.
+  (clones vllm-project/vllm at tag, audits this file + pp_supported_models.yaml
+  against the sources above; manual curation preserves dispatch/comments).
+  Keep VLLM_VERSION in sync with core/optimizer/config.py image tag.
 
 Usage (optimizer):
   from core.vllm_capabilities import supports_eplb, supports_mtp, is_moe_arch
@@ -285,7 +291,9 @@ EPLB_BLOCKED_MODEL_TYPES: frozenset[str] = frozenset(
 
 MOE_ARCH_KEYWORDS: frozenset[str] = frozenset(
     {
-        "moe",
+        # Bare "moe" intentionally excluded — it would match any substring (e.g. MoE-test)
+        # and cause false-positive MoE detection. All real MoE archs contain a more
+        # specific token (mixtral, deepseek, gpt_oss, etc).
         "mixtral",
         "deepseek",
         "qwen3_next",
@@ -417,6 +425,11 @@ def _quant_method(model_config: Optional[dict[str, Any]]) -> str:
     return (qcfg.get("quant_method") or qcfg.get("format") or "").lower()
 
 
+def _norm_token(s: str) -> str:
+    """Lowercase + dash→underscore for MoE keyword matching (gpt-oss vs gpt_oss)."""
+    return (s or "").lower().replace("-", "_")
+
+
 def is_moe(model_config: Optional[dict[str, Any]], num_experts: Optional[int] = None) -> bool:
     """MoE detection — mirrors pipeline.py _is_moe (interfaces.py is_mixture_of_experts)."""
     if num_experts is not None:
@@ -431,8 +444,8 @@ def is_moe(model_config: Optional[dict[str, Any]], num_experts: Optional[int] = 
     )
     if isinstance(n, int) and n > 1:
         return True
-    mt = _model_type(model_config)
-    archs = [a.lower() for a in _architectures(model_config)]
+    mt = _norm_token(_model_type(model_config))
+    archs = [_norm_token(a) for a in _architectures(model_config)]
     if any(kw in mt for kw in MOE_ARCH_KEYWORDS):
         return True
     if any(any(kw in a for kw in MOE_ARCH_KEYWORDS) for a in archs):
@@ -442,7 +455,7 @@ def is_moe(model_config: Optional[dict[str, Any]], num_experts: Optional[int] = 
 
 def is_moe_arch(architecture: str) -> bool:
     """Shorthand: is this arch name MoE?"""
-    a = (architecture or "").lower()
+    a = _norm_token(architecture)
     return any(kw in a for kw in MOE_ARCH_KEYWORDS)
 
 
