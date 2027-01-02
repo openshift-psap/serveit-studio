@@ -797,6 +797,7 @@ class ConfigBuilderMixin:
         # (direct API/MCP calls bypass the UI). Uses options_availability().
         try:
             from core.engine_options import options_availability, lookup
+            from core.vllm_capabilities import VLLM_VERSION as _cap_ver
             mcfg = getattr(self, '_model_config', {}) or {}
             mid = getattr(cfg, 'model_id', None) or getattr(cfg, 'model_name', None) or getattr(self.config, 'model_name', None)
             avail = options_availability(mcfg if isinstance(mcfg, dict) else {}, model_id=mid)
@@ -824,33 +825,77 @@ class ConfigBuilderMixin:
                     if drop:
                         _to_drop.append((spec.key, info.get('reason') or f"{spec.key} not available for this model", k))
             for drop_key, reason, raw_k in _to_drop:
-                self.log(f"   ⚠️  Dropping {drop_key} ({reason}) — not supported by this model (vLLM {__import__('core.vllm_capabilities', fromlist=['VLLM_VERSION']).VLLM_VERSION})", "warning")
+                self.log(f"   ⚠️  Dropping {drop_key} ({reason}) — not supported by this model (vLLM {_cap_ver})", "warning")
                 adv.pop(raw_k, None)
                 if raw_k != drop_key:
                     adv.pop(drop_key, None)
-            # Feature×Feature incompatibilities (e.g. speculative + lora)
+            # Feature×Feature incompatibilities — enforce full matrix from core/vllm_capabilities.py
             try:
                 from core.vllm_capabilities import FEATURE_INCOMPATIBILITIES, FEATURE_INCOMPAT_NOTES
-                enabled_features = set()
-                spec_m = adv.get('speculative_method')
-                if spec_m:
-                    enabled_features.add('speculative_decoding')
-                sm = adv.get('speculative_model')
-                if isinstance(sm, dict) and sm.get('mode') == 'custom' and sm.get('value'):
-                    enabled_features.add('speculative_decoding')
-                nst = adv.get('num_speculative_tokens')
-                if isinstance(nst, dict) and nst.get('mode') == 'custom' and nst.get('value') not in (None, 0):
-                    enabled_features.add('speculative_decoding')
-                if getattr(self.config, 'lora_enabled', False):
-                    enabled_features.add('lora')
-                if getattr(self.config, 'is_encoder_decoder', False):
-                    enabled_features.add('encoder_decoder')
+
+                def _feat_enabled(name: str) -> bool:
+                    if name == 'speculative_decoding':
+                        if adv.get('speculative_method'):
+                            return True
+                        sm = adv.get('speculative_model')
+                        if isinstance(sm, dict) and sm.get('mode') == 'custom' and sm.get('value'):
+                            return True
+                        nst = adv.get('num_speculative_tokens')
+                        if isinstance(nst, dict) and nst.get('mode') == 'custom' and nst.get('value') not in (None, 0):
+                            return True
+                        return False
+                    if name == 'lora':
+                        return bool(getattr(self.config, 'lora_enabled', False))
+                    if name == 'encoder_decoder':
+                        mcfg = getattr(self, '_model_config', {}) or {}
+                        return bool(mcfg.get('is_encoder_decoder') or getattr(self.config, 'is_encoder_decoder', False))
+                    if name == 'chunked_prefill':
+                        # Optimizer auto-enables based on max_model_len > max_batched; also check explicit override
+                        if adv.get('enable_chunked_prefill'):
+                            v = adv['enable_chunked_prefill']
+                            if isinstance(v, dict) and v.get('mode') == 'on':
+                                return True
+                            if v is True:
+                                return True
+                        return bool(getattr(cfg, 'enable_chunked_prefill', False))
+                    if name == 'prefix_caching':
+                        if adv.get('enable_prefix_caching'):
+                            v = adv['enable_prefix_caching']
+                            if isinstance(v, dict) and v.get('mode') == 'on':
+                                return True
+                        return bool(getattr(cfg, 'enable_prefix_caching', False))
+                    if name == 'multi_step':
+                        nss = adv.get('num_scheduler_steps')
+                        if isinstance(nss, dict) and nss.get('mode') == 'custom' and nss.get('value') not in (None, 0, 1):
+                            return True
+                        return False
+                    # pooling, logprobs, async_output, prompt_embeds — not exposed via ServeIt Advanced Settings
+                    # Treat as disabled unless explicitly present in adv
+                    if name in ('pooling', 'logprobs', 'async_output', 'prompt_embeds'):
+                        return bool(adv.get(name))
+                    return False
+
+                enabled_features = {f for f in {n for pair in FEATURE_INCOMPATIBILITIES for n in pair} if _feat_enabled(f)}
                 for pair in FEATURE_INCOMPATIBILITIES:
                     if pair.issubset(enabled_features):
                         note = FEATURE_INCOMPAT_NOTES.get(pair, f"{' + '.join(sorted(pair))} incompatible")
-                        self.log(f"   ⚠️  Feature incompatibility {sorted(pair)}: {note} — dropping speculative for this run", "warning")
-                        for kk in ('speculative_method', 'speculative_model', 'num_speculative_tokens', 'prefill_speculative_num_tokens', 'speculative_extra_config'):
-                            adv.pop(kk, None)
+                        # Drop the more optional feature: prefer to keep core model capability
+                        if 'speculative_decoding' in pair:
+                            self.log(f"   ⚠️  Feature incompatibility {sorted(pair)}: {note} — dropping speculative for this run", "warning")
+                            for kk in ('speculative_method', 'speculative_model', 'num_speculative_tokens', 'prefill_speculative_num_tokens', 'speculative_extra_config'):
+                                adv.pop(kk, None)
+                        elif 'chunked_prefill' in pair and 'encoder_decoder' in pair:
+                            self.log(f"   ⚠️  Feature incompatibility {sorted(pair)}: {note} — disabling chunked prefill for encoder-decoder", "warning")
+                            adv.pop('enable_chunked_prefill', None)
+                            cfg.enable_chunked_prefill = False
+                        elif 'multi_step' in pair:
+                            self.log(f"   ⚠️  Feature incompatibility {sorted(pair)}: {note} — dropping multi-step", "warning")
+                            adv.pop('num_scheduler_steps', None)
+                        else:
+                            self.log(f"   ⚠️  Feature incompatibility {sorted(pair)}: {note}", "warning")
+                            # Generic: drop the second feature alphabetically to unblock
+                            drop = sorted(pair)[1]
+                            adv.pop(drop, None)
                         break
             except Exception:
                 pass
@@ -1105,6 +1150,7 @@ class ConfigBuilderMixin:
         if getattr(cfg, 'enable_eplb', False):
             try:
                 from core.vllm_capabilities import supports_eplb as _supports_eplb
+                from core.vllm_capabilities import VLLM_VERSION as _eplb_ver
 
                 if not _supports_eplb(
                     getattr(self, '_model_config', {}) or {},
@@ -1115,7 +1161,7 @@ class ConfigBuilderMixin:
                     cfg.enable_eplb = False
                     _qm_raw = (getattr(self, '_model_config', {}) or {}).get("quantization_config", {}) or {}
                     qm_dbg = _qm_raw.get("quant_method", "") or getattr(self, '_model_dtype', "")
-                    self.log(f"   ⚠️  EPLB not supported for this model+quant ({qm_dbg}) — dropping --enable-eplb (vLLM {__import__('core.vllm_capabilities', fromlist=['VLLM_VERSION']).VLLM_VERSION})", "warning")
+                    self.log(f"   ⚠️  EPLB not supported for this model+quant ({qm_dbg}) — dropping --enable-eplb (vLLM {_eplb_ver})", "warning")
             except Exception:
                 # Fallback to previous hard-coded gpt_oss guard if capability module missing
                 mcfg = getattr(self, '_model_config', {}) or {}

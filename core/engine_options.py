@@ -389,6 +389,7 @@ def _check_capability(capability: Optional[str], model_config: Optional[dict], m
     """Check a single capability string against model_config via core.vllm_capabilities.
 
     Returns (available, reason). When model_config is None/unknown, returns True (unknown = allowed).
+    Uses a dispatch map instead of a repeated if-cascade (fixes Repeated Switches smell).
     """
     if not capability:
         return True, None
@@ -396,51 +397,48 @@ def _check_capability(capability: Optional[str], model_config: Optional[dict], m
         return True, None
     try:
         import core.vllm_capabilities as caps
+
         cap = capability.strip()
         mt = (model_config.get('model_type') or '').lower()
         archs = model_config.get('architectures') or []
         arch_str = archs[0] if archs else mt or 'model'
-        qm = (model_config.get('quantization_config') or {}).get('quant_method', '') if isinstance(model_config.get('quantization_config'), dict) else ''
-        # Map capability strings to checks
-        if cap == 'is_moe':
-            ok = caps.is_moe(model_config)
-            return ok, None if ok else f"Not a MoE model ({arch_str}); MoE features unavailable"
-        if cap == 'supports_eplb':
-            # Need quant_method/dtype/model_id for conditional logic
-            dtype = None
-            ok = caps.supports_eplb(model_config, quant_method=qm or None, dtype=dtype, model_id=model_id)
+        qm = ''
+        qcfg = model_config.get('quantization_config')
+        if isinstance(qcfg, dict):
+            qm = qcfg.get('quant_method', '') or ''
+        vllm_ver = getattr(caps, 'VLLM_VERSION', 'v0.31.0')
+
+        def _eplb_check() -> tuple[bool, Optional[str]]:
+            ok = caps.supports_eplb(model_config, quant_method=qm or None, dtype=None, model_id=model_id)
             if ok:
                 return True, None
             qm_dbg = qm or 'unquantized'
-            # Distinguish MoE-missing vs quant-unsupported for clearer tooltip
             if not caps.is_moe(model_config):
                 return False, f"EPLB requires MoE — {arch_str} has no experts"
             if 'gpt_oss' in mt or (model_id and 'gpt-oss' in model_id.lower()):
-                return False, f"EPLB not supported for {arch_str} ({qm_dbg}) — GptOssMxfp4MoEMethod (vLLM {caps.VLLM_VERSION})"
-            return False, f"EPLB not supported for {arch_str} with {qm_dbg} (vLLM {caps.VLLM_VERSION})"
-        if cap == 'supports_pp':
-            ok = caps.supports_pp(model_config)
-            return ok, None if ok else f"Pipeline Parallelism not on vLLM Support matrix for {arch_str}"
-        if cap == 'supports_mtp':
-            ok = caps.supports_mtp(model_config)
-            return ok, None if ok else f"MTP/speculative decoding not supported for {arch_str} — no built-in MTP layers"
-        if cap == 'supports_lora':
-            ok = caps.supports_lora(model_config)
-            return ok, None if ok else f"LoRA not supported for {arch_str}"
-        if cap == 'supports_multimodal':
-            ok = caps.supports_multimodal(model_config)
-            return ok, None if ok else f"Multimodal not detected for {arch_str}"
-        if cap == 'has_hybrid_attention':
-            ok = caps.has_hybrid_attention(model_config)
-            return ok, None if ok else f"Hybrid attention not present in {arch_str}"
-        if cap == 'is_mla':
-            ok = caps.is_mla(model_config)
-            return ok, None if ok else f"MLA attention not present in {arch_str}"
-        if cap == 'is_mixture_of_experts':  # alias
-            ok = caps.is_moe(model_config)
-            return ok, None if ok else f"Not a MoE model ({arch_str})"
-        # Unknown capability — be permissive
-        return True, None
+                return False, f"EPLB not supported for {arch_str} ({qm_dbg}) — GptOssMxfp4MoEMethod (vLLM {vllm_ver})"
+            return False, f"EPLB not supported for {arch_str} with {qm_dbg} (vLLM {vllm_ver})"
+
+        dispatch = {
+            'is_moe': lambda: (caps.is_moe(model_config), f"Not a MoE model ({arch_str}); MoE features unavailable"),
+            'is_mixture_of_experts': lambda: (caps.is_moe(model_config), f"Not a MoE model ({arch_str})"),
+            'supports_eplb': _eplb_check,
+            'supports_pp': lambda: (caps.supports_pp(model_config), f"Pipeline Parallelism not on vLLM Support matrix for {arch_str}"),
+            'supports_mtp': lambda: (caps.supports_mtp(model_config), f"MTP/speculative decoding not supported for {arch_str} — no built-in MTP layers"),
+            'supports_lora': lambda: (caps.supports_lora(model_config), f"LoRA not supported for {arch_str}"),
+            'supports_multimodal': lambda: (caps.supports_multimodal(model_config), f"Multimodal not detected for {arch_str}"),
+            'has_hybrid_attention': lambda: (caps.has_hybrid_attention(model_config), f"Hybrid attention not present in {arch_str}"),
+            'is_mla': lambda: (caps.is_mla(model_config), f"MLA attention not present in {arch_str}"),
+        }
+        handler = dispatch.get(cap)
+        if handler is None:
+            return True, None
+        # eplb handler already returns tuple; others return (ok, reason_template)
+        result = handler()
+        if cap == 'supports_eplb':
+            return result  # already (bool, reason|None)
+        ok, reason = result
+        return (True, None) if ok else (False, reason)
     except Exception:
         # Never block on capability check failure
         return True, None

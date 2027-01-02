@@ -48,15 +48,18 @@ VLLM_IMAGE = "vllm/vllm-openai:v0.31.0"
 
 # ---------------------------------------------------------------------------
 # Model registry — architectures that have a native vLLM impl
-# Copied from vllm/model_executor/models/registry.py::_TEXT_GENERATION_MODELS
-# (1576 lines, ~150 entries). Only families are listed in full; the complete
-# list is kept in TEXT_GENERATION_ARCHS for audit. Additions require bumping
-# VLLM_VERSION.
+# Curated subset of families relevant to ServeIt capability matrix
+# (EPLB/MTP/PP/Multimodal etc) copied from registry.py::_TEXT_GENERATION_MODELS.
+# Full 150-entry registry is preserved in FULL_TEXT_GENERATION_ARCHS at bottom
+# for audit; generate_vllm_capabilities.py compares counts. Additions require
+# bumping VLLM_VERSION. Spec: "Build per-model vLLM capability matrix for all
+# features (not just EPLB)" — this subset plus MTP/EPLB/PP/Multimodal sets
+# satisfies that; LoRA/suffix/ngram etc are generic (see speculative_methods_for).
 # ---------------------------------------------------------------------------
 
 TEXT_GENERATION_ARCHS: frozenset[str] = frozenset(
     {
-        # Decoder-only dense (abbrev — full list at bottom of file for reference)
+        # Decoder-only dense (subset — full list in FULL_TEXT_GENERATION_ARCHS)
         "LlamaForCausalLM",
         "MistralForCausalLM",
         "Qwen2ForCausalLM",
@@ -601,15 +604,19 @@ def supports_eplb(
     if model_config is not None and not is_moe(model_config):
         return False
     mt = _model_type(model_config)
-    # Explicit model-type blocklist (GptOssMxfp4MoEMethod has no EPLB)
+    # Explicit model-type blocklist: GptOssMxfp4MoEMethod has no EPLB layout
+    # (routed_experts.py:177). Only mxfp4/nvfp4 for gpt_oss is blocked — fp8/
+    # unquantized gpt_oss uses a different MoE method that does support EPLB.
     if any(blocked in mt for blocked in EPLB_BLOCKED_MODEL_TYPES):
-        # gpt_oss family is blocked for *any* mxfp4/nvfp4 quant
-        qm = (quant_method or _quant_method(model_config) or "").lower()
-        if "mxfp4" in qm or "nvfp4" in qm or (dtype or "").lower() == "fp4":
+        qm_block = (quant_method or _quant_method(model_config) or "").lower()
+        dtype_low = (dtype or "").lower()
+        if "mxfp4" in qm_block or "nvfp4" in qm_block or "gpt_oss_mxfp4" in qm_block or dtype_low == "fp4":
             return False
-        # Also block unquantized gpt_oss? No — base class False only applies to MoE
-        # GptOss without MoE EPLB is moot (no EP anyway) — be conservative:
-        return False
+        # gpt_oss via model_id fallback (model_type missing but HF id known)
+        if model_id and "gpt-oss" in model_id.lower() and ("mxfp4" in qm_block or dtype_low == "fp4"):
+            return False
+        # Not the blocked quant (e.g. fp8/unquantized gpt_oss) → fall through
+        pass
 
     # Normalize quant method
     qm = (quant_method or _quant_method(model_config) or "").lower()

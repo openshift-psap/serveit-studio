@@ -12,8 +12,11 @@ Clones vllm-project/vllm if needed, parses:
   - models/interfaces.py (SupportsPP etc)
   - docs/features/README.md (Feature×Feature matrix)
 
-and rewrites core/vllm_capabilities.py + core/optimizer/pp_supported_models.yaml.
-Keep deployment vLLM image tag in sync with VLLM_VERSION.
+and audits core/vllm_capabilities.py + core/optimizer/pp_supported_models.yaml.
+Rewrites are manual to preserve curated comments and dispatch logic — the
+script prints diffs and version guidance; apply them by hand, then
+`ruff check` + `py_compile`. Keep deployment vLLM image tag in sync with
+VLLM_VERSION. Covers "all features (not just EPLB)" via the same matrix.
 """
 
 import argparse

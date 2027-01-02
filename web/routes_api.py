@@ -175,20 +175,11 @@ def api_engine_options():
         # fallback as /api/model-info. On failure, return generic manifest with
         # a hint instead of 500; the UI can still render without gating.
         try:
-            from core.model_config import load_model_config
             hf_token = request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN') or _get_hf_token_fallback()
-            try:
-                cfg = load_model_config(model, token=hf_token)
-            except Exception:
-                fallback = _get_hf_token_fallback()
-                if fallback and fallback != hf_token:
-                    cfg = load_model_config(model, token=fallback)
-                else:
-                    raise
+            cfg = _load_model_config_with_fallback(model, hf_token)
             return jsonify(manifest(model_config=cfg, model_id=model))
         except Exception as e:
             logger.info('engine-options for %s: model load failed (%s) — returning generic manifest', model, e)
-            # Still return generic manifest but flag the model as unknown
             base = manifest()
             base['model'] = model
             base['model_known'] = False
@@ -227,15 +218,7 @@ def api_capabilities():
 
     hf_token = data.get('hf_token') or request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN') or _get_hf_token_fallback()
     try:
-        from core.model_config import load_model_config
-        try:
-            cfg = load_model_config(model, token=hf_token)
-        except Exception:
-            fallback = _get_hf_token_fallback()
-            if fallback and fallback != hf_token:
-                cfg = load_model_config(model, token=fallback)
-            else:
-                raise
+        cfg = _load_model_config_with_fallback(model, hf_token)
         from core.engine_options import options_availability
         from core.vllm_capabilities import capability_summary
         avail = options_availability(cfg, model_id=model)
@@ -1411,6 +1394,20 @@ def _get_hf_token_fallback():
     except Exception:
         logger.warning('llm-d-hf-token unreadable', exc_info=True)
     return None
+
+
+def _load_model_config_with_fallback(model: str, token: str | None):
+    """Load HF model config with cluster fallback token on auth failure."""
+    from core.model_config import load_model_config
+
+    try:
+        return load_model_config(model, token=token)
+    except Exception as e:
+        fallback = _get_hf_token_fallback()
+        if fallback and fallback != token:
+            logger.info('model config for %s: retrying with cluster fallback token after %s', model, type(e).__name__)
+            return load_model_config(model, token=fallback)
+        raise
 
 
 @app.route('/api/model-info')

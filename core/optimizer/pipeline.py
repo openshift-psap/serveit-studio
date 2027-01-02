@@ -508,35 +508,23 @@ class RecipeOptimizer(
             # (vLLM MTPModelTypes + num_nextn_predict_layers). No hard-coded arch list.
             try:
                 from core.vllm_capabilities import supports_mtp as _cap_supports_mtp
+                from core.vllm_capabilities import VLLM_VERSION as _cap_vllm_ver
 
                 mtp_layers = self._model_config.get("num_nextn_predict_layers") or self._model_config.get("mtp_num_hidden_layers")
-                # Prefer capability matrix (checks model_type: deepseek_mtp, mimo_mtp etc + layers)
+                # Capability matrix is single source of truth (model_type + layers); HF layer hint is fallback for new models
                 if _cap_supports_mtp(self._model_config):
-                    reason = f"{mtp_layers} prediction layers" if mtp_layers else f"model_type={self._model_config.get('model_type')} (vLLM {__import__('core.vllm_capabilities', fromlist=['VLLM_VERSION']).VLLM_VERSION})"
+                    reason = f"{mtp_layers} prediction layers" if mtp_layers else f"model_type={self._model_config.get('model_type')} (vLLM {_cap_vllm_ver})"
                     self._supports_mtp = True
                     self.log(f"MTP support detected ({reason})")
                 elif mtp_layers:
-                    # Fallback: explicit HF hint even if not in matrix (new model)
                     self._supports_mtp = True
                     self.log(f"MTP support detected ({mtp_layers} prediction layers)")
             except Exception:
+                # Defensive: capability module missing — fall back to HF layer hint only
                 mtp_layers = self._model_config.get("num_nextn_predict_layers") or self._model_config.get("mtp_num_hidden_layers")
                 if mtp_layers:
                     self._supports_mtp = True
                     self.log(f"MTP support detected ({mtp_layers} prediction layers)")
-                else:
-                    mtp_archs = [
-                        "Glm4ForCausalLM",
-                        "DeepseekV3ForCausalLM",
-                        "Qwen3ForCausalLM",
-                        "Qwen3NextForCausalLM",
-                        "Qwen3_5ForConditionalGeneration",
-                        "Qwen3_5ForCausalLM",
-                    ]
-                    model_archs = self._model_config.get("architectures") or []
-                    if any(a in mtp_archs for a in model_archs):
-                        self._supports_mtp = True
-                        self.log(f"MTP support detected (architecture: {model_archs[0]})")
 
         # Detect hybrid / MLA attention — via core/vllm_capabilities.py
         # (kv_lora_rank for MLA, attention_chunk_size + IsHybrid archs for hybrid).
@@ -546,8 +534,9 @@ class RecipeOptimizer(
                 from core.vllm_capabilities import has_hybrid_attention as _cap_hybrid
                 from core.vllm_capabilities import is_mla as _cap_mla
             except Exception:
-                _cap_hybrid = lambda _c: (_c.get("attention_chunk_size") is not None)
-                _cap_mla = lambda _c: bool(_c.get("kv_lora_rank"))
+                # Fallback if capability module unavailable — conservative defaults
+                _cap_hybrid = lambda _c: False
+                _cap_mla = lambda _c: False
             self._is_mla_model = bool(_cap_mla(self._model_config))
             if self._is_mla_model:
                 self.log(
