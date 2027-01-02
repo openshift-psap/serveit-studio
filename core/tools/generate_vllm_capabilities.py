@@ -20,7 +20,6 @@ import argparse
 import pathlib
 import re
 import subprocess
-import sys
 
 ROOT = pathlib.Path(__file__).parents[2]
 DEFAULT_REF = "v0.31.0"
@@ -55,8 +54,6 @@ def parse_speculative(vllm_dir: pathlib.Path):
 
 
 def parse_eplb(vllm_dir: pathlib.Path):
-    import pathlib as pl
-
     methods = []
     for p in (vllm_dir / "vllm/model_executor/layers/quantization").rglob("*.py"):
         txt = p.read_text()
