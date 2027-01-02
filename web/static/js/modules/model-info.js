@@ -266,6 +266,7 @@
             }
             if (typeof window.applyModelMaxClamps === 'function') window.applyModelMaxClamps(true);
             renderDetected();
+            if (typeof window.fetchCapabilities === 'function') window.fetchCapabilities('');
             return;
         }
         var seq = ++fetchSeq;
@@ -422,6 +423,7 @@
                 // The async clamp may tighten DOM+config after the restore-time
                 // preview was emitted — recompute it or the preview lies.
                 if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
+                if (typeof window.fetchCapabilities === 'function') window.fetchCapabilities(model);
             })
             .catch(function () {
                 if (seq !== fetchSeq) return;
@@ -431,6 +433,7 @@
                 renderDetected();
                 if (typeof window.updateBlisBlockVisibility === 'function') window.updateBlisBlockVisibility();
                 if (typeof refreshTestPlanPreview === 'function') refreshTestPlanPreview();
+                if (typeof window.fetchCapabilities === 'function') window.fetchCapabilities(model);
             });
         };
         doFetch();

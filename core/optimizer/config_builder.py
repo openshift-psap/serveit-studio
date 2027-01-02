@@ -791,6 +791,72 @@ class ConfigBuilderMixin:
         if adv.get("_mode") == "raw" and adv.get("_raw_text"):
             return self._apply_raw_vllm_args(cfg, adv["_raw_text"])
 
+        # ── Capability gating via core/vllm_capabilities.py ───────────────
+        # Drop any advanced_vllm key the model cannot support (never crash).
+        # UI also greys these out, but optimizer re-validates defensively
+        # (direct API/MCP calls bypass the UI). Uses options_availability().
+        try:
+            from core.engine_options import options_availability, lookup
+            mcfg = getattr(self, '_model_config', {}) or {}
+            mid = getattr(cfg, 'model_id', None) or getattr(cfg, 'model_name', None) or getattr(self.config, 'model_name', None)
+            avail = options_availability(mcfg if isinstance(mcfg, dict) else {}, model_id=mid)
+            _to_drop = []
+            for k in list(adv.keys()):
+                norm = str(k).strip().lower().replace('-', '_')
+                if norm.startswith('_') or norm in ('simulator', 'raw_flags'):
+                    continue
+                spec = lookup(norm)
+                if not spec:
+                    continue
+                info = avail.get(spec.key)
+                if info and not info.get('available'):
+                    setting = adv.get(k)
+                    # Also check canonical key if alias used
+                    if setting is None and spec.key != k:
+                        setting = adv.get(spec.key)
+                    drop = False
+                    if isinstance(setting, dict):
+                        mode = str(setting.get('mode') or '').lower()
+                        if mode in ('custom', 'on'):
+                            drop = True
+                    elif setting is not None:
+                        drop = True
+                    if drop:
+                        _to_drop.append((spec.key, info.get('reason') or f"{spec.key} not available for this model", k))
+            for drop_key, reason, raw_k in _to_drop:
+                self.log(f"   ⚠️  Dropping {drop_key} ({reason}) — not supported by this model (vLLM {__import__('core.vllm_capabilities', fromlist=['VLLM_VERSION']).VLLM_VERSION})", "warning")
+                adv.pop(raw_k, None)
+                if raw_k != drop_key:
+                    adv.pop(drop_key, None)
+            # Feature×Feature incompatibilities (e.g. speculative + lora)
+            try:
+                from core.vllm_capabilities import FEATURE_INCOMPATIBILITIES, FEATURE_INCOMPAT_NOTES
+                enabled_features = set()
+                spec_m = adv.get('speculative_method')
+                if spec_m:
+                    enabled_features.add('speculative_decoding')
+                sm = adv.get('speculative_model')
+                if isinstance(sm, dict) and sm.get('mode') == 'custom' and sm.get('value'):
+                    enabled_features.add('speculative_decoding')
+                nst = adv.get('num_speculative_tokens')
+                if isinstance(nst, dict) and nst.get('mode') == 'custom' and nst.get('value') not in (None, 0):
+                    enabled_features.add('speculative_decoding')
+                if getattr(self.config, 'lora_enabled', False):
+                    enabled_features.add('lora')
+                if getattr(self.config, 'is_encoder_decoder', False):
+                    enabled_features.add('encoder_decoder')
+                for pair in FEATURE_INCOMPATIBILITIES:
+                    if pair.issubset(enabled_features):
+                        note = FEATURE_INCOMPAT_NOTES.get(pair, f"{' + '.join(sorted(pair))} incompatible")
+                        self.log(f"   ⚠️  Feature incompatibility {sorted(pair)}: {note} — dropping speculative for this run", "warning")
+                        for kk in ('speculative_method', 'speculative_model', 'num_speculative_tokens', 'prefill_speculative_num_tokens', 'speculative_extra_config'):
+                            adv.pop(kk, None)
+                        break
+            except Exception:
+                pass
+        except Exception as e:
+            self.log(f"   capability gating skipped ({e})", "info")
+
         # Form mode: apply structured overrides
         val_fields = {
             "max_model_len": "max_model_len",

@@ -35,6 +35,7 @@ class OptionSpec:
     modes: tuple = ('auto', 'custom', 'off', 'default', 'on', 'disabled')
     default_mode: str = 'auto'
     requires_moe: bool = False      # MoE-only notes surfaced in docs/manifest
+    requires_capability: Optional[str] = None  # vllm_capabilities check (e.g. supports_eplb, supports_pp, is_moe, supports_mtp, is_mla, has_hybrid_attention, supports_lora)
 
 
 # Modes that are meaningful per kind (validation is lenient about unknown
@@ -46,29 +47,31 @@ _NONE: tuple = ()
 
 
 def _v(key, category, value_type, description, modes=_VALUE_MODES,
-       default_mode='auto', requires_moe=False, target='advanced_vllm'):
+       default_mode='auto', requires_moe=False, requires_capability=None, target='advanced_vllm'):
     return OptionSpec(key=key, category=category, kind='value', value_type=value_type,
                       description=description, target=target, modes=modes,
-                      default_mode=default_mode, requires_moe=requires_moe)
+                      default_mode=default_mode, requires_moe=requires_moe,
+                      requires_capability=requires_capability)
 
 
 def _t(key, category, description, modes=_TOGGLE_MODES,
-       default_mode='auto', requires_moe=False, target='advanced_vllm'):
+       default_mode='auto', requires_moe=False, requires_capability=None, target='advanced_vllm'):
     return OptionSpec(key=key, category=category, kind='toggle', value_type='bool',
                       description=description, target=target, modes=modes,
-                      default_mode=default_mode, requires_moe=requires_moe)
+                      default_mode=default_mode, requires_moe=requires_moe,
+                      requires_capability=requires_capability)
 
 
-def _l(key, category, value_type, description, target='advanced_vllm'):
+def _l(key, category, value_type, description, requires_capability=None, target='advanced_vllm'):
     return OptionSpec(key=key, category=category, kind='list', value_type=value_type,
                       description=description, target=target, modes=_NONE,
-                      default_mode='custom')
+                      default_mode='custom', requires_capability=requires_capability)
 
 
-def _i(key, category, description, value_type='int'):
+def _i(key, category, description, value_type='int', requires_capability=None):
     return OptionSpec(key=key, category=category, kind='internal', value_type=value_type,
                       description=description, target='advanced_vllm', modes=_VALUE_MODES,
-                      default_mode='auto')
+                      default_mode='auto', requires_capability=requires_capability)
 
 
 REGISTRY: List[OptionSpec] = [
@@ -88,23 +91,24 @@ REGISTRY: List[OptionSpec] = [
     _v('kv_cache_dtype', 'Core Engine', 'str',
        'Precision for KV cache. FP8 halves cache memory, fitting more concurrent users. Default = vLLM default (model dtype).', ('default', 'auto', 'custom'), 'default'),
     _v('pipeline_parallel_size', 'Core Engine', 'int',
-       'Split the model across GPU groups in sequence. Only when the model is too large for TP alone. Default = 1 (disabled).', ('default', 'auto', 'custom'), 'default'),
+       'Split the model across GPU groups in sequence. Only when the model is too large for TP alone. Default = 1 (disabled).', ('default', 'auto', 'custom'), 'default',
+       requires_capability='supports_pp'),
     _v('model_loader_extra_config', 'Core Engine', 'json',
        'JSON loader config, e.g. {"enable_multithread_load": true, "num_threads": 96} for fast loads of large models. Default = vLLM default.'),
 
     # ── MoE & expert parallelism ──────────────────────────────────────────
     _v('moe_backend', 'MoE & Expert Parallelism', 'str',
-       'Computation backend for MoE expert layers. deep_gemm = optimized kernels for block-sparse experts. Only applies to MoE models.', requires_moe=True),
+       'Computation backend for MoE expert layers. deep_gemm = optimized kernels for block-sparse experts. Only applies to MoE models.', requires_moe=True, requires_capability='is_moe'),
     _v('all2all_backend', 'MoE & Expert Parallelism', 'str',
-       'Communication backend for MoE expert-parallel all-to-all. High throughput for prefill, low latency for decode. Only applies to MoE/EP.', requires_moe=True),
+       'Communication backend for MoE expert-parallel all-to-all. High throughput for prefill, low latency for decode. Only applies to MoE/EP.', requires_moe=True, requires_capability='is_moe'),
     _v('prefill_all2all_backend', 'MoE & Expert Parallelism', 'str',
-       'Per-role override: all2all backend for prefill pods only.', requires_moe=True),
+       'Per-role override: all2all backend for prefill pods only.', requires_moe=True, requires_capability='is_moe'),
     _v('decode_all2all_backend', 'MoE & Expert Parallelism', 'str',
-       'Per-role override: all2all backend for decode pods only.', requires_moe=True),
+       'Per-role override: all2all backend for decode pods only.', requires_moe=True, requires_capability='is_moe'),
     _v('dbo_prefill_token_threshold', 'MoE & Expert Parallelism', 'int',
-       'Minimum tokens to trigger Dual Batch Overlap on prefill. Lower = more aggressive overlap. Applies when DBO is enabled.', requires_moe=True),
+       'Minimum tokens to trigger Dual Batch Overlap on prefill. Lower = more aggressive overlap. Applies when DBO is enabled.', requires_moe=True, requires_capability='is_moe'),
     _v('dbo_decode_token_threshold', 'MoE & Expert Parallelism', 'int',
-       'Minimum tokens to trigger Dual Batch Overlap on decode. Lower = more aggressive overlap. Applies when DBO is enabled.', requires_moe=True),
+       'Minimum tokens to trigger Dual Batch Overlap on decode. Lower = more aggressive overlap. Applies when DBO is enabled.', requires_moe=True, requires_capability='is_moe'),
 
     # ── Per-role overrides (P/D split) ────────────────────────────────────
     _v('prefill_max_num_seqs', 'Per-Role Overrides', 'int',
@@ -159,13 +163,15 @@ REGISTRY: List[OptionSpec] = [
     _v('chat_template_content_format', 'Serving & App Integration', 'str',
        "How chat message content is formatted before templating. Some models (GLM) require 'string'.", ('default', 'auto', 'custom'), 'default'),
     _v('ssm_conv_state_layout', 'Serving & App Integration', 'str',
-       'SSM convolution state layout (VLLM_SSM_CONV_STATE_LAYOUT). Required for Mamba-hybrid models.', ('default', 'auto', 'custom'), 'default'),
+       'SSM convolution state layout (VLLM_SSM_CONV_STATE_LAYOUT). Required for Mamba-hybrid models.', ('default', 'auto', 'custom'), 'default',
+       requires_capability='has_hybrid_attention'),
 
     # ── ServeIt sizing parameters (not pod flags) ─────────────────────────
     _i('headroom', 'ServeIt Sizing', 'Safety margin for sustainable throughput (divisor on cluster max throughput). Auto = 1.3.', 'float'),
     _i('memory_reserve_pct', 'ServeIt Sizing', 'Extra GPU memory reserve as safety margin when calculating minimum TP. Auto = 0%.', 'float'),
     _i('skip_asymmetric_mla_tp', 'ServeIt Sizing',
-       'Skip asymmetric P/D TP pairs for MLA models (upstream vLLM crashes on first KV transfer). Set true to skip such pairs.', 'bool'),
+       'Skip asymmetric P/D TP pairs for MLA models (upstream vLLM crashes on first KV transfer). Set true to skip such pairs.', 'bool',
+       requires_capability='is_mla'),
     _i('per_node_storage', 'ServeIt Sizing',
        'Per-node NFS model cache: create one PVC per GPU node (model-cache-<node-suffix>) and symlink it into pods instead of a single shared PVC. The model is downloaded once per node. Pass an nfs storage_class to choose the class; without one ServeIt auto-detects nfs-<suffix> classes.', 'bool'),
     _i('node_nfs_pvcs', 'ServeIt Sizing',
@@ -187,37 +193,37 @@ REGISTRY: List[OptionSpec] = [
 
     # ── Speculative decoding ──────────────────────────────────────────────
     _v('speculative_model', 'Speculative Decoding', 'str',
-       'Draft model for speculative decoding (HF path), or MTP when the target has built-in MTP.'),
+       'Draft model for speculative decoding (HF path), or MTP when the target has built-in MTP.', requires_capability='supports_mtp'),
     _v('num_speculative_tokens', 'Speculative Decoding', 'int',
-       'Number of speculative tokens per step for the main model.'),
+       'Number of speculative tokens per step for the main model.', requires_capability='supports_mtp'),
     _v('prefill_speculative_num_tokens', 'Speculative Decoding', 'int',
-       'Per-role override: speculative tokens for prefill pods.'),
+       'Per-role override: speculative tokens for prefill pods.', requires_capability='supports_mtp'),
     _v('speculative_method', 'Speculative Decoding', 'str',
-       'Speculative decoding method (set by preset dropdown or custom).'),
+       'Speculative decoding method (set by preset dropdown or custom).', requires_capability='supports_mtp'),
     _l('speculative_extra_config', 'Speculative Decoding', 'kv-entries',
-       'Extra speculative-config key/value pairs: [{"key": "...", "value": ...}].'),
+       'Extra speculative-config key/value pairs: [{"key": "...", "value": ...}].', requires_capability='supports_mtp'),
 
     # ── Attention config (per-role) ───────────────────────────────────────
     _v('prefill_attention_config', 'Attention Config', 'json',
        'JSON attention backend config for prefill pods (e.g. HiSparse sparse MLA).',
-       ('auto', 'off', 'custom', 'default'), 'auto'),
+       ('auto', 'off', 'custom', 'default'), 'auto', requires_capability='is_mla'),
     _v('decode_attention_config', 'Attention Config', 'json',
        'JSON attention backend config for decode pods.',
-       ('auto', 'off', 'custom', 'default'), 'auto'),
+       ('auto', 'off', 'custom', 'default'), 'auto', requires_capability='is_mla'),
 
     # ── Toggle flags ──────────────────────────────────────────────────────
     _t('enable_prefix_caching', 'Toggle Flags', 'Reuse computation for repeated prompt openings.'),
     _t('disable_custom_all_reduce', 'Toggle Flags',
        'Turn off optimized GPU-to-GPU communication. Only if you see NCCL errors. Auto = vLLM default (off).'),
     _t('enable_auto_tool_choice', 'Toggle Flags', 'Engine decides when to invoke tools/functions. Only for tool-calling apps.'),
-    _t('enable_expert_parallel', 'Toggle Flags', 'Split MoE experts across GPUs instead of replicating. Needs MoE + TP>1.', requires_moe=True),
-    _t('enable_dbo', 'Toggle Flags', 'Dual Batch Overlap — overlap MoE all-to-all with compute. Only for EP models.', requires_moe=True),
-    _t('enable_eplb', 'Toggle Flags', 'Expert-Parallel Load Balancing — replicate hot experts (~2GB each). Only for EP models.', requires_moe=True),
+    _t('enable_expert_parallel', 'Toggle Flags', 'Split MoE experts across GPUs instead of replicating. Needs MoE + TP>1.', requires_moe=True, requires_capability='is_moe'),
+    _t('enable_dbo', 'Toggle Flags', 'Dual Batch Overlap — overlap MoE all-to-all with compute. Only for EP models.', requires_moe=True, requires_capability='is_moe'),
+    _t('enable_eplb', 'Toggle Flags', 'Expert-Parallel Load Balancing — replicate hot experts (~2GB each). Only for EP models.', requires_moe=True, requires_capability='supports_eplb'),
     _t('trust_remote_code', 'Toggle Flags', 'Allow the model to run custom Python code from HF. Security implications.'),
     _t('disable_log_requests', 'Toggle Flags', 'Stop logging individual request/response details. Auto = on (less log volume).'),
     _t('vllm_debug_logs', 'Toggle Flags', 'Verbose vLLM engine logs (ERROR level only otherwise). Very noisy.'),
     _t('nccl_debug_logs', 'Toggle Flags', 'Verbose NCCL communication logs. Very noisy.'),
-    _t('enable_bidirectional_kv', 'Toggle Flags', 'Bidirectional KV transfer in NixlConnector. Required for Mamba-hybrid and multi-turn P/D.'),
+    _t('enable_bidirectional_kv', 'Toggle Flags', 'Bidirectional KV transfer in NixlConnector. Required for Mamba-hybrid and multi-turn P/D.', requires_capability='has_hybrid_attention'),
     _t('prefill_enable_scale_out', 'Toggle Flags',
        'Scale-out flags on prefill pods: --enable-scale-out, --safetensors-load-strategy lazy, --long-prefill-token-threshold. Production pattern: prefill only.'),
     _t('decode_enable_scale_out', 'Toggle Flags', 'Scale-out flags on decode pods (usually off).'),
@@ -379,11 +385,99 @@ def normalize_engine_map(raw: Any) -> Dict[str, Any]:
     return {'advanced_vllm': advanced, 'wizard': wizard, 'warnings': warnings}
 
 
-def manifest() -> Dict[str, Any]:
-    """The wire format behind GET /api/engine-options and list_engine_options."""
+def _check_capability(capability: Optional[str], model_config: Optional[dict], model_id: Optional[str] = None) -> tuple[bool, Optional[str]]:
+    """Check a single capability string against model_config via core.vllm_capabilities.
+
+    Returns (available, reason). When model_config is None/unknown, returns True (unknown = allowed).
+    """
+    if not capability:
+        return True, None
+    if not model_config:
+        return True, None
+    try:
+        import core.vllm_capabilities as caps
+        cap = capability.strip()
+        mt = (model_config.get('model_type') or '').lower()
+        archs = model_config.get('architectures') or []
+        arch_str = archs[0] if archs else mt or 'model'
+        qm = (model_config.get('quantization_config') or {}).get('quant_method', '') if isinstance(model_config.get('quantization_config'), dict) else ''
+        # Map capability strings to checks
+        if cap == 'is_moe':
+            ok = caps.is_moe(model_config)
+            return ok, None if ok else f"Not a MoE model ({arch_str}); MoE features unavailable"
+        if cap == 'supports_eplb':
+            # Need quant_method/dtype/model_id for conditional logic
+            dtype = None
+            ok = caps.supports_eplb(model_config, quant_method=qm or None, dtype=dtype, model_id=model_id)
+            if ok:
+                return True, None
+            qm_dbg = qm or 'unquantized'
+            # Distinguish MoE-missing vs quant-unsupported for clearer tooltip
+            if not caps.is_moe(model_config):
+                return False, f"EPLB requires MoE — {arch_str} has no experts"
+            if 'gpt_oss' in mt or (model_id and 'gpt-oss' in model_id.lower()):
+                return False, f"EPLB not supported for {arch_str} ({qm_dbg}) — GptOssMxfp4MoEMethod (vLLM {caps.VLLM_VERSION})"
+            return False, f"EPLB not supported for {arch_str} with {qm_dbg} (vLLM {caps.VLLM_VERSION})"
+        if cap == 'supports_pp':
+            ok = caps.supports_pp(model_config)
+            return ok, None if ok else f"Pipeline Parallelism not on vLLM Support matrix for {arch_str}"
+        if cap == 'supports_mtp':
+            ok = caps.supports_mtp(model_config)
+            return ok, None if ok else f"MTP/speculative decoding not supported for {arch_str} — no built-in MTP layers"
+        if cap == 'supports_lora':
+            ok = caps.supports_lora(model_config)
+            return ok, None if ok else f"LoRA not supported for {arch_str}"
+        if cap == 'supports_multimodal':
+            ok = caps.supports_multimodal(model_config)
+            return ok, None if ok else f"Multimodal not detected for {arch_str}"
+        if cap == 'has_hybrid_attention':
+            ok = caps.has_hybrid_attention(model_config)
+            return ok, None if ok else f"Hybrid attention not present in {arch_str}"
+        if cap == 'is_mla':
+            ok = caps.is_mla(model_config)
+            return ok, None if ok else f"MLA attention not present in {arch_str}"
+        if cap == 'is_mixture_of_experts':  # alias
+            ok = caps.is_moe(model_config)
+            return ok, None if ok else f"Not a MoE model ({arch_str})"
+        # Unknown capability — be permissive
+        return True, None
+    except Exception:
+        # Never block on capability check failure
+        return True, None
+
+
+def options_availability(model_config: Optional[dict], model_id: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+    """Per-model availability map for every REGISTRY option.
+
+    Returns {key: {available: bool, reason: str|None, requires_capability: str|None}}.
+    Used by UI to grey-out unsupported toggles and by optimizer to drop invalid overrides.
+    """
+    out: Dict[str, Dict[str, Any]] = {}
+    for spec in REGISTRY:
+        cap = getattr(spec, 'requires_capability', None)
+        # Legacy requires_moe is equivalent to is_moe
+        if not cap and getattr(spec, 'requires_moe', False):
+            cap = 'is_moe'
+        available, reason = _check_capability(cap, model_config, model_id=model_id)
+        out[spec.key] = {
+            'available': available,
+            'reason': reason,
+            'requires_capability': cap,
+        }
+    return out
+
+
+def manifest(model_config: Optional[dict] = None, model_id: Optional[str] = None) -> Dict[str, Any]:
+    """The wire format behind GET /api/engine-options and list_engine_options.
+
+    When model_config is supplied, each option includes availability info
+    (whether the model supports it and why not). Without it, all are reported
+    as available (for docs/discovery).
+    """
+    availability = options_availability(model_config, model_id=model_id) if model_config is not None else None
     options = []
     for spec in REGISTRY:
-        options.append({
+        entry = {
             'key': spec.key,
             'aliases': [spec.key.replace('_', '-')],
             'category': spec.category,
@@ -393,20 +487,48 @@ def manifest() -> Dict[str, Any]:
             'modes': list(spec.modes),
             'default_mode': spec.default_mode,
             'requires_moe': spec.requires_moe,
+            'requires_capability': getattr(spec, 'requires_capability', None),
             'target': spec.target,
-        })
-    return {'contract': 'serveit.engine-options', 'version': 1,
+        }
+        if availability is not None:
+            av = availability.get(spec.key, {})
+            entry['available'] = av.get('available', True)
+            entry['reason'] = av.get('reason')
+        options.append(entry)
+    resp: Dict[str, Any] = {'contract': 'serveit.engine-options', 'version': 2,
             'counts': {'options': len(options)},
             'categories': sorted({s.category for s in REGISTRY}),
             'options': options}
+    if model_config is not None:
+        resp['model'] = model_id
+        # Also expose a compact helper map for UI quick lookup
+        resp['availability'] = availability
+        # Expose capability summary for banner/debug
+        try:
+            import core.vllm_capabilities as _caps
+            resp['capabilities'] = {
+                'is_moe': _caps.is_moe(model_config),
+                'supports_eplb': _caps.supports_eplb(model_config, model_id=model_id),
+                'supports_pp': _caps.supports_pp(model_config),
+                'supports_mtp': _caps.supports_mtp(model_config),
+                'supports_lora': _caps.supports_lora(model_config),
+                'supports_multimodal': _caps.supports_multimodal(model_config),
+                'has_hybrid_attention': _caps.has_hybrid_attention(model_config),
+                'is_mla': _caps.is_mla(model_config),
+                'vllm_version': _caps.VLLM_VERSION,
+            }
+        except Exception:
+            pass
+    return resp
 
 
 def docs_markdown() -> str:
-    lines = ['| Key | Kind | Type | Category | Default mode | Description |',
-             '|---|---|---|---|---|---|']
+    lines = ['| Key | Kind | Type | Category | Default mode | Capability | Description |',
+             '|---|---|---|---|---|---|---|']
     for spec in sorted(REGISTRY, key=lambda s: (s.category, s.key)):
         desc = spec.description.replace('|', '\\|')
-        lines.append(f'| `{spec.key}` | {spec.kind} | {spec.value_type} | {spec.category} | {spec.default_mode} | {desc} |')
+        cap = getattr(spec, 'requires_capability', None) or ''
+        lines.append(f'| `{spec.key}` | {spec.kind} | {spec.value_type} | {spec.category} | {spec.default_mode} | {cap} | {desc} |')
     return '\n'.join(lines)
 
 

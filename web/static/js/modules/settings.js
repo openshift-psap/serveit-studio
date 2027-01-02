@@ -394,7 +394,205 @@ function restoreAdvVllm() {
         var textarea = document.getElementById('adv-vllm-raw-text');
         if (textarea && advRaw) textarea.value = advRaw;
     }
+    // Per-model capability fetch — grey out unsupported Advanced vLLM toggles
+    if (config.model && typeof window.fetchCapabilities === 'function') {
+        window.fetchCapabilities(config.model);
+    }
 }
+
+// ── Capability gating — per-model availability from core/vllm_capabilities.py ──
+// Fetched via GET /api/capabilities?model= or POST /api/capabilities; the UI
+// greys out unsupported toggles and shows the vLLM reason as a tooltip.
+// Optimizer re-validates defensively (direct API bypasses UI).
+
+window._capabilityAvailability = null;  // last /api/capabilities availability map
+window._capabilityModel = null;
+
+window._applyAdvCapabilities = function(availability, model) {
+    if (!availability) return;
+    window._capabilityAvailability = availability;
+    window._capabilityModel = model || null;
+    var gatedCount = 0;
+    function gateField(f, keyOverride) {
+        var key = keyOverride || f.replace(/-/g, '_');
+        var av = availability[key];
+        if (!av) return;
+        var modeEl = document.getElementById('adv-' + f + '-mode');
+        var valEl = document.getElementById('adv-' + f + '-val');
+        var row = modeEl ? modeEl.closest('tr') : null;
+        if (!row && valEl) row = valEl.closest('tr');
+        // Toggle fields have only modeEl
+        if (!modeEl && !valEl) return;
+        if (!av.available) {
+            gatedCount++;
+            if (modeEl) {
+                // Preserve user's previous custom value in.dataset so we can restore if model changes back
+                if (modeEl.value === 'custom' || modeEl.value === 'on') {
+                    // Downgrade to safe default: off for toggles, auto/default for values
+                    var isToggle = advToggleFields.indexOf(f) !== -1;
+                    modeEl.value = isToggle ? 'off' : (modeEl.options[0] ? modeEl.options[0].value : 'auto');
+                    if (valEl) { valEl.disabled = true; valEl.value = ''; }
+                    // Also clear config.advanced_vllm entry if present
+                    try {
+                        if (config.advanced_vllm && config.advanced_vllm[key]) {
+                            delete config.advanced_vllm[key];
+                        }
+                    } catch(e) {}
+                }
+                modeEl.disabled = true;
+                modeEl.title = av.reason || 'Not supported for this model';
+                modeEl.style.opacity = '0.5';
+                modeEl.style.cursor = 'not-allowed';
+            }
+            if (valEl) {
+                valEl.disabled = true;
+                valEl.title = av.reason || 'Not supported for this model';
+                valEl.style.opacity = '0.5';
+            }
+            if (row) {
+                row.style.opacity = '0.45';
+                row.title = av.reason || 'Not supported for this model';
+                row.style.background = '#f9fafb';
+            }
+        } else {
+            if (modeEl) {
+                modeEl.disabled = false;
+                modeEl.title = '';
+                modeEl.style.opacity = '1';
+                modeEl.style.cursor = '';
+            }
+            if (valEl) {
+                // val disabled state is controlled by mode; don't blindly enable
+                var curMode = modeEl ? modeEl.value : 'auto';
+                valEl.disabled = (curMode !== 'custom');
+                valEl.title = '';
+                valEl.style.opacity = '1';
+            }
+            if (row) {
+                row.style.opacity = '1';
+                row.title = '';
+                row.style.background = '';
+            }
+        }
+    }
+    advValueFields.forEach(function(f) { gateField(f); });
+    advToggleFields.forEach(function(f) { gateField(f); });
+    // Speculative preset dropdown — gate the whole section on supports_mtp
+    var specPreset = document.getElementById('adv-speculative-preset');
+    var specFields = document.getElementById('speculative-fields');
+    if (specPreset) {
+        var mtpAv = availability['speculative_method'] || availability['num_speculative_tokens'];
+        if (mtpAv && !mtpAv.available) {
+            specPreset.disabled = true;
+            specPreset.title = mtpAv.reason || 'MTP not supported for this model';
+            specPreset.style.opacity = '0.5';
+            if (specFields) { specFields.style.opacity = '0.45'; specFields.title = mtpAv.reason || ''; }
+            // Auto-collapse speculative if it was open for unsupported model
+            if (specFields && specFields.style.display !== 'none') {
+                specFields.style.display = 'none';
+                specPreset.value = 'off';
+                try { if (typeof saveConfig === 'function') saveConfig(); } catch(e){}
+            }
+        } else {
+            specPreset.disabled = false;
+            specPreset.title = '';
+            specPreset.style.opacity = '1';
+            if (specFields) { specFields.style.opacity = '1'; specFields.title = ''; }
+        }
+    }
+    // Pipeline parallel — gate
+    var ppAv = availability['pipeline_parallel_size'];
+    if (ppAv && !ppAv.available) {
+        var ppMode = document.getElementById('adv-pipeline-parallel-size-mode');
+        var ppVal = document.getElementById('adv-pipeline-parallel-size-val');
+        if (ppMode) { ppMode.disabled = true; ppMode.title = ppAv.reason || ''; ppMode.style.opacity = '0.5'; }
+        if (ppVal) { ppVal.disabled = true; ppVal.title = ppAv.reason || ''; }
+    }
+    // Show banner if any gated
+    var banner = document.getElementById('adv-capability-banner');
+    if (gatedCount > 0) {
+        if (!banner) {
+            var body = document.getElementById('advanced-vllm-body');
+            if (body) {
+                banner = document.createElement('div');
+                banner.id = 'adv-capability-banner';
+                banner.style.cssText = 'background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:10px 14px;margin-bottom:12px;color:#92400e;font-size:0.97em;';
+                body.insertBefore(banner, body.firstChild);
+            }
+        }
+        if (banner) {
+            banner.style.display = 'block';
+            banner.innerHTML = '⚠️ ' + gatedCount + ' setting(s) disabled for <strong>' + _escS(model || config.model || 'this model') + '</strong> — not supported by vLLM ' + (availability._vllm_version ? 'v' + availability._vllm_version : 'v0.31.0') + '. Hover for reason.';
+        }
+    } else if (banner) {
+        banner.style.display = 'none';
+    }
+    // Also validate incompatible combos (speculative + lora) via FEATURE_INCOMPATIBILITIES hint
+    try {
+        if (config.lora_enabled && specPreset && specPreset.value !== 'off') {
+            var specAv = availability['speculative_method'];
+            if (specAv && specAv.available) {
+                // Still warn — incompatibility is not a capability gate but a feature conflict
+                if (typeof logToConsole === 'function') logToConsole('⚠️ LoRA and speculative decoding are incompatible (vLLM Feature×Feature matrix) — disable one', 'warning');
+            }
+        }
+    } catch(e){}
+};
+
+window.fetchCapabilities = function(model) {
+    model = (model || config.model || '').trim();
+    if (!model) {
+        window._capabilityAvailability = null;
+        var banner = document.getElementById('adv-capability-banner');
+        if (banner) banner.style.display = 'none';
+        // Re-enable all gated fields (unknown model = allow all)
+        advValueFields.forEach(function(f) {
+            var modeEl = document.getElementById('adv-' + f + '-mode');
+            var valEl = document.getElementById('adv-' + f + '-val');
+            if (modeEl) { modeEl.disabled = false; modeEl.title=''; modeEl.style.opacity='1'; modeEl.style.cursor=''; }
+            if (valEl) { valEl.title=''; valEl.style.opacity='1'; }
+            if (modeEl && modeEl.closest('tr')) { var r=modeEl.closest('tr'); r.style.opacity='1'; r.title=''; r.style.background=''; }
+        });
+        advToggleFields.forEach(function(f) {
+            var modeEl = document.getElementById('adv-' + f + '-mode');
+            if (modeEl) { modeEl.disabled = false; modeEl.title=''; modeEl.style.opacity='1'; modeEl.style.cursor=''; }
+            if (modeEl && modeEl.closest('tr')) { var r=modeEl.closest('tr'); r.style.opacity='1'; r.title=''; r.style.background=''; }
+        });
+        var sp = document.getElementById('adv-speculative-preset');
+        if (sp) { sp.disabled=false; sp.title=''; sp.style.opacity='1'; }
+        return;
+    }
+    var headers = {};
+    if (config.hf_token) headers['X-HuggingFace-Token'] = config.hf_token;
+    fetch('/api/capabilities?model=' + encodeURIComponent(model), { headers: headers })
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+            if (d.success && d.availability) {
+                // Stash version for banner
+                if (d.capabilities && d.capabilities.vllm_version) d.availability._vllm_version = d.capabilities.vllm_version;
+                window._applyAdvCapabilities(d.availability, d.model);
+                if (typeof logToConsole === 'function' && d.capabilities) {
+                    var caps = d.capabilities;
+                    var parts = [];
+                    if (caps.is_moe) parts.push('MoE');
+                    if (caps.supports_pp) parts.push('PP');
+                    if (caps.supports_mtp) parts.push('MTP');
+                    if (caps.is_mla) parts.push('MLA');
+                    if (caps.has_hybrid_attention) parts.push('Hybrid');
+                    if (caps.supports_eplb) parts.push('EPLB');
+                    if (parts.length) logToConsole('ℹ️ Capabilities for ' + model + ': ' + parts.join(' · '), 'info');
+                }
+            } else if (!d.success && d.reason) {
+                if (typeof logToConsole === 'function') logToConsole('ℹ️ Capabilities unknown for ' + model + ' (' + d.reason + ') — all settings available', 'info');
+            }
+        })
+        .catch(function(e){ console.warn('fetchCapabilities failed', e); });
+};
+
+// Auto-fetch on model change — called from model-info.js and restore paths
+window.refreshCapabilities = function() {
+    window.fetchCapabilities(config.model);
+};
 
 function resetAdvVllm() {
     advValueFields.forEach(function(f) {

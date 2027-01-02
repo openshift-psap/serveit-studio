@@ -164,9 +164,86 @@ def api_engine_options():
     with the UI's Advanced vLLM settings, the recipe validator, and the MCP
     list_engine_options tool. Adding a new option spec makes it appear here
     automatically.
+
+    Query param `model` (HF repo id) optionally enriches each option with
+    per-model availability (available/reason) derived from core/vllm_capabilities.py.
     """
     from core.engine_options import manifest
+    model = (request.args.get('model') or '').strip()
+    if model:
+        # Attempt to load model config for per-model availability — same token
+        # fallback as /api/model-info. On failure, return generic manifest with
+        # a hint instead of 500; the UI can still render without gating.
+        try:
+            from core.model_config import load_model_config
+            hf_token = request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN') or _get_hf_token_fallback()
+            try:
+                cfg = load_model_config(model, token=hf_token)
+            except Exception:
+                fallback = _get_hf_token_fallback()
+                if fallback and fallback != hf_token:
+                    cfg = load_model_config(model, token=fallback)
+                else:
+                    raise
+            return jsonify(manifest(model_config=cfg, model_id=model))
+        except Exception as e:
+            logger.info('engine-options for %s: model load failed (%s) — returning generic manifest', model, e)
+            # Still return generic manifest but flag the model as unknown
+            base = manifest()
+            base['model'] = model
+            base['model_known'] = False
+            base['model_error'] = type(e).__name__
+            return jsonify(base)
     return jsonify(manifest())
+
+
+@app.route('/api/capabilities', methods=['GET', 'POST'])
+def api_capabilities():
+    """Per-model vLLM capability matrix.
+
+    GET  /api/capabilities?model=<hf_id>  — convenience wrapper around engine-options
+    POST /api/capabilities  — body {model: str, hf_token?: str} or {model_config: dict}
+    Returns {success, model, known, capabilities, availability} where availability
+    is the per-engine-option map from core.engine_options.options_availability.
+    """
+    data = request.get_json(silent=True) or {}
+    model = (request.args.get('model') or data.get('model') or '').strip()
+    model_config = data.get('model_config')
+    model_id = model or (model_config or {}).get('_model_id') or None
+
+    # Direct model_config payload (e.g. from already-fetched /api/model-info)
+    if isinstance(model_config, dict) and model_config:
+        try:
+            from core.engine_options import options_availability
+            from core.vllm_capabilities import capability_summary
+            avail = options_availability(model_config, model_id=model_id)
+            caps = capability_summary(model_config, model_id=model_id)
+            return jsonify({'success': True, 'model': model_id, 'known': True, 'capabilities': caps, 'availability': avail})
+        except Exception as e:
+            return jsonify({'success': False, 'error': str(e)}), 500
+
+    if not model or len(model) > 512:
+        return jsonify({'success': False, 'error': 'model is required (HF repo id or model_config)'}), 400
+
+    hf_token = data.get('hf_token') or request.headers.get('X-HuggingFace-Token') or os.environ.get('HF_TOKEN') or _get_hf_token_fallback()
+    try:
+        from core.model_config import load_model_config
+        try:
+            cfg = load_model_config(model, token=hf_token)
+        except Exception:
+            fallback = _get_hf_token_fallback()
+            if fallback and fallback != hf_token:
+                cfg = load_model_config(model, token=fallback)
+            else:
+                raise
+        from core.engine_options import options_availability
+        from core.vllm_capabilities import capability_summary
+        avail = options_availability(cfg, model_id=model)
+        caps = capability_summary(cfg, model_id=model)
+        return jsonify({'success': True, 'model': model, 'known': True, 'capabilities': caps, 'availability': avail, 'model_config': cfg})
+    except Exception as e:
+        logger.info('capabilities for %s failed: %s', model, e)
+        return jsonify({'success': False, 'model': model, 'known': False, 'reason': type(e).__name__, 'reason_class': _classify_model_info_error(e)}), 200
 
 
 @app.route('/api/presets')

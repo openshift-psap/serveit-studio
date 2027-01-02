@@ -597,6 +597,9 @@ def supports_eplb(
         compressed_tensors_w4a4_nvfp4 — only if backend in _EPLB_SUPPORTED_NVFP4_BACKENDS
         compressed_tensors_wna16 — only if backend == TRITON
     """
+    # EPLB only matters for MoE; dense models never expose --enable-eplb
+    if model_config is not None and not is_moe(model_config):
+        return False
     mt = _model_type(model_config)
     # Explicit model-type blocklist (GptOssMxfp4MoEMethod has no EPLB)
     if any(blocked in mt for blocked in EPLB_BLOCKED_MODEL_TYPES):
@@ -717,6 +720,37 @@ FEATURE_INCOMPAT_NOTES: dict[frozenset[str], str] = {
 def features_compatible(a: str, b: str) -> bool:
     """Check Feature×Feature matrix (docs/features/README.md)."""
     return frozenset({a.lower(), b.lower()}) not in FEATURE_INCOMPATIBILITIES
+
+
+def options_availability(model_config: Optional[dict[str, Any]], model_id: Optional[str] = None) -> dict:
+    """Per-option availability derived from this model's capabilities.
+
+    Delegates to core.engine_options.options_availability so the capability
+    matrix stays the single source of truth. This wrapper exists so callers
+    can do `from core.vllm_capabilities import options_availability`.
+    """
+    try:
+        from core.engine_options import options_availability as _ea
+        return _ea(model_config, model_id=model_id)
+    except Exception:
+        return {}
+
+
+def capability_summary(model_config: Optional[dict[str, Any]], model_id: Optional[str] = None) -> dict:
+    """Compact capability snapshot for a model — used by autotuner and UI."""
+    return {
+        'is_moe': is_moe(model_config),
+        'supports_eplb': supports_eplb(model_config, model_id=model_id),
+        'supports_pp': supports_pp(model_config),
+        'supports_mtp': supports_mtp(model_config),
+        'supports_lora': supports_lora(model_config),
+        'supports_multimodal': supports_multimodal(model_config),
+        'has_hybrid_attention': has_hybrid_attention(model_config),
+        'is_mla': is_mla(model_config),
+        'is_encoder_decoder': bool(model_config and model_config.get('is_encoder_decoder')),
+        'speculative_methods': sorted(speculative_methods_for(model_config)),
+        'vllm_version': VLLM_VERSION,
+    }
 
 
 # ---------------------------------------------------------------------------
