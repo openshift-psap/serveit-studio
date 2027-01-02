@@ -323,6 +323,25 @@ class ConfigBuilderMixin:
         cfg.prefill_speculative_num_tokens = None
         return cfg
 
+    def _ep_eplb_enabled(self, split) -> bool:
+        """EP EPLB gate — TP>1 && not BLIS && model+quant supports EPLB."""
+        if max(split.prefill_tp, split.decode_tp) <= 1:
+            return False
+        if getattr(self.config, 'use_blis', False):
+            return False
+        try:
+            from core.vllm_capabilities import supports_eplb
+            mcfg = getattr(self, '_model_config', {}) or {}
+            qm = (mcfg.get("quantization_config") or {}).get("quant_method") if isinstance(mcfg.get("quantization_config"), dict) else None
+            mid = getattr(self.config, 'model_name', None)
+            if not supports_eplb(mcfg if mcfg else None, quant_method=qm or None, dtype=getattr(self, '_model_dtype', None), model_id=mid):
+                # GptOssMxfp4MoEMethod etc — would crash at vLLM startup
+                self.log(f"   EPLB disabled for {mid}: not supported for this quant (vLLM {__import__('core.vllm_capabilities', fromlist=['VLLM_VERSION']).VLLM_VERSION}) — EP will run without load balancing", "warning")
+                return False
+        except Exception:
+            pass
+        return True
+
     def _get_profiled_kv_cache_bytes(self, tp: int) -> Optional[int]:
         """Get profiled KV cache memory in bytes for decode pods at a given TP.
 
@@ -1794,7 +1813,7 @@ class ConfigBuilderMixin:
             enable_dbo=(max(split.prefill_tp, split.decode_tp) > 1) and not getattr(self.config, 'use_blis', False),
             dbo_prefill_token_threshold=dbo_threshold,
             dbo_decode_token_threshold=dbo_threshold,
-            enable_eplb=(max(split.prefill_tp, split.decode_tp) > 1) and not getattr(self.config, 'use_blis', False),
+            enable_eplb=self._ep_eplb_enabled(split),
             num_redundant_experts=num_redundant if not getattr(self.config, 'use_blis', False) else 0,
             moe_backend=None,
             all2all_backend=(None if getattr(self.config, 'use_blis', False) else self._select_ep_all2all_backend(split)),

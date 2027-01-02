@@ -2204,6 +2204,18 @@ class RecipeOptimizer(
 
     def _execute_test(self, test_config, **orchestrator_kwargs):
         """Dispatch every benchmark through the selected execution backend."""
+        # Defensive EPLB gate for resumed/saved configs — never crash on GptOssMxfp4 etc
+        if getattr(test_config, 'enable_eplb', False):
+            try:
+                from core.vllm_capabilities import supports_eplb
+                mcfg = getattr(self, '_model_config', {}) or {}
+                qm = (mcfg.get("quantization_config") or {}).get("quant_method") if isinstance(mcfg.get("quantization_config"), dict) else None
+                mid = getattr(test_config, 'model_name', None) or getattr(self.config, 'model_name', None)
+                if not supports_eplb(mcfg if mcfg else None, quant_method=qm or None, dtype=getattr(self, '_model_dtype', None), model_id=mid):
+                    self.log(f"   ⚠️  Dropping EPLB for {test_config.test_id}: not supported (resumed config) — running without EPLB", "warning")
+                    test_config.enable_eplb = False
+            except Exception:
+                pass
         if getattr(self.config, 'use_blis', False):
             return self._run_blis_test(test_config,
                                        stop_check=orchestrator_kwargs.get('stop_check'))
